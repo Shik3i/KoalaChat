@@ -25,7 +25,7 @@ git config --local core.hooksPath .githooks
 npm run verify
 ```
 
-`npm run verify` prüft und startet das lokale Labor, stellt die Konten bereit, baut den Desktop-Client und führt die End-to-End-Tests aus. Der versionierte Pre-Push-Hook führt denselben Befehl bei jedem Push aus. Er prüft den ausgecheckten Commit und verlangt ein sauberes Arbeitsverzeichnis. Neue Klone aktivieren den Hook einmalig mit dem obigen Git-Befehl.
+`npm run verify` prüft und startet das lokale Labor, stellt die Konten bereit, baut den Desktop-Client und führt die End-to-End-Tests aus. Der versionierte Pre-Push-Hook führt denselben Befehl lokal bei jedem Push aus. Er prüft den ausgecheckten Commit und verlangt ein sauberes Arbeitsverzeichnis. Neue Klone aktivieren den Hook einmalig mit dem obigen Git-Befehl.
 
 Einzelne Prüfungen bei bereits gestarteter Laborumgebung
 
@@ -38,7 +38,7 @@ npm run test:lab
 
 Der Desktop-Test startet den gebauten Electron-Client, bedient die Oberfläche und lässt die Matrix-Anfragen über ein lokales Relay zu Synapse laufen. Das Relay verwirft eine erfolgreiche Sendeantwort und liefert beim ersten Upload einen Fehler aus. Testprofile sind temporär. Fotos, Videos und Traces bleiben ausgeschaltet.
 
-Am 28. November 2026 unter Windows geprüft. Compose-Konfiguration, wiederholte Kontobereitstellung, Typecheck, Build und Electron-End-to-End-Test bestanden. Bob erhielt die formatierte Nachricht nach Wiederholung mit derselben Transaktions-ID genau einmal. Der `.txt`-Upload bestand nach Neustart, und Anzeige sowie gespeicherte Datei entsprachen bytegenau dem UTF-8-Original. Der Test ersetzt für das Speichern den nativen Dateidialog durch einen temporären Zielpfad. Der Linux-Lauf ist im GitHub-Actions-Workflow hinterlegt.
+Am 28. November 2026 unter Windows geprüft. Compose-Konfiguration, wiederholte Kontobereitstellung, Typecheck, Build und Electron-End-to-End-Test bestanden. Bob erhielt die formatierte Nachricht nach Wiederholung mit derselben Transaktions-ID genau einmal. Der `.txt`-Upload bestand nach Neustart, und Anzeige sowie gespeicherte Datei entsprachen bytegenau dem UTF-8-Original. Der Test ersetzt für das Speichern den nativen Dateidialog durch einen temporären Zielpfad. Die Prüfungen laufen lokal.
 
 ## Stand und Architektur
 
