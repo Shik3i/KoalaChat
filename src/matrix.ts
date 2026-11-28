@@ -1,14 +1,15 @@
 import {
   ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility,
-  MatrixEventEvent, MatrixError, MsgType, Preset, RoomEvent, SyncState, Visibility,
+  MatrixEventEvent, MatrixError, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
-import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events.js";
+import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { InvalidReply, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { latestReplacement, replacementContent } from "./matrix-edits";
 import { format } from "./format";
 
 const silent = () => {};
@@ -90,9 +91,11 @@ export class MatrixConnector implements Connector {
     client.on(RoomEvent.Tags, update);
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
+    client.on(RoomEvent.Redaction, update);
     client.on(RoomEvent.Receipt, update);
     client.on(RoomEvent.MyMembership, update);
     client.on(MatrixEventEvent.Decrypted, update);
+    client.on(MatrixEventEvent.Replaced, update);
     await client.startClient({ initialSyncLimit: 50 });
     return connector;
   }
@@ -117,6 +120,14 @@ export class MatrixConnector implements Connector {
         const timeline = room.getLiveTimeline();
         const events = timeline.getEvents();
         const joined = room.getMyMembership() === "join";
+        const timelineEdits = new Map<string, MatrixEvent[]>();
+        for (const event of events) {
+          const target = event.relationEventId;
+          if (!target || !event.isRelation(RelationType.Replace)) continue;
+          const related = timelineEdits.get(target) ?? [];
+          related.push(event);
+          timelineEdits.set(target, related);
+        }
         const readers = new Map<string, string[]>();
         for (const { userId } of room.currentState.getMembersExcept([this.account])) {
           const receipt = room.getReadReceiptForUserId(userId, true, ReceiptType.Read);
@@ -126,22 +137,31 @@ export class MatrixConnector implements Connector {
           readers.set(receipt.eventId, list);
         }
         const messages = events.flatMap((event): Message[] => {
-          if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
-          const content = event.getContent();
+          if (event.status || event.isRelation(RelationType.Replace) || event.isRedacted() ||
+              (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
+          const id = event.getId() ?? "";
+          const related = room.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
+          const replacement = latestReplacement(event, [...(timelineEdits.get(id) ?? []), ...related]);
+          const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent() ?? {};
           const sender = event.getSender() ?? "";
           const replyTo = typeof event.replyEventId === "string" ? event.replyEventId : undefined;
           const message: Message = {
-            id: event.getId() ?? "", sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
+            id, sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
             body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
             missingKeys: event.isDecryptionFailure(),
             replyTo, canReply: this.canReplyTo(event),
+            canEdit: content.msgtype === MsgType.Text && this.canEdit(event), edited: Boolean(replacement),
           };
           if (message.sender === this.account) message.readBy = readers.get(message.id)?.sort();
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
           }
           if (event.isEncrypted() && content.file && typeof content.body === "string") {
-            message.attachment = { name: content.filename ?? content.body, text: content.info?.mimetype === "text/plain" };
+            const info = content.info;
+            message.attachment = {
+              name: typeof content.filename === "string" ? content.filename : content.body,
+              text: Boolean(info && typeof info === "object" && "mimetype" in info && info.mimetype === "text/plain"),
+            };
           }
           return [message];
         });
@@ -254,14 +274,15 @@ export class MatrixConnector implements Connector {
     const timeline = room.getLiveTimeline();
     if (timeline.getPaginationToken(Direction.Backward)) {
       await this.client.paginateEventTimeline(timeline, { backwards: true, limit: 30 });
+      await Promise.all(timeline.getEvents().flatMap((event) => {
+        const replacement = event.replacingEvent();
+        return replacement ? [event, replacement] : [event];
+      }).map((event) => this.client.decryptEventIfNeeded(event)));
     }
   }
 
   private canAcknowledge(event: MatrixEvent): boolean {
-    const id = event.getId();
-    return Boolean(id && event.getSender() && event.getType() === EventType.RoomMessage && event.getSender() !== this.account &&
-      !event.status && !event.isDecryptionFailure() && !event.isRedacted() &&
-      (!event.threadRootId || event.threadRootId === id));
+    return Boolean(event.getSender() && event.getSender() !== this.account && this.canReplyTo(event));
   }
 
   private hasAcknowledged(room: Room, id: string, type: ReceiptType.Read | ReceiptType.ReadPrivate): boolean {
@@ -288,28 +309,41 @@ export class MatrixConnector implements Connector {
   private canReplyTo(event: MatrixEvent): boolean {
     const id = event.getId();
     return Boolean(id && event.getType() === EventType.RoomMessage && !event.status &&
-      !event.isState() && !event.isRedacted() && !event.isDecryptionFailure() &&
+      !event.isState() && !event.isRedacted() && !event.isDecryptionFailure() && !event.isRelation(RelationType.Replace) &&
       (!event.threadRootId || event.threadRootId === id));
   }
 
-  private async replyTarget(room: Room, id: string): Promise<void> {
+  private canEdit(event: MatrixEvent): boolean {
+    return this.canReplyTo(event) && event.isEncrypted() && event.getSender() === this.account &&
+      event.getOriginalContent().msgtype === MsgType.Text;
+  }
+
+  private async relationTarget(room: Room, id: string): Promise<MatrixEvent> {
     const local = room.findEventById(id);
-    if (local && this.canReplyTo(local)) return;
-    if (local?.isRedacted() || !id.startsWith("$")) throw new InvalidReply();
-    const event = await this.client.fetchRoomEvent(room.roomId, id).catch((error: unknown) => {
-      if (error instanceof MatrixError && error.httpStatus === 404) throw new InvalidReply();
+    if (local) {
+      await this.client.decryptEventIfNeeded(local);
+      return local;
+    }
+    if (!id.startsWith("$")) throw new InvalidRelation();
+    const raw = await this.client.fetchRoomEvent(room.roomId, id).catch((error: unknown) => {
+      if (error instanceof MatrixError && error.httpStatus === 404) throw new InvalidRelation();
       throw error;
     });
-    if (event.unsigned?.redacted_because || event.state_key !== undefined ||
-        ![EventType.RoomMessage, EventType.RoomMessageEncrypted].includes(event.type as EventType) ||
-        event.content?.["m.relates_to"]?.rel_type === "m.thread") throw new InvalidReply();
+    const event = this.client.getEventMapper({ decrypt: false, preventReEmit: true })({ ...raw, room_id: room.roomId });
+    await this.client.decryptEventIfNeeded(event);
+    return event;
   }
 
   async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     if (this.acceptedInSync(room, operation.id)) return;
-    if (operation.replyTo) await this.replyTarget(room, operation.replyTo);
+    if (operation.editOf && (operation.asFile || operation.replyTo)) throw new InvalidRelation();
+    const target = operation.editOf ?? operation.replyTo;
+    if (target) {
+      const event = await this.relationTarget(room, target);
+      if (!(operation.editOf ? this.canEdit(event) : this.canReplyTo(event))) throw new InvalidRelation();
+    }
     let content: RoomMessageEventContent;
     if (operation.asFile) {
       const bytes = encoder.encode(operation.text);
@@ -337,12 +371,21 @@ export class MatrixConnector implements Connector {
         info: { size: bytes.byteLength, mimetype: "text/plain" },
       };
     } else {
-      content = { msgtype: MsgType.Text, body: operation.text };
-      if (operation.markdown) content = {
-        ...content, format: "org.matrix.custom.html", formatted_body: format(operation.text),
-      };
+      const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };
+      if (operation.markdown) {
+        text.format = "org.matrix.custom.html";
+        text.formatted_body = format(operation.text);
+      }
+      content = operation.editOf ? {
+        ...text, body: "* " + text.body,
+        ...(text.formatted_body ? { formatted_body: "* " + text.formatted_body } : {}),
+        "m.new_content": text,
+        "m.relates_to": { rel_type: RelationType.Replace, event_id: operation.editOf },
+      } : text;
     }
-    if (operation.replyTo) content = { ...content, "m.relates_to": { "m.in_reply_to": { event_id: operation.replyTo } } };
+    if (operation.replyTo) content = {
+      ...content, "m.new_content": undefined, "m.relates_to": { "m.in_reply_to": { event_id: operation.replyTo } },
+    };
     if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) throw new TooLarge();
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     try {
@@ -362,10 +405,13 @@ export class MatrixConnector implements Connector {
   }
 
   async download(room: string, id: string): Promise<Uint8Array> {
-    const event = this.client.getRoom(room)?.findEventById(id);
+    const conversation = this.client.getRoom(room);
+    const event = conversation?.findEventById(id);
     if (!event?.isEncrypted()) throw new Error("Verschlüsselter Anhang nicht verfügbar.");
-    const file = event.getContent().file;
-    if (!file || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
+    const related = conversation?.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
+    const replacement = latestReplacement(event, related);
+    const file: unknown = ((replacement && replacementContent(replacement)) ?? event.getOriginalContent())?.file;
+    if (!file || typeof file !== "object" || !("url" in file) || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
       throw new Error("Fehlende Anhangsschlüssel.");
     }
     const url = this.client.mxcUrlToHttp(file.url, undefined, undefined, undefined, false, false, true);

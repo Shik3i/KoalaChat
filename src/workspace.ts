@@ -100,7 +100,7 @@ export const workspace = `
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
         <button type="button" id="send-file" hidden>Als Textdatei senden</button>
         <button type="button" id="retry" hidden>Erneut versuchen</button>
-        <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter">Senden ${icon("send")}</button>
+        <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">Senden</span> ${icon("send")}</button>
       </div>
     </form>
     <div id="send-status" role="status"></div>

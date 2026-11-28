@@ -8,6 +8,8 @@ export type Message = {
   missingKeys?: boolean;
   replyTo?: string;
   canReply?: boolean;
+  canEdit?: boolean;
+  edited?: boolean;
   readBy?: string[];
   attachment?: { name: string; text: boolean };
 };
@@ -38,6 +40,7 @@ export type Operation = {
   markdown: boolean;
   asFile: boolean;
   replyTo?: string;
+  editOf?: string;
   uploaded?: { url: string; encryption: string };
 };
 
@@ -59,4 +62,4 @@ export interface Connector {
 }
 
 export class TooLarge extends Error {}
-export class InvalidReply extends Error {}
+export class InvalidRelation extends Error {}

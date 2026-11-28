@@ -1,13 +1,14 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { InvalidReply, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
-type RoomDraft = { text: string; markdown: boolean; replyTo?: string; pending?: Operation };
+type DraftText = { text: string; markdown: boolean };
+type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation };
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
   drafts: Record<string, RoomDraft>;
@@ -259,7 +260,10 @@ async function open(session: Session) {
   element("cancel-relation").onclick = () => {
     const current = draft();
     if (!current || current.pending || busy) return;
-    delete current.replyTo;
+    if (current.editing) delete current.editing;
+    else delete current.replyTo;
+    allowFile = false;
+    loadComposer(current);
     updateControls();
     element("draft").focus();
     void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
@@ -487,15 +491,35 @@ function excerpt(message?: Message): string {
 
 function reply(room: string, message: Message) {
   const current = draft();
-  if (selected?.id !== room || !selected.canSend || !current || current.pending || busy) return;
+  if (selected?.id !== room || !selected.canSend || !current || current.pending || current.editing || busy) return;
   current.replyTo = message.id;
   updateControls();
   element("draft").focus();
   void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
 }
 
-function edit() {
+function beginEdit(room: string, message: Message) {
   const current = draft();
+  if (selected?.id !== room || !selected.canSend || !message.canEdit ||
+      !current || current.pending || current.editing || busy) return;
+  current.editing = { event: message.id, text: message.body, markdown: Boolean(message.html) };
+  allowFile = false;
+  loadComposer(current);
+  updateControls();
+  element("draft").focus();
+  void persist().catch(() => status("Bearbeitung konnte nicht gespeichert werden."));
+}
+
+function loadComposer(current?: RoomDraft) {
+  const active = current?.editing ?? current;
+  element<HTMLTextAreaElement>("draft").value = active?.text ?? "";
+  element<HTMLInputElement>("markdown").checked = active?.markdown ?? true;
+  updatePreview();
+}
+
+function edit() {
+  const saved = draft();
+  const current = saved?.editing ?? saved;
   if (!current) return;
   current.text = element<HTMLTextAreaElement>("draft").value;
   current.markdown = element<HTMLInputElement>("markdown").checked;
@@ -511,7 +535,8 @@ function edit() {
 
 function updatePreview() {
   const preview = element("preview");
-  const current = draft();
+  const saved = draft();
+  const current = saved?.editing ?? saved;
   if (preview.hidden || !current) return;
   if (current.markdown) {
     preview.innerHTML = format(current.text);
@@ -552,9 +577,7 @@ function render() {
     element<HTMLDetailsElement>("invite-member").open = false;
     element<HTMLFormElement>("invite-member-form").reset();
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
-    element<HTMLTextAreaElement>("draft").value = current?.text ?? "";
-    element<HTMLInputElement>("markdown").checked = current?.markdown ?? true;
-    updatePreview();
+    loadComposer(current);
   }
   const messages = selected?.messages ?? [];
   const revision = JSON.stringify([selected?.id, messages]);
@@ -587,6 +610,7 @@ function updateControls() {
   favorite.disabled = Boolean(room && changingFavorite.has(room.id));
   favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
   const current = draft();
+  const active = current?.editing ?? current;
   const membershipBusy = Boolean(room && changingMembership.has(room.id));
   const leave = element<HTMLButtonElement>("leave");
   leave.hidden = !room || !connector.ready;
@@ -605,27 +629,32 @@ function updateControls() {
   element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
   element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);
-  element<HTMLButtonElement>("send").disabled = busy || !room?.canSend || !current?.text.trim() || Boolean(current.pending);
+  element<HTMLButtonElement>("send").disabled = busy || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
+  element("send-label").textContent = current?.editing ? "Änderung speichern" : "Senden";
   element<HTMLButtonElement>("retry").disabled = busy || !room?.canSend;
   element("retry").hidden = !current?.pending;
   element<HTMLButtonElement>("send-file").disabled = busy || !room?.canSend || Boolean(current?.pending);
   element("send-file").hidden = !allowFile;
-  const target = current?.replyTo ? room?.messages.find((message) => message.id === current.replyTo) : undefined;
-  element("composer-relation").hidden = !current?.replyTo;
-  element("composer-relation-title").textContent = target ? "Antwort an " + senderName(target) : "Antwort";
+  const ref = current?.editing?.event ?? current?.replyTo;
+  const target = ref ? room?.messages.find((message) => message.id === ref) : undefined;
+  element("composer-relation").hidden = !ref;
+  element("composer-relation-title").textContent = current?.editing ? "Nachricht bearbeiten" :
+    target ? "Antwort an " + senderName(target) : "Antwort";
   element("composer-relation-text").textContent = excerpt(target);
   element<HTMLButtonElement>("cancel-relation").disabled = busy || Boolean(current?.pending);
-  const locked = busy || !room?.canSend || Boolean(current?.pending);
+  element("cancel-relation").setAttribute("aria-label", current?.editing ? "Bearbeitung abbrechen" : "Antwortbezug entfernen");
+  const locked = busy || !room?.canSend || Boolean(current?.pending || current?.editing);
   for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) button.disabled = locked;
 }
 
 async function submit(asFile?: boolean) {
   const current = draft();
   const room = state.selected;
-  if (!current || !room || busy || (!current.pending && !current.text.trim())) return;
+  const active = current?.editing ?? current;
+  if (!current || !active || !room || busy || (!current.pending && !active.text.trim())) return;
   const operation = current.pending ?? {
-    id: crypto.randomUUID(), room, text: current.text, markdown: current.markdown, asFile: Boolean(asFile),
-    replyTo: current.replyTo,
+    id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
+    replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
   };
   busy = true;
   current.pending = operation;
@@ -635,32 +664,34 @@ async function submit(asFile?: boolean) {
     await persist();
     if (state.selected === room) status("In Übertragung");
     await connector.send(operation, persist);
-    current.text = "";
-    delete current.replyTo;
+    const before = { ...current };
+    if (operation.editOf) delete current.editing;
+    else {
+      current.text = "";
+      delete current.replyTo;
+    }
     delete current.pending;
     try {
       await persist();
     } catch {
-      current.text = operation.text;
-      current.replyTo = operation.replyTo;
-      current.pending = operation;
+      Object.assign(current, before);
       throw new Error("Sendestatus konnte nicht gespeichert werden.");
     }
     if (state.selected === room) {
       allowFile = false;
-      element<HTMLTextAreaElement>("draft").value = "";
-      updatePreview();
+      loadComposer(current);
       status("Vom Server angenommen");
     }
   } catch (error) {
-    if (error instanceof InvalidReply || (error instanceof TooLarge && !operation.asFile)) {
+    if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
       delete current.pending;
       try {
         await persist();
         if (state.selected === room) {
-          allowFile = error instanceof TooLarge;
-          status(allowFile ? "Nachricht zu groß · Als Textdatei senden" :
-            "Bezugsnachricht nicht verfügbar. Entferne den Antwortbezug, um den Entwurf zu verwenden.");
+          allowFile = error instanceof TooLarge && !operation.editOf;
+          status(allowFile ? "Nachricht zu groß · Als Textdatei senden" : error instanceof TooLarge ?
+            "Bearbeitung zu groß. Kürze den Text." : operation.editOf ?
+              "Diese Nachricht lässt sich nicht mehr bearbeiten." : "Bezugsnachricht nicht verfügbar. Der Entwurf bleibt erhalten.");
         }
       } catch {
         current.pending = operation;
@@ -703,6 +734,12 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
   sender.textContent = senderName(message);
   sender.title = message.sender;
   meta.append(sender);
+  if (message.edited) {
+    const edited = document.createElement("span");
+    edited.className = "message-edited";
+    edited.textContent = "Bearbeitet";
+    meta.append(edited);
+  }
   const date = new Date(message.timestamp);
   if (Number.isFinite(date.getTime())) {
     const time = document.createElement("time");
@@ -763,6 +800,14 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     action.className = "message-action";
     action.textContent = "Antworten";
     action.onclick = () => reply(room, message);
+    item.append(action);
+  }
+  if (message.canEdit) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action";
+    action.textContent = "Bearbeiten";
+    action.onclick = () => beginEdit(room, message);
     item.append(action);
   }
   return item;

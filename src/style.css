@@ -203,7 +203,7 @@ summary::-webkit-details-marker { display: none; }
 }
 #timeline article.outgoing { margin-left: auto; margin-right: 0; background: color-mix(in srgb, var(--accent) 15%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
-.message-meta time, .read-receipt { color: var(--muted); }
+.message-meta time, .message-edited, .read-receipt { color: var(--muted); }
 .read-receipt { display: block; margin-top: .3rem; }
 .message-action { margin-top: .25rem; padding: .14rem .3rem; border-color: transparent; background: transparent; color: var(--muted); font-size: .74rem; }
 .reply-quote, .composer-relation {

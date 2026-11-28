@@ -29,6 +29,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let directoryRequests = 0;
   const replyTargets: string[] = [];
   const replyText = "Antwort bleibt verschlüsselt 🐨";
+  const editedText = "Bearbeitete verschlüsselte Antwort 🐨";
+  const editTargets: string[] = [];
+  let editedReplyId: string | null;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -67,6 +70,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         if (relation?.["m.in_reply_to"]) {
           replyTargets.push(relation["m.in_reply_to"].event_id);
           expect(body.includes(replyText)).toBe(false);
+        }
+        if (relation?.rel_type === "m.replace") {
+          editTargets.push(relation.event_id);
+          expect(body.includes(editedText)).toBe(false);
+          expect(JSON.parse(body.toString())["m.new_content"]).toBeUndefined();
         }
         if (!original) transactions.push(url.pathname);
         if (dropSendResponse && lostResponse) {
@@ -294,6 +302,29 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await reply.locator(".reply-quote").click();
       await expect(alice.page.locator(`#timeline [data-event-id="${event}"]`)).toBeFocused();
     });
+    await test.step("Edit the original encrypted reply while preserving the regular draft", async () => {
+      const before = bob.page.locator("#timeline article").filter({ hasText: replyText });
+      editedReplyId = await before.getAttribute("data-event-id");
+      const mine = bob.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
+      const theirs = alice.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
+      await expect(theirs.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(0);
+      const unsent = "Dieser Entwurf bleibt";
+      await bob.page.locator("#draft").fill(unsent);
+      await mine.getByRole("button", { name: "Bearbeiten", exact: true }).click();
+      await expect(bob.page.locator("#draft")).toHaveValue(replyText);
+      await bob.page.locator("#draft").fill("Nicht gesendete Änderung");
+      await bob.page.getByRole("button", { name: "Bearbeitung abbrechen" }).click();
+      await expect(bob.page.locator("#draft")).toHaveValue(unsent);
+      await mine.getByRole("button", { name: "Bearbeiten", exact: true }).click();
+      await bob.page.locator("#draft").fill("**" + editedText + "**");
+      await bob.page.getByRole("button", { name: "Änderung speichern" }).click();
+      await expect(bob.page.locator("#draft")).toHaveValue(unsent);
+      await expect(theirs.locator(".message-body strong")).toHaveText(editedText);
+      await expect(theirs.locator(".message-edited")).toHaveText("Bearbeitet");
+      await expect(theirs.locator(".reply-quote")).toContainText(marker);
+      await expect(alice.page.locator("#timeline article").filter({ hasText: editedText })).toHaveCount(1);
+      expect(editTargets).toEqual([editedReplyId]);
+    });
 
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       const charlie = await launch("charlie");
@@ -375,6 +406,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Ältere Nachrichten laden" }).click();
       await expect(older).toBeVisible();
       expect(historyRequests).toBeGreaterThan(0);
+      await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      const edited = bob.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
+      if (!(await edited.count())) await bob.page.getByRole("button", { name: "Ältere Nachrichten laden" }).click();
+      await expect.poll(() => bob.page.locator("#timeline article").evaluateAll((rows) =>
+        rows.map((row) => (row as HTMLElement).dataset.eventId),
+      )).toContain(editedReplyId);
+      await expect(edited.locator(".message-body")).toHaveText(editedText);
+      await expect(bob.page.locator("#draft")).toHaveValue("Dieser Entwurf bleibt");
 
       const window = await alice.running.browserWindow(alice.page);
       await window.evaluate((browser) => browser.setSize(760, 560));
