@@ -1,0 +1,180 @@
+import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+async function login(page: Page, homeserver: string, account: string) {
+  await page.getByLabel("Homeserver").fill(homeserver);
+  await page.getByLabel("Benutzername").fill(account);
+  await page.getByLabel("Passwort").fill(account + "-koalachat-lab");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.locator("#sync")).toHaveText("Verbunden");
+}
+
+test("encrypted Electron text, lost send response, and exact encrypted text attachment after restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
+  const opened = new Set<ElectronApplication>();
+  let dropSendResponse = true;
+  let failUpload = true;
+  let lostResponse = false;
+  let failedUpload = false;
+  let uploadInspected = false;
+  let original: string | undefined;
+  const marker = "Koala-" + crypto.randomUUID();
+  const transactions: string[] = [];
+  const relayErrors: unknown[] = [];
+  const relay = createServer(async (request, response) => {
+    const aborter = new AbortController();
+    response.on("close", () => aborter.abort());
+    try {
+      const target = "http://127.0.0.1:8008";
+      const url = new URL(request.url!, target);
+      if (url.origin !== target) {
+        response.writeHead(400).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = Buffer.concat(chunks);
+      const send = request.method === "PUT" && url.pathname.includes("/send/");
+      const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      if (send) {
+        expect(url.pathname).toContain("/send/m.room.encrypted/");
+        expect(body.includes(marker)).toBe(false);
+        if (!original) transactions.push(url.pathname);
+        if (dropSendResponse && lostResponse) {
+          response.destroy();
+          return;
+        }
+      }
+      if (upload && original) {
+        expect(body.length).toBe(Buffer.byteLength(original));
+        expect(body.equals(Buffer.from(original))).toBe(false);
+        expect(request.headers["content-type"]).toBe("application/octet-stream");
+        expect(url.searchParams.has("filename")).toBe(false);
+        if (failUpload) {
+          failedUpload = true;
+          response.writeHead(500, {
+            "content-type": "application/json", "access-control-allow-origin": "*",
+          }).end(JSON.stringify({ errcode: "M_UNKNOWN", error: "Injected upload fault" }));
+          return;
+        }
+        uploadInspected = true;
+      }
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(request.headers)) {
+        if (typeof value === "string" && !["host", "connection", "content-length", "accept-encoding"].includes(key)) {
+          headers.set(key, value);
+        }
+      }
+      const upstream = await fetch(url, {
+        method: request.method, headers, body: body.length ? new Uint8Array(body) : undefined,
+        redirect: "manual", signal: aborter.signal,
+      });
+      if (send && dropSendResponse) {
+        expect(upstream.ok).toBe(true);
+        lostResponse = true;
+        response.destroy();
+        return;
+      }
+      const output = Buffer.from(await upstream.arrayBuffer());
+      upstream.headers.forEach((value, key) => {
+        if (!["connection", "content-length", "content-encoding", "transfer-encoding"].includes(key)) {
+          response.setHeader(key, value);
+        }
+      });
+      response.writeHead(upstream.status).end(output);
+    } catch (error) {
+      if (!aborter.signal.aborted) relayErrors.push(error);
+      response.destroy();
+    }
+  });
+  const close = async (running: ElectronApplication) => {
+    await running.close();
+    opened.delete(running);
+  };
+  async function launch(device: string) {
+    const running = await _electron.launch({
+      args: [".", ...(process.platform === "linux" ? ["--password-store=gnome-libsecret"] : [])],
+      env: { ...process.env, KOALA_LAB_PROFILE: join(directory, device) },
+    });
+    opened.add(running);
+    return { running, page: await running.firstWindow() };
+  }
+  try {
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    const address = relay.address();
+    if (!address || typeof address === "string") throw new Error("Lab relay did not bind");
+    const homeserver = `http://127.0.0.1:${address.port}`;
+    let alice = await launch("alice-1");
+    const bob = await launch("bob");
+    const aliceSecondDevice = await launch("alice-2");
+    await login(alice.page, homeserver, "alice");
+    await login(bob.page, homeserver, "bob");
+    await login(aliceSecondDevice.page, homeserver, "alice");
+    await alice.page.locator("#invitee").fill("@bob:koalachat.test");
+    await alice.page.getByRole("button", { name: "Einladen" }).click();
+    await expect(alice.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
+    const id = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
+    await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+    await bob.page.getByRole("button", { name: "Beitreten" }).click();
+    await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
+
+    const markdown = "**" + marker + "**\n\n" + "Lange verschlüsselte Nachricht.\n".repeat(310) +
+      "\n```js\nconst k = 1;\n```";
+    await alice.page.locator("#draft").fill(markdown);
+    await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+    await expect(alice.page.locator("#send-status")).toContainText("Fehlgeschlagen");
+    expect(lostResponse).toBe(true);
+    const rendered = bob.page.locator("#timeline article").filter({ hasText: marker });
+    await expect(rendered).toHaveCount(1);
+    await expect(rendered.locator("strong").last()).toHaveText(marker);
+    await expect(rendered.locator("code")).toContainText("const k = 1;");
+    await close(alice.running);
+    dropSendResponse = false;
+    alice = await launch("alice-1");
+    await expect(alice.page.locator("#draft")).toHaveValue(markdown);
+    const attemptsBeforeRetry = transactions.length;
+    await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+    expect(transactions.length).toBeGreaterThan(attemptsBeforeRetry);
+    expect(new Set(transactions).size).toBe(1);
+    await expect(rendered).toHaveCount(1);
+
+    original = "**Übergröße 🐨**\n\n```txt\n" + "    ÄÖÜ – 🦘\n".repeat(3800) + "```\n";
+    await alice.page.locator("#draft").fill(original);
+    await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+    await alice.page.getByRole("button", { name: "Als Textdatei senden" }).click();
+    await expect(alice.page.locator("#send-status")).toContainText("Fehlgeschlagen");
+    expect(failedUpload).toBe(true);
+    await close(alice.running);
+    failUpload = false;
+    alice = await launch("alice-1");
+    await expect(alice.page.locator("#draft")).toHaveValue(original);
+    await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+    expect(uploadInspected).toBe(true);
+    const attachment = bob.page.getByRole("button", { name: "Öffnen: Nachricht.txt" });
+    await expect(attachment).toHaveCount(1);
+    await attachment.click();
+    await expect(bob.page.locator("#attachment-status")).toBeEmpty();
+    const actual = await bob.page.locator("#attachment-text").textContent();
+    expect(Buffer.from(actual ?? "").equals(Buffer.from(original))).toBe(true);
+    const saved = join(directory, "Nachricht.txt");
+    await bob.running.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, saved);
+    await bob.page.getByRole("button", { name: "Herunterladen" }).click();
+    await expect.poll(async () => {
+      const contents = await readFile(saved).catch(() => null);
+      return contents?.equals(Buffer.from(original!)) ?? false;
+    }).toBe(true);
+    await expect(attachment).toHaveCount(1);
+  } finally {
+    await Promise.allSettled([...opened].map(close));
+    await new Promise<void>((resolve) => relay.close(() => resolve()));
+    await rm(directory, { force: true, recursive: true });
+    if (relayErrors.length) throw new AggregateError(relayErrors, "Lab relay failed");
+  }
+});

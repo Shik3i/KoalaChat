@@ -1,0 +1,35 @@
+name: koalachat-lab
+services:
+  init-data:
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    user: "0:0"
+    entrypoint: ["chown", "991:991", "/data"]
+    volumes:
+      - synapse-data:/data
+  synapse:
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    environment:
+      SYNAPSE_CONFIG_PATH: /lab/homeserver.yaml
+    volumes:
+      - ./lab:/lab:ro
+      - synapse-data:/data
+    ports:
+      - "127.0.0.1:8008:8008"
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+  accounts:
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    entrypoint: ["python", "/lab/accounts.py"]
+    volumes:
+      - ./lab:/lab:ro
+    depends_on:
+      synapse:
+        condition: service_healthy
+volumes:
+  synapse-data:

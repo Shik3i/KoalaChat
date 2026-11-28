@@ -1,0 +1,42 @@
+# KoalaChat
+
+Eigenständiger Matrix-Client. Erster Meilenstein ist ein Electron-Desktop-Durchstich mit einem lokalen Synapse-Homeserver.
+
+## Lokal starten
+
+Voraussetzungen sind Node.js 24 oder neuer, npm und eine laufende Docker-Engine mit Compose. Unter Linux benötigt Electron einen entsperrten Secret-Service- oder KWallet-Schlüsselspeicher.
+
+```powershell
+npm ci
+docker compose up -d synapse
+docker compose run --rm accounts
+npm run build
+npm start
+```
+
+Im Anmeldefeld `http://127.0.0.1:8008` als Homeserver eintragen. Die Konten heißen `alice`, `bob` und `charlie`. Das Passwortschema ist `<name>-koalachat-lab`. Eine Einladung an `@bob:koalachat.test` erstellt einen privaten verschlüsselten Raum. Jede frische Anmeldung erzeugt eine neue Gerätesitzung. Die automatisierte Prüfung startet zwei Alice-Geräte und Bob in separaten Electron-Profilen.
+
+Der Laborserver bindet nur an Loopback, verwendet eine eigene SQLite-Datenbank und hält Daten in einem Compose-Volume. `docker compose down` beendet das Labor. `docker compose down --volumes` löscht zusätzlich die lokalen Konten, Räume und Medien.
+
+## Prüfen
+
+```powershell
+docker compose config --quiet
+npm run typecheck
+npm run build
+npm run test:lab
+```
+
+Der Desktop-Test startet den gebauten Electron-Client, bedient die Oberfläche und lässt die Matrix-Anfragen über ein lokales Relay zu Synapse laufen. Das Relay verwirft eine erfolgreiche Sendeantwort und liefert beim ersten Upload einen Fehler aus. Testprofile sind temporär. Fotos, Videos und Traces bleiben ausgeschaltet.
+
+Am 28. November 2026 unter Windows geprüft. Compose-Konfiguration, wiederholte Kontobereitstellung, Typecheck, Build und Electron-End-to-End-Test bestanden. Bob erhielt die formatierte Nachricht nach Wiederholung mit derselben Transaktions-ID genau einmal. Der `.txt`-Upload bestand nach Neustart, und Anzeige sowie gespeicherte Datei entsprachen bytegenau dem UTF-8-Original. Der Test ersetzt für das Speichern den nativen Dateidialog durch einen temporären Zielpfad. Der GitHub-Actions-Lauf steht aus.
+
+## Stand und Architektur
+
+- Der Matrix-Connector kapselt `matrix-js-sdk` samt Rust/WASM-Krypto. Die gemeinsame Oberfläche verwendet den Connector-Vertrag und eine typisierte Plattform-Bridge. Der Electron-Renderer läuft isoliert, sandboxed und mit deaktivierter Node-Integration. [Electron-Sicherheit](https://www.electronjs.org/docs/latest/tutorial/security) · [Matrix JS SDK](https://github.com/matrix-org/matrix-js-sdk)
+- Der Prototyp hat einen aktiven Account pro Electron-Profil. Ein Prozess pro Profil besitzt den Crypto-Store. Die Datenbank ist je Homeserver, Konto und Gerät isoliert. Electron `safeStorage` schützt die Sitzung, den Datenbankschlüssel, die Entwürfe und den persistenten Sendestatus.
+- Matrix-Direktchats werden mit `m.room.encryption` erstellt. Der Sendepfad benötigt einen synchronisierten, beigetretenen Raum mit unterstütztem Verschlüsselungszustand. Die Transaktions-ID bleibt bei Wiederholung erhalten. Bei Textdateien werden Upload und Nachrichten-Event getrennt gespeichert. Ein verlorener Upload-Response kann dabei ein verwaistes verschlüsseltes Medienobjekt hinterlassen. [Matrix Client-Server API](https://spec.matrix.org/latest/client-server-api/)
+- Der Durchstich liefert Passwortanmeldung, Einladungen, lesbare Timeline, Markdown mit Vorschau und Code-Aktionen, Entwürfe, Wiederholung und verschlüsselte `.txt`-Anhänge bis 5 MiB. Anhänge werden mit dem Rust/WASM-SDK verschlüsselt und beim Empfänger entschlüsselt. Das Farbschema ist zwischen Hell und Dunkel umschaltbar. [Matrix Rust SDK](https://github.com/matrix-org/matrix-rust-sdk)
+- Vorläufige Produktentscheidung zur Bestätigung. Bestehende unverschlüsselte Räume bleiben im Lesemodus. Der Desktop-Prototyp lehnt auch das Senden bei unbekanntem Verschlüsselungszustand ab.
+- Desktop-Abnahme, Web-Docker-Image und Android-APK sind nachgelagerte Freigaben. Funktionsumfang und Abnahmekriterien stehen in der [Paritätsliste](docs/parity.md).
+- Lizenzentscheidung zur Bestätigung vor Veröffentlichung. Apache-2.0 ist vorgeschlagen. Abhängigkeiten stehen in `package-lock.json`. Ein veröffentlichter Meldekanal und signierte Release-Builds fehlen noch.

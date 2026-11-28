@@ -1,0 +1,219 @@
+import {
+  ClientEvent, ContentHelpers, createClient, EventStatus, EventType, MatrixEventEvent, MatrixError,
+  MsgType, Preset, RoomEvent, SyncState, type MatrixClient, type Room,
+} from "matrix-js-sdk";
+import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events.js";
+import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
+import type { Logger } from "matrix-js-sdk/lib/logger.js";
+import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
+import { TooLarge, type Connector, type Conversation, type Message, type Operation } from "./connector";
+import { format } from "./format";
+
+const silent = () => {};
+const logger: Logger = {
+  trace: silent, debug: silent, info: silent, warn: silent, error: silent, getChild: () => logger,
+};
+const encoder = new TextEncoder();
+const algorithm = "m.megolm.v1.aes-sha2";
+const fileLimit = 5 * 1024 * 1024;
+
+export type Session = {
+  baseUrl: string;
+  userId: string;
+  deviceId: string;
+  accessToken: string;
+  storagePassword: string;
+};
+
+export async function login(server: string, user: string, password: string): Promise<Session> {
+  const url = new URL(server);
+  if ((url.protocol !== "https:" &&
+      !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error("Eine HTTPS-Homeserver-URL eingeben. Das lokale Labor darf HTTP verwenden.");
+  }
+  const baseUrl = url.href.replace(/\/$/, "");
+  const result = await createClient({ baseUrl, fetchFn: guardedFetch, logger }).loginRequest({
+    type: "m.login.password",
+    identifier: { type: "m.id.user", user },
+    password,
+    initial_device_display_name: "KoalaChat Desktop",
+  });
+  return {
+    baseUrl, userId: result.user_id, deviceId: result.device_id, accessToken: result.access_token,
+    storagePassword: crypto.randomUUID() + crypto.randomUUID(),
+  };
+}
+
+// Enforce the wire invariant independently of the SDK's room-state decision.
+const guardedFetch: typeof fetch = (input, init) => {
+  const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+  const send = /\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/([^/]+)\//.exec(path);
+  if (send) {
+    if (send[1] !== EventType.RoomMessageEncrypted || typeof init?.body !== "string") {
+      throw new Error("Unverschlüsseltes Nachrichten-Event blockiert.");
+    }
+    if (encoder.encode(init.body).byteLength > 60_000) throw new TooLarge();
+  }
+  return fetch(input, { ...init, redirect: "error" });
+};
+
+export async function sessionKey(session: Session): Promise<string> {
+  const key = await crypto.subtle.digest("SHA-256", encoder.encode(
+    JSON.stringify([session.baseUrl, session.userId, session.deviceId]),
+  ));
+  return Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class MatrixConnector implements Connector {
+  private synced = false;
+  private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
+
+  static async open(session: Session, key: string, update: () => void): Promise<MatrixConnector> {
+    const client = createClient({ ...session, fetchFn: guardedFetch, logger });
+    const connector = new MatrixConnector(client, session);
+    await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
+    client.on(ClientEvent.Sync, (state) => {
+      connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
+      update();
+    });
+    client.on(ClientEvent.Room, update);
+    client.on(RoomEvent.Timeline, update);
+    client.on(MatrixEventEvent.Decrypted, update);
+    await client.startClient({ initialSyncLimit: 50 });
+    return connector;
+  }
+
+  get account(): string { return this.session.userId; }
+  get ready(): boolean { return this.synced; }
+
+  private canSend(room: Room | null): boolean {
+    return Boolean(this.synced && this.client.getCrypto() && room?.getMyMembership() === "join" &&
+      room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === algorithm);
+  }
+
+  conversations(): Conversation[] {
+    return this.client.getRooms().filter((room) => ["join", "invite"].includes(room.getMyMembership()))
+      .map((room) => ({
+        id: room.roomId, name: room.name, invited: room.getMyMembership() === "invite",
+        canSend: this.canSend(room),
+        messages: room.getLiveTimeline().getEvents().flatMap((event): Message[] => {
+          if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
+          const content = event.getContent();
+          const message: Message = {
+            id: event.getId() ?? "", sender: event.getSender() ?? "",
+            body: typeof content.body === "string" ? content.body : "",
+            missingKeys: event.isDecryptionFailure(),
+          };
+          if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
+            message.html = content.formatted_body;
+          }
+          if (event.isEncrypted() && content.file && typeof content.body === "string") {
+            message.attachment = { name: content.filename ?? content.body, text: content.info?.mimetype === "text/plain" };
+          }
+          return [message];
+        }),
+      }));
+  }
+
+  async createPrivate(invitee: string): Promise<string> {
+    const { room_id } = await this.client.createRoom({
+      preset: Preset.PrivateChat, is_direct: true, invite: [invitee],
+      initial_state: [{ type: EventType.RoomEncryption, state_key: "", content: { algorithm } }],
+    });
+    return room_id;
+  }
+
+  async accept(room: string): Promise<void> { await this.client.joinRoom(room); }
+
+  async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
+    const room = this.client.getRoom(operation.room);
+    if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    let content: RoomMessageEventContent;
+    if (operation.asFile) {
+      const bytes = encoder.encode(operation.text);
+      if (bytes.byteLength > fileLimit) throw new Error("Die Textdatei darf bis zu 5 MiB groß sein.");
+      if (!operation.uploaded) {
+        this.client.getCrypto()!.prepareToEncrypt(room);
+        if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+        const sealed = Attachment.encrypt(bytes);
+        try {
+          const encryption = sealed.mediaEncryptionInfo;
+          if (!encryption) throw new Error("Anhang konnte nicht verschlüsselt werden.");
+          const ciphertext = new Blob([new Uint8Array(sealed.encryptedData)], { type: "application/octet-stream" });
+          const { content_uri } = await this.client.uploadContent(ciphertext, {
+            type: "application/octet-stream", includeFilename: false,
+          });
+          operation.uploaded = { url: content_uri, encryption };
+        } finally {
+          sealed.free();
+        }
+        await checkpoint();
+      }
+      content = {
+        msgtype: MsgType.File, body: "Nachricht.txt", filename: "Nachricht.txt",
+        file: { ...JSON.parse(operation.uploaded.encryption) as Omit<EncryptedFile, "url">, url: operation.uploaded.url },
+        info: { size: bytes.byteLength, mimetype: "text/plain" },
+      };
+    } else {
+      content = operation.markdown ? ContentHelpers.makeHtmlMessage(operation.text, format(operation.text)) :
+        ContentHelpers.makeTextMessage(operation.text);
+      if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) throw new TooLarge();
+    }
+    if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    try {
+      await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
+    } catch (error) {
+      const pending = room.getLiveTimeline().getEvents()
+        .find((event) => event.getTxnId() === operation.id && event.status === EventStatus.NOT_SENT);
+      if (pending) this.client.cancelPendingEvent(pending);
+      if (error instanceof MatrixError && (error.errcode === "M_TOO_LARGE" || error.httpStatus === 413)) {
+        throw new TooLarge();
+      }
+      throw error;
+    }
+  }
+
+  async download(room: string, id: string): Promise<Uint8Array> {
+    const event = this.client.getRoom(room)?.findEventById(id);
+    if (!event?.isEncrypted()) throw new Error("Verschlüsselter Anhang nicht verfügbar.");
+    const file = event.getContent().file;
+    if (!file || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
+      throw new Error("Fehlende Anhangsschlüssel.");
+    }
+    const url = this.client.mxcUrlToHttp(file.url, undefined, undefined, undefined, false, false, true);
+    if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) {
+      throw new Error("Ungültige Medienadresse.");
+    }
+    const response = await fetch(url, {
+      headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
+    });
+    if (!response.ok || !response.body) throw new Error("Download fehlgeschlagen.");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > fileLimit) {
+        await reader.cancel();
+        throw new Error("Der Anhang überschreitet 5 MiB.");
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const { url: _url, ...metadata } = file;
+    const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
+    try {
+      return Attachment.decrypt(encrypted);
+    } finally {
+      encrypted.free();
+    }
+  }
+}

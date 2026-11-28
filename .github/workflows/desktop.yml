@@ -1,0 +1,36 @@
+name: Desktop laboratory
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  synapse-electron:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install Electron runtime support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-1-0
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Start isolated Synapse laboratory
+        run: |
+          docker compose config --quiet
+          docker compose up -d synapse
+          docker compose run --rm accounts
+      - name: Test Electron with an unlocked system keyring
+        run: |
+          dbus-run-session -- xvfb-run -a sh -ec '
+            printf "%s" koalachat-ci-ephemeral | gnome-keyring-daemon --unlock >/dev/null
+            npm run test:lab
+          '
+      - if: always()
+        run: docker compose down --volumes

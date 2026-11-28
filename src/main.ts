@@ -1,0 +1,382 @@
+import "./style.css";
+import hljs from "highlight.js/lib/common";
+import { TooLarge, type Connector, type Conversation, type Message, type Operation } from "./connector";
+import { format, safeHtml } from "./format";
+import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
+import type { Platform } from "./platform";
+
+type RoomDraft = { text: string; markdown: boolean; pending?: Operation };
+type State = { selected?: string; theme?: "dark" | "light"; drafts: Record<string, RoomDraft> };
+
+const app = document.querySelector<HTMLElement>("#app")!;
+const platform: Platform = window.koalaPlatform;
+let connector: Connector;
+let state: State = { drafts: {} };
+let stateKey: string;
+let busy = false;
+let writeQueue: Promise<void> = Promise.resolve();
+let visibleRoom: string | undefined;
+let timelineRevision = "";
+let allowFile = false;
+let selected: Conversation | undefined;
+
+app.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const link = event.target.closest<HTMLAnchorElement>(".message-body a[href]");
+  if (!link) return;
+  event.preventDefault();
+  if (event.isTrusted) void platform.openLink(link.href).catch(() => status("Link konnte nicht geöffnet werden."));
+});
+
+function element<T extends HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+function status(message: string) { element("send-status").textContent = message; }
+
+function persist(): Promise<void> {
+  const snapshot = JSON.stringify(state);
+  writeQueue = writeQueue.catch(() => {}).then(() => platform.save(stateKey, snapshot));
+  return writeQueue;
+}
+
+function showLogin() {
+  app.innerHTML = `
+    <section class="login">
+      <h1>KoalaChat</h1>
+      <form id="login-form">
+        <label>Homeserver<input id="server" type="url" placeholder="https://matrix.example.org" required></label>
+        <label>Benutzername<input id="user" autocomplete="username" required></label>
+        <label>Passwort<input id="password" type="password" autocomplete="current-password" required></label>
+        <button>Anmelden</button>
+      </form>
+      <p id="login-status" role="status"></p>
+    </section>`;
+  element<HTMLFormElement>("login-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const submit = app.querySelector<HTMLButtonElement>("button")!;
+    submit.disabled = true;
+    try {
+      const password = element<HTMLInputElement>("password");
+      const request = login(element<HTMLInputElement>("server").value, element<HTMLInputElement>("user").value, password.value);
+      password.value = "";
+      const session = await request;
+      await platform.save("session", JSON.stringify(session));
+      await open(session);
+    } catch {
+      element("login-status").textContent = "Anmeldung fehlgeschlagen. Zugangsdaten, Homeserver und lokalen Schlüsselspeicher prüfen.";
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+
+async function open(session: Session) {
+  stateKey = "state-" + await sessionKey(session);
+  const saved = await platform.load(stateKey);
+  if (saved) state = JSON.parse(saved);
+  connector = await MatrixConnector.open(session, stateKey, () => {
+    if (element("rooms")) render();
+  });
+  app.innerHTML = `
+    <aside class="sidebar">
+      <header><h1>KoalaChat</h1><button id="theme" type="button">Farbschema wechseln</button></header>
+      <div id="account"></div>
+      <div id="sync" role="status"></div>
+      <form id="create">
+        <label>Verschlüsselter Chat<input id="invitee" placeholder="@name:server" pattern="@[^\\s:]+:[^\\s]+" required></label>
+        <button>Einladen</button>
+      </form>
+      <nav aria-label="Räume" id="rooms"></nav>
+    </aside>
+    <section class="conversation">
+      <header><h2 id="room-title"></h2><span id="encryption"></span><button id="join" hidden>Beitreten</button></header>
+      <div id="timeline" aria-label="Nachrichten"></div>
+      <form id="composer">
+        <label class="sr-only" for="draft">Nachricht</label>
+        <textarea id="draft" placeholder="Nachricht schreiben" rows="4" maxlength="1000000"></textarea>
+        <div id="preview" class="message-body" hidden></div>
+        <div class="actions">
+          <label><input type="checkbox" id="markdown"> Markdown</label>
+          <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
+          <button type="button" id="send-file" hidden>Als Textdatei senden</button>
+          <button type="button" id="retry" hidden>Erneut versuchen</button>
+          <button id="send">Senden</button>
+        </div>
+      </form>
+      <div id="send-status" role="status"></div>
+    </section>
+    <dialog id="attachment">
+      <form method="dialog"><button>Schließen</button></form>
+      <h2 id="attachment-name"></h2>
+      <p role="status" id="attachment-status"></p><pre id="attachment-text"></pre>
+      <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" hidden>Herunterladen</button>
+    </dialog>`;
+  element("account").textContent = connector.account;
+  document.documentElement.dataset.theme = state.theme ?? "dark";
+  element("theme").onclick = () => {
+    state.theme = state.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = state.theme;
+    void persist().catch(() => status("Darstellung konnte nicht gespeichert werden."));
+  };
+  element<HTMLFormElement>("create").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = element<HTMLFormElement>("create");
+    const submit = form.querySelector("button")!;
+    submit.disabled = true;
+    try {
+      await select(await connector.createPrivate(element<HTMLInputElement>("invitee").value));
+      form.reset();
+      status("Einladung gesendet.");
+    } catch {
+      status("Verschlüsselter Chat konnte nicht erstellt werden.");
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  element("join").onclick = async () => {
+    if (!state.selected) return;
+    try { await connector.accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
+  };
+  element("draft").oninput = edit;
+  element("markdown").onchange = edit;
+  element("preview-button").onclick = () => {
+    const preview = element("preview");
+    preview.hidden = !preview.hidden;
+    element("preview-button").setAttribute("aria-expanded", String(!preview.hidden));
+    updatePreview();
+  };
+  element<HTMLFormElement>("composer").onsubmit = (event) => {
+    event.preventDefault();
+    void submit(false);
+  };
+  element("send-file").onclick = () => void submit(true);
+  element("retry").onclick = () => void submit();
+  render();
+}
+
+function draft(): RoomDraft | undefined {
+  return state.selected ? state.drafts[state.selected] ??= { text: "", markdown: true } : undefined;
+}
+
+function edit() {
+  const current = draft();
+  if (!current) return;
+  current.text = element<HTMLTextAreaElement>("draft").value;
+  current.markdown = element<HTMLInputElement>("markdown").checked;
+  if (allowFile) {
+    allowFile = false;
+    status("");
+  }
+  updatePreview();
+  updateControls();
+  void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
+}
+
+function updatePreview() {
+  const preview = element("preview");
+  const current = draft();
+  if (preview.hidden || !current) return;
+  if (current.markdown) {
+    preview.innerHTML = format(current.text);
+    decorateCode(preview);
+  } else {
+    preview.textContent = current.text;
+  }
+}
+
+async function select(room: string) {
+  state.selected = room;
+  render();
+  await persist();
+}
+
+function render() {
+  const rooms = connector.conversations();
+  selected = rooms.find((room) => room.id === state.selected);
+  const nav = element("rooms");
+  nav.replaceChildren(...rooms.map((room) => {
+    const button = document.createElement("button");
+    button.textContent = room.name;
+    button.dataset.roomId = room.id;
+    if (room.invited) button.textContent += " · Einladung";
+    button.setAttribute("aria-current", String(room.id === state.selected));
+    button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+    return button;
+  }));
+  element("sync").textContent = connector.ready ? "Verbunden" : "Synchronisiere …";
+  element("room-title").textContent = selected?.name ?? "Unterhaltungen";
+  element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
+    selected && !selected.invited ? "Lesemodus · Verschlüsselung nicht sendebereit" : "";
+  element("join").hidden = !selected?.invited;
+  if (state.selected !== visibleRoom) {
+    visibleRoom = state.selected;
+    const current = draft();
+    allowFile = false;
+    status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
+    element<HTMLTextAreaElement>("draft").value = current?.text ?? "";
+    element<HTMLInputElement>("markdown").checked = current?.markdown ?? true;
+    updatePreview();
+  }
+  const messages = selected?.messages ?? [];
+  const revision = JSON.stringify([selected?.id, messages]);
+  if (revision !== timelineRevision) {
+    const timeline = element("timeline");
+    const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 100;
+    timeline.replaceChildren(...messages.map((message) => renderMessage(selected!.id, message)));
+    if (nearBottom) timeline.scrollTop = timeline.scrollHeight;
+    timelineRevision = revision;
+  }
+  updateControls();
+}
+
+function updateControls() {
+  const room = selected;
+  const current = draft();
+  element("composer").hidden = !state.selected || Boolean(room?.invited);
+  element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
+  element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);
+  element<HTMLButtonElement>("send").disabled = busy || !room?.canSend || !current?.text.trim() || Boolean(current.pending);
+  element<HTMLButtonElement>("retry").disabled = busy || !room?.canSend;
+  element("retry").hidden = !current?.pending;
+  element<HTMLButtonElement>("send-file").disabled = busy || !room?.canSend || Boolean(current?.pending);
+  element("send-file").hidden = !allowFile;
+}
+
+async function submit(asFile?: boolean) {
+  const current = draft();
+  const room = state.selected;
+  if (!current || !room || busy || (!current.pending && !current.text.trim())) return;
+  const operation = current.pending ?? {
+    id: crypto.randomUUID(), room, text: current.text, markdown: current.markdown, asFile: Boolean(asFile),
+  };
+  busy = true;
+  current.pending = operation;
+  updateControls();
+  status("Wartend");
+  try {
+    await persist();
+    if (state.selected === room) status("In Übertragung");
+    await connector.send(operation, persist);
+    current.text = "";
+    delete current.pending;
+    try {
+      await persist();
+    } catch {
+      current.text = operation.text;
+      current.pending = operation;
+      throw new Error("Sendestatus konnte nicht gespeichert werden.");
+    }
+    if (state.selected === room) {
+      allowFile = false;
+      element<HTMLTextAreaElement>("draft").value = "";
+      updatePreview();
+      status("Vom Server angenommen");
+    }
+  } catch (error) {
+    if (error instanceof TooLarge && !operation.asFile) {
+      delete current.pending;
+      try {
+        await persist();
+        if (state.selected === room) {
+          allowFile = true;
+          status("Nachricht zu groß · Als Textdatei senden");
+        }
+      } catch {
+        current.pending = operation;
+        if (state.selected === room) status("Entwurf konnte nicht gespeichert werden.");
+      }
+    } else if (state.selected === room) {
+      status("Fehlgeschlagen · Entwurf bleibt erhalten");
+    }
+  } finally {
+    busy = false;
+    updateControls();
+  }
+}
+
+function decorateCode(parent: HTMLElement) {
+  for (const code of parent.querySelectorAll<HTMLElement>("pre > code")) {
+    const source = code.textContent ?? "";
+    const language = Array.from(code.classList).find((name) => name.startsWith("language-"))?.slice(9);
+    if (language && hljs.getLanguage(language)) {
+      code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
+    }
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Code kopieren";
+    copy.onclick = () => void platform.copy(source).catch(() => status("Kopieren fehlgeschlagen."));
+    code.parentElement?.before(copy);
+  }
+}
+
+function renderMessage(room: string, message: Message): HTMLElement {
+  const item = document.createElement("article");
+  const sender = document.createElement("strong");
+  sender.textContent = message.sender;
+  item.append(sender);
+  const body = document.createElement("div");
+  body.className = "message-body";
+  if (message.missingKeys) {
+    body.textContent = "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
+  } else if (message.html) {
+    body.innerHTML = safeHtml(message.html);
+    decorateCode(body);
+  } else {
+    body.textContent = message.body;
+  }
+  item.append(body);
+  if (message.attachment) {
+    const open = document.createElement("button");
+    open.textContent = "Öffnen: " + message.attachment.name;
+    open.onclick = () => void showAttachment(room, message);
+    item.append(open);
+  }
+  return item;
+}
+
+let mediaRequest = 0;
+
+async function showAttachment(room: string, message: Message) {
+  const dialog = element<HTMLDialogElement>("attachment");
+  const download = element("attachment-download");
+  const copy = element("attachment-copy");
+  const request = ++mediaRequest;
+  element("attachment-name").textContent = message.attachment!.name;
+  element("attachment-status").textContent = "Anhang wird geladen";
+  element("attachment-text").textContent = "";
+  download.hidden = copy.hidden = true;
+  dialog.showModal();
+  dialog.addEventListener("close", () => {
+    download.onclick = null;
+    copy.onclick = null;
+    element("attachment-text").textContent = "";
+  }, { once: true });
+  try {
+    const bytes = await connector.download(room, message.id);
+    if (!dialog.open || request !== mediaRequest) return;
+    download.onclick = () => void platform.download(message.attachment!.name, bytes).catch(() => {
+      element("attachment-status").textContent = "Speichern fehlgeschlagen.";
+    });
+    download.hidden = false;
+    if (message.attachment!.text) {
+      const text = new TextDecoder().decode(bytes);
+      element("attachment-text").textContent = text;
+      copy.hidden = false;
+      copy.onclick = () => void platform.copy(text).catch(() => {
+        element("attachment-status").textContent = "Kopieren fehlgeschlagen.";
+      });
+    }
+    element("attachment-status").textContent = "";
+  } catch {
+    if (dialog.open && request === mediaRequest) element("attachment-status").textContent = "Download oder Entschlüsselung fehlgeschlagen.";
+  }
+}
+
+try {
+  const saved = await platform.load("session");
+  if (saved) await open(JSON.parse(saved));
+  else showLogin();
+} catch {
+  app.textContent = "KoalaChat konnte die lokale verschlüsselte Sitzung nicht öffnen.";
+}
