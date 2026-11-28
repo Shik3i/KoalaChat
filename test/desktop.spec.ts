@@ -162,6 +162,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await openSettings.click();
       await settings.getByLabel("Farbschema").selectOption("light");
       await expect(root).toHaveAttribute("data-mode", "light");
+      await expect(root).toHaveCSS("color-scheme", "light");
       await settings.getByRole("button", { name: "Abbrechen" }).click();
       await expect(root).toHaveAttribute("data-mode", "dark");
       await openSettings.click();
@@ -201,9 +202,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await alice.page.getByRole("button", { name: "Einladen" }).click();
     await expect(alice.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     const id = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
+    await bob.page.getByRole("button", { name: "Einladungen", exact: true }).click();
+    await expect(bob.page.locator("#rooms .entry").first()).toBeVisible();
+    await expect(bob.page.getByRole("region", { name: "Unterhaltungen", exact: true })).toHaveCount(0);
     await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
     await bob.page.getByRole("button", { name: "Beitreten" }).click();
     await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
+    await bob.page.getByRole("button", { name: "Alle", exact: true }).click();
 
     const markdown = "**" + marker + "**\n\n" + "Lange verschlüsselte Nachricht.\n".repeat(310) +
       "\n```js\nconst k = 1;\n```";
@@ -264,10 +269,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await login(charlie.page, homeserver, "charlie");
       await alice.page.locator("#compose-room").click();
       await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
-      await alice.page.getByLabel("Gruppenname").fill(marker + " Gruppe");
+      const groupName = "Projekt Koala " + marker.slice(-6);
+      await alice.page.getByLabel("Gruppenname").fill(groupName);
       await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test");
       await alice.page.getByRole("button", { name: "Gruppe erstellen" }).click();
-      await expect(alice.page.locator("#room-title")).toHaveText(marker + " Gruppe");
+      await expect(alice.page.locator("#room-title")).toHaveText(groupName);
       const group = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const invitation = `#rooms [data-room-id="${group}"]`;
       const nav = alice.page.getByRole("navigation", { name: "Chatnavigation" });
@@ -283,6 +289,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(directoryRequests).toBe(1);
       await nav.getByRole("button", { name: "Zuletzt" }).click();
       await alice.page.locator(invitation).click();
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Zu Favoriten hinzufügen", exact: true }).click();
+      await expect(alice.page.getByRole("region", { name: "Favoriten", exact: true }).locator(`[data-room-id="${group}"]`)).toBeVisible();
       const join = async (page: Page) => {
         await page.locator(invitation).click();
         await page.getByRole("button", { name: "Beitreten" }).click();
@@ -318,9 +327,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(privateReceipts).toBe(1);
       await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
       await bob.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
-      await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test");
+      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von @bob:koalachat.test");
       await charlie.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
-      await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test, @charlie:koalachat.test");
+      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von @bob:koalachat.test, @charlie:koalachat.test");
       const latest = "Verschlüsselte Antwort von Charlie";
       await send(charlie.page, latest);
       for (const page of [alice.page, bob.page]) {
@@ -337,12 +346,32 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(older).toBeVisible();
       expect(historyRequests).toBeGreaterThan(0);
 
+      const window = await alice.running.browserWindow(alice.page);
+      await window.evaluate((browser) => browser.setSize(760, 560));
+      await expect.poll(() => alice.page.evaluate(() => {
+        const root = document.documentElement;
+        return innerWidth <= 760 && root.scrollWidth <= root.clientWidth;
+      })).toBe(true);
+      const modifier = process.platform === "darwin" ? "Meta" : "Control";
+      await alice.page.keyboard.press(modifier + "+k");
+      await expect(alice.page.getByRole("searchbox")).toBeFocused();
+      await alice.page.keyboard.press(modifier + "+,");
+      const dialog = alice.page.getByRole("dialog", { name: "Einstellungen" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Standard wiederherstellen" }).click();
+      await expect(alice.page.locator("html")).toHaveAttribute("data-accent", "violet");
+      await dialog.getByRole("button", { name: "Übernehmen" }).click();
+      await expect(dialog).toBeHidden();
+      await window.evaluate((browser) => browser.setSize(1120, 760));
       if (process.env.KOALA_VISUAL_CHECK) {
         await alice.page.screenshot({ path: testInfo.outputPath("workspace.png") });
         await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
         await alice.page.screenshot({ path: testInfo.outputPath("settings.png") });
         await alice.page.getByRole("button", { name: "Abbrechen" }).click();
       }
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Aus Favoriten entfernen", exact: true }).click();
+      await expect(alice.page.getByRole("region", { name: "Favoriten", exact: true }).locator(`[data-room-id="${group}"]`)).toHaveCount(0);
       charlie.page.once("dialog", (dialog) => void dialog.accept());
       await charlie.page.getByLabel("Raumaktionen", { exact: true }).click();
       await charlie.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();

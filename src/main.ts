@@ -5,7 +5,7 @@ import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
-import { clockLabel, contactRow, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
+import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
 type RoomDraft = { text: string; markdown: boolean; pending?: Operation };
 type State = {
@@ -27,12 +27,15 @@ let allowFile = false;
 let selected: Conversation | undefined;
 let roomList: Conversation[] = [];
 let view: View = "recent";
+type ActivityFilter = "all" | "unread" | "invites";
+let activityFilter: ActivityFilter = "all";
 let directory: Contact[] = [];
 let directoryRequest = 0;
 let sidebarRevision = "";
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
+const changingFavorite = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -147,6 +150,21 @@ async function open(session: Session) {
     if (!state.selected) return;
     try { await connector.accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
   };
+  element("favorite").onclick = async () => {
+    const room = selected;
+    if (!room || room.invited || changingFavorite.has(room.id)) return;
+    changingFavorite.add(room.id);
+    updateControls();
+    try {
+      await connector.setFavorite(room.id, !room.favorite);
+      if (state.selected === room.id) element<HTMLDetailsElement>("room-actions").open = false;
+    } catch {
+      if (state.selected === room.id) status("Favorit konnte nicht geändert werden.");
+    } finally {
+      changingFavorite.delete(room.id);
+      updateControls();
+    }
+  };
   element("leave").onclick = async () => {
     const room = selected;
     if (!room || changingMembership.has(room.id)) return;
@@ -248,6 +266,12 @@ function bindWorkspace() {
       if (next !== view) changeView(next);
     };
   }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
+    button.onclick = () => {
+      activityFilter = button.dataset.activity as ActivityFilter;
+      renderSidebar();
+    };
+  }
   const search = element<HTMLInputElement>("filter");
   search.oninput = () => {
     clearDirectory();
@@ -303,6 +327,13 @@ function bindWorkspace() {
       element("open-settings").click();
     }
   });
+  element<HTMLTextAreaElement>("draft").onkeydown = (event) => {
+    if (event.key === "Enter" && !event.isComposing && (event.ctrlKey || event.metaKey) &&
+        !element<HTMLButtonElement>("send").disabled) {
+      event.preventDefault();
+      element<HTMLFormElement>("composer").requestSubmit();
+    }
+  };
 }
 
 function setComposeMode(mode: "direct" | "group") {
@@ -342,18 +373,26 @@ function renderSidebar() {
   search.placeholder = placeholder;
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
+  element("activity-filters").hidden = view !== "recent";
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
   }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
+  }
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
-  const rooms = roomList.filter((room) => (view !== "group" || !room.direct) &&
-    (contains(room.name) || Boolean(room.direct && contains(room.direct))));
+  const rooms = roomList.filter((room) => {
+    if (view === "group" && room.direct) return false;
+    if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
+    if (view === "recent" && activityFilter === "unread" && (room.invited || room.unread < 1)) return false;
+    return contains(room.name) || Boolean(room.direct && contains(room.direct));
+  });
   const localContacts = new Map<string, Conversation>();
   for (const room of roomList) {
     if (room.direct && !room.invited && !localContacts.has(room.direct)) localContacts.set(room.direct, room);
   }
-  const contacts = new Map(Array.from(localContacts, ([id, room]) => [id, { id, name: room.name }]));
+  const contacts = new Map(Array.from(localContacts, ([id, room]) => [id, { id, name: room.directName || id }]));
   for (const contact of directory) contacts.set(contact.id, contact);
   const matched = Array.from(contacts.values()).filter((person) =>
     directory.some((match) => match.id === person.id) || contains(person.name) || contains(person.id))
@@ -365,16 +404,17 @@ function renderSidebar() {
   const heading = element("rooms-label");
   const empty = element("sidebar-empty");
   const length = contactsView ? matched.length : rooms.length;
-  heading.hidden = length === 0;
+  heading.hidden = !contactsView || length === 0;
   heading.textContent = contactsView ? (directory.length ? "Kontakte und Suchtreffer" : "Direktkontakte") :
     view === "group" ? "Gruppenräume" : "Unterhaltungen";
   empty.hidden = length > 0;
   empty.textContent = term ? "Keine passenden Einträge." : contactsView ?
     "Suche auf deinem Homeserver oder starte einen Direktchat." : view === "group" ?
-      "Hier erscheinen deine Gruppenräume." : "Hier erscheinen deine Unterhaltungen.";
+      "Hier erscheinen deine Gruppenräume." : activityFilter === "invites" ? "Keine offenen Einladungen." :
+        activityFilter === "unread" ? "Keine ungelesenen Benachrichtigungen." : "Hier erscheinen deine Unterhaltungen.";
 
   const signature = contactsView ? JSON.stringify([view, matched]) : JSON.stringify([view, state.selected, rooms.map((room) => [
-    room.id, room.name, room.invited, room.updatedAt, room.unread, room.messages.at(-1), Boolean(state.drafts[room.id]?.text),
+    room.id, room.name, room.invited, room.favorite, room.updatedAt, room.unread, roomCaption(room, Boolean(state.drafts[room.id]?.text)),
   ])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
@@ -397,13 +437,29 @@ function renderSidebar() {
     return;
   }
   const focused = (document.activeElement as HTMLElement)?.dataset.roomId;
-  const buttons = rooms.map((room) => {
-    const button = roomRow(room, room.id === state.selected, Boolean(state.drafts[room.id]?.text));
-    button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
-    return button;
-  });
-  nav.replaceChildren(...buttons);
-  if (focused) buttons.find((button) => button.dataset.roomId === focused)?.focus({ preventScroll: true });
+  const sections = [
+    { label: "Einladungen", rooms: rooms.filter((room) => room.invited) },
+    { label: "Favoriten", rooms: rooms.filter((room) => !room.invited && room.favorite) },
+    { label: view === "group" ? "Gruppenräume" : "Unterhaltungen", rooms: rooms.filter((room) => !room.invited && !room.favorite) },
+  ];
+  let restoreFocus: HTMLButtonElement | undefined;
+  nav.replaceChildren(...sections.flatMap(({ label, rooms }) => {
+    if (!rooms.length) return [];
+    const section = document.createElement("section");
+    section.className = "room-list-section";
+    section.setAttribute("aria-label", label);
+    const heading = document.createElement("h2");
+    heading.className = "list-label";
+    heading.textContent = label;
+    section.append(heading, ...rooms.map((room) => {
+      const button = roomRow(room, room.id === state.selected, Boolean(state.drafts[room.id]?.text));
+      button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+      if (room.id === focused) restoreFocus = button;
+      return button;
+    }));
+    return [section];
+  }));
+  restoreFocus?.focus({ preventScroll: true });
 }
 
 function draft(): RoomDraft | undefined {
@@ -435,6 +491,7 @@ function updatePreview() {
   } else {
     preview.textContent = current.text;
   }
+  preview.classList.toggle("formatted", current.markdown);
 }
 
 async function select(room: string) {
@@ -494,6 +551,10 @@ function render() {
 
 function updateControls() {
   const room = selected;
+  const favorite = element<HTMLButtonElement>("favorite");
+  favorite.hidden = !connector.ready || !room || room.invited;
+  favorite.disabled = Boolean(room && changingFavorite.has(room.id));
+  favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
   const current = draft();
   const membershipBusy = Boolean(room && changingMembership.has(room.id));
   const leave = element<HTMLButtonElement>("leave");
@@ -596,7 +657,7 @@ function renderMessage(room: string, message: Message): HTMLElement {
   const meta = document.createElement("div");
   meta.className = "message-meta";
   const sender = document.createElement("strong");
-  sender.textContent = mine ? "Du" : message.sender.replace(/^@/, "").split(":")[0];
+  sender.textContent = mine ? "Du" : message.senderName || message.sender.replace(/^@/, "").split(":")[0];
   sender.title = message.sender;
   meta.append(sender);
   const date = new Date(message.timestamp);
@@ -612,6 +673,7 @@ function renderMessage(room: string, message: Message): HTMLElement {
   if (message.missingKeys) {
     body.textContent = "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
   } else if (message.html) {
+    body.classList.add("formatted");
     body.innerHTML = safeHtml(message.html);
     decorateCode(body);
   } else {
@@ -627,7 +689,9 @@ function renderMessage(room: string, message: Message): HTMLElement {
   if (message.readBy?.length) {
     const seen = document.createElement("small");
     seen.className = "read-receipt";
-    seen.textContent = "Gelesen von " + message.readBy.join(", ");
+    seen.title = "Gelesen von " + message.readBy.join(", ");
+    seen.setAttribute("aria-label", seen.title);
+    seen.textContent = message.readBy.length === 1 ? "Gelesen" : `Gelesen · ${message.readBy.length}`;
     item.append(seen);
   }
   return item;

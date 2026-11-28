@@ -18,6 +18,8 @@ const logger: Logger = {
 const encoder = new TextEncoder();
 const algorithm = "m.megolm.v1.aes-sha2";
 const fileLimit = 5 * 1024 * 1024;
+const matrixId = /^@[^\s:]+:[^\s]+$/u;
+const favoriteTag = "m.favourite";
 
 export type Session = {
   baseUrl: string;
@@ -84,6 +86,7 @@ export class MatrixConnector implements Connector {
     client.on(ClientEvent.Room, update);
     client.on(ClientEvent.AccountData, update);
     client.on(RoomEvent.Name, update);
+    client.on(RoomEvent.Tags, update);
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
     client.on(RoomEvent.Receipt, update);
@@ -108,7 +111,7 @@ export class MatrixConnector implements Connector {
       if (!user.startsWith("@") || user === this.account || !Array.isArray(roomIds)) continue;
       for (const id of roomIds) if (typeof id === "string") direct.set(id, user);
     }
-    return this.client.getRooms().filter((room) => ["join", "invite"].includes(room.getMyMembership()))
+    return this.client.getRooms().filter((room) => !room.isSpaceRoom() && ["join", "invite"].includes(room.getMyMembership()))
       .map((room) => {
         const timeline = room.getLiveTimeline();
         const events = timeline.getEvents();
@@ -124,8 +127,9 @@ export class MatrixConnector implements Connector {
         const messages = events.flatMap((event): Message[] => {
           if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
           const content = event.getContent();
+          const sender = event.getSender() ?? "";
           const message: Message = {
-            id: event.getId() ?? "", sender: event.getSender() ?? "", timestamp: event.getTs(),
+            id: event.getId() ?? "", sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
             body: typeof content.body === "string" ? content.body : "",
             missingKeys: event.isDecryptionFailure(),
           };
@@ -142,11 +146,13 @@ export class MatrixConnector implements Connector {
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         const memberCount = room.getInvitedAndJoinedMemberCount();
         const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
-        const directUser = direct.get(room.roomId) ?? (!namedRoom && memberCount === 2
+        const candidate = direct.get(room.roomId) ?? (!namedRoom && memberCount === 2
           ? room.getDMInviter() ?? room.guessDMUserId() : undefined);
+        const directUser = candidate && candidate !== this.account ? candidate : undefined;
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
-          direct: directUser === this.account ? undefined : directUser,
+          direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
+          favorite: Object.hasOwn(room.tags, favoriteTag),
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
           readTarget: unreadForPublic ? latest : undefined,
@@ -164,6 +170,7 @@ export class MatrixConnector implements Connector {
   }
 
   async createPrivate(invitee: string): Promise<string> {
+    if (invitee === this.account || !matrixId.test(invitee)) throw new Error("Gültige Matrix-ID erforderlich.");
     const id = await this.createEncrypted({ is_direct: true, invite: [invitee] });
     this.rememberDirect(id, invitee);
     return id;
@@ -171,7 +178,7 @@ export class MatrixConnector implements Connector {
 
   async createGroup(name: string, invitees: string[]): Promise<string> {
     const invite = [...new Set(invitees)];
-    if (!name.trim() || !invite.length || invite.some((user) => user === this.account || !/^@[^\s:]+:[^\s]+$/.test(user))) {
+    if (!name.trim() || !invite.length || invite.some((user) => user === this.account || !matrixId.test(user))) {
       throw new Error("Gruppenname und gültige Matrix-IDs erforderlich.");
     }
     return this.createEncrypted({
@@ -195,7 +202,7 @@ export class MatrixConnector implements Connector {
 
   async accept(roomId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
-    const inviter = room?.getDMInviter();
+    const inviter = room?.getMember(this.account)?.getDMInviter();
     await this.client.joinRoom(roomId);
     if (inviter && !room?.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name) {
       this.rememberDirect(roomId, inviter);
@@ -216,7 +223,7 @@ export class MatrixConnector implements Connector {
 
   async invite(roomId: string, user: string): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.canSend(room) || user === this.account || !/^@[^\s:]+:[^\s]+$/.test(user)) {
+    if (!this.canSend(room) || user === this.account || !matrixId.test(user)) {
       throw new Error("Verschlüsselter Raum und gültige Matrix-ID erforderlich.");
     }
     await this.client.invite(roomId, user);
@@ -228,6 +235,14 @@ export class MatrixConnector implements Connector {
       throw new Error("Raum derzeit nicht verfügbar.");
     }
     await this.client.leave(roomId);
+  }
+
+  async setFavorite(roomId: string, favorite: boolean): Promise<void> {
+    if (!this.ready || this.client.getRoom(roomId)?.getMyMembership() !== "join") {
+      throw new Error("Raum derzeit nicht verfügbar.");
+    }
+    if (favorite) await this.client.setRoomTag(roomId, favoriteTag, {});
+    else await this.client.deleteRoomTag(roomId, favoriteTag);
   }
 
   async loadOlder(roomId: string): Promise<void> {

@@ -63,7 +63,7 @@ async function open() {
   });
 
   const window = new BrowserWindow({
-    width: 1120, height: 760, minWidth: 720, minHeight: 540, backgroundColor: "#11191d",
+    width: 1120, height: 760, minWidth: 720, minHeight: 540, backgroundColor: "#14151e",
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,

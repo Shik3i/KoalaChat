@@ -33,11 +33,18 @@ export const workspace = `
       <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
       <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
     </header>
-    <form id="sidebar-search" class="search">
-      ${icon("search")}<label class="sr-only" for="filter">Unterhaltungen filtern</label>
-      <input id="filter" type="search" placeholder="Unterhaltungen filtern" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
-      <button id="directory-search" type="submit" hidden>Suchen</button>
-    </form>
+    <div class="sidebar-tools">
+      <form id="sidebar-search" class="search">
+        ${icon("search")}<label class="sr-only" for="filter">Unterhaltungen filtern</label>
+        <input id="filter" type="search" placeholder="Unterhaltungen filtern" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
+        <button id="directory-search" type="submit" hidden>Suchen</button>
+      </form>
+      <div id="activity-filters" aria-label="Aktivitätsfilter">
+        <button type="button" data-activity="all" aria-pressed="true">Alle</button>
+        <button type="button" data-activity="unread" aria-pressed="false">Ungelesen</button>
+        <button type="button" data-activity="invites" aria-pressed="false">Einladungen</button>
+      </div>
+    </div>
     <div id="sidebar-scroll" class="sidebar-scroll">
       <div id="rooms-label" class="list-label" hidden></div>
       <nav aria-label="Räume" id="rooms"></nav>
@@ -58,6 +65,7 @@ export const workspace = `
       <details id="room-actions" class="room-actions">
         <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
         <div class="room-action-list">
+          <button id="favorite" hidden>Zu Favoriten hinzufügen</button>
           <details id="invite-member" hidden>
             <summary>Person hinzufügen</summary>
             <form id="invite-member-form">
@@ -81,14 +89,14 @@ export const workspace = `
     <div id="timeline" aria-label="Nachrichten" hidden></div>
     <form id="composer" hidden>
       <label class="sr-only" for="draft">Nachricht</label>
-      <textarea id="draft" placeholder="Nachricht schreiben" rows="3" maxlength="1000000"></textarea>
+      <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
       <div class="actions">
         <label><input type="checkbox" id="markdown"> Markdown</label>
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
         <button type="button" id="send-file" hidden>Als Textdatei senden</button>
         <button type="button" id="retry" hidden>Erneut versuchen</button>
-        <button id="send" class="primary">Senden ${icon("send")}</button>
+        <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter">Senden ${icon("send")}</button>
       </div>
     </form>
     <div id="send-status" role="status"></div>
@@ -148,12 +156,15 @@ function row(name: string, key: string, caption: string): HTMLButtonElement {
   return button;
 }
 
-export function roomRow(room: Conversation, active: boolean, draft: boolean): HTMLButtonElement {
+export function roomCaption(room: Conversation, draft: boolean): string {
   const latest = room.messages.at(-1);
-  const caption = room.invited ? "Einladung" : draft ? "Entwurf" :
+  return draft ? "Entwurf" : room.invited ? "Einladung ausstehend" :
     latest?.missingKeys ? "Verschlüsselte Nachricht" : latest?.attachment?.name ||
     latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
-  const button = row(room.name, room.id, caption);
+}
+
+export function roomRow(room: Conversation, active: boolean, draft: boolean): HTMLButtonElement {
+  const button = row(room.name, room.id, roomCaption(room, draft));
   button.dataset.roomId = room.id;
   button.setAttribute("aria-current", String(active));
   const metadata = document.createElement("span");

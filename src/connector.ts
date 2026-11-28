@@ -1,6 +1,7 @@
 export type Message = {
   id: string;
   sender: string;
+  senderName?: string;
   timestamp: number;
   body: string;
   html?: string;
@@ -14,6 +15,8 @@ export type Conversation = {
   name: string;
   invited: boolean;
   direct?: string;
+  directName?: string;
+  favorite: boolean;
   memberCount: number;
   updatedAt: number;
   unread: number;
@@ -45,6 +48,7 @@ export interface Connector {
   accept(room: string): Promise<void>;
   invite(room: string, user: string): Promise<void>;
   leave(room: string): Promise<void>;
+  setFavorite(room: string, favorite: boolean): Promise<void>;
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>): Promise<void>;
