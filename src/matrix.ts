@@ -8,7 +8,7 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { TooLarge, type Connector, type Conversation, type Message, type Operation } from "./connector";
+import { TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format } from "./format";
 
 const silent = () => {};
@@ -69,6 +69,8 @@ export async function sessionKey(session: Session): Promise<string> {
 
 export class MatrixConnector implements Connector {
   private synced = false;
+  private readonly recentDirectRooms = new Map<string, string>();
+  private directWrites: Promise<void> = Promise.resolve();
   private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
 
   static async open(session: Session, key: string, update: () => void): Promise<MatrixConnector> {
@@ -80,6 +82,8 @@ export class MatrixConnector implements Connector {
       update();
     });
     client.on(ClientEvent.Room, update);
+    client.on(ClientEvent.AccountData, update);
+    client.on(RoomEvent.Name, update);
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
     client.on(RoomEvent.Receipt, update);
@@ -98,6 +102,12 @@ export class MatrixConnector implements Connector {
   }
 
   conversations(): Conversation[] {
+    const direct = new Map(this.recentDirectRooms);
+    const accountDirect = this.client.getAccountData(EventType.Direct)?.getContent() ?? {};
+    for (const [user, roomIds] of Object.entries(accountDirect)) {
+      if (!user.startsWith("@") || user === this.account || !Array.isArray(roomIds)) continue;
+      for (const id of roomIds) if (typeof id === "string") direct.set(id, user);
+    }
     return this.client.getRooms().filter((room) => ["join", "invite"].includes(room.getMyMembership()))
       .map((room) => {
         const timeline = room.getLiveTimeline();
@@ -115,7 +125,7 @@ export class MatrixConnector implements Connector {
           if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
           const content = event.getContent();
           const message: Message = {
-            id: event.getId() ?? "", sender: event.getSender() ?? "",
+            id: event.getId() ?? "", sender: event.getSender() ?? "", timestamp: event.getTs(),
             body: typeof content.body === "string" ? content.body : "",
             missingKeys: event.isDecryptionFailure(),
           };
@@ -130,8 +140,14 @@ export class MatrixConnector implements Connector {
         });
         const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
+        const memberCount = room.getInvitedAndJoinedMemberCount();
+        const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
+        const directUser = direct.get(room.roomId) ?? (!namedRoom && memberCount === 2
+          ? room.getDMInviter() ?? room.guessDMUserId() : undefined);
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
+          direct: directUser === this.account ? undefined : directUser,
+          memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
           readTarget: unreadForPublic ? latest : undefined,
           privateReadTarget: latest && unreadForPublic && !this.hasAcknowledged(room, latest, ReceiptType.ReadPrivate)
@@ -141,8 +157,16 @@ export class MatrixConnector implements Connector {
       });
   }
 
+  async searchContacts(term: string): Promise<Contact[]> {
+    const { results } = await this.client.searchUserDirectory({ term, limit: 15 });
+    return results.filter(({ user_id }) => user_id !== this.account)
+      .map(({ user_id, display_name }) => ({ id: user_id, name: display_name || user_id }));
+  }
+
   async createPrivate(invitee: string): Promise<string> {
-    return this.createEncrypted({ is_direct: true, invite: [invitee] });
+    const id = await this.createEncrypted({ is_direct: true, invite: [invitee] });
+    this.rememberDirect(id, invitee);
+    return id;
   }
 
   async createGroup(name: string, invitees: string[]): Promise<string> {
@@ -169,7 +193,26 @@ export class MatrixConnector implements Connector {
     return room_id;
   }
 
-  async accept(room: string): Promise<void> { await this.client.joinRoom(room); }
+  async accept(roomId: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    const inviter = room?.getDMInviter();
+    await this.client.joinRoom(roomId);
+    if (inviter && !room?.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name) {
+      this.rememberDirect(roomId, inviter);
+    }
+  }
+
+  private rememberDirect(room: string, user: string) {
+    this.recentDirectRooms.set(room, user);
+    this.directWrites = this.directWrites.catch(() => {}).then(async () => {
+      const existing = this.client.getAccountData(EventType.Direct)?.getContent() ?? {};
+      const roomIds = Array.isArray(existing[user]) ? existing[user] : [];
+      if (!roomIds.includes(room)) {
+        await this.client.setAccountData(EventType.Direct, { ...existing, [user]: [...roomIds, room] });
+      }
+    });
+    void this.directWrites.catch(() => {});
+  }
 
   async invite(roomId: string, user: string): Promise<void> {
     const room = this.client.getRoom(roomId);

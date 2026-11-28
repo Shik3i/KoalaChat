@@ -1,12 +1,17 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { TooLarge, type Connector, type Conversation, type Message, type Operation } from "./connector";
+import { TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
+import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
+import { clockLabel, contactRow, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
 type RoomDraft = { text: string; markdown: boolean; pending?: Operation };
-type State = { selected?: string; theme?: "dark" | "light"; drafts: Record<string, RoomDraft> };
+type State = {
+  selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
+  drafts: Record<string, RoomDraft>;
+};
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
@@ -20,6 +25,11 @@ let timelineRevision = "";
 let timelineRoom: string | undefined;
 let allowFile = false;
 let selected: Conversation | undefined;
+let roomList: Conversation[] = [];
+let view: View = "recent";
+let directory: Contact[] = [];
+let directoryRequest = 0;
+let sidebarRevision = "";
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -47,6 +57,7 @@ function persist(): Promise<void> {
 function showLogin() {
   app.innerHTML = `
     <section class="login">
+      <div class="brand-mark" aria-hidden="true"><span>K</span><i></i></div>
       <h1>KoalaChat</h1>
       <form id="login-form">
         <label>Homeserver<input id="server" type="url" placeholder="https://matrix.example.org" required></label>
@@ -54,7 +65,7 @@ function showLogin() {
         <label>Passwort<input id="password" type="password" autocomplete="current-password" required></label>
         <button>Anmelden</button>
       </form>
-      <p id="login-status" role="status"></p>
+      <p id="login-status" class="login-status" role="status"></p>
     </section>`;
   element<HTMLFormElement>("login-form").onsubmit = async (event) => {
     event.preventDefault();
@@ -79,83 +90,36 @@ async function open(session: Session) {
   stateKey = "state-" + await sessionKey(session);
   const saved = await platform.load(stateKey);
   if (saved) state = JSON.parse(saved);
+  state.appearance = parseAppearance(state.appearance) ??
+    { ...defaultAppearance, mode: state.theme === "light" ? "light" : defaultAppearance.mode };
+  delete state.theme;
+  applyAppearance(state.appearance);
+  view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   connector = await MatrixConnector.open(session, stateKey, () => {
     if (element("rooms")) render();
   });
-  app.innerHTML = `
-    <aside class="sidebar">
-      <header><h1>KoalaChat</h1><button id="theme" type="button">Farbschema wechseln</button></header>
-      <div id="account"></div>
-      <div id="sync" role="status"></div>
-      <form id="create">
-        <label>Verschlüsselter Chat<input id="invitee" placeholder="@name:server" pattern="@[^\\s:]+:[^\\s]+" required></label>
-        <button>Einladen</button>
-      </form>
-      <details class="group">
-        <summary>Neue Gruppe</summary>
-        <form id="create-group">
-          <label>Gruppenname<input id="group-name" required maxlength="128"></label>
-          <label>Matrix-IDs, durch Komma getrennt<input id="group-invitees" placeholder="@name:server, @name:server" required></label>
-          <button>Gruppe erstellen</button>
-        </form>
-      </details>
-      <nav aria-label="Räume" id="rooms"></nav>
-    </aside>
-    <section class="conversation">
-      <header>
-        <h2 id="room-title"></h2><span id="encryption"></span>
-        <button id="join" hidden>Beitreten</button>
-        <button id="leave" hidden>Raum verlassen</button>
-        <details id="invite-member" hidden>
-          <summary>Person hinzufügen</summary>
-          <form id="invite-member-form">
-            <label>Matrix-ID<input id="new-member" placeholder="@name:server" required></label>
-            <button>Einladung senden</button>
-          </form>
-        </details>
-        <button id="load-older" hidden>Ältere Nachrichten laden</button>
-        <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
-        <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
-      </header>
-      <div id="timeline" aria-label="Nachrichten"></div>
-      <form id="composer">
-        <label class="sr-only" for="draft">Nachricht</label>
-        <textarea id="draft" placeholder="Nachricht schreiben" rows="4" maxlength="1000000"></textarea>
-        <div id="preview" class="message-body" hidden></div>
-        <div class="actions">
-          <label><input type="checkbox" id="markdown"> Markdown</label>
-          <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
-          <button type="button" id="send-file" hidden>Als Textdatei senden</button>
-          <button type="button" id="retry" hidden>Erneut versuchen</button>
-          <button id="send">Senden</button>
-        </div>
-      </form>
-      <div id="send-status" role="status"></div>
-    </section>
-    <dialog id="attachment">
-      <form method="dialog"><button>Schließen</button></form>
-      <h2 id="attachment-name"></h2>
-      <p role="status" id="attachment-status"></p><pre id="attachment-text"></pre>
-      <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" hidden>Herunterladen</button>
-    </dialog>`;
+  app.innerHTML = workspace + settingsTemplate;
   element("account").textContent = connector.account;
-  document.documentElement.dataset.theme = state.theme ?? "dark";
-  element("theme").onclick = () => {
-    state.theme = state.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = state.theme;
-    void persist().catch(() => status("Darstellung konnte nicht gespeichert werden."));
-  };
+  setAvatar(element("account-avatar"), connector.account);
+  bindSettings(platform, () => state.appearance!, async (appearance) => {
+    const previous = state.appearance;
+    state.appearance = appearance;
+    try { await persist(); } catch (error) { state.appearance = previous; throw error; }
+  }, session.baseUrl, session.userId, session.deviceId);
+  bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();
     const form = element<HTMLFormElement>("create");
     const submit = form.querySelector("button")!;
     submit.disabled = true;
     try {
-      await select(await connector.createPrivate(element<HTMLInputElement>("invitee").value));
+      await select(await connector.createPrivate(element<HTMLInputElement>("invitee").value.trim()));
+      if (view === "group") changeView("recent");
       form.reset();
+      element<HTMLDialogElement>("create-dialog").close();
       status("Einladung gesendet.");
     } catch {
-      status("Verschlüsselter Chat konnte nicht erstellt werden.");
+      element("create-status").textContent = "Verschlüsselter Chat konnte nicht erstellt werden.";
     } finally {
       submit.disabled = false;
     }
@@ -169,11 +133,12 @@ async function open(session: Session) {
       const name = element<HTMLInputElement>("group-name").value;
       const invitees = element<HTMLInputElement>("group-invitees").value.split(",").map((id) => id.trim()).filter(Boolean);
       await select(await connector.createGroup(name, invitees));
+      if (view === "contacts") changeView("group");
       form.reset();
-      form.closest("details")!.open = false;
+      element<HTMLDialogElement>("create-dialog").close();
       status("Gruppe erstellt und Einladungen gesendet.");
     } catch {
-      status("Gruppe konnte nicht erstellt werden. Gruppenname, Matrix-IDs und Verbindung prüfen.");
+      element("create-status").textContent = "Gruppe konnte nicht erstellt werden. Gruppenname, Matrix-IDs und Verbindung prüfen.";
     } finally {
       submit.disabled = false;
     }
@@ -276,6 +241,171 @@ async function open(session: Session) {
   render();
 }
 
+function bindWorkspace() {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
+    button.onclick = () => {
+      const next = button.dataset.view as View;
+      if (next !== view) changeView(next);
+    };
+  }
+  const search = element<HTMLInputElement>("filter");
+  search.oninput = () => {
+    clearDirectory();
+    renderSidebar();
+  };
+  element<HTMLFormElement>("sidebar-search").onsubmit = async (event) => {
+    event.preventDefault();
+    const term = search.value.trim();
+    if (view !== "contacts" || !term || !connector.ready) return;
+    const request = ++directoryRequest;
+    const feedback = element("directory-status");
+    feedback.hidden = false;
+    feedback.textContent = "Homeserver-Suche läuft …";
+    try {
+      const found = await connector.searchContacts(term);
+      if (request !== directoryRequest) return;
+      directory = found;
+      feedback.textContent = found.length ? "" : "Der Homeserver hat keine Treffer gefunden.";
+      feedback.hidden = Boolean(found.length);
+      renderSidebar();
+    } catch {
+      if (request === directoryRequest) feedback.textContent = "Homeserver-Suche fehlgeschlagen.";
+    }
+  };
+  const create = element<HTMLDialogElement>("create-dialog");
+  const open = () => {
+    setComposeMode(view === "group" ? "group" : "direct");
+    create.showModal();
+    focusCompose();
+  };
+  element("compose-room").onclick = open;
+  element("empty-compose").onclick = open;
+  for (const button of create.querySelectorAll<HTMLButtonElement>("[data-compose]")) {
+    button.onclick = () => {
+      setComposeMode(button.dataset.compose === "group" ? "group" : "direct");
+      focusCompose();
+    };
+  }
+  document.addEventListener("pointerdown", (event) => {
+    const menu = element<HTMLDetailsElement>("room-actions");
+    if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") element<HTMLDetailsElement>("room-actions").open = false;
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey ||
+        event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if (event.key === "k") {
+      event.preventDefault();
+      search.focus();
+      search.select();
+    } else if (event.key === ",") {
+      event.preventDefault();
+      element("open-settings").click();
+    }
+  });
+}
+
+function setComposeMode(mode: "direct" | "group") {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-compose]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.compose === mode));
+  }
+  element("create").hidden = mode !== "direct";
+  element("create-group").hidden = mode !== "group";
+  element("create-status").textContent = "";
+}
+
+function focusCompose() {
+  element(element("create").hidden ? "group-name" : "invitee").focus();
+}
+
+function clearDirectory() {
+  directoryRequest++;
+  directory = [];
+  element("directory-status").hidden = true;
+}
+
+function changeView(next: View) {
+  view = next;
+  state.view = next;
+  element<HTMLInputElement>("filter").value = "";
+  clearDirectory();
+  renderSidebar();
+  void persist().catch(() => status("Ansicht konnte nicht gespeichert werden."));
+}
+
+function renderSidebar() {
+  const search = element<HTMLInputElement>("filter");
+  const term = search.value.trim().toLocaleLowerCase("de");
+  const contactsView = view === "contacts";
+  element("section-title").textContent = viewNames[view];
+  const placeholder = contactsView ? "Name oder Matrix-ID" : view === "group" ? "Gruppen filtern" : "Unterhaltungen filtern";
+  search.placeholder = placeholder;
+  search.setAttribute("aria-label", placeholder);
+  element("directory-search").hidden = !contactsView;
+  element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+  const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
+  const rooms = roomList.filter((room) => (view !== "group" || !room.direct) &&
+    (contains(room.name) || Boolean(room.direct && contains(room.direct))));
+  const localContacts = new Map<string, Conversation>();
+  for (const room of roomList) {
+    if (room.direct && !room.invited && !localContacts.has(room.direct)) localContacts.set(room.direct, room);
+  }
+  const contacts = new Map(Array.from(localContacts, ([id, room]) => [id, { id, name: room.name }]));
+  for (const contact of directory) contacts.set(contact.id, contact);
+  const matched = Array.from(contacts.values()).filter((person) =>
+    directory.some((match) => match.id === person.id) || contains(person.name) || contains(person.id))
+    .sort((a, b) => a.name.localeCompare(b.name, "de"));
+  const nav = element("rooms");
+  const people = element("contact-list");
+  nav.hidden = contactsView;
+  people.hidden = !contactsView;
+  const heading = element("rooms-label");
+  const empty = element("sidebar-empty");
+  const length = contactsView ? matched.length : rooms.length;
+  heading.hidden = length === 0;
+  heading.textContent = contactsView ? (directory.length ? "Kontakte und Suchtreffer" : "Direktkontakte") :
+    view === "group" ? "Gruppenräume" : "Unterhaltungen";
+  empty.hidden = length > 0;
+  empty.textContent = term ? "Keine passenden Einträge." : contactsView ?
+    "Suche auf deinem Homeserver oder starte einen Direktchat." : view === "group" ?
+      "Hier erscheinen deine Gruppenräume." : "Hier erscheinen deine Unterhaltungen.";
+
+  const signature = contactsView ? JSON.stringify([view, matched]) : JSON.stringify([view, state.selected, rooms.map((room) => [
+    room.id, room.name, room.invited, room.updatedAt, room.unread, room.messages.at(-1), Boolean(state.drafts[room.id]?.text),
+  ])]);
+  if (sidebarRevision === signature) return;
+  sidebarRevision = signature;
+  if (contactsView) {
+    people.replaceChildren(...matched.map((person) => {
+      const button = contactRow(person);
+      button.onclick = () => {
+        const existing = roomList.find((room) => room.direct === person.id && !room.invited);
+        if (existing) {
+          void select(existing.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+          return;
+        }
+        setComposeMode("direct");
+        element<HTMLInputElement>("invitee").value = person.id;
+        element<HTMLDialogElement>("create-dialog").showModal();
+        focusCompose();
+      };
+      return button;
+    }));
+    return;
+  }
+  const focused = (document.activeElement as HTMLElement)?.dataset.roomId;
+  const buttons = rooms.map((room) => {
+    const button = roomRow(room, room.id === state.selected, Boolean(state.drafts[room.id]?.text));
+    button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+    return button;
+  });
+  nav.replaceChildren(...buttons);
+  if (focused) buttons.find((button) => button.dataset.roomId === focused)?.focus({ preventScroll: true });
+}
+
 function draft(): RoomDraft | undefined {
   return state.selected ? state.drafts[state.selected] ??= { text: "", markdown: true } : undefined;
 }
@@ -291,6 +421,7 @@ function edit() {
   }
   updatePreview();
   updateControls();
+  renderSidebar();
   void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
 }
 
@@ -313,27 +444,26 @@ async function select(room: string) {
 }
 
 function render() {
-  const rooms = connector.conversations();
-  selected = rooms.find((room) => room.id === state.selected);
-  const nav = element("rooms");
-  nav.replaceChildren(...rooms.map((room) => {
-    const button = document.createElement("button");
-    button.textContent = room.name;
-    button.dataset.roomId = room.id;
-    if (room.invited) button.textContent += " · Einladung";
-    button.setAttribute("aria-current", String(room.id === state.selected));
-    button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
-    return button;
-  }));
+  roomList = connector.conversations().sort((a, b) =>
+    Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
+  selected = roomList.find((room) => room.id === state.selected);
+  renderSidebar();
   element("sync").textContent = connector.ready ? "Verbunden" : "Synchronisiere …";
+  element("sync").dataset.connected = String(connector.ready);
+  element("chat-head").hidden = !selected;
+  element("chat-empty").hidden = Boolean(selected || (state.selected && !connector.ready));
+  element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? "Unterhaltungen";
+  if (selected) setAvatar(element("room-avatar"), selected.name, selected.id);
+  element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
   element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
-    selected && !selected.invited ? "Lesemodus · Verschlüsselung nicht sendebereit" : "";
+    selected?.invited ? "Einladung" : selected ? "Lesemodus" : "";
   element("join").hidden = !selected?.invited;
   if (state.selected !== visibleRoom) {
     visibleRoom = state.selected;
     const current = draft();
     allowFile = false;
+    element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("invite-member").open = false;
     element<HTMLFormElement>("invite-member-form").reset();
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
@@ -374,12 +504,13 @@ function updateControls() {
   element("invite-member").hidden = !room?.canSend;
   element<HTMLFormElement>("invite-member-form").querySelector("button")!.disabled = membershipBusy;
   element("load-older").hidden = !room?.canLoadOlder;
+  element("history-bar").hidden = !room?.canLoadOlder;
   element<HTMLButtonElement>("load-older").disabled = !room || loadingHistory.has(room.id);
   element("mark-read").hidden = !room?.readTarget;
   element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id);
   element("mark-read-private").hidden = !room?.privateReadTarget;
   element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id);
-  element("composer").hidden = !state.selected || Boolean(room?.invited);
+  element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
   element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);
   element<HTMLButtonElement>("send").disabled = busy || !room?.canSend || !current?.text.trim() || Boolean(current.pending);
@@ -438,6 +569,7 @@ async function submit(asFile?: boolean) {
   } finally {
     busy = false;
     updateControls();
+    renderSidebar();
   }
 }
 
@@ -459,9 +591,22 @@ function decorateCode(parent: HTMLElement) {
 function renderMessage(room: string, message: Message): HTMLElement {
   const item = document.createElement("article");
   item.dataset.eventId = message.id;
+  const mine = message.sender === connector.account;
+  item.classList.toggle("outgoing", mine);
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
   const sender = document.createElement("strong");
-  sender.textContent = message.sender;
-  item.append(sender);
+  sender.textContent = mine ? "Du" : message.sender.replace(/^@/, "").split(":")[0];
+  sender.title = message.sender;
+  meta.append(sender);
+  const date = new Date(message.timestamp);
+  if (Number.isFinite(date.getTime())) {
+    const time = document.createElement("time");
+    time.dateTime = date.toISOString();
+    time.textContent = clockLabel.format(date);
+    meta.append(time);
+  }
+  item.append(meta);
   const body = document.createElement("div");
   body.className = "message-body";
   if (message.missingKeys) {

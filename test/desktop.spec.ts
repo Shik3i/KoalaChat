@@ -13,7 +13,7 @@ async function login(page: Page, homeserver: string, account: string) {
   await expect(page.locator("#sync")).toHaveText("Verbunden");
 }
 
-test("encrypted desktop messaging, recovery, group membership, receipts and history", async () => {
+test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
   let dropSendResponse = true;
@@ -26,6 +26,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
   let shortenedSyncs = 0;
   let historyRequests = 0;
   let privateReceipts = 0;
+  let directoryRequests = 0;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -56,6 +57,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       }
       if (request.method === "GET" && url.pathname.endsWith("/messages")) historyRequests++;
       if (request.method === "POST" && url.pathname.includes("/receipt/m.read.private/")) privateReceipts++;
+      if (request.method === "POST" && url.pathname.endsWith("/user_directory/search")) directoryRequests++;
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
@@ -152,6 +154,49 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
     await login(alice.page, homeserver, "alice");
     await login(bob.page, homeserver, "bob");
     await login(aliceSecondDevice.page, homeserver, "alice");
+    await test.step("Preview, validate and save an appearance profile", async () => {
+      const page = alice.page;
+      const settings = page.getByRole("dialog", { name: "Einstellungen" });
+      const openSettings = page.getByRole("button", { name: "Einstellungen", exact: true });
+      const root = page.locator("html");
+      await openSettings.click();
+      await settings.getByLabel("Farbschema").selectOption("light");
+      await expect(root).toHaveAttribute("data-mode", "light");
+      await settings.getByRole("button", { name: "Abbrechen" }).click();
+      await expect(root).toHaveAttribute("data-mode", "dark");
+      await openSettings.click();
+      await settings.getByRole("button", { name: "Profile", exact: true }).click();
+      const file = settings.locator("#profile-import");
+      const importProfile = (value: object) => file.setInputFiles({
+        name: "appearance.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)),
+      });
+      await importProfile({ format: "koalachat.appearance", version: 2 });
+      await expect(settings.getByRole("status")).toContainText("kein gültiges KoalaChat-Profil");
+      const profile = {
+        format: "koalachat.appearance", version: 1,
+        appearance: { mode: "dark", accent: "mint", density: "compact", text: "large", bubbles: "square",
+          font: "serif", width: "wide" },
+      };
+      await importProfile(profile);
+      await expect(settings.getByLabel("Akzentfarbe")).toHaveValue("mint");
+      await expect(root).toHaveAttribute("data-density", "compact");
+      await settings.getByRole("button", { name: "Profile", exact: true }).click();
+      const exported = join(directory, "appearance-export.json");
+      await alice.running.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      }, exported);
+      await settings.getByRole("button", { name: "Exportieren", exact: true }).click();
+      await expect.poll(async () => {
+        const contents = await readFile(exported, "utf8").catch(() => "");
+        return contents ? JSON.parse(contents) : null;
+      }).toEqual(profile);
+      await settings.getByRole("button", { name: "Konto", exact: true }).click();
+      await expect(settings.locator("#settings-user")).toHaveText("@alice:koalachat.test");
+      await settings.getByRole("button", { name: "Übernehmen" }).click();
+      await expect(settings).toBeHidden();
+      await expect(root).toHaveAttribute("data-accent", "mint");
+    });
+    await alice.page.locator("#compose-room").click();
     await alice.page.locator("#invitee").fill("@bob:koalachat.test");
     await alice.page.getByRole("button", { name: "Einladen" }).click();
     await expect(alice.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
@@ -174,6 +219,8 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
     dropSendResponse = false;
     alice = await launch("alice-1");
     await expect(alice.page.locator("#draft")).toHaveValue(markdown);
+    await expect(alice.page.locator("html")).toHaveAttribute("data-accent", "mint");
+    await expect(alice.page.locator("html")).toHaveAttribute("data-text", "large");
     const attemptsBeforeRetry = transactions.length;
     await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
     await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
@@ -215,13 +262,27 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       const charlie = await launch("charlie");
       await login(charlie.page, homeserver, "charlie");
-      await alice.page.getByText("Neue Gruppe", { exact: true }).click();
+      await alice.page.locator("#compose-room").click();
+      await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
       await alice.page.getByLabel("Gruppenname").fill(marker + " Gruppe");
       await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test");
       await alice.page.getByRole("button", { name: "Gruppe erstellen" }).click();
       await expect(alice.page.locator("#room-title")).toHaveText(marker + " Gruppe");
       const group = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const invitation = `#rooms [data-room-id="${group}"]`;
+      const nav = alice.page.getByRole("navigation", { name: "Chatnavigation" });
+      await nav.getByRole("button", { name: "Gruppen" }).click();
+      await expect(alice.page.locator(invitation)).toBeVisible();
+      await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toHaveCount(0);
+      await nav.getByRole("button", { name: "Kontakte" }).click();
+      await alice.page.locator('#contact-list [data-contact-id="@bob:koalachat.test"]').click();
+      await expect(alice.page.locator("#room-members")).toHaveText("Direktchat");
+      await alice.page.getByRole("searchbox").fill("bob");
+      await alice.page.getByRole("button", { name: "Suchen", exact: true }).click();
+      await expect(alice.page.locator("#rooms-label")).toHaveText("Kontakte und Suchtreffer");
+      expect(directoryRequests).toBe(1);
+      await nav.getByRole("button", { name: "Zuletzt" }).click();
+      await alice.page.locator(invitation).click();
       const join = async (page: Page) => {
         await page.locator(invitation).click();
         await page.getByRole("button", { name: "Beitreten" }).click();
@@ -237,10 +298,12 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       const beforeJoin = "Nur nach Bobs Beitritt";
       await send(alice.page, beforeJoin);
       await expect(bob.page.locator(".message-body").getByText(beforeJoin, { exact: true })).toBeVisible();
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByText("Person hinzufügen", { exact: true }).click();
-      await alice.page.getByLabel("Matrix-ID", { exact: true }).fill("@charlie:koalachat.test");
+      await alice.page.locator("#invite-member-form").getByLabel("Matrix-ID", { exact: true }).fill("@charlie:koalachat.test");
       await alice.page.getByRole("button", { name: "Einladung senden", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
+      await alice.page.locator("#draft").click();
       await join(charlie.page);
       const groupMessage = "Verschlüsselte Nachricht an Bob und Charlie";
       await send(alice.page, groupMessage);
@@ -249,9 +312,11 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       }
       await expect(charlie.page.locator("#timeline").getByText(beforeJoin, { exact: true })).toHaveCount(0);
       const message = alice.page.locator("#timeline article").filter({ hasText: groupMessage });
+      await charlie.page.getByLabel("Raumaktionen", { exact: true }).click();
       await charlie.page.getByRole("button", { name: "Privat als gelesen markieren" }).click();
       await expect(charlie.page.locator("#send-status")).toHaveText("Privat als gelesen markiert.");
       expect(privateReceipts).toBe(1);
+      await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
       await bob.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
       await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test");
       await charlie.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
@@ -272,15 +337,24 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       await expect(older).toBeVisible();
       expect(historyRequests).toBeGreaterThan(0);
 
+      if (process.env.KOALA_VISUAL_CHECK) {
+        await alice.page.screenshot({ path: testInfo.outputPath("workspace.png") });
+        await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+        await alice.page.screenshot({ path: testInfo.outputPath("settings.png") });
+        await alice.page.getByRole("button", { name: "Abbrechen" }).click();
+      }
       charlie.page.once("dialog", (dialog) => void dialog.accept());
+      await charlie.page.getByLabel("Raumaktionen", { exact: true }).click();
       await charlie.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
       await expect(charlie.page.locator(invitation)).toHaveCount(0);
+      await alice.page.locator("#compose-room").click();
       await alice.page.locator("#invitee").fill("@charlie:koalachat.test");
       await alice.page.getByRole("button", { name: "Einladen", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
       const rejected = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const pendingInvitation = charlie.page.locator(`#rooms [data-room-id="${rejected}"]`);
       await pendingInvitation.click();
+      await charlie.page.getByLabel("Raumaktionen", { exact: true }).click();
       await charlie.page.getByRole("button", { name: "Einladung ablehnen", exact: true }).click();
       await expect(pendingInvitation).toHaveCount(0);
     });

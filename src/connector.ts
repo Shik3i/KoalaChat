@@ -1,6 +1,7 @@
 export type Message = {
   id: string;
   sender: string;
+  timestamp: number;
   body: string;
   html?: string;
   missingKeys?: boolean;
@@ -12,12 +13,18 @@ export type Conversation = {
   id: string;
   name: string;
   invited: boolean;
+  direct?: string;
+  memberCount: number;
+  updatedAt: number;
+  unread: number;
   canSend: boolean;
   canLoadOlder: boolean;
   readTarget?: string;
   privateReadTarget?: string;
   messages: Message[];
 };
+
+export type Contact = { id: string; name: string };
 
 export type Operation = {
   id: string;
@@ -32,6 +39,7 @@ export interface Connector {
   readonly account: string;
   readonly ready: boolean;
   conversations(): Conversation[];
+  searchContacts(term: string): Promise<Contact[]>;
   createPrivate(invitee: string): Promise<string>;
   createGroup(name: string, invitees: string[]): Promise<string>;
   accept(room: string): Promise<void>;

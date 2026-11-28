@@ -1,0 +1,181 @@
+import type { Contact, Conversation } from "./connector";
+
+const paths = {
+  recent: '<path d="M3 8a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2Z"/><path d="M8 10h8m-8 4h5"/>',
+  group: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m4 9v-2a4 4 0 0 0-3-4"/>',
+  contacts: '<rect x="5" y="3" width="15" height="18" rx="3"/><path d="M3 8h4m-4 4h4m-4 4h4"/><circle cx="13" cy="9" r="2"/><path d="M10 16a3 3 0 0 1 6 0"/>',
+  settings: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6"/>',
+  add: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  send: '<path d="m3 11 17-7-7 17-2.5-7.5L3 11Zm7.5 2.5L20 4"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+} as const;
+
+export const icon = (name: keyof typeof paths) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+
+export type View = "recent" | "group" | "contacts";
+export const viewNames: Record<View, string> = { recent: "Zuletzt", group: "Gruppen", contacts: "Kontakte" };
+
+export const workspace = `
+  <aside class="rail" aria-label="Arbeitsbereiche">
+    <div class="brand-mark" aria-label="KoalaChat"><span>K</span><i></i></div>
+    <nav id="workspace-nav" aria-label="Chatnavigation">
+      ${(Object.keys(viewNames) as View[]).map((view) =>
+        `<button type="button" data-view="${view}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
+    </nav>
+    <button id="open-settings" class="rail-settings" type="button" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}<span>Einstellungen</span></button>
+  </aside>
+  <aside class="sidebar">
+    <header class="sidebar-head">
+      <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
+      <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
+    </header>
+    <form id="sidebar-search" class="search">
+      ${icon("search")}<label class="sr-only" for="filter">Unterhaltungen filtern</label>
+      <input id="filter" type="search" placeholder="Unterhaltungen filtern" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
+      <button id="directory-search" type="submit" hidden>Suchen</button>
+    </form>
+    <div id="sidebar-scroll" class="sidebar-scroll">
+      <div id="rooms-label" class="list-label" hidden></div>
+      <nav aria-label="Räume" id="rooms"></nav>
+      <div id="contact-list" hidden></div>
+      <p id="directory-status" class="list-feedback" role="status" hidden></p>
+      <p id="sidebar-empty" class="list-feedback" hidden></p>
+    </div>
+    <footer class="account-footer">
+      <span id="account-avatar" class="avatar" aria-hidden="true"></span>
+      <div><strong id="account"></strong><span id="sync" role="status"></span></div>
+    </footer>
+  </aside>
+  <section class="conversation">
+    <header class="chat-head" id="chat-head" hidden>
+      <span class="avatar" id="room-avatar" aria-hidden="true"></span>
+      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span></div></div>
+      <button id="join" class="primary" hidden>Beitreten</button>
+      <details id="room-actions" class="room-actions">
+        <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
+        <div class="room-action-list">
+          <details id="invite-member" hidden>
+            <summary>Person hinzufügen</summary>
+            <form id="invite-member-form">
+              <label>Matrix-ID<input id="new-member" placeholder="@name:server" required></label>
+              <button>Einladung senden</button>
+            </form>
+          </details>
+          <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
+          <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
+          <button id="leave" class="danger" hidden>Raum verlassen</button>
+        </div>
+      </details>
+    </header>
+    <div id="chat-empty" class="chat-empty">
+      <div class="empty-icon">${icon("recent")}</div>
+      <h2>Deine Unterhaltungen</h2>
+      <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
+      <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
+    </div>
+    <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
+    <div id="timeline" aria-label="Nachrichten" hidden></div>
+    <form id="composer" hidden>
+      <label class="sr-only" for="draft">Nachricht</label>
+      <textarea id="draft" placeholder="Nachricht schreiben" rows="3" maxlength="1000000"></textarea>
+      <div id="preview" class="message-body" hidden></div>
+      <div class="actions">
+        <label><input type="checkbox" id="markdown"> Markdown</label>
+        <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
+        <button type="button" id="send-file" hidden>Als Textdatei senden</button>
+        <button type="button" id="retry" hidden>Erneut versuchen</button>
+        <button id="send" class="primary">Senden ${icon("send")}</button>
+      </div>
+    </form>
+    <div id="send-status" role="status"></div>
+  </section>
+  <dialog id="create-dialog" aria-labelledby="compose-title">
+    <header class="dialog-head"><h2 id="compose-title">Neue Unterhaltung</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">
+      <button type="button" data-compose="direct" aria-pressed="true">Direktchat</button>
+      <button type="button" data-compose="group" aria-pressed="false">Neue Gruppe</button>
+    </div>
+    <form id="create" class="dialog-form">
+      <label>Matrix-ID<input id="invitee" placeholder="@name:server" required></label>
+      <button class="primary">Einladen</button>
+    </form>
+    <form id="create-group" class="dialog-form" hidden>
+      <label>Gruppenname<input id="group-name" required maxlength="128"></label>
+      <label>Matrix-IDs, durch Komma getrennt<input id="group-invitees" placeholder="@name:server, @name:server" required></label>
+      <button class="primary">Gruppe erstellen</button>
+    </form>
+    <p id="create-status" role="status"></p>
+  </dialog>
+  <dialog id="attachment" aria-labelledby="attachment-name">
+    <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <p role="status" id="attachment-status"></p><pre id="attachment-text"></pre>
+    <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" class="primary" hidden>Herunterladen</button>
+  </dialog>`;
+
+export const clockLabel = new Intl.DateTimeFormat("de", { hour: "2-digit", minute: "2-digit" });
+const dayLabel = new Intl.DateTimeFormat("de", { day: "2-digit", month: "2-digit" });
+
+export function setAvatar(avatar: HTMLElement, name: string, key = name) {
+  const words = name.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
+  const letters = words.length > 1 ? words.map((word) => Array.from(word)[0]).slice(0, 2) : Array.from(words[0]).slice(0, 2);
+  avatar.textContent = letters.join("").toLocaleUpperCase("de") || "?";
+  let color = 0;
+  for (const character of key) color = (color + (character.codePointAt(0) ?? 0)) % 5;
+  avatar.dataset.color = String(color);
+}
+
+function row(name: string, key: string, caption: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "entry";
+  const avatar = document.createElement("span");
+  avatar.className = "avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  setAvatar(avatar, name, key);
+  const text = document.createElement("span");
+  text.className = "entry-text";
+  const title = document.createElement("strong");
+  title.textContent = name;
+  const detail = document.createElement("span");
+  detail.className = "entry-caption";
+  detail.textContent = caption;
+  text.append(title, detail);
+  button.append(avatar, text);
+  return button;
+}
+
+export function roomRow(room: Conversation, active: boolean, draft: boolean): HTMLButtonElement {
+  const latest = room.messages.at(-1);
+  const caption = room.invited ? "Einladung" : draft ? "Entwurf" :
+    latest?.missingKeys ? "Verschlüsselte Nachricht" : latest?.attachment?.name ||
+    latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
+  const button = row(room.name, room.id, caption);
+  button.dataset.roomId = room.id;
+  button.setAttribute("aria-current", String(active));
+  const metadata = document.createElement("span");
+  metadata.className = "entry-meta";
+  if (Number.isFinite(room.updatedAt) && room.updatedAt > 0) {
+    const date = new Date(room.updatedAt);
+    if (Number.isFinite(date.getTime())) metadata.textContent =
+      date.toDateString() === new Date().toDateString() ? clockLabel.format(date) : dayLabel.format(date);
+  }
+  if (room.unread > 0) {
+    const badge = document.createElement("span");
+    badge.className = "unread";
+    badge.textContent = room.unread > 99 ? "99+" : String(room.unread);
+    badge.setAttribute("aria-label", `${room.unread} ungelesene Benachrichtigungen`);
+    metadata.append(badge);
+  }
+  button.append(metadata);
+  return button;
+}
+
+export function contactRow(contact: Contact): HTMLButtonElement {
+  const button = row(contact.name, contact.id, contact.id);
+  button.dataset.contactId = contact.id;
+  return button;
+}
