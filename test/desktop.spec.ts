@@ -12,7 +12,7 @@ async function login(page: Page, homeserver: string, account: string) {
   await expect(page.locator("#sync")).toHaveText("Verbunden");
 }
 
-test("encrypted Electron text, lost send response, and exact encrypted text attachment after restart", async () => {
+test("encrypted desktop messaging, recovery, group membership, receipts and history", async () => {
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
   let dropSendResponse = true;
@@ -20,6 +20,9 @@ test("encrypted Electron text, lost send response, and exact encrypted text atta
   let lostResponse = false;
   let failedUpload = false;
   let uploadInspected = false;
+  let shortInitialSync = false;
+  let shortenedSyncs = 0;
+  let historyRequests = 0;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -39,6 +42,16 @@ test("encrypted Electron text, lost send response, and exact encrypted text atta
       const body = Buffer.concat(chunks);
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      if (shortInitialSync && request.method === "GET" && url.pathname.endsWith("/sync")) {
+        const inlineFilter = url.searchParams.get("filter");
+        if (inlineFilter?.startsWith("{")) {
+          const filter = JSON.parse(inlineFilter);
+          filter.room.timeline.limit = 1;
+          url.searchParams.set("filter", JSON.stringify(filter));
+          shortenedSyncs++;
+        }
+      }
+      if (request.method === "GET" && url.pathname.endsWith("/messages")) historyRequests++;
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
@@ -108,7 +121,7 @@ test("encrypted Electron text, lost send response, and exact encrypted text atta
     if (!address || typeof address === "string") throw new Error("Lab relay did not bind");
     const homeserver = `http://127.0.0.1:${address.port}`;
     let alice = await launch("alice-1");
-    const bob = await launch("bob");
+    let bob = await launch("bob");
     const aliceSecondDevice = await launch("alice-2");
     await login(alice.page, homeserver, "alice");
     await login(bob.page, homeserver, "bob");
@@ -171,6 +184,58 @@ test("encrypted Electron text, lost send response, and exact encrypted text atta
       return contents?.equals(Buffer.from(original!)) ?? false;
     }).toBe(true);
     await expect(attachment).toHaveCount(1);
+
+    await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
+      const charlie = await launch("charlie");
+      await login(charlie.page, homeserver, "charlie");
+      await alice.page.getByText("Neue Gruppe", { exact: true }).click();
+      await alice.page.getByLabel("Gruppenname").fill(marker + " Gruppe");
+      await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test, @charlie:koalachat.test");
+      await alice.page.getByRole("button", { name: "Gruppe erstellen" }).click();
+      await expect(alice.page.locator("#room-title")).toHaveText(marker + " Gruppe");
+      const group = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
+      const invitation = `#rooms [data-room-id="${group}"]`;
+      const join = async (page: Page) => {
+        await page.locator(invitation).click();
+        await page.getByRole("button", { name: "Beitreten" }).click();
+        await expect(page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
+      };
+      const send = async (page: Page, text: string) => {
+        await page.locator("#draft").fill(text);
+        await page.getByRole("button", { name: "Senden", exact: true }).click();
+        await expect(page.locator("#send-status")).toHaveText("Vom Server angenommen");
+      };
+      await bob.page.getByRole("button", { name: "Schließen" }).click();
+      await join(bob.page);
+      const beforeJoin = "Nur nach Bobs Beitritt";
+      await send(alice.page, beforeJoin);
+      await expect(bob.page.locator(".message-body").getByText(beforeJoin, { exact: true })).toBeVisible();
+      await join(charlie.page);
+      const groupMessage = "Verschlüsselte Nachricht an Bob und Charlie";
+      await send(alice.page, groupMessage);
+      for (const page of [bob.page, charlie.page]) {
+        await expect(page.locator(".message-body").getByText(groupMessage, { exact: true })).toBeVisible();
+        await page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
+      }
+      await expect(charlie.page.locator("#timeline").getByText(beforeJoin, { exact: true })).toHaveCount(0);
+      const message = alice.page.locator("#timeline article").filter({ hasText: groupMessage });
+      await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test, @charlie:koalachat.test");
+      const latest = "Verschlüsselte Antwort von Charlie";
+      await send(charlie.page, latest);
+      for (const page of [alice.page, bob.page]) {
+        await expect(page.locator(".message-body").getByText(latest, { exact: true })).toBeVisible();
+      }
+      await close(bob.running);
+      shortInitialSync = true;
+      bob = await launch("bob");
+      await expect(bob.page.locator(".message-body").getByText(latest, { exact: true })).toBeVisible();
+      expect(shortenedSyncs).toBe(1);
+      const older = bob.page.locator(".message-body").getByText(beforeJoin, { exact: true });
+      await expect(older).toHaveCount(0);
+      await bob.page.getByRole("button", { name: "Ältere Nachrichten laden" }).click();
+      await expect(older).toBeVisible();
+      expect(historyRequests).toBeGreaterThan(0);
+    });
   } finally {
     await Promise.allSettled([...opened].map(close));
     await new Promise<void>((resolve) => relay.close(() => resolve()));

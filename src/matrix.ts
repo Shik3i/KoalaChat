@@ -1,9 +1,11 @@
 import {
-  ClientEvent, ContentHelpers, createClient, EventStatus, EventType, MatrixEventEvent, MatrixError,
-  MsgType, Preset, RoomEvent, SyncState, type MatrixClient, type Room,
+  ClientEvent, ContentHelpers, createClient, Direction, EventStatus, EventType, HistoryVisibility,
+  MatrixEventEvent, MatrixError, MsgType, Preset, RoomEvent, SyncState, Visibility,
+  type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events.js";
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
+import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { TooLarge, type Connector, type Conversation, type Message, type Operation } from "./connector";
@@ -70,7 +72,7 @@ export class MatrixConnector implements Connector {
   private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
 
   static async open(session: Session, key: string, update: () => void): Promise<MatrixConnector> {
-    const client = createClient({ ...session, fetchFn: guardedFetch, logger });
+    const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true });
     const connector = new MatrixConnector(client, session);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
     client.on(ClientEvent.Sync, (state) => {
@@ -79,6 +81,8 @@ export class MatrixConnector implements Connector {
     });
     client.on(ClientEvent.Room, update);
     client.on(RoomEvent.Timeline, update);
+    client.on(RoomEvent.TimelineReset, update);
+    client.on(RoomEvent.Receipt, update);
     client.on(MatrixEventEvent.Decrypted, update);
     await client.startClient({ initialSyncLimit: 50 });
     return connector;
@@ -94,10 +98,19 @@ export class MatrixConnector implements Connector {
 
   conversations(): Conversation[] {
     return this.client.getRooms().filter((room) => ["join", "invite"].includes(room.getMyMembership()))
-      .map((room) => ({
-        id: room.roomId, name: room.name, invited: room.getMyMembership() === "invite",
-        canSend: this.canSend(room),
-        messages: room.getLiveTimeline().getEvents().flatMap((event): Message[] => {
+      .map((room) => {
+        const timeline = room.getLiveTimeline();
+        const events = timeline.getEvents();
+        const joined = room.getMyMembership() === "join";
+        const readers = new Map<string, string[]>();
+        for (const { userId } of room.currentState.getMembersExcept([this.account])) {
+          const receipt = room.getReadReceiptForUserId(userId, true, ReceiptType.Read);
+          if (!receipt || (receipt.data.thread_id && receipt.data.thread_id !== "main")) continue;
+          const list = readers.get(receipt.eventId) ?? [];
+          list.push(userId);
+          readers.set(receipt.eventId, list);
+        }
+        const messages = events.flatMap((event): Message[] => {
           if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
           const content = event.getContent();
           const message: Message = {
@@ -105,6 +118,7 @@ export class MatrixConnector implements Connector {
             body: typeof content.body === "string" ? content.body : "",
             missingKeys: event.isDecryptionFailure(),
           };
+          if (message.sender === this.account) message.readBy = readers.get(message.id)?.sort();
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
           }
@@ -112,19 +126,77 @@ export class MatrixConnector implements Connector {
             message.attachment = { name: content.filename ?? content.body, text: content.info?.mimetype === "text/plain" };
           }
           return [message];
-        }),
-      }));
+        });
+        const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
+        return {
+          id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
+          canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
+          readTarget: latest && !this.hasAcknowledged(room, latest) ? latest : undefined,
+          messages,
+        };
+      });
   }
 
   async createPrivate(invitee: string): Promise<string> {
+    return this.createEncrypted({ is_direct: true, invite: [invitee] });
+  }
+
+  async createGroup(name: string, invitees: string[]): Promise<string> {
+    const invite = [...new Set(invitees)];
+    if (!name.trim() || !invite.length || invite.some((user) => user === this.account || !/^@[^\s:]+:[^\s]+$/.test(user))) {
+      throw new Error("Gruppenname und gültige Matrix-IDs erforderlich.");
+    }
+    return this.createEncrypted({
+      name: name.trim(), invite,
+      initial_state: [{
+        type: EventType.RoomHistoryVisibility, state_key: "", content: { history_visibility: HistoryVisibility.Joined },
+      }],
+    });
+  }
+
+  private async createEncrypted(options: ICreateRoomOpts): Promise<string> {
     const { room_id } = await this.client.createRoom({
-      preset: Preset.PrivateChat, is_direct: true, invite: [invitee],
-      initial_state: [{ type: EventType.RoomEncryption, state_key: "", content: { algorithm } }],
+      ...options, preset: Preset.PrivateChat, visibility: Visibility.Private,
+      initial_state: [
+        { type: EventType.RoomEncryption, state_key: "", content: { algorithm } },
+        ...(options.initial_state ?? []),
+      ],
     });
     return room_id;
   }
 
   async accept(room: string): Promise<void> { await this.client.joinRoom(room); }
+
+  async loadOlder(roomId: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!this.ready || room?.getMyMembership() !== "join") return;
+    const timeline = room.getLiveTimeline();
+    if (timeline.getPaginationToken(Direction.Backward)) {
+      await this.client.paginateEventTimeline(timeline, { backwards: true, limit: 30 });
+    }
+  }
+
+  private canAcknowledge(event: MatrixEvent): boolean {
+    const id = event.getId();
+    return Boolean(id && event.getSender() && event.getType() === EventType.RoomMessage && event.getSender() !== this.account &&
+      !event.status && !event.isDecryptionFailure() && !event.isRedacted() &&
+      (!event.threadRootId || event.threadRootId === id));
+  }
+
+  private hasAcknowledged(room: Room, id: string): boolean {
+    const previous = room.getReadReceiptForUserId(this.account, true, ReceiptType.Read);
+    const order = previous && room.getUnfilteredTimelineSet().compareEventOrdering(previous.eventId, id);
+    return order !== null && order >= 0;
+  }
+
+  async markRead(roomId: string, id: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    const event = room?.findEventById(id);
+    if (!this.ready || !event || room?.getMyMembership() !== "join" || !this.canAcknowledge(event)) {
+      throw new Error("Lesebestätigung für diese Nachricht nicht verfügbar.");
+    }
+    if (!this.hasAcknowledged(room, id)) await this.client.sendReadReceipt(event, ReceiptType.Read, true);
+  }
 
   async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
     const room = this.client.getRoom(operation.room);

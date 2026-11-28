@@ -17,8 +17,11 @@ let busy = false;
 let writeQueue: Promise<void> = Promise.resolve();
 let visibleRoom: string | undefined;
 let timelineRevision = "";
+let timelineRoom: string | undefined;
 let allowFile = false;
 let selected: Conversation | undefined;
+const loadingHistory = new Set<string>();
+const sendingReceipt = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -87,10 +90,23 @@ async function open(session: Session) {
         <label>Verschlüsselter Chat<input id="invitee" placeholder="@name:server" pattern="@[^\\s:]+:[^\\s]+" required></label>
         <button>Einladen</button>
       </form>
+      <details class="group">
+        <summary>Neue Gruppe</summary>
+        <form id="create-group">
+          <label>Gruppenname<input id="group-name" required maxlength="128"></label>
+          <label>Matrix-IDs, durch Komma getrennt<input id="group-invitees" placeholder="@name:server, @name:server" required></label>
+          <button>Gruppe erstellen</button>
+        </form>
+      </details>
       <nav aria-label="Räume" id="rooms"></nav>
     </aside>
     <section class="conversation">
-      <header><h2 id="room-title"></h2><span id="encryption"></span><button id="join" hidden>Beitreten</button></header>
+      <header>
+        <h2 id="room-title"></h2><span id="encryption"></span>
+        <button id="join" hidden>Beitreten</button>
+        <button id="load-older" hidden>Ältere Nachrichten laden</button>
+        <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
+      </header>
       <div id="timeline" aria-label="Nachrichten"></div>
       <form id="composer">
         <label class="sr-only" for="draft">Nachricht</label>
@@ -134,9 +150,56 @@ async function open(session: Session) {
       submit.disabled = false;
     }
   };
+  element<HTMLFormElement>("create-group").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = element<HTMLFormElement>("create-group");
+    const submit = form.querySelector("button")!;
+    submit.disabled = true;
+    try {
+      const name = element<HTMLInputElement>("group-name").value;
+      const invitees = element<HTMLInputElement>("group-invitees").value.split(",").map((id) => id.trim()).filter(Boolean);
+      await select(await connector.createGroup(name, invitees));
+      form.reset();
+      form.closest("details")!.open = false;
+      status("Gruppe erstellt und Einladungen gesendet.");
+    } catch {
+      status("Gruppe konnte nicht erstellt werden. Gruppenname, Matrix-IDs und Verbindung prüfen.");
+    } finally {
+      submit.disabled = false;
+    }
+  };
   element("join").onclick = async () => {
     if (!state.selected) return;
     try { await connector.accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
+  };
+  element("load-older").onclick = async () => {
+    const room = selected;
+    if (!room?.canLoadOlder || loadingHistory.has(room.id)) return;
+    loadingHistory.add(room.id);
+    updateControls();
+    try {
+      await connector.loadOlder(room.id);
+    } catch {
+      if (state.selected === room.id) status("Ältere Nachrichten konnten nicht geladen werden.");
+    } finally {
+      loadingHistory.delete(room.id);
+      render();
+    }
+  };
+  element("mark-read").onclick = async () => {
+    const room = selected;
+    if (!room?.readTarget || sendingReceipt.has(room.id)) return;
+    sendingReceipt.add(room.id);
+    updateControls();
+    try {
+      await connector.markRead(room.id, room.readTarget);
+      if (state.selected === room.id) status("Öffentliche Lesebestätigung gesendet.");
+    } catch {
+      if (state.selected === room.id) status("Lesebestätigung fehlgeschlagen.");
+    } finally {
+      sendingReceipt.delete(room.id);
+      render();
+    }
   };
   element("draft").oninput = edit;
   element("markdown").onchange = edit;
@@ -223,9 +286,18 @@ function render() {
   if (revision !== timelineRevision) {
     const timeline = element("timeline");
     const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 100;
+    const first = timeline.firstElementChild as HTMLElement | null;
+    const sameRoom = timelineRoom === selected?.id;
+    const older = sameRoom && first?.dataset.eventId && messages[0]?.id !== first.dataset.eventId;
+    const firstOffset = first?.offsetTop ?? 0;
+    const scroll = timeline.scrollTop;
     timeline.replaceChildren(...messages.map((message) => renderMessage(selected!.id, message)));
-    if (nearBottom) timeline.scrollTop = timeline.scrollHeight;
+    const anchor = older && Array.from(timeline.children).find((child) =>
+      (child as HTMLElement).dataset.eventId === first?.dataset.eventId) as HTMLElement | undefined;
+    if (anchor) timeline.scrollTop = scroll + anchor.offsetTop - firstOffset;
+    else if (!sameRoom || nearBottom) timeline.scrollTop = timeline.scrollHeight;
     timelineRevision = revision;
+    timelineRoom = selected?.id;
   }
   updateControls();
 }
@@ -233,6 +305,10 @@ function render() {
 function updateControls() {
   const room = selected;
   const current = draft();
+  element("load-older").hidden = !room?.canLoadOlder;
+  element<HTMLButtonElement>("load-older").disabled = !room || loadingHistory.has(room.id);
+  element("mark-read").hidden = !room?.readTarget;
+  element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id);
   element("composer").hidden = !state.selected || Boolean(room?.invited);
   element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);
@@ -312,6 +388,7 @@ function decorateCode(parent: HTMLElement) {
 
 function renderMessage(room: string, message: Message): HTMLElement {
   const item = document.createElement("article");
+  item.dataset.eventId = message.id;
   const sender = document.createElement("strong");
   sender.textContent = message.sender;
   item.append(sender);
@@ -331,6 +408,12 @@ function renderMessage(room: string, message: Message): HTMLElement {
     open.textContent = "Öffnen: " + message.attachment.name;
     open.onclick = () => void showAttachment(room, message);
     item.append(open);
+  }
+  if (message.readBy?.length) {
+    const seen = document.createElement("small");
+    seen.className = "read-receipt";
+    seen.textContent = "Gelesen von " + message.readBy.join(", ");
+    item.append(seen);
   }
   return item;
 }
