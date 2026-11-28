@@ -127,7 +127,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
   };
   async function launch(device: string) {
     const running = await _electron.launch({
-      args: [...(process.platform === "linux" ? ["--password-store=gnome-libsecret"] : []), "."],
+      args: ["."],
       env: { ...process.env, KOALA_LAB_PROFILE: join(directory, device) },
     });
     opened.add(running);

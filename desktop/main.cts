@@ -29,6 +29,11 @@ protocol.registerSchemesAsPrivileged([{ scheme: "koala", privileges: {
 
 // Automated lab devices use independent Chromium and safeStorage state directories.
 if (process.env.KOALA_LAB_PROFILE) {
+  if (process.platform === "linux") {
+    // Playwright's Electron loader selects the basic password store before app startup.
+    app.commandLine.removeSwitch("password-store");
+    app.commandLine.appendSwitch("password-store", "gnome-libsecret");
+  }
   const profile = resolve(process.env.KOALA_LAB_PROFILE);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   app.setPath("userData", profile);
