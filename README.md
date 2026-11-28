@@ -21,6 +21,15 @@ Der Laborserver bindet nur an Loopback, verwendet eine eigene SQLite-Datenbank u
 ## Prüfen
 
 ```powershell
+git config --local core.hooksPath .githooks
+npm run verify
+```
+
+`npm run verify` prüft und startet das lokale Labor, stellt die Konten bereit, baut den Desktop-Client und führt die End-to-End-Tests aus. Der versionierte Pre-Push-Hook führt denselben Befehl bei jedem Push aus. Er prüft den ausgecheckten Commit und verlangt ein sauberes Arbeitsverzeichnis. Neue Klone aktivieren den Hook einmalig mit dem obigen Git-Befehl.
+
+Einzelne Prüfungen bei bereits gestarteter Laborumgebung
+
+```powershell
 docker compose config --quiet
 npm run typecheck
 npm run build

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.desktop.json --noEmit",
     "build": "tsc -p tsconfig.desktop.json && vite build",
     "start": "electron .",
-    "test:lab": "playwright test"
+    "test:lab": "playwright test",
+    "verify": "node scripts/verify.mjs"
   },
   "dependencies": {
     "@matrix-org/matrix-sdk-crypto-wasm": "18.9.2",
