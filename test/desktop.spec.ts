@@ -18,11 +18,13 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
   let dropSendResponse = true;
   let failUpload = true;
   let lostResponse = false;
+  let suppressOwnEcho = true;
   let failedUpload = false;
   let uploadInspected = false;
   let shortInitialSync = false;
   let shortenedSyncs = 0;
   let historyRequests = 0;
+  let privateReceipts = 0;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -52,6 +54,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
         }
       }
       if (request.method === "GET" && url.pathname.endsWith("/messages")) historyRequests++;
+      if (request.method === "POST" && url.pathname.includes("/receipt/m.read.private/")) privateReceipts++;
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
@@ -91,7 +94,21 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
         response.destroy();
         return;
       }
-      const output = Buffer.from(await upstream.arrayBuffer());
+      let output = Buffer.from(await upstream.arrayBuffer());
+      const failedTransaction = transactions[0]?.split("/").at(-1);
+      if (suppressOwnEcho && failedTransaction && request.method === "GET" &&
+          url.pathname.endsWith("/sync") && upstream.ok && output.length) {
+        // The recipient still sees the event, but Alice learns of acceptance only through the retry.
+        const sync = JSON.parse(output.toString());
+        for (const room of Object.values(sync.rooms?.join ?? {}) as Array<{
+          timeline?: { events?: Array<{ unsigned?: { transaction_id?: string } }> };
+        }>) {
+          if (room.timeline?.events) {
+            room.timeline.events = room.timeline.events.filter((event) => event.unsigned?.transaction_id !== failedTransaction);
+          }
+        }
+        output = Buffer.from(JSON.stringify(sync));
+      }
       upstream.headers.forEach((value, key) => {
         if (!["connection", "content-length", "content-encoding", "transfer-encoding"].includes(key)) {
           response.setHeader(key, value);
@@ -153,6 +170,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
     await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
     expect(transactions.length).toBeGreaterThan(attemptsBeforeRetry);
     expect(new Set(transactions).size).toBe(1);
+    suppressOwnEcho = false;
     await expect(rendered).toHaveCount(1);
 
     original = "**Übergröße 🐨**\n\n```txt\n" + "    ÄÖÜ – 🦘\n".repeat(3800) + "```\n";
@@ -190,7 +208,7 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       await login(charlie.page, homeserver, "charlie");
       await alice.page.getByText("Neue Gruppe", { exact: true }).click();
       await alice.page.getByLabel("Gruppenname").fill(marker + " Gruppe");
-      await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test, @charlie:koalachat.test");
+      await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test");
       await alice.page.getByRole("button", { name: "Gruppe erstellen" }).click();
       await expect(alice.page.locator("#room-title")).toHaveText(marker + " Gruppe");
       const group = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
@@ -210,15 +228,24 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       const beforeJoin = "Nur nach Bobs Beitritt";
       await send(alice.page, beforeJoin);
       await expect(bob.page.locator(".message-body").getByText(beforeJoin, { exact: true })).toBeVisible();
+      await alice.page.getByText("Person hinzufügen", { exact: true }).click();
+      await alice.page.getByLabel("Matrix-ID", { exact: true }).fill("@charlie:koalachat.test");
+      await alice.page.getByRole("button", { name: "Einladung senden", exact: true }).click();
+      await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
       await join(charlie.page);
       const groupMessage = "Verschlüsselte Nachricht an Bob und Charlie";
       await send(alice.page, groupMessage);
       for (const page of [bob.page, charlie.page]) {
         await expect(page.locator(".message-body").getByText(groupMessage, { exact: true })).toBeVisible();
-        await page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
       }
       await expect(charlie.page.locator("#timeline").getByText(beforeJoin, { exact: true })).toHaveCount(0);
       const message = alice.page.locator("#timeline article").filter({ hasText: groupMessage });
+      await charlie.page.getByRole("button", { name: "Privat als gelesen markieren" }).click();
+      await expect(charlie.page.locator("#send-status")).toHaveText("Privat als gelesen markiert.");
+      expect(privateReceipts).toBe(1);
+      await bob.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
+      await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test");
+      await charlie.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
       await expect(message.locator(".read-receipt")).toHaveText("Gelesen von @bob:koalachat.test, @charlie:koalachat.test");
       const latest = "Verschlüsselte Antwort von Charlie";
       await send(charlie.page, latest);
@@ -235,6 +262,18 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
       await bob.page.getByRole("button", { name: "Ältere Nachrichten laden" }).click();
       await expect(older).toBeVisible();
       expect(historyRequests).toBeGreaterThan(0);
+
+      charlie.page.once("dialog", (dialog) => void dialog.accept());
+      await charlie.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
+      await expect(charlie.page.locator(invitation)).toHaveCount(0);
+      await alice.page.locator("#invitee").fill("@charlie:koalachat.test");
+      await alice.page.getByRole("button", { name: "Einladen", exact: true }).click();
+      await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
+      const rejected = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
+      const pendingInvitation = charlie.page.locator(`#rooms [data-room-id="${rejected}"]`);
+      await pendingInvitation.click();
+      await charlie.page.getByRole("button", { name: "Einladung ablehnen", exact: true }).click();
+      await expect(pendingInvitation).toHaveCount(0);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

@@ -22,6 +22,7 @@ let allowFile = false;
 let selected: Conversation | undefined;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
+const changingMembership = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -104,8 +105,17 @@ async function open(session: Session) {
       <header>
         <h2 id="room-title"></h2><span id="encryption"></span>
         <button id="join" hidden>Beitreten</button>
+        <button id="leave" hidden>Raum verlassen</button>
+        <details id="invite-member" hidden>
+          <summary>Person hinzufügen</summary>
+          <form id="invite-member-form">
+            <label>Matrix-ID<input id="new-member" placeholder="@name:server" required></label>
+            <button>Einladung senden</button>
+          </form>
+        </details>
         <button id="load-older" hidden>Ältere Nachrichten laden</button>
         <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
+        <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
       </header>
       <div id="timeline" aria-label="Nachrichten"></div>
       <form id="composer">
@@ -172,6 +182,49 @@ async function open(session: Session) {
     if (!state.selected) return;
     try { await connector.accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
   };
+  element("leave").onclick = async () => {
+    const room = selected;
+    if (!room || changingMembership.has(room.id)) return;
+    if (!room.invited && !window.confirm("Raum verlassen? Für private Räume kann ein erneuter Beitritt eine Einladung erfordern.")) return;
+    changingMembership.add(room.id);
+    updateControls();
+    try {
+      await connector.leave(room.id);
+      if (state.selected === room.id) {
+        delete state.selected;
+        render();
+        status(room.invited ? "Einladung abgelehnt." : "Raum verlassen.");
+        await persist();
+      }
+    } catch {
+      if (state.selected === room.id) status("Mitgliedschaft konnte nicht geändert werden.");
+    } finally {
+      changingMembership.delete(room.id);
+      updateControls();
+    }
+  };
+  element<HTMLFormElement>("invite-member-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected;
+    if (!room?.canSend || changingMembership.has(room.id)) return;
+    const form = element<HTMLFormElement>("invite-member-form");
+    const user = element<HTMLInputElement>("new-member").value.trim();
+    changingMembership.add(room.id);
+    updateControls();
+    try {
+      await connector.invite(room.id, user);
+      if (state.selected === room.id) {
+        form.reset();
+        element<HTMLDetailsElement>("invite-member").open = false;
+        status("Einladung gesendet.");
+      }
+    } catch {
+      if (state.selected === room.id) status("Einladung fehlgeschlagen. Matrix-ID und Raumberechtigungen prüfen.");
+    } finally {
+      changingMembership.delete(room.id);
+      updateControls();
+    }
+  };
   element("load-older").onclick = async () => {
     const room = selected;
     if (!room?.canLoadOlder || loadingHistory.has(room.id)) return;
@@ -186,21 +239,26 @@ async function open(session: Session) {
       render();
     }
   };
-  element("mark-read").onclick = async () => {
+  element("mark-read").onclick = () => void markRead("public");
+  element("mark-read-private").onclick = () => void markRead("private");
+  async function markRead(visibility: "public" | "private") {
     const room = selected;
-    if (!room?.readTarget || sendingReceipt.has(room.id)) return;
+    const target = visibility === "private" ? room?.privateReadTarget : room?.readTarget;
+    if (!room || !target || sendingReceipt.has(room.id)) return;
     sendingReceipt.add(room.id);
     updateControls();
     try {
-      await connector.markRead(room.id, room.readTarget);
-      if (state.selected === room.id) status("Öffentliche Lesebestätigung gesendet.");
+      await connector.markRead(room.id, target, visibility);
+      if (state.selected === room.id) {
+        status(visibility === "private" ? "Privat als gelesen markiert." : "Öffentliche Lesebestätigung gesendet.");
+      }
     } catch {
       if (state.selected === room.id) status("Lesebestätigung fehlgeschlagen.");
     } finally {
       sendingReceipt.delete(room.id);
       render();
     }
-  };
+  }
   element("draft").oninput = edit;
   element("markdown").onchange = edit;
   element("preview-button").onclick = () => {
@@ -276,6 +334,8 @@ function render() {
     visibleRoom = state.selected;
     const current = draft();
     allowFile = false;
+    element<HTMLDetailsElement>("invite-member").open = false;
+    element<HTMLFormElement>("invite-member-form").reset();
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
     element<HTMLTextAreaElement>("draft").value = current?.text ?? "";
     element<HTMLInputElement>("markdown").checked = current?.markdown ?? true;
@@ -305,10 +365,20 @@ function render() {
 function updateControls() {
   const room = selected;
   const current = draft();
+  const membershipBusy = Boolean(room && changingMembership.has(room.id));
+  const leave = element<HTMLButtonElement>("leave");
+  leave.hidden = !room || !connector.ready;
+  leave.disabled = membershipBusy || busy;
+  leave.textContent = room?.invited ? "Einladung ablehnen" : "Raum verlassen";
+  element<HTMLButtonElement>("join").disabled = membershipBusy || !connector.ready;
+  element("invite-member").hidden = !room?.canSend;
+  element<HTMLFormElement>("invite-member-form").querySelector("button")!.disabled = membershipBusy;
   element("load-older").hidden = !room?.canLoadOlder;
   element<HTMLButtonElement>("load-older").disabled = !room || loadingHistory.has(room.id);
   element("mark-read").hidden = !room?.readTarget;
   element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id);
+  element("mark-read-private").hidden = !room?.privateReadTarget;
+  element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id);
   element("composer").hidden = !state.selected || Boolean(room?.invited);
   element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);

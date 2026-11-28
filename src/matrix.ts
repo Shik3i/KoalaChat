@@ -83,6 +83,7 @@ export class MatrixConnector implements Connector {
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
     client.on(RoomEvent.Receipt, update);
+    client.on(RoomEvent.MyMembership, update);
     client.on(MatrixEventEvent.Decrypted, update);
     await client.startClient({ initialSyncLimit: 50 });
     return connector;
@@ -128,10 +129,13 @@ export class MatrixConnector implements Connector {
           return [message];
         });
         const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
+        const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
-          readTarget: latest && !this.hasAcknowledged(room, latest) ? latest : undefined,
+          readTarget: unreadForPublic ? latest : undefined,
+          privateReadTarget: latest && unreadForPublic && !this.hasAcknowledged(room, latest, ReceiptType.ReadPrivate)
+            ? latest : undefined,
           messages,
         };
       });
@@ -167,6 +171,22 @@ export class MatrixConnector implements Connector {
 
   async accept(room: string): Promise<void> { await this.client.joinRoom(room); }
 
+  async invite(roomId: string, user: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!this.canSend(room) || user === this.account || !/^@[^\s:]+:[^\s]+$/.test(user)) {
+      throw new Error("Verschlüsselter Raum und gültige Matrix-ID erforderlich.");
+    }
+    await this.client.invite(roomId, user);
+  }
+
+  async leave(roomId: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!this.ready || !room || !["join", "invite"].includes(room.getMyMembership())) {
+      throw new Error("Raum derzeit nicht verfügbar.");
+    }
+    await this.client.leave(roomId);
+  }
+
   async loadOlder(roomId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!this.ready || room?.getMyMembership() !== "join") return;
@@ -183,24 +203,31 @@ export class MatrixConnector implements Connector {
       (!event.threadRootId || event.threadRootId === id));
   }
 
-  private hasAcknowledged(room: Room, id: string): boolean {
-    const previous = room.getReadReceiptForUserId(this.account, true, ReceiptType.Read);
+  private hasAcknowledged(room: Room, id: string, type: ReceiptType.Read | ReceiptType.ReadPrivate): boolean {
+    const previous = room.getReadReceiptForUserId(this.account, true, type);
     const order = previous && room.getUnfilteredTimelineSet().compareEventOrdering(previous.eventId, id);
     return order !== null && order >= 0;
   }
 
-  async markRead(roomId: string, id: string): Promise<void> {
+  async markRead(roomId: string, id: string, visibility: "public" | "private"): Promise<void> {
     const room = this.client.getRoom(roomId);
     const event = room?.findEventById(id);
     if (!this.ready || !event || room?.getMyMembership() !== "join" || !this.canAcknowledge(event)) {
       throw new Error("Lesebestätigung für diese Nachricht nicht verfügbar.");
     }
-    if (!this.hasAcknowledged(room, id)) await this.client.sendReadReceipt(event, ReceiptType.Read, true);
+    const type = visibility === "private" ? ReceiptType.ReadPrivate : ReceiptType.Read;
+    if (!this.hasAcknowledged(room, id, type)) await this.client.sendReadReceipt(event, type, true);
+  }
+
+  private acceptedInSync(room: Room, transaction: string): boolean {
+    return room.getLiveTimeline().getEvents().some((event) => !event.status && event.isEncrypted() &&
+      event.getSender() === this.account && event.getUnsigned().transaction_id === transaction);
   }
 
   async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    if (this.acceptedInSync(room, operation.id)) return;
     let content: RoomMessageEventContent;
     if (operation.asFile) {
       const bytes = encoder.encode(operation.text);
@@ -234,7 +261,10 @@ export class MatrixConnector implements Connector {
     }
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     try {
-      await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
+      const { event_id } = await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
+      if (!event_id && !this.acceptedInSync(room, operation.id)) {
+        throw new Error("Matrix hat keine Annahme bestätigt.");
+      }
     } catch (error) {
       const pending = room.getLiveTimeline().getEvents()
         .find((event) => event.getTxnId() === operation.id && event.status === EventStatus.NOT_SENT);
