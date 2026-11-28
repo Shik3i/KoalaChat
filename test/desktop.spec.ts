@@ -27,6 +27,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let historyRequests = 0;
   let privateReceipts = 0;
   let directoryRequests = 0;
+  const replyTargets: string[] = [];
+  const replyText = "Antwort bleibt verschlüsselt 🐨";
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -61,6 +63,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
+        const relation = JSON.parse(body.toString())["m.relates_to"];
+        if (relation?.["m.in_reply_to"]) {
+          replyTargets.push(relation["m.in_reply_to"].event_id);
+          expect(body.includes(replyText)).toBe(false);
+        }
         if (!original) transactions.push(url.pathname);
         if (dropSendResponse && lostResponse) {
           response.destroy();
@@ -263,6 +270,30 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       return contents?.equals(Buffer.from(original!)) ?? false;
     }).toBe(true);
     await expect(attachment).toHaveCount(1);
+    await bob.page.getByRole("button", { name: "Schließen" }).click();
+    await test.step("Persist an encrypted reply and link it to the original event", async () => {
+      const quote = bob.page.locator("#timeline article").filter({ hasText: marker });
+      const event = await quote.getAttribute("data-event-id");
+      await bob.page.locator("#draft").fill(replyText);
+      await quote.getByRole("button", { name: "Antworten", exact: true }).click();
+      await expect(bob.page.locator("#composer-relation")).toContainText(marker);
+      await bob.page.getByRole("button", { name: "Antwortbezug entfernen" }).click();
+      await expect(bob.page.locator("#composer-relation")).toBeHidden();
+      await expect(bob.page.locator("#draft")).toHaveValue(replyText);
+      await quote.getByRole("button", { name: "Antworten", exact: true }).click();
+      await close(bob.running);
+      bob = await launch("bob");
+      await expect(bob.page.locator("#composer-relation")).toContainText(marker);
+      await expect(bob.page.locator("#draft")).toHaveValue(replyText);
+      await bob.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(bob.page.locator("#composer-relation")).toBeHidden();
+      const reply = alice.page.locator("#timeline article").filter({ hasText: replyText });
+      await expect(reply).toHaveCount(1);
+      await expect(reply.locator(".reply-quote")).toContainText(marker);
+      expect(replyTargets).toEqual([event]);
+      await reply.locator(".reply-quote").click();
+      await expect(alice.page.locator(`#timeline [data-event-id="${event}"]`)).toBeFocused();
+    });
 
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       const charlie = await launch("charlie");
@@ -302,7 +333,6 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         await page.getByRole("button", { name: "Senden", exact: true }).click();
         await expect(page.locator("#send-status")).toHaveText("Vom Server angenommen");
       };
-      await bob.page.getByRole("button", { name: "Schließen" }).click();
       await join(bob.page);
       const beforeJoin = "Nur nach Bobs Beitritt";
       await send(alice.page, beforeJoin);

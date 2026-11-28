@@ -1,13 +1,13 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { InvalidReply, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
-type RoomDraft = { text: string; markdown: boolean; pending?: Operation };
+type RoomDraft = { text: string; markdown: boolean; replyTo?: string; pending?: Operation };
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
   drafts: Record<string, RoomDraft>;
@@ -256,6 +256,14 @@ async function open(session: Session) {
   };
   element("send-file").onclick = () => void submit(true);
   element("retry").onclick = () => void submit();
+  element("cancel-relation").onclick = () => {
+    const current = draft();
+    if (!current || current.pending || busy) return;
+    delete current.replyTo;
+    updateControls();
+    element("draft").focus();
+    void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
+  };
   render();
 }
 
@@ -466,6 +474,26 @@ function draft(): RoomDraft | undefined {
   return state.selected ? state.drafts[state.selected] ??= { text: "", markdown: true } : undefined;
 }
 
+function senderName(message: Message): string {
+  return message.sender === connector.account ? "Du" : message.senderName ||
+    message.sender.replace(/^@/, "").split(":")[0] || "Unbekannt";
+}
+
+function excerpt(message?: Message): string {
+  if (!message) return "Bezugsnachricht nicht geladen";
+  if (message.missingKeys) return "Verschlüsselte Nachricht";
+  return message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 140) || "Nachricht";
+}
+
+function reply(room: string, message: Message) {
+  const current = draft();
+  if (selected?.id !== room || !selected.canSend || !current || current.pending || busy) return;
+  current.replyTo = message.id;
+  updateControls();
+  element("draft").focus();
+  void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
+}
+
 function edit() {
   const current = draft();
   if (!current) return;
@@ -538,7 +566,10 @@ function render() {
     const older = sameRoom && first?.dataset.eventId && messages[0]?.id !== first.dataset.eventId;
     const firstOffset = first?.offsetTop ?? 0;
     const scroll = timeline.scrollTop;
-    timeline.replaceChildren(...messages.map((message) => renderMessage(selected!.id, message)));
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    timeline.replaceChildren(...messages.map((message) => renderMessage(
+      selected!.id, message, message.replyTo ? byId.get(message.replyTo) : undefined,
+    )));
     const anchor = older && Array.from(timeline.children).find((child) =>
       (child as HTMLElement).dataset.eventId === first?.dataset.eventId) as HTMLElement | undefined;
     if (anchor) timeline.scrollTop = scroll + anchor.offsetTop - firstOffset;
@@ -579,6 +610,13 @@ function updateControls() {
   element("retry").hidden = !current?.pending;
   element<HTMLButtonElement>("send-file").disabled = busy || !room?.canSend || Boolean(current?.pending);
   element("send-file").hidden = !allowFile;
+  const target = current?.replyTo ? room?.messages.find((message) => message.id === current.replyTo) : undefined;
+  element("composer-relation").hidden = !current?.replyTo;
+  element("composer-relation-title").textContent = target ? "Antwort an " + senderName(target) : "Antwort";
+  element("composer-relation-text").textContent = excerpt(target);
+  element<HTMLButtonElement>("cancel-relation").disabled = busy || Boolean(current?.pending);
+  const locked = busy || !room?.canSend || Boolean(current?.pending);
+  for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) button.disabled = locked;
 }
 
 async function submit(asFile?: boolean) {
@@ -587,6 +625,7 @@ async function submit(asFile?: boolean) {
   if (!current || !room || busy || (!current.pending && !current.text.trim())) return;
   const operation = current.pending ?? {
     id: crypto.randomUUID(), room, text: current.text, markdown: current.markdown, asFile: Boolean(asFile),
+    replyTo: current.replyTo,
   };
   busy = true;
   current.pending = operation;
@@ -597,11 +636,13 @@ async function submit(asFile?: boolean) {
     if (state.selected === room) status("In Übertragung");
     await connector.send(operation, persist);
     current.text = "";
+    delete current.replyTo;
     delete current.pending;
     try {
       await persist();
     } catch {
       current.text = operation.text;
+      current.replyTo = operation.replyTo;
       current.pending = operation;
       throw new Error("Sendestatus konnte nicht gespeichert werden.");
     }
@@ -612,13 +653,14 @@ async function submit(asFile?: boolean) {
       status("Vom Server angenommen");
     }
   } catch (error) {
-    if (error instanceof TooLarge && !operation.asFile) {
+    if (error instanceof InvalidReply || (error instanceof TooLarge && !operation.asFile)) {
       delete current.pending;
       try {
         await persist();
         if (state.selected === room) {
-          allowFile = true;
-          status("Nachricht zu groß · Als Textdatei senden");
+          allowFile = error instanceof TooLarge;
+          status(allowFile ? "Nachricht zu groß · Als Textdatei senden" :
+            "Bezugsnachricht nicht verfügbar. Entferne den Antwortbezug, um den Entwurf zu verwenden.");
         }
       } catch {
         current.pending = operation;
@@ -649,15 +691,16 @@ function decorateCode(parent: HTMLElement) {
   }
 }
 
-function renderMessage(room: string, message: Message): HTMLElement {
+function renderMessage(room: string, message: Message, quoted?: Message): HTMLElement {
   const item = document.createElement("article");
   item.dataset.eventId = message.id;
+  item.tabIndex = -1;
   const mine = message.sender === connector.account;
   item.classList.toggle("outgoing", mine);
   const meta = document.createElement("div");
   meta.className = "message-meta";
   const sender = document.createElement("strong");
-  sender.textContent = mine ? "Du" : message.senderName || message.sender.replace(/^@/, "").split(":")[0];
+  sender.textContent = senderName(message);
   sender.title = message.sender;
   meta.append(sender);
   const date = new Date(message.timestamp);
@@ -668,6 +711,26 @@ function renderMessage(room: string, message: Message): HTMLElement {
     meta.append(time);
   }
   item.append(meta);
+  if (message.replyTo) {
+    const quote = document.createElement(quoted ? "button" : "div");
+    quote.className = "reply-quote";
+    if (quote instanceof HTMLButtonElement) {
+      quote.type = "button";
+      quote.onclick = () => {
+        const target = element("timeline").querySelector<HTMLElement>(
+          `[data-event-id="${CSS.escape(message.replyTo!)}"]`,
+        );
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "nearest" });
+      };
+    }
+    const name = document.createElement("b");
+    name.textContent = quoted ? senderName(quoted) : "Antwort";
+    const sample = document.createElement("span");
+    sample.textContent = excerpt(quoted);
+    quote.append(name, sample);
+    item.append(quote);
+  }
   const body = document.createElement("div");
   body.className = "message-body";
   if (message.missingKeys) {
@@ -693,6 +756,14 @@ function renderMessage(room: string, message: Message): HTMLElement {
     seen.setAttribute("aria-label", seen.title);
     seen.textContent = message.readBy.length === 1 ? "Gelesen" : `Gelesen · ${message.readBy.length}`;
     item.append(seen);
+  }
+  if (message.canReply) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action";
+    action.textContent = "Antworten";
+    action.onclick = () => reply(room, message);
+    item.append(action);
   }
   return item;
 }

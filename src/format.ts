@@ -9,6 +9,7 @@ export function safeHtml(html: string): string {
       "li", "blockquote", "a", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "hr"],
     ALLOWED_ATTR: ["href", "title", "start", "class"],
     ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    ADD_FORBID_CONTENTS: ["mx-reply"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });

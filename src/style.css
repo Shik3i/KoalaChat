@@ -205,6 +205,27 @@ summary::-webkit-details-marker { display: none; }
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
 .message-meta time, .read-receipt { color: var(--muted); }
 .read-receipt { display: block; margin-top: .3rem; }
+.message-action { margin-top: .25rem; padding: .14rem .3rem; border-color: transparent; background: transparent; color: var(--muted); font-size: .74rem; }
+.reply-quote, .composer-relation {
+  min-width: 0;
+  padding: .3rem .55rem;
+  border: 0;
+  border-left: 2px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .8rem;
+  text-align: left;
+}
+.reply-quote { display: block; width: 100%; margin: .2rem 0 .35rem; }
+.reply-quote b, .reply-quote span, .composer-relation strong, .composer-relation span {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.reply-quote b, .composer-relation strong { color: var(--accent); }
+.composer-relation { display: flex; align-items: center; justify-content: space-between; gap: .45rem; }
+.composer-relation > div { min-width: 0; }
+.composer-relation button { flex: none; width: 1.7rem; height: 1.7rem; }
+.composer-relation svg { width: 1rem; height: 1rem; }
 .message-body { overflow-wrap: anywhere; white-space: pre-wrap; font-family: var(--message-font); }
 .message-body.formatted { white-space: normal; }
 .message-body p { margin: .2rem 0; }

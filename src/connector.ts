@@ -6,6 +6,8 @@ export type Message = {
   body: string;
   html?: string;
   missingKeys?: boolean;
+  replyTo?: string;
+  canReply?: boolean;
   readBy?: string[];
   attachment?: { name: string; text: boolean };
 };
@@ -35,6 +37,7 @@ export type Operation = {
   text: string;
   markdown: boolean;
   asFile: boolean;
+  replyTo?: string;
   uploaded?: { url: string; encryption: string };
 };
 
@@ -56,3 +59,4 @@ export interface Connector {
 }
 
 export class TooLarge extends Error {}
+export class InvalidReply extends Error {}

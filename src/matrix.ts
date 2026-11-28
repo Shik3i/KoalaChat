@@ -1,5 +1,5 @@
 import {
-  ClientEvent, ContentHelpers, createClient, Direction, EventStatus, EventType, HistoryVisibility,
+  ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility,
   MatrixEventEvent, MatrixError, MsgType, Preset, RoomEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
@@ -8,7 +8,7 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { InvalidReply, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format } from "./format";
 
 const silent = () => {};
@@ -20,6 +20,7 @@ const algorithm = "m.megolm.v1.aes-sha2";
 const fileLimit = 5 * 1024 * 1024;
 const matrixId = /^@[^\s:]+:[^\s]+$/u;
 const favoriteTag = "m.favourite";
+const replyFallback = /^(?:> <(?:\* )?@[^>]+>[^\n]*\n)(?:>[^\n]*\n)*\n/u;
 
 export type Session = {
   baseUrl: string;
@@ -128,10 +129,12 @@ export class MatrixConnector implements Connector {
           if (event.status || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
           const content = event.getContent();
           const sender = event.getSender() ?? "";
+          const replyTo = typeof event.replyEventId === "string" ? event.replyEventId : undefined;
           const message: Message = {
             id: event.getId() ?? "", sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
-            body: typeof content.body === "string" ? content.body : "",
+            body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
             missingKeys: event.isDecryptionFailure(),
+            replyTo, canReply: this.canReplyTo(event),
           };
           if (message.sender === this.account) message.readBy = readers.get(message.id)?.sort();
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
@@ -282,10 +285,31 @@ export class MatrixConnector implements Connector {
       event.getSender() === this.account && event.getUnsigned().transaction_id === transaction);
   }
 
+  private canReplyTo(event: MatrixEvent): boolean {
+    const id = event.getId();
+    return Boolean(id && event.getType() === EventType.RoomMessage && !event.status &&
+      !event.isState() && !event.isRedacted() && !event.isDecryptionFailure() &&
+      (!event.threadRootId || event.threadRootId === id));
+  }
+
+  private async replyTarget(room: Room, id: string): Promise<void> {
+    const local = room.findEventById(id);
+    if (local && this.canReplyTo(local)) return;
+    if (local?.isRedacted() || !id.startsWith("$")) throw new InvalidReply();
+    const event = await this.client.fetchRoomEvent(room.roomId, id).catch((error: unknown) => {
+      if (error instanceof MatrixError && error.httpStatus === 404) throw new InvalidReply();
+      throw error;
+    });
+    if (event.unsigned?.redacted_because || event.state_key !== undefined ||
+        ![EventType.RoomMessage, EventType.RoomMessageEncrypted].includes(event.type as EventType) ||
+        event.content?.["m.relates_to"]?.rel_type === "m.thread") throw new InvalidReply();
+  }
+
   async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     if (this.acceptedInSync(room, operation.id)) return;
+    if (operation.replyTo) await this.replyTarget(room, operation.replyTo);
     let content: RoomMessageEventContent;
     if (operation.asFile) {
       const bytes = encoder.encode(operation.text);
@@ -313,10 +337,13 @@ export class MatrixConnector implements Connector {
         info: { size: bytes.byteLength, mimetype: "text/plain" },
       };
     } else {
-      content = operation.markdown ? ContentHelpers.makeHtmlMessage(operation.text, format(operation.text)) :
-        ContentHelpers.makeTextMessage(operation.text);
-      if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) throw new TooLarge();
+      content = { msgtype: MsgType.Text, body: operation.text };
+      if (operation.markdown) content = {
+        ...content, format: "org.matrix.custom.html", formatted_body: format(operation.text),
+      };
     }
+    if (operation.replyTo) content = { ...content, "m.relates_to": { "m.in_reply_to": { event_id: operation.replyTo } } };
+    if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) throw new TooLarge();
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     try {
       const { event_id } = await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);

@@ -88,6 +88,10 @@ export const workspace = `
     <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
     <div id="timeline" aria-label="Nachrichten" hidden></div>
     <form id="composer" hidden>
+      <div id="composer-relation" class="composer-relation" hidden>
+        <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>
+        <button type="button" id="cancel-relation" class="icon-button" aria-label="Antwortbezug entfernen">${icon("close")}</button>
+      </div>
       <label class="sr-only" for="draft">Nachricht</label>
       <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
