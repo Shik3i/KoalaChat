@@ -20,6 +20,8 @@ jobs:
           sudo apt-get install -y xvfb dbus-x11 gnome-keyring libsecret-tools
       - run: npm ci
       - name: Test Electron with an unlocked system keyring
+        env:
+          XDG_CURRENT_DESKTOP: GNOME
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           dbus-run-session -- xvfb-run -a sh -ec '

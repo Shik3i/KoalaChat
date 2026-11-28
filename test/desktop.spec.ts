@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 async function login(page: Page, homeserver: string, account: string) {
+  await expect(page.locator("#app")).toContainText("Homeserver");
   await page.getByLabel("Homeserver").fill(homeserver);
   await page.getByLabel("Benutzername").fill(account);
   await page.getByLabel("Passwort").fill(account + "-koalachat-lab");
@@ -126,11 +127,19 @@ test("encrypted desktop messaging, recovery, group membership, receipts and hist
   };
   async function launch(device: string) {
     const running = await _electron.launch({
-      args: [".", ...(process.platform === "linux" ? ["--password-store=gnome-libsecret"] : [])],
+      args: [...(process.platform === "linux" ? ["--password-store=gnome-libsecret"] : []), "."],
       env: { ...process.env, KOALA_LAB_PROFILE: join(directory, device) },
     });
     opened.add(running);
-    return { running, page: await running.firstWindow() };
+    const page = await running.firstWindow();
+    if (process.platform === "linux") {
+      const storage = await running.evaluate(({ safeStorage }) => ({
+        available: safeStorage.isEncryptionAvailable(),
+        backend: safeStorage.getSelectedStorageBackend(),
+      }));
+      expect(storage).toEqual({ available: true, backend: "gnome_libsecret" });
+    }
+    return { running, page };
   }
   try {
     await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
