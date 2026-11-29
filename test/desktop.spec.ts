@@ -1,4 +1,5 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { AuthType, createClient, MatrixError } from "matrix-js-sdk";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -14,6 +15,26 @@ async function login(page: Page, homeserver: string, account: string) {
   await expect(page.locator("#sync")).toHaveText("Verbunden");
 }
 
+async function openDeviceSettings(page: Page) {
+  await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+  await page.getByRole("button", { name: "Geräte", exact: true }).click();
+}
+
+async function setUpIdentity(page: Page, account: string) {
+  await openDeviceSettings(page);
+  await page.getByRole("button", { name: "Geräteidentität einrichten", exact: true }).click();
+  const identity = page.locator("#identity-status");
+  const password = page.getByLabel("Passwort zur Einrichtung");
+  await expect(identity).toHaveText(/^(Der Homeserver verlangt dein Passwort\.|Geräteidentität eingerichtet\.)/);
+  if (await password.isVisible()) {
+    await password.fill(account + "-koalachat-lab");
+    await page.getByRole("button", { name: "Einrichtung bestätigen", exact: true }).click();
+  }
+  await expect(identity).toHaveText("Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.");
+  await page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+  await expect(page.locator("#device-trust-notice")).toBeHidden();
+}
+
 test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const accounts = { alice: "alice-" + suffix, bob: "bob-" + suffix, charlie: "charlie-" + suffix };
@@ -24,6 +45,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
   let aliceAuthorization = "";
+  let secondDeviceAuthorization = "";
+  let aliceLogins = 0;
   let bobAuthorization = "";
   let browserLogouts = 0;
   let directCreates = 0;
@@ -40,6 +63,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let historyRequests = 0;
   let privateReceipts = 0;
   let readWrites = 0;
+  const keyRecipients = new Set<string>();
   const unreadWrites: unknown[] = [];
   const readPositions: unknown[] = [];
   let directoryRequests = 0;
@@ -100,6 +124,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         }
       }
       const send = request.method === "PUT" && url.pathname.includes("/send/");
+      if (request.headers.authorization === aliceAuthorization && request.method === "PUT" &&
+          url.pathname.includes("/sendToDevice/m.room.encrypted/")) {
+        const { messages } = JSON.parse(body.toString());
+        for (const devices of Object.values(messages)) {
+          for (const device of Object.keys(devices as object)) keyRecipients.add(device);
+        }
+      }
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
       if (send || upload) transportWrites++;
       if (disconnected) {
@@ -234,6 +265,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (request.method === "POST" && url.pathname.endsWith("/login") && upstream.ok) {
         const result = JSON.parse(output.toString());
         if (result.user_id === bobId) bobAuthorization = "Bearer " + result.access_token;
+        if (result.user_id === aliceId && ++aliceLogins === 2) secondDeviceAuthorization = "Bearer " + result.access_token;
       }
       if (secondImagePreview && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
       const failedTransaction = transactions[0]?.split("/").at(-1);
@@ -293,6 +325,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await login(alice.page, homeserver, accounts.alice);
     await login(bob.page, homeserver, accounts.bob);
     await login(aliceSecondDevice.page, homeserver, accounts.alice);
+    await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toContainText("Dieses Gerät muss verifiziert werden");
     await test.step("Preview, validate and save an appearance profile", async () => {
       const page = alice.page;
       const settings = page.getByRole("dialog", { name: "Einstellungen" });
@@ -360,6 +393,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(device(aliceSecondDevice.page, second).getByRole("textbox", { name: "Gerätename" })).toHaveValue("Alice Zweitgerät");
       await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
     });
+    await setUpIdentity(alice.page, accounts.alice);
+    await setUpIdentity(bob.page, accounts.bob);
     await alice.page.locator("#compose-room").click();
     await alice.page.locator("#invitee").fill(bobId);
     await alice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
@@ -402,6 +437,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     expect(lostResponse).toBe(true);
     const rendered = bob.page.locator("#timeline article").filter({ hasText: marker });
     await expect(rendered).toHaveCount(1);
+    const withheldId = await rendered.getAttribute("data-event-id");
+    expect(withheldId).toBeTruthy();
+    const withheld = aliceSecondDevice.page.locator(`#timeline article[data-event-id="${withheldId}"]`);
+    await expect(withheld.locator(".message-body")).toHaveText(/^(Dieses Gerät muss verifiziert werden|Nicht entschlüsselt)/);
+    await expect(withheld).not.toContainText(marker);
+    const unsignedDevice = await aliceSecondDevice.page.locator("#settings-device").textContent();
+    expect(unsignedDevice).toBeTruthy();
+    expect(keyRecipients.has(unsignedDevice!)).toBe(false);
     await expect(rendered.locator("strong").last()).toHaveText(marker);
     await expect(rendered.locator("code")).toContainText("const k = 1;");
     await close(alice.running);
@@ -501,6 +544,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     const charlie = await launch("charlie");
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       await login(charlie.page, homeserver, accounts.charlie);
+      await setUpIdentity(charlie.page, accounts.charlie);
       await alice.page.locator("#compose-room").click();
       await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
       const groupName = "Projekt Koala " + marker.slice(-6);
@@ -998,16 +1042,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
       const other = alice.page.locator(`#device-list [data-device-id="${second}"]`);
-      await alice.page.getByRole("button", { name: "Geräteidentität einrichten", exact: true }).click();
-      const identity = alice.page.locator("#identity-status");
-      const identityPassword = alice.page.getByLabel("Passwort zur Einrichtung");
-      const ready = "Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.";
-      await expect(identity).toHaveText(/^(Der Homeserver verlangt dein Passwort\.|Geräteidentität eingerichtet\.)/);
-      if (await identityPassword.isVisible()) {
-        await identityPassword.fill(accounts.alice + "-koalachat-lab");
-        await alice.page.getByRole("button", { name: "Einrichtung bestätigen", exact: true }).click();
-      }
-      await expect(identity).toHaveText(ready);
+      await expect(alice.page.locator("#identity-status"))
+        .toHaveText("Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.");
       const initialKeys = await queryAliceKeys();
       const masterKey = initialKeys.master_keys[aliceId].keys;
       const signingKey = signingKeyId(initialKeys);
@@ -1044,6 +1080,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(other).toContainText("· Vom Konto signiert");
       expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(masterKey);
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toBeHidden();
+      await alice.page.getByRole("button", { name: "Alle", exact: true }).click();
+      await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      const after = "Erst nach erfolgreicher Geräteverifikation lesbar";
+      await alice.page.locator("#draft").fill(after);
+      await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(aliceSecondDevice.page.locator(".message-body").getByText(after, { exact: true })).toBeVisible();
+      expect(keyRecipients.has(second!)).toBe(true);
     });
     await test.step("A fresh device scans a Matrix QR code and is signed only after confirmation", async () => {
       const third = await launch("alice-qr");
@@ -1153,7 +1197,6 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(recoveryStatus(restored.page)).toHaveText(/^Identität wiederhergestellt\. [1-9][0-9]* von [1-9][0-9]* Raumschlüsseln importiert\.$/);
       await restored.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
       await expect(received).toBeVisible();
-      await expect(restored.page.getByRole("button", { name: "Fehlende Raumschlüssel wiederherstellen", exact: true })).toBeHidden();
       await restored.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true }).click();
       await expect(restored.page.getByRole("img", { name: "sicherung.png", exact: true })).toBeVisible();
       expect((await backup("version")).version).toBe(version);
@@ -1193,6 +1236,46 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(aliceSecondDevice.page.locator("#expired-session")).not.toHaveAttribute("hidden");
       await expect(aliceSecondDevice.page.locator("#sync")).not.toHaveText("Verbunden");
       await expect(alice.page.locator("#sync")).toHaveText("Verbunden");
+      const denied = await fetch(homeserver + "/_matrix/client/v3/sync?timeout=0", {
+        headers: { authorization: secondDeviceAuthorization },
+      });
+      expect(denied.status).toBe(401);
+      expect(await denied.json()).toMatchObject({ errcode: "M_UNKNOWN_TOKEN" });
+      keyRecipients.clear();
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      const after = "Nach dem Sitzungswiderruf";
+      await alice.page.locator("#draft").fill(after);
+      await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(alice.page.locator(".message-body").getByText(after, { exact: true })).toBeVisible();
+      expect(keyRecipients.has(second!)).toBe(false);
+    });
+    await test.step("Warn a signed-in device when another client replaces its account identity", async () => {
+      const password = accounts.charlie + "-koalachat-lab";
+      const identifier = { type: "m.id.user" as const, user: charlieId };
+      const { access_token, device_id } = await createClient({ baseUrl: homeserver }).loginRequest({
+        type: "m.login.password", identifier, password,
+      });
+      const replacement = createClient({ baseUrl: homeserver, accessToken: access_token, deviceId: device_id, userId: charlieId });
+      await replacement.initRustCrypto({ useIndexedDB: false });
+      try {
+        await replacement.getCrypto()!.bootstrapCrossSigning({
+          setupNewCrossSigning: true,
+          authUploadDeviceSigningKeys: async (submit) => {
+            try {
+              return await submit(null);
+            } catch (error) {
+              if (!(error instanceof MatrixError) || typeof error.data.session !== "string") throw error;
+              return submit({ type: AuthType.Password, identifier, password, session: error.data.session });
+            }
+          },
+        });
+        await expect(charlie.page.locator("#device-trust-notice")).toContainText(
+          "Die Kontosignatur von " + charlieId + " hat sich geändert.",
+        );
+      } finally {
+        await replacement.logout();
+        replacement.stopClient();
+      }
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

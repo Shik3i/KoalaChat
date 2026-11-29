@@ -1,6 +1,6 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { AttachmentAccessError, InvalidRelation, TooLarge, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
@@ -24,7 +24,7 @@ type State = {
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
-let connector: Connector;
+let connector: MatrixConnector;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
 let state: State = { drafts: {} };
@@ -133,6 +133,11 @@ async function open(session: Session) {
   });
   connector = sessionConnector;
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
+  const trustNotice = element("device-trust-notice");
+  trustNotice.querySelector("button")!.onclick = () => {
+    element("open-settings").click();
+    document.querySelector<HTMLButtonElement>('[data-settings-page="devices"]')!.click();
+  };
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
       ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
@@ -767,6 +772,12 @@ function render() {
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   if (fresh) timelineCache.remember(roomList, state.selected);
   selected = roomList.find((room) => room.id === state.selected);
+  const trustNotice = element("device-trust-notice");
+  const changedIdentity = connector.changedIdentityIn(selected?.id);
+  const trustMessage = changedIdentity ? "Die Kontosignatur von " + changedIdentity + " hat sich geändert." :
+    connector.deviceNeedsVerification ? "Dieses Gerät muss verifiziert werden, um neue Raumschlüssel zu erhalten." : "";
+  if (trustNotice.firstElementChild!.textContent !== trustMessage) trustNotice.firstElementChild!.textContent = trustMessage;
+  trustNotice.hidden = !trustMessage;
   renderSidebar();
   element("sync").textContent = fresh ? "Verbunden" : roomList.length ? "Offline · gespeicherter Verlauf" : "Synchronisiere …";
   element("sync").dataset.connected = String(connector.ready);
@@ -795,7 +806,7 @@ function render() {
     loadComposer(current);
   }
   const messages = selected?.messages ?? [];
-  element("missing-room-keys").hidden = !fresh || !messages.some((message) => message.missingKeys);
+  element("missing-room-keys").hidden = !fresh || !messages.some((message) => message.missingKeys && !message.trustIssue);
   const readPosition = selected?.readPosition;
   const revision = JSON.stringify([selected?.id, fresh, readPosition, messages]);
   if (revision !== timelineRevision) {
@@ -1034,7 +1045,11 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
   const body = document.createElement("div");
   body.className = "message-body";
   if (message.missingKeys) {
-    body.textContent = "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
+    body.textContent = message.trustIssue === "recipient" ? "Dieses Gerät muss verifiziert werden." :
+      message.trustIssue === "sender" ? "Das sendende Gerät ist nicht vom Konto signiert." :
+      message.trustIssue === "unknown-sender" ? "Das sendende Gerät konnte nicht bestätigt werden." :
+      message.trustIssue === "identity" ? "Die Kontosignatur des Absenders hat sich geändert." :
+      "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
   } else if (message.html) {
     body.classList.add("formatted");
     body.innerHTML = safeHtml(message.html);

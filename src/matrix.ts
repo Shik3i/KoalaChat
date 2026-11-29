@@ -7,7 +7,7 @@ import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matri
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
-import { CryptoEvent, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
+import { CryptoEvent, DecryptionFailureCode, OnlySignedDevicesIsolationMode, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
 import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
@@ -85,6 +85,8 @@ export class MatrixConnector implements Connector {
   private readonly openingDirect = new Map<string, Promise<{ room: string; created: boolean }>>();
   private directWrites: Promise<void> = Promise.resolve();
   private recoveryBusy = false;
+  private currentDeviceSigned?: boolean;
+  private readonly changedIdentities = new Set<string>();
   private constructor(private readonly client: MatrixClient, private readonly session: Session,
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>()) {}
 
@@ -104,6 +106,30 @@ export class MatrixConnector implements Connector {
     });
     const connector = new MatrixConnector(client, session, recoveryKeys);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
+    const crypto = client.getCrypto()!;
+    crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
+    let deviceStatusRequest = 0;
+    const refreshCurrentDevice = async () => {
+      const request = ++deviceStatusRequest;
+      const trust = await crypto.getDeviceVerificationStatus(session.userId, session.deviceId);
+      const signed = trust?.signedByOwner ?? false;
+      if (request !== deviceStatusRequest || connector.currentDeviceSigned === signed) return;
+      connector.currentDeviceSigned = signed;
+      update();
+    };
+    const refreshTrust = () => { void refreshCurrentDevice().catch(silent); };
+    client.on(CryptoEvent.DevicesUpdated, (users) => {
+      if (users.includes(session.userId)) refreshTrust();
+    });
+    client.on(CryptoEvent.UserTrustStatusChanged, (userId, trust) => {
+      if (trust.needsUserApproval || (trust.wasCrossSigningVerified() && !trust.isCrossSigningVerified())) {
+        connector.changedIdentities.add(userId);
+      } else {
+        connector.changedIdentities.delete(userId);
+      }
+      if (userId === session.userId) refreshTrust();
+      update();
+    });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
       connector.synced = false;
       client.stopClient();
@@ -112,6 +138,7 @@ export class MatrixConnector implements Connector {
     });
     client.on(ClientEvent.Sync, (state) => {
       connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
+      if (state === SyncState.Prepared) refreshTrust();
       update();
     });
     client.on(ClientEvent.Room, update);
@@ -133,6 +160,14 @@ export class MatrixConnector implements Connector {
 
   get account(): string { return this.session.userId; }
   get ready(): boolean { return this.synced; }
+
+  get deviceNeedsVerification(): boolean { return this.currentDeviceSigned === false; }
+
+  changedIdentityIn(roomId?: string): string | undefined {
+    if (this.changedIdentities.has(this.account)) return this.account;
+    return roomId ? this.client.getRoom(roomId)?.getJoinedMembers()
+      .find(({ userId }) => this.changedIdentities.has(userId))?.userId : undefined;
+  }
 
   async devices() {
     const crypto = this.client.getCrypto();
@@ -408,10 +443,15 @@ export class MatrixConnector implements Connector {
           const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent() ?? {};
           const sender = event.getSender() ?? "";
           const replyTo = typeof event.replyEventId === "string" ? event.replyEventId : undefined;
+          const failure = event.decryptionFailureReason;
           const message: Message = {
             id, sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
             body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
             missingKeys: event.isDecryptionFailure(),
+            trustIssue: failure === DecryptionFailureCode.MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE ? "recipient" :
+              failure === DecryptionFailureCode.UNSIGNED_SENDER_DEVICE ? "sender" :
+              failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
+              failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
             replyTo, canReply: this.canReplyTo(event),
             canEdit: content.msgtype === MsgType.Text && this.canEdit(event), edited: Boolean(replacement),
             canRemove: this.canRemove(event),

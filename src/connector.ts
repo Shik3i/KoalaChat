@@ -6,6 +6,7 @@ export type Message = {
   body: string;
   html?: string;
   missingKeys?: boolean;
+  trustIssue?: "recipient" | "sender" | "unknown-sender" | "identity";
   replyTo?: string;
   canReply?: boolean;
   canEdit?: boolean;

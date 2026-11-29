@@ -16,6 +16,8 @@ npm start
 
 Im Anmeldefeld `http://127.0.0.1:8008` als Homeserver eintragen. Für manuelle Tests heißen die Konten `alice`, `bob` und `charlie`. Das Passwortschema ist `<name>-koalachat-lab`. Jede frische Anmeldung erzeugt eine neue Gerätesitzung. Automatisierte Läufe verwenden eigene Matrix-Konten und getrennte Electron-Profile pro Gerät.
 
+Unter **Einstellungen → Geräte** richtet das erste Gerät eines Kontos die Geräteidentität ein. Weitere Geräte werden von einer bestehenden Sitzung per Schlüsselvergleich oder QR-Code signiert. KoalaChat teilt neue Raumschlüssel mit Geräten, die vom jeweiligen Konto signiert wurden. [Matrix SDK Device Isolation](https://matrix-org.github.io/matrix-js-sdk/classes/crypto-api.OnlySignedDevicesIsolationMode.html)
+
 Der Laborserver bindet nur an Loopback, verwendet eine eigene SQLite-Datenbank und hält Daten in einem Compose-Volume. `docker compose down` beendet das Labor. `docker compose down --volumes` löscht zusätzlich die lokalen Konten, Räume und Medien.
 
 ## Prüfen
