@@ -9,7 +9,7 @@ import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, sett
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
-type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation };
+type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
   drafts: Record<string, RoomDraft>;
@@ -251,6 +251,18 @@ async function open(session: Session) {
   }
   element("draft").oninput = edit;
   element("markdown").onchange = edit;
+  element<HTMLInputElement>("file-caption").oninput = () => {
+    const current = draft();
+    if (!current || current.pending) return;
+    current.fileCaption = element<HTMLInputElement>("file-caption").value;
+    void persist().catch(() => status("Begleittext konnte nicht gespeichert werden."));
+  };
+  element("file-caption").onkeydown = (event) => {
+    if (event.key === "Enter" && !event.isComposing && allowFile) {
+      event.preventDefault();
+      void submit(true);
+    }
+  };
   element("preview-button").onclick = () => {
     const preview = element("preview");
     preview.hidden = !preview.hidden;
@@ -545,6 +557,7 @@ function loadComposer(current?: RoomDraft) {
   const active = current?.editing ?? current;
   element<HTMLTextAreaElement>("draft").value = active?.text ?? "";
   element<HTMLInputElement>("markdown").checked = active?.markdown ?? true;
+  element<HTMLInputElement>("file-caption").value = current?.pending?.caption ?? current?.fileCaption ?? "";
   updatePreview();
 }
 
@@ -668,6 +681,9 @@ function updateControls() {
   element("retry").hidden = !current?.pending;
   element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending);
   element("send-file").hidden = !allowFile;
+  const caption = element<HTMLInputElement>("file-caption");
+  element("file-caption-label").hidden = !allowFile && !current?.pending?.asFile;
+  caption.disabled = sending || Boolean(current?.pending);
   const ref = current?.editing?.event ?? current?.replyTo;
   const target = ref ? room?.messages.find((message) => message.id === ref) : undefined;
   element("composer-relation").hidden = !ref;
@@ -690,6 +706,7 @@ async function submit(asFile?: boolean) {
   const operation = current.pending ?? {
     id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
     replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
+    caption: asFile ? current.fileCaption : undefined,
   };
   busy = true;
   current.pending = operation;
@@ -704,6 +721,7 @@ async function submit(asFile?: boolean) {
     else {
       current.text = "";
       delete current.replyTo;
+      delete current.fileCaption;
     }
     delete current.pending;
     try {

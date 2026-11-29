@@ -54,6 +54,7 @@ export type Operation = {
   replyTo?: string;
   editOf?: string;
   attachment?: SelectedAttachment;
+  caption?: string;
   uploaded?: MediaUpload;
   thumbnail?: {
     uploaded: MediaUpload; width: number; height: number; originalWidth: number; originalHeight: number; size: number;

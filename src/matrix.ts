@@ -419,7 +419,10 @@ export class MatrixConnector implements Connector {
           thumbnail_info: { w: thumbnail.width, h: thumbnail.height, size: thumbnail.size, mimetype: "image/png" },
         } : {}),
       };
-      const media = { body: metadata.name, filename: metadata.name, file: this.mediaFile(operation.uploaded), info };
+      const media = {
+        body: operation.caption?.trim() || metadata.name,
+        filename: metadata.name, file: this.mediaFile(operation.uploaded), info,
+      };
       content = image ? { ...media, msgtype: MsgType.Image } : { ...media, msgtype: MsgType.File };
     } else {
       const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };

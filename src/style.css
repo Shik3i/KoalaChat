@@ -247,6 +247,7 @@ blockquote { margin-left: .25rem; padding-left: .75rem; border-left: 2px solid v
 #draft { resize: vertical; min-height: 3.25rem; max-height: 35vh; border-color: transparent; background: transparent; padding: .35rem .45rem; font-family: var(--message-font); }
 #draft:focus-visible { outline: none; }
 #preview { max-height: 18vh; overflow: auto; padding: .5rem; background: var(--surface); border-radius: 8px; }
+#file-caption-label { color: var(--muted); font-size: .82rem; }
 .actions { display: flex; align-items: center; gap: .38rem; flex-wrap: wrap; font-size: .84rem; }
 .actions label { display: flex; align-items: center; gap: .38rem; padding-inline: .3rem; color: var(--muted); }
 .actions button:not(.primary) { background: transparent; }

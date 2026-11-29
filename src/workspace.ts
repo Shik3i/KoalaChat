@@ -96,6 +96,9 @@ export const workspace = `
       <label class="sr-only" for="draft">Nachricht</label>
       <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
+      <label id="file-caption-label" hidden>Begleittext zur Textdatei (optional)
+        <input id="file-caption" type="text" maxlength="640">
+      </label>
       <input id="attachment-picker" type="file" multiple hidden aria-label="Anhänge auswählen">
       <ul id="attachment-queue" aria-label="Dateiübertragungen" hidden></ul>
       <p id="attachment-queue-status" role="status"></p>

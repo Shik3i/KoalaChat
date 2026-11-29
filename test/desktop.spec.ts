@@ -37,6 +37,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const inSessionSends: string[] = [];
   let checkInSessionRetry = false;
   const retriedText = "Einmal sichtbar nach direkter Wiederholung";
+  const caption = "Der vollständige Text steht im Anhang.";
   const binary = Buffer.from([23, 10, 0, 255, 19, 32, 65, 80, 99]);
   let image: Buffer | undefined;
   let mediaUploads = 0;
@@ -61,7 +62,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const body = Buffer.concat(chunks);
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
-      const previewUpload = upload && Boolean(image) && mediaUploads === 2;
+      const previewUpload = upload && Boolean(image) && [1, 3, 5].includes(mediaUploads);
+      const secondImagePreview = previewUpload && mediaUploads === 3;
       const redact = request.method === "PUT" && url.pathname.includes("/redact/");
       if (redact) {
         redactionPaths.push(url.pathname);
@@ -88,6 +90,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
+        expect(body.includes(caption)).toBe(false);
         const wire = JSON.parse(body.toString());
         const relation = wire["m.relates_to"];
         if (relation?.["m.in_reply_to"]) {
@@ -116,7 +119,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         }
       }
       if (upload && image) {
-        const expected = mediaUploads === 1 ? image : binary;
+        const expected = mediaUploads === 4 ? binary : image;
         if (previewUpload) {
           expect(body.length).toBeGreaterThan(10);
           expect(body.subarray(0, 8).equals(image.subarray(0, 8))).toBe(false);
@@ -127,10 +130,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         expect(request.headers["content-type"]).toBe("application/octet-stream");
         expect(url.searchParams.has("filename")).toBe(false);
         mediaUploads++;
-        if (mediaUploads === 1) {
+        if (mediaUploads === 2) {
           response.writeHead(403, {
             "content-type": "application/json", "access-control-allow-origin": "*",
-          }).end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected file upload fault" }));
+          }).end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected first thumbnail upload fault" }));
           return;
         }
       } else if (upload && original) {
@@ -170,7 +173,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return;
       }
       let output = Buffer.from(await upstream.arrayBuffer());
-      if (previewUpload && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
+      if (secondImagePreview && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
       const failedTransaction = transactions[0]?.split("/").at(-1);
       if (suppressOwnEcho && failedTransaction && request.method === "GET" &&
           url.pathname.endsWith("/sync") && upstream.ok && output.length) {
@@ -310,6 +313,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     original = "**Übergröße 🐨**\n\n```txt\n" + "    ÄÖÜ – 🦘\n".repeat(3800) + "```\n";
     await alice.page.locator("#draft").fill(original);
     await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+    await alice.page.getByLabel("Begleittext zur Textdatei (optional)").fill(caption);
     await alice.page.getByRole("button", { name: "Als Textdatei senden" }).click();
     await expect(alice.page.locator("#send-status")).toContainText("Fehlgeschlagen");
     expect(failedUpload).toBe(true);
@@ -317,11 +321,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     failUpload = false;
     alice = await launch("alice-1");
     await expect(alice.page.locator("#draft")).toHaveValue(original);
+    await expect(alice.page.getByLabel("Begleittext zur Textdatei (optional)")).toHaveValue(caption);
     await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
     await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
     expect(uploadInspected).toBe(true);
     const attachment = bob.page.getByRole("button", { name: "Öffnen: Nachricht.txt" });
     await expect(attachment).toHaveCount(1);
+    await expect(bob.page.locator("#timeline article").filter({ has: attachment }).locator(".message-body")).toHaveText(caption);
     await attachment.click();
     await expect(bob.page.locator("#attachment-status")).toBeEmpty();
     const actual = await bob.page.locator("#attachment-text").textContent();
@@ -565,15 +571,18 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const chooser = bob.page.waitForEvent("filechooser");
       await bob.page.getByRole("button", { name: "Anhänge auswählen" }).click();
       await (await chooser).setFiles([
-        { name: "beleg.bin", mimeType: "application/octet-stream", buffer: binary },
+        { name: "erstes.png", mimeType: "image/png", buffer: image },
         { name: "bild.png", mimeType: "image/png", buffer: image },
+        { name: "beleg.bin", mimeType: "application/octet-stream", buffer: binary },
       ]);
       const fileRow = (name: string) => bob.page.locator("#attachment-queue li").filter({ hasText: name });
       await expect(fileRow("beleg.bin")).toContainText("Wartet");
       await expect(fileRow("bild.png")).toContainText("Wartet");
+      await expect(fileRow("erstes.png")).toContainText("Wartet");
       await bob.page.getByRole("button", { name: "Wartende Dateien senden" }).click();
-      await expect(fileRow("beleg.bin")).toContainText("Fehlgeschlagen");
+      await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
       await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
+      await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
       const openImage = alice.page.getByRole("button", { name: "Öffnen: bild.png" });
       await expect(openImage).toHaveCount(1);
       expect(previewId).toBeTruthy();
@@ -595,12 +604,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await close(bob.running);
       shortInitialSync = false;
       bob = await launch("bob");
-      await expect(fileRow("beleg.bin")).toContainText("Fehlgeschlagen");
+      await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
       await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
-      await fileRow("beleg.bin").getByRole("button", { name: "Datei erneut versuchen" }).click();
       await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
-      expect(mediaUploads).toBe(4);
+      await fileRow("erstes.png").getByRole("button", { name: "Datei erneut versuchen" }).click();
+      await expect(fileRow("erstes.png")).toContainText("Vom Server angenommen");
+      expect(mediaUploads).toBe(6);
       await expect(openImage).toHaveCount(1);
+      await expect(alice.page.getByRole("button", { name: "Öffnen: erstes.png" })).toHaveCount(1);
       const openFile = alice.page.getByRole("button", { name: "Öffnen: beleg.bin" });
       await expect(openFile).toHaveCount(1);
       await openFile.click();
