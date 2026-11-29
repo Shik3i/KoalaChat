@@ -7,6 +7,8 @@ import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matri
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
+import { CryptoEvent, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
+import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
   type Connector, type Contact, type Conversation, type MediaUpload, type Message, type Operation } from "./connector";
@@ -82,7 +84,8 @@ export class MatrixConnector implements Connector {
   private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
 
   static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
-    const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true });
+    const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true,
+      verificationMethods: [VerificationMethod.Sas] });
     const connector = new MatrixConnector(client, session);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
@@ -132,6 +135,19 @@ export class MatrixConnector implements Connector {
     const displayName = name.trim();
     if (!displayName || displayName.length > 128) throw new Error("Ungültiger Gerätename.");
     await this.client.setDeviceDetails(id, { display_name: displayName });
+  }
+
+  onDeviceVerification(receive: (request: VerificationRequest) => void) {
+    this.client.on(CryptoEvent.VerificationRequestReceived, (request) => {
+      if (request.isSelfVerification && !request.roomId) receive(request);
+    });
+  }
+
+  async requestDeviceVerification(id: string): Promise<VerificationRequest> {
+    const crypto = this.client.getCrypto();
+    if (!this.ready || !crypto || !id || id === this.session.deviceId) throw new Error("Gerät nicht verfügbar.");
+    await crypto.getUserDeviceInfo([this.account], true);
+    return crypto.requestDeviceVerification(this.account, id);
   }
 
   async revokeDevice(id: string, authentication?: { session: string; password: string }):

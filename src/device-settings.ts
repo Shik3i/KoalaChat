@@ -2,7 +2,7 @@ import type { MatrixConnector } from "./matrix";
 
 const lastSeenFormat = new Intl.DateTimeFormat("de", { dateStyle: "medium", timeStyle: "short" });
 
-export function bindDeviceSettings(connector: MatrixConnector, currentDevice: string) {
+export function bindDeviceSettings(connector: MatrixConnector, currentDevice: string, startVerification: (id: string) => void) {
   const list = document.querySelector<HTMLUListElement>("#device-list")!;
   const status = document.querySelector<HTMLElement>("#device-status")!;
   const refreshButton = document.querySelector<HTMLButtonElement>("#refresh-devices")!;
@@ -59,7 +59,14 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
       }
     };
     item.append(heading, details, form);
-    if (device.id !== currentDevice) bindRevocation(item, device.id, device.name);
+    if (device.id !== currentDevice) {
+      const verify = document.createElement("button");
+      verify.type = "button";
+      verify.textContent = "Gerät verifizieren";
+      verify.onclick = () => startVerification(device.id);
+      item.append(verify);
+      bindRevocation(item, device.id, device.name);
+    }
     return item;
   }
 

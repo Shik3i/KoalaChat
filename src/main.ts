@@ -8,6 +8,7 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
 import { bindDeviceSettings } from "./device-settings";
+import { bindDeviceVerification, verificationTemplate } from "./device-verification";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
@@ -130,7 +131,7 @@ async function open(session: Session) {
     if (element("expired-session")) element("expired-session").hidden = false;
   });
   connector = sessionConnector;
-  app.innerHTML = workspace + settingsTemplate;
+  app.innerHTML = workspace + settingsTemplate + verificationTemplate;
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
       ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
@@ -164,11 +165,12 @@ async function open(session: Session) {
   attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls);
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account);
+  const startVerification = bindDeviceVerification(sessionConnector);
   bindSettings(platform, () => state.appearance!, async (appearance) => {
     const previous = state.appearance;
     state.appearance = appearance;
     try { await persist(); } catch (error) { state.appearance = previous; throw error; }
-  }, session.baseUrl, session.userId, session.deviceId, bindDeviceSettings(sessionConnector, session.deviceId));
+  }, session.baseUrl, session.userId, session.deviceId, bindDeviceSettings(sessionConnector, session.deviceId, startVerification));
   bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();

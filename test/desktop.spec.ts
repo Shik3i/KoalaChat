@@ -978,6 +978,38 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.getByRole("button", { name: "Anhänge auswählen", exact: true })).toBeDisabled();
       expect(transportWrites).toBe(ciphertextWrites);
     });
+    await test.step("Compare Matrix verification symbols on two devices and handle a mismatch", async () => {
+      const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
+      const initiator = alice.page.locator("#device-verification");
+      const receiver = aliceSecondDevice.page.locator("#device-verification");
+      const status = (dialog: typeof initiator) => dialog.locator("#verification-status");
+      await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      const other = alice.page.locator(`#device-list [data-device-id="${second}"]`);
+      for (const matches of [false, true]) {
+        await other.getByRole("button", { name: "Gerät verifizieren", exact: true }).click();
+        await receiver.getByRole("button", { name: "Anfrage annehmen", exact: true }).click();
+        await initiator.getByRole("button", { name: "Schlüssel vergleichen", exact: true }).click();
+        await expect(initiator.locator("#verification-emojis li")).toHaveCount(7);
+        await expect(receiver.locator("#verification-emojis li")).toHaveCount(7);
+        expect(await receiver.locator("#verification-emojis li").allTextContents())
+          .toEqual(await initiator.locator("#verification-emojis li").allTextContents());
+        if (matches) {
+          await initiator.getByRole("button", { name: "Stimmt überein", exact: true }).click();
+          await receiver.getByRole("button", { name: "Stimmt überein", exact: true }).click();
+        } else {
+          await receiver.getByRole("button", { name: "Stimmt nicht überein", exact: true }).click();
+        }
+        const message = matches ? "Schlüsselvergleich abgeschlossen." : "Die Vergleichsdaten stimmen nicht überein.";
+        for (const dialog of [initiator, receiver]) {
+          await expect(status(dialog)).toHaveText(message);
+          await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
+        }
+      }
+      await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
+      await expect(other).toContainText("· Verifiziert");
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+    });
     await test.step("Revoke only the selected device after successful authentication", async () => {
       const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
       const first = await alice.page.locator("#settings-device").textContent();
