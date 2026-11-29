@@ -402,8 +402,10 @@ function renderSidebar() {
   const search = element<HTMLInputElement>("filter");
   const term = search.value.trim().toLocaleLowerCase("de");
   const contactsView = view === "contacts";
+  const searchView = view === "search";
   element("section-title").textContent = viewNames[view];
-  const placeholder = contactsView ? "Name oder Matrix-ID" : view === "group" ? "Gruppen filtern" : "Unterhaltungen filtern";
+  const placeholder = searchView ? "Nachrichten durchsuchen" : contactsView ? "Name oder Matrix-ID" :
+    view === "group" ? "Gruppen filtern" : "Unterhaltungen filtern";
   search.placeholder = placeholder;
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
@@ -414,6 +416,11 @@ function renderSidebar() {
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
     button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
+  }
+  element("history-search-results").hidden = !searchView;
+  if (searchView) {
+    renderHistorySearch(term);
+    return;
   }
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
   const rooms = roomList.filter((room) => {
@@ -494,6 +501,44 @@ function renderSidebar() {
     return [section];
   }));
   restoreFocus?.focus({ preventScroll: true });
+}
+
+function renderHistorySearch(term: string) {
+  const results = term ? roomList.flatMap((room) => room.messages.flatMap((message) => {
+    if (!message.id || message.missingKeys) return [];
+    const body = message.attachment?.name ? `${message.body} ${message.attachment.name}` : message.body;
+    const text = body.replace(/\s+/gu, " ").trim();
+    const index = text.toLocaleLowerCase("de").indexOf(term);
+    if (index < 0) return [];
+    const start = Math.max(0, index - 28);
+    const end = Math.min(text.length, index + term.length + 72);
+    const snippet = (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
+    return [{ room, message, snippet }];
+  })).sort((a, b) => b.message.timestamp - a.message.timestamp).slice(0, 60) : [];
+  element("rooms").hidden = element("contact-list").hidden = true;
+  element("rooms-label").hidden = false;
+  element("rooms-label").textContent = "Geladener Verlauf";
+  const empty = element("sidebar-empty");
+  empty.hidden = results.length > 0;
+  empty.textContent = term ? "Keine passenden Nachrichten." : "Suche in geladenen und gespeicherten Nachrichten.";
+  const signature = JSON.stringify([view, term, results.map(({ room, message, snippet }) => [room.id, room.name, message.id, snippet])]);
+  if (sidebarRevision === signature) return;
+  sidebarRevision = signature;
+  element("history-search-results").replaceChildren(...results.map(({ room, message, snippet }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "entry search-result";
+    const label = document.createElement("strong");
+    label.textContent = room.name;
+    const sample = document.createElement("span");
+    sample.textContent = snippet;
+    button.append(label, sample);
+    button.onclick = () => {
+      void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+      jumpToMessage(message.id);
+    };
+    return button;
+  }));
 }
 
 function draft(): RoomDraft | undefined {
@@ -812,13 +857,7 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     quote.className = "reply-quote";
     if (quote instanceof HTMLButtonElement) {
       quote.type = "button";
-      quote.onclick = () => {
-        const target = element("timeline").querySelector<HTMLElement>(
-          `[data-event-id="${CSS.escape(message.replyTo!)}"]`,
-        );
-        target?.focus({ preventScroll: true });
-        target?.scrollIntoView({ block: "nearest" });
-      };
+      quote.onclick = () => jumpToMessage(message.replyTo!);
     }
     const name = document.createElement("b");
     name.textContent = quoted ? senderName(quoted) : "Antwort";
@@ -888,6 +927,12 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     item.append(action);
   }
   return item;
+}
+
+function jumpToMessage(id: string) {
+  const target = element("timeline").querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
 }
 
 let mediaRequest = 0;

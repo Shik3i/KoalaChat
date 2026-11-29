@@ -17,8 +17,8 @@ const paths = {
 export const icon = (name: keyof typeof paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
-export type View = "recent" | "group" | "contacts";
-export const viewNames: Record<View, string> = { recent: "Zuletzt", group: "Gruppen", contacts: "Kontakte" };
+export type View = "recent" | "group" | "contacts" | "search";
+export const viewNames: Record<View, string> = { recent: "Zuletzt", group: "Gruppen", contacts: "Kontakte", search: "Suche" };
 
 export const workspace = `
   <aside class="rail" aria-label="Arbeitsbereiche">
@@ -50,6 +50,7 @@ export const workspace = `
       <div id="rooms-label" class="list-label" hidden></div>
       <nav aria-label="Räume" id="rooms"></nav>
       <div id="contact-list" hidden></div>
+      <div id="history-search-results" aria-label="Nachrichtentreffer" hidden></div>
       <p id="directory-status" class="list-feedback" role="status" hidden></p>
       <p id="sidebar-empty" class="list-feedback" hidden></p>
     </div>

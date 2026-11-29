@@ -661,8 +661,15 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(waiting()).toContainText("Wartet");
       await expect(waiting().getByRole("button", { name: "Datei senden", exact: true })).toBeDisabled();
       await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+      await bob.page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill(retriedText);
+      const cachedResult = bob.page.locator("#history-search-results button").filter({ hasText: retriedText });
+      await expect(cachedResult).toHaveCount(1);
+      await cachedResult.click();
+      await expect(bob.page.locator("#timeline article").filter({ hasText: retriedText })).toBeFocused();
       await expect.poll(() => offlineRequests).toBeGreaterThan(0);
       expect(offlineSends).toBe(0);
+      expect(directoryRequests).toBe(1);
 
       disconnected = false;
       await expect(bob.page.locator("#sync")).toHaveText("Verbunden", { timeout: 45_000 });
@@ -671,6 +678,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.locator("#draft").fill(live);
       await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
       await expect(bob.page.locator("#timeline article").filter({ hasText: live })).toHaveCount(1);
+      await bob.page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill(live);
+      await expect(bob.page.locator("#history-search-results button").filter({ hasText: live })).toHaveCount(1);
       await expect(bob.page.locator("#draft")).toHaveValue(draftText);
       await waiting().getByRole("button", { name: "Datei senden", exact: true }).click();
       await expect(waiting()).toContainText("Vom Server angenommen");
