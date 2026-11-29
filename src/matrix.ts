@@ -14,6 +14,8 @@ import { latestReplacement, replacementContent } from "./matrix-edits";
 import { makeThumbnail } from "./image-thumbnail";
 import { format } from "./format";
 import { directChats } from "./direct-chats";
+import { encryptAndUpload } from "./encrypted-upload";
+import { checkMatrixSend } from "./matrix-wire";
 
 const silent = () => {};
 const logger: Logger = {
@@ -55,14 +57,7 @@ export async function login(server: string, user: string, password: string): Pro
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
 const guardedFetch: typeof fetch = (input, init) => {
-  const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
-  const send = /\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/([^/]+)\//.exec(path);
-  if (send) {
-    if (send[1] !== EventType.RoomMessageEncrypted || typeof init?.body !== "string") {
-      throw new Error("Unverschlüsseltes Nachrichten-Event blockiert.");
-    }
-    if (encoder.encode(init.body).byteLength > 60_000) throw new TooLarge();
-  }
+  checkMatrixSend(new URL(input instanceof Request ? input.url : input.toString()), init?.body);
   return fetch(input, { ...init, redirect: "error" });
 };
 
@@ -222,8 +217,10 @@ export class MatrixConnector implements Connector {
         const memberCount = room.getInvitedAndJoinedMemberCount();
         const directUser = this.directContact(room, direct);
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
+        const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
+          unsupportedEncryption: Boolean(encryption && encryption.getContent().algorithm !== algorithm),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
           directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
@@ -433,19 +430,13 @@ export class MatrixConnector implements Connector {
     progress?: (loaded: number, total: number) => void): Promise<MediaUpload> {
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     this.client.getCrypto()!.prepareToEncrypt(room);
-    const sealed = Attachment.encrypt(bytes);
-    try {
-      const encryption = sealed.mediaEncryptionInfo;
-      if (!encryption) throw new Error("Anhang konnte nicht verschlüsselt werden.");
-      const ciphertext = new Blob([new Uint8Array(sealed.encryptedData)], { type: "application/octet-stream" });
+    return encryptAndUpload(bytes, (input) => Attachment.encrypt(input), async (ciphertext) => {
       const { content_uri } = await this.client.uploadContent(ciphertext, {
         type: "application/octet-stream", includeFilename: false,
         progressHandler: progress ? ({ loaded, total }) => progress(loaded, total) : undefined,
       });
-      return { url: content_uri, encryption };
-    } finally {
-      sealed.free();
-    }
+      return content_uri;
+    });
   }
 
   private mediaFile(value: MediaUpload): EncryptedFile {

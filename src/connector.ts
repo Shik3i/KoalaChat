@@ -28,6 +28,7 @@ export type Conversation = {
   unread: number;
   markedUnread?: boolean;
   canSend: boolean;
+  unsupportedEncryption?: boolean;
   canLoadOlder: boolean;
   readTarget?: string;
   privateReadTarget?: string;

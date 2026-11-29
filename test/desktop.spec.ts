@@ -59,6 +59,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let mediaUploads = 0;
   let previewId: string | undefined;
   let failPreviewRead = false;
+  let damagePreview = false;
+  let transportWrites = 0;
   let disconnected = false;
   let offlineRequests = 0;
   let offlineSends = 0;
@@ -99,6 +101,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      if (send || upload) transportWrites++;
       if (disconnected) {
         offlineRequests++;
         if (send || upload) offlineSends++;
@@ -225,6 +228,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return;
       }
       let output = Buffer.from(await upstream.arrayBuffer());
+      const damagedDownload = damagePreview && output.length && request.method === "GET" &&
+        url.pathname.endsWith("/download/koalachat.test/" + previewId);
+      if (damagedDownload) output[0] ^= 1;
       if (request.method === "POST" && url.pathname.endsWith("/login") && upstream.ok) {
         const result = JSON.parse(output.toString());
         if (result.user_id === bobId) bobAuthorization = "Bearer " + result.access_token;
@@ -249,6 +255,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
           response.setHeader(key, value);
         }
       });
+      if (damagedDownload) response.setHeader("cache-control", "no-store");
       response.writeHead(upstream.status).end(output);
     } catch (error) {
       if (!aborter.signal.aborted) relayErrors.push(error);
@@ -682,6 +689,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(640);
       await alice.page.getByRole("button", { name: "Schließen" }).click();
       failPreviewRead = false;
+      damagePreview = true;
+      await preview.click();
+      await expect(alice.page.locator("#attachment-status")).toHaveText("Die Datei konnte nicht entschlüsselt werden.");
+      await alice.page.getByRole("button", { name: "Schließen" }).click();
+      damagePreview = false;
       await preview.click();
       await expect(alice.page.getByRole("img", { name: "bild.png – Vorschau" })).toBeVisible();
       expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
@@ -920,6 +932,27 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await login(bob.page, homeserver, accounts.bob);
       await openGroup();
       await expect(bob.page.locator("#draft")).toBeEmpty();
+    });
+    await test.step("Unknown encryption keeps the draft local and blocks media and message transport", async () => {
+      const ciphertextWrites = transportWrites;
+      const fixture = await fetch(homeserver + "/_matrix/client/v3/createRoom", {
+        method: "POST",
+        headers: { authorization: bobAuthorization, "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Nicht unterstützte Raumverschlüsselung", preset: "private_chat",
+          initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "test.unsupported" } }],
+        }),
+      });
+      expect(fixture.ok).toBe(true);
+      const room: string = (await fixture.json()).room_id;
+      await bob.page.locator(`#rooms [data-room-id="${room}"]`).click();
+      await expect(bob.page.locator("#encryption")).toHaveText("Unbekannte Raumverschlüsselung · Lesemodus");
+      await bob.page.locator("#draft").fill("Dieser Text bleibt lokal");
+      await bob.page.locator("#draft").press("Control+Enter");
+      await expect(bob.page.locator("#draft")).toHaveValue("Dieser Text bleibt lokal");
+      await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
+      await expect(bob.page.getByRole("button", { name: "Anhänge auswählen", exact: true })).toBeDisabled();
+      expect(transportWrites).toBe(ciphertextWrites);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

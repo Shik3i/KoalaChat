@@ -770,7 +770,9 @@ function render() {
   element("direct-user").textContent = selected?.direct ?? "";
   renderDirectHistories();
   element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
-    selected?.invited ? "Einladung" : selected ? fresh ? "Lesemodus" : "Gespeicherter Verlauf" : "";
+    selected?.invited ? "Einladung" : selected ? fresh ?
+      selected.unsupportedEncryption ? "Unbekannte Raumverschlüsselung · Lesemodus" : "Lesemodus" :
+      "Gespeicherter Verlauf" : "";
   element("join").hidden = !selected?.invited;
   if (state.selected !== visibleRoom) {
     visibleRoom = state.selected;
