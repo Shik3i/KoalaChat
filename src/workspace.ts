@@ -60,6 +60,10 @@ export const workspace = `
     </footer>
   </aside>
   <section class="conversation">
+    <div id="expired-session" class="history-bar" hidden>
+      <span>Deine Sitzung ist abgelaufen. Melde dich erneut an.</span>
+      <button type="button">Erneut anmelden</button>
+    </div>
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>

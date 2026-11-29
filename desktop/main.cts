@@ -148,7 +148,7 @@ async function open() {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {
       validateSender(event);
       if (typeof key !== "string" ||
-          !/^(session|(?:state|cache)-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
+          !/^(session|(?:state|cache|drafts)-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
       requireSecureStorage();
       const target = join(vault, key);
       if (action === "load") {
@@ -165,6 +165,15 @@ async function open() {
       writeSecure(target, value);
     });
   }
+  ipcMain.handle("vault:forget-session", (event) => {
+    validateSender(event);
+    try {
+      unlinkSync(join(vault, "session"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    setImmediate(() => { void window.loadURL(entry); });
+  });
   app.on("second-instance", () => {
     if (window.isMinimized()) window.restore();
     window.focus();

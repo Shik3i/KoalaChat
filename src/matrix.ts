@@ -1,5 +1,5 @@
 import {
-  ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility,
+  ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
   MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
@@ -67,9 +67,15 @@ const guardedFetch: typeof fetch = (input, init) => {
 };
 
 export async function sessionKey(session: Session): Promise<string> {
-  const key = await crypto.subtle.digest("SHA-256", encoder.encode(
-    JSON.stringify([session.baseUrl, session.userId, session.deviceId]),
-  ));
+  return identityKey([session.baseUrl, session.userId, session.deviceId]);
+}
+
+export function sessionAccountKey(session: Session): Promise<string> {
+  return identityKey([session.baseUrl, session.userId]);
+}
+
+async function identityKey(parts: string[]): Promise<string> {
+  const key = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(parts)));
   return Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -80,10 +86,16 @@ export class MatrixConnector implements Connector {
   private directWrites: Promise<void> = Promise.resolve();
   private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
 
-  static async open(session: Session, key: string, update: () => void): Promise<MatrixConnector> {
+  static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
     const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true });
     const connector = new MatrixConnector(client, session);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
+    client.once(HttpApiEvent.SessionLoggedOut, () => {
+      connector.synced = false;
+      client.stopClient();
+      update();
+      expired();
+    });
     client.on(ClientEvent.Sync, (state) => {
       connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
       update();
@@ -107,6 +119,16 @@ export class MatrixConnector implements Connector {
 
   get account(): string { return this.session.userId; }
   get ready(): boolean { return this.synced; }
+
+  async logout(): Promise<void> {
+    try {
+      await this.client.logout();
+    } catch (error) {
+      if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
+    }
+    this.synced = false;
+    this.client.stopClient();
+  }
 
   private canSend(room: Room | null): boolean {
     return Boolean(this.synced && this.client.getCrypto() && room?.getMyMembership() === "join" &&

@@ -2,7 +2,7 @@ import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
-import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
+import { login, MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
@@ -101,20 +101,65 @@ function showLogin() {
 }
 
 async function open(session: Session) {
-  const accountKey = await sessionKey(session);
-  stateKey = "state-" + accountKey;
-  timelineCache = new TimelineCache(platform, "cache-" + accountKey);
-  const [saved] = await Promise.all([platform.load(stateKey), timelineCache.load()]);
+  const [deviceKey, accountKey] = await Promise.all([sessionKey(session), sessionAccountKey(session)]);
+  stateKey = "state-" + deviceKey;
+  const draftsKey = "drafts-" + accountKey;
+  timelineCache = new TimelineCache(platform, "cache-" + deviceKey);
+  const [saved, restored] = await Promise.all([platform.load(stateKey), platform.load(draftsKey), timelineCache.load()]);
   if (saved) state = JSON.parse(saved);
+  if (restored) {
+    const recovered: Pick<State, "drafts" | "selected"> | null = JSON.parse(restored);
+    if (recovered) {
+      state.drafts = { ...recovered.drafts, ...state.drafts };
+      state.selected ??= recovered.selected;
+      await persist();
+      await platform.save(draftsKey, "null");
+    }
+  }
   state.appearance = parseAppearance(state.appearance) ??
     { ...defaultAppearance, mode: state.theme === "light" ? "light" : defaultAppearance.mode };
   delete state.theme;
   applyAppearance(state.appearance);
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
-  connector = await MatrixConnector.open(session, stateKey, () => {
+  let expired = false;
+  const sessionConnector = await MatrixConnector.open(session, stateKey, () => {
     if (element("rooms")) render();
+  }, () => {
+    expired = true;
+    if (element("expired-session")) element("expired-session").hidden = false;
   });
+  connector = sessionConnector;
   app.innerHTML = workspace + settingsTemplate;
+  async function restartLogin(keepDrafts: boolean) {
+    const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
+      ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
+    ));
+    await platform.save(draftsKey, keepDrafts ? JSON.stringify({ drafts, selected: state.selected }) : "null");
+    const previousDrafts = state.drafts;
+    state.drafts = {};
+    try {
+      await persist();
+    } catch (error) {
+      state.drafts = previousDrafts;
+      throw error;
+    }
+    await forgetSession();
+  }
+  const notice = element("expired-session");
+  notice.hidden = !expired;
+  notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status("Die lokale Sitzung konnte nicht entfernt werden."));
+  const logout = element<HTMLButtonElement>("logout");
+  logout.onclick = async () => {
+    if (!window.confirm("Von diesem Gerät abmelden? Die nächste Anmeldung beginnt mit einer neuen Gerätesitzung.")) return;
+    logout.disabled = true;
+    try {
+      await sessionConnector.logout();
+      await restartLogin(element<HTMLInputElement>("keep-drafts").checked);
+    } catch {
+      element("settings-status").textContent = "Abmeldung fehlgeschlagen. Verbindung und lokalen Speicher prüfen.";
+      logout.disabled = false;
+    }
+  };
   attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls);
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account);
@@ -1110,10 +1155,26 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   }
 }
 
+async function forgetSession() {
+  await writeQueue.catch(() => {});
+  await platform.forgetSession();
+}
+
 try {
   const saved = await platform.load("session");
   if (saved) await open(JSON.parse(saved));
   else showLogin();
 } catch {
-  app.textContent = "KoalaChat konnte die lokale verschlüsselte Sitzung nicht öffnen.";
+  app.innerHTML = `<section class="login">
+    <p role="status">KoalaChat konnte die lokale verschlüsselte Sitzung nicht öffnen.</p>
+    <button id="recover-session" type="button">Anmeldung zurücksetzen</button>
+  </section>`;
+  element("recover-session").onclick = async () => {
+    if (!window.confirm("Die lokale Anmeldung zurücksetzen? Danach ist eine neue Anmeldung erforderlich.")) return;
+    try {
+      await forgetSession();
+    } catch {
+      app.querySelector("[role=status]")!.textContent = "Die lokale Anmeldung konnte nicht zurückgesetzt werden.";
+    }
+  };
 }

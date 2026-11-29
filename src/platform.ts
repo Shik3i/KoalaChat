@@ -1,6 +1,7 @@
 export interface Platform {
   load(key: string): Promise<string | null>;
   save(key: string, value: string): Promise<void>;
+  forgetSession(): Promise<void>;
   copy(value: string): Promise<void>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;

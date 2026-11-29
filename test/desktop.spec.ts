@@ -1,6 +1,6 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
   let aliceAuthorization = "";
+  let bobAuthorization = "";
+  let browserLogouts = 0;
   let directCreates = 0;
   let parallelDirectCreates: string[] | undefined;
   let releaseDirectCreate: (() => void) | undefined;
@@ -77,6 +79,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks);
+      if (request.method === "POST" && url.pathname.endsWith("/logout") && request.headers.authorization === bobAuthorization) {
+        browserLogouts++;
+      }
       if (request.method === "POST" && url.pathname.endsWith("/createRoom")) {
         const payload = JSON.parse(body.toString());
         if (payload.is_direct && payload.invite?.some((id: string) => id === bobId || id === aliceId)) {
@@ -220,6 +225,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return;
       }
       let output = Buffer.from(await upstream.arrayBuffer());
+      if (request.method === "POST" && url.pathname.endsWith("/login") && upstream.ok) {
+        const result = JSON.parse(output.toString());
+        if (result.user_id === bobId) bobAuthorization = "Bearer " + result.access_token;
+      }
       if (secondImagePreview && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
       const failedTransaction = transactions[0]?.split("/").at(-1);
       if (suppressOwnEcho && failedTransaction && request.method === "GET" &&
@@ -856,6 +865,61 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         await contact.click();
         await expect(page.getByRole("button", { name: "Beitreten", exact: true })).toBeVisible();
       }
+    });
+    await test.step("Logout, expiration and broken local sessions return to the login form", async () => {
+      const openGroup = async () => {
+        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Gruppen" }).click();
+        await bob.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" }).click();
+      };
+      const retained = "Textentwurf vor der Abmeldung";
+      await openGroup();
+      await bob.page.locator("#draft").fill(retained);
+      await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+      expect(browserLogouts).toBe(1);
+
+      await close(bob.running);
+      bob = await launch("bob");
+      await login(bob.page, homeserver, accounts.alice);
+      await openGroup();
+      await expect(bob.page.locator("#draft")).toBeEmpty();
+      await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      await login(bob.page, homeserver, accounts.bob);
+      await expect(bob.page.locator("#draft")).toHaveValue(retained);
+      expect(Boolean(bobAuthorization)).toBe(true);
+      const revoke = await fetch("http://127.0.0.1:8008/_matrix/client/v3/logout", {
+        method: "POST",
+        headers: { authorization: bobAuthorization, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(revoke.ok).toBe(true);
+      await expect(bob.page.locator("#expired-session")).toBeVisible({ timeout: 45_000 });
+      await bob.page.getByRole("button", { name: "Erneut anmelden", exact: true }).click();
+      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+
+      await close(bob.running);
+      const slot = join(directory, "bob", "vault", "session");
+      await writeFile(slot, "unlesbarer Sitzungsdatensatz");
+      bob = await launch("bob");
+      await expect(bob.page.getByRole("button", { name: "Anmeldung zurücksetzen" })).toBeVisible();
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await bob.page.getByRole("button", { name: "Anmeldung zurücksetzen" }).click();
+      await login(bob.page, homeserver, accounts.bob);
+      await expect(bob.page.locator("#draft")).toHaveValue(retained);
+      await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      await bob.page.getByLabel("Textentwürfe für die nächste Anmeldung behalten").uncheck();
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      await login(bob.page, homeserver, accounts.bob);
+      await openGroup();
+      await expect(bob.page.locator("#draft")).toBeEmpty();
     });
   } finally {
     await Promise.allSettled([...opened].map(close));
