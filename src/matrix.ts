@@ -121,9 +121,13 @@ export class MatrixConnector implements Connector {
   get ready(): boolean { return this.synced; }
 
   async devices() {
-    const { devices } = await this.client.getDevices();
+    const crypto = this.client.getCrypto();
+    const [{ devices }] = await Promise.all([
+      this.client.getDevices(),
+      crypto?.userHasCrossSigningKeys(this.account, true),
+    ]);
     return Promise.all(devices.map(async (device) => {
-      const trust = await this.client.getCrypto()?.getDeviceVerificationStatus(this.account, device.device_id);
+      const trust = await crypto?.getDeviceVerificationStatus(this.account, device.device_id);
       return {
         id: device.device_id,
         name: device.display_name ?? "",

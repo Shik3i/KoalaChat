@@ -978,6 +978,18 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.getByRole("button", { name: "Anhänge auswählen", exact: true })).toBeDisabled();
       expect(transportWrites).toBe(ciphertextWrites);
     });
+    const queryAliceKeys = async () => {
+      const response = await fetch(homeserver + "/_matrix/client/v3/keys/query", {
+        method: "POST",
+        headers: { authorization: aliceAuthorization, "content-type": "application/json" },
+        body: JSON.stringify({ device_keys: { [aliceId]: [] } }),
+      });
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+    const signingKeyId = (keys: Awaited<ReturnType<typeof queryAliceKeys>>) => Object.keys(keys.self_signing_keys[aliceId].keys)[0];
+    const accountSignature = async (deviceId: string, signingKey: string) =>
+      (await queryAliceKeys()).device_keys?.[aliceId]?.[deviceId]?.signatures?.[aliceId]?.[signingKey];
     await test.step("Compare Matrix verification symbols on two devices and handle a mismatch", async () => {
       const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
       const initiator = alice.page.locator("#device-verification");
@@ -996,18 +1008,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         await alice.page.getByRole("button", { name: "Einrichtung bestätigen", exact: true }).click();
       }
       await expect(identity).toHaveText(ready);
-      const queryKeys = async () => {
-        const response = await fetch(homeserver + "/_matrix/client/v3/keys/query", {
-          method: "POST",
-          headers: { authorization: aliceAuthorization, "content-type": "application/json" },
-          body: JSON.stringify({ device_keys: { [aliceId]: [] } }),
-        });
-        expect(response.ok).toBe(true);
-        return response.json();
-      };
-      const initialKeys = await queryKeys();
+      const initialKeys = await queryAliceKeys();
       const masterKey = initialKeys.master_keys[aliceId].keys;
-      const signingKey = Object.keys(initialKeys.self_signing_keys[aliceId].keys)[0];
+      const signingKey = signingKeyId(initialKeys);
       expect(signingKey).toMatch(/^ed25519:/);
       await aliceSecondDevice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await aliceSecondDevice.page.getByRole("button", { name: "Geräte", exact: true }).click();
@@ -1035,18 +1038,18 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
           await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
         }
       }
+      await expect.poll(() => accountSignature(second!, signingKey)).toEqual(expect.any(String));
       await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
       await expect(other).toContainText("· Verifiziert");
       await expect(other).toContainText("· Vom Konto signiert");
-      await expect.poll(async () => (await queryKeys()).device_keys?.[aliceId]?.[second!]?.signatures?.[aliceId]?.[signingKey])
-        .toEqual(expect.any(String));
-      expect((await queryKeys()).master_keys[aliceId].keys).toEqual(masterKey);
+      expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(masterKey);
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
     });
     await test.step("A fresh device scans a Matrix QR code and is signed only after confirmation", async () => {
       const third = await launch("alice-qr");
       await login(third.page, homeserver, accounts.alice);
       const id = await third.page.locator("#settings-device").textContent();
+      const signingKey = signingKeyId(await queryAliceKeys());
       await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
       const target = alice.page.locator(`#device-list [data-device-id="${id}"]`);
@@ -1070,11 +1073,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const confirm = origin.getByRole("button", { name: "Scan bestätigen", exact: true });
       await expect(confirm).toBeVisible();
       await expect(scanner.locator("#verification-status")).toHaveText("Warte auf die Scan-Bestätigung des anderen Geräts.");
+      expect(await accountSignature(id!, signingKey)).toBeUndefined();
       await confirm.click();
       for (const dialog of [origin, scanner]) {
         await expect(dialog.locator("#verification-status")).toHaveText("QR-Verifizierung abgeschlossen.");
         await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
       }
+      await expect.poll(() => accountSignature(id!, signingKey)).toEqual(expect.any(String));
       await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
       await expect(target).toContainText("· Vom Konto signiert");
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
