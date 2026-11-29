@@ -8,7 +8,9 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { CryptoEvent, DecryptionFailureCode, OnlySignedDevicesIsolationMode, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
+import type { KeyBackupInfo } from "matrix-js-sdk/lib/crypto-api/keybackup.js";
 import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js";
+import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storage.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
@@ -206,21 +208,24 @@ export class MatrixConnector implements Connector {
     return crypto.requestDeviceVerification(this.account, id);
   }
 
-  private async publishedIdentity(): Promise<boolean> {
+  private async publishedIdentity(): Promise<string | undefined> {
     const result = await this.client.http.authedRequest<{
-      master_keys?: Record<string, unknown>;
+      master_keys?: Record<string, { keys?: Record<string, string> }>;
       failures?: Record<string, unknown>;
     }>(Method.Post, "/keys/query", undefined, { device_keys: { [this.account]: [] } });
     if (Object.keys(result.failures ?? {}).length) throw new Error("Geräteidentität konnte nicht geprüft werden.");
-    return Object.hasOwn(result.master_keys ?? {}, this.account);
+    const identity = result.master_keys?.[this.account];
+    if (!identity) return;
+    const [masterKey, ...extra] = Object.values(identity.keys ?? {});
+    if (typeof masterKey !== "string" || !masterKey || extra.length) throw new Error("Ungültige Geräteidentität.");
+    return masterKey;
   }
 
   async deviceIdentity(): Promise<"absent" | "remote" | "local"> {
-    if (!await this.publishedIdentity()) return "absent";
+    const published = await this.publishedIdentity();
+    if (!published) return "absent";
     const crypto = this.client.getCrypto();
-    if (!crypto) return "remote";
-    const { privateKeysCachedLocally: keys } = await crypto.getCrossSigningStatus();
-    return keys.masterKey && keys.selfSigningKey && keys.userSigningKey ? "local" : "remote";
+    return await crypto?.getCrossSigningKeyId() === published ? "local" : "remote";
   }
 
   private async recoveryStateFromServer() {
@@ -229,17 +234,33 @@ export class MatrixConnector implements Connector {
         if (error instanceof MatrixError && error.httpStatus === 404 && error.errcode === "M_NOT_FOUND") return null;
         throw error;
       });
-    const [storage, backup] = await Promise.all([
-      optional<{ key: string }>("/user/" + encodeURIComponent(this.account) + "/account_data/m.secret_storage.default_key"),
-      optional<{ version: string }>("/room_keys/version"),
+    const accountData = "/user/" + encodeURIComponent(this.account) + "/account_data/";
+    const [storage, backup, secret] = await Promise.all([
+      optional<{ key: string }>(accountData + "m.secret_storage.default_key"),
+      optional<KeyBackupInfo>("/room_keys/version"),
+      optional<{ encrypted?: Record<string, unknown> }>(accountData + "m.megolm_backup.v1"),
     ]);
     if (storage && !storage.key || backup && !backup.version) throw new Error("Ungültiger Sicherungsstatus des Homeservers.");
-    return { defaultKey: storage?.key, backupVersion: backup?.version };
+    const defaultKey = storage?.key;
+    return { defaultKey, backup, backupReady: Boolean(defaultKey && backup && Object.hasOwn(secret?.encrypted ?? {}, defaultKey)) };
+  }
+
+  private async checkRecoveryState(defaultKey?: string, backupVersion?: string) {
+    const current = await this.recoveryStateFromServer();
+    if (current.defaultKey !== defaultKey || current.backup?.version !== backupVersion) {
+      throw new Error("Die Schlüsselsicherung hat sich geändert. Status erneut laden.");
+    }
+    return current;
   }
 
   async recoveryStatus() {
     const state = await this.recoveryStateFromServer();
-    return { ...state, localIdentity: await this.deviceIdentity() === "local" };
+    const crypto = this.client.getCrypto();
+    const localIdentity = await this.deviceIdentity() === "local";
+    const trust = state.backup && !state.backupReady ? await crypto?.isKeyBackupTrusted(state.backup) : undefined;
+    const canResume = Boolean(state.defaultKey && !state.backupReady && localIdentity &&
+      (!state.backup || (trust?.trusted && trust.matchesDecryptionKey)));
+    return { defaultKey: state.defaultKey, backupVersion: state.backup?.version, backupReady: state.backupReady, localIdentity, canResume };
   }
 
   async generateRecoveryKey() {
@@ -281,19 +302,35 @@ export class MatrixConnector implements Connector {
     }
     return this.withRecoveryKey(encoded, async (key) => {
       const initial = await this.recoveryStateFromServer();
-      if (initial.backupVersion || Boolean(initial.defaultKey) !== resume) {
+      if (initial.backupReady || Boolean(initial.defaultKey) !== resume || !initial.defaultKey && initial.backup) {
         throw new Error("Die Schlüsselsicherung hat sich geändert. Status erneut laden.");
       }
-      if (initial.defaultKey) {
-        await this.unlockSecretStorage(initial.defaultKey, key);
-        await crypto.bootstrapSecretStorage({});
+      const version = initial.backup?.version;
+      let defaultKey = initial.defaultKey;
+      if (defaultKey) {
+        await this.unlockSecretStorage(defaultKey, key);
+        if (initial.backup) {
+          const trust = await crypto.isKeyBackupTrusted(initial.backup);
+          if (!trust.trusted || !trust.matchesDecryptionKey) throw new Error("Der lokale Sicherungsschlüssel fehlt.");
+        }
       } else {
-        await crypto.bootstrapSecretStorage({ createSecretStorageKey: async () => ({ privateKey: key }) });
+        const storage = this.client.secretStorage;
+        const pending = await storage.addKey(SECRET_STORAGE_ALGORITHM_V1_AES, { key });
+        await this.checkRecoveryState();
+        defaultKey = pending.keyId;
+        this.recoveryKeys.set(defaultKey, key);
+        await storage.setDefaultKeyId(defaultKey);
       }
-      if ((await this.recoveryStateFromServer()).backupVersion) {
-        throw new Error("Eine andere Sitzung hat bereits eine Schlüsselsicherung angelegt.");
+      await this.checkRecoveryState(defaultKey, version);
+      await crypto.bootstrapSecretStorage({});
+      await this.checkRecoveryState(defaultKey, version);
+      if (!version) await crypto.resetKeyBackup();
+      const final = await this.recoveryStateFromServer();
+      if (final.defaultKey !== defaultKey || !final.backupReady || !final.backup ||
+          (version && final.backup.version !== version) ||
+          !(await crypto.isKeyBackupTrusted(final.backup)).matchesDecryptionKey) {
+        throw new Error("Die Schlüsselsicherung wurde nicht vollständig bestätigt. Status erneut laden.");
       }
-      await crypto.resetKeyBackup();
     });
   }
 
@@ -302,7 +339,7 @@ export class MatrixConnector implements Connector {
     if (!this.ready || !crypto) throw new Error("Schlüsselspeicher ist nicht verfügbar.");
     return this.withRecoveryKey(encoded, async (key) => {
       const state = await this.recoveryStateFromServer();
-      if (!state.defaultKey || !state.backupVersion) throw new Error("Keine vollständige Schlüsselsicherung gefunden.");
+      if (!state.defaultKey || !state.backupReady) throw new Error("Keine vollständige Schlüsselsicherung gefunden.");
       await this.unlockSecretStorage(state.defaultKey, key);
       if (!await crypto.userHasCrossSigningKeys(this.account, true) ||
           !(await crypto.getCrossSigningStatus()).privateKeysInSecretStorage) {

@@ -35,13 +35,13 @@ export function bindRecoverySettings(connector: MatrixConnector) {
     generate.hidden = restore.hidden = true;
     status.textContent = "Schlüsselsicherung wird geprüft …";
     try {
-      const { defaultKey, backupVersion, localIdentity } = await connector.recoveryStatus();
+      const { defaultKey, backupVersion, backupReady, localIdentity, canResume } = await connector.recoveryStatus();
       if (current !== revision) return;
-      resume = Boolean(defaultKey && !backupVersion && localIdentity);
+      resume = canResume;
       generate.hidden = Boolean(defaultKey || backupVersion || !localIdentity);
-      restore.hidden = !(defaultKey && (backupVersion || resume));
+      restore.hidden = !(backupReady || resume);
       action.textContent = resume ? "Sicherung fertig einrichten" : "Sicherung wiederherstellen";
-      if (defaultKey && backupVersion) status.textContent = "Eine Schlüsselsicherung ist vorhanden.";
+      if (backupReady) status.textContent = "Eine Schlüsselsicherung ist vorhanden.";
       else if (resume) status.textContent = "Der Schlüsselspeicher ist eingerichtet. Die Sicherung kann mit dem vorhandenen Schlüssel fortgesetzt werden.";
       else if (backupVersion || defaultKey) status.textContent = "Die vorhandene Sicherung ist für diesen Vorgang unvollständig.";
       else status.textContent = localIdentity ? "Für dieses Konto ist noch keine Schlüsselsicherung eingerichtet." :

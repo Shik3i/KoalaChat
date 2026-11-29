@@ -47,6 +47,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let aliceAuthorization = "";
   let secondDeviceAuthorization = "";
   let aliceLogins = 0;
+  let pausePeerRecovery: { entered(): void; resume: Promise<void> } | undefined;
+  let failBackupSecret = false;
+  let backupCreates = 0;
   let bobAuthorization = "";
   let browserLogouts = 0;
   let directCreates = 0;
@@ -105,6 +108,18 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks);
+      if (request.method === "PUT" && url.pathname.includes("/account_data/m.secret_storage.key.") &&
+          request.headers.authorization === secondDeviceAuthorization && pausePeerRecovery) {
+        pausePeerRecovery.entered();
+        await pausePeerRecovery.resume;
+      }
+      if (request.method === "POST" && url.pathname.endsWith("/room_keys/version")) backupCreates++;
+      if (failBackupSecret && request.method === "PUT" && url.pathname.endsWith("/account_data/m.megolm_backup.v1")) {
+        failBackupSecret = false;
+        response.writeHead(403, { "content-type": "application/json", "access-control-allow-origin": "*" })
+          .end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected backup secret publication failure" }));
+        return;
+      }
       if (request.method === "POST" && url.pathname.endsWith("/logout") && request.headers.authorization === bobAuthorization) {
         browserLogouts++;
       }
@@ -1135,19 +1150,38 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         await page.getByRole("button", { name: "Schlüsselsicherung", exact: true }).click();
       };
       const recoveryStatus = (page: Page) => page.locator("#recovery-status");
-      await openRecovery(alice.page);
-      await alice.page.getByRole("button", { name: "Wiederherstellungsschlüssel erzeugen", exact: true }).click();
-      const output = alice.page.getByLabel("Neuer Wiederherstellungsschlüssel");
-      await expect(output).toBeVisible();
-      await expect(output).toHaveAttribute("type", "password");
-      const key = await output.inputValue();
-      expect(key.length > 20).toBe(true);
-      await alice.page.getByLabel("Ich habe den Schlüssel separat gesichert.").check();
-      await alice.page.getByRole("button", { name: "Sicherung aktivieren", exact: true }).click();
-      await expect(recoveryStatus(alice.page)).toHaveText("Schlüsselsicherung wurde aktiviert.");
-      await expect(output).toBeHidden();
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
-
+      const generate = async (page: Page) => {
+        await openRecovery(page);
+        await page.getByRole("button", { name: "Wiederherstellungsschlüssel erzeugen", exact: true }).click();
+        const output = page.getByLabel("Neuer Wiederherstellungsschlüssel");
+        await expect(output).toBeVisible();
+        await expect(output).toHaveAttribute("type", "password");
+        const key = await output.inputValue();
+        expect(key.length > 20).toBe(true);
+        await page.getByLabel("Ich habe den Schlüssel separat gesichert.").check();
+        return key;
+      };
+      const [key, otherKey] = await Promise.all([generate(alice.page), generate(aliceSecondDevice.page)]);
+      expect(key !== otherKey).toBe(true);
+      const resumePeer = Promise.withResolvers<void>();
+      let peerEntered = false;
+      pausePeerRecovery = { entered: () => { peerEntered = true; }, resume: resumePeer.promise };
+      const activate = (page: Page) => page.getByRole("button", { name: "Sicherung aktivieren", exact: true });
+      const failed = "Aktivierung fehlgeschlagen. Lade den Status erneut, um die Einrichtung fortzusetzen.";
+      const before = await queryAliceKeys();
+      try {
+        await activate(aliceSecondDevice.page).click();
+        await expect.poll(() => peerEntered).toBe(true);
+        failBackupSecret = true;
+        await activate(alice.page).click();
+        await expect(recoveryStatus(alice.page)).toHaveText(failed);
+      } finally {
+        pausePeerRecovery = undefined;
+        resumePeer.resolve();
+      }
+      await expect(recoveryStatus(aliceSecondDevice.page)).toHaveText(failed);
+      expect(backupCreates).toBe(1);
+      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
       const backup = async (path: string) => {
         const response = await fetch(homeserver + "/_matrix/client/v3/room_keys/" + path, {
           headers: { authorization: aliceAuthorization },
@@ -1156,6 +1190,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return response.json();
       };
       const { version } = await backup("version");
+      await alice.page.locator("#recovery-refresh").click();
+      await alice.page.getByLabel("Wiederherstellungsschlüssel", { exact: true }).fill(key);
+      await alice.page.getByRole("button", { name: "Sicherung fertig einrichten", exact: true }).click();
+      await expect(recoveryStatus(alice.page)).toHaveText("Schlüsselsicherung wurde aktiviert.");
+      expect((await backup("version")).version).toBe(version);
+      expect(backupCreates).toBe(1);
+      expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(before.master_keys[aliceId].keys);
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
       const group = alice.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" });
       await alice.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Gruppen", exact: true }).click();
       const room = await group.getAttribute("data-room-id");
@@ -1189,7 +1231,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await restored.page.getByRole("button", { name: "Fehlende Raumschlüssel wiederherstellen", exact: true }).click();
       const input = restored.page.getByLabel("Wiederherstellungsschlüssel", { exact: true });
       const restore = restored.page.getByRole("button", { name: "Sicherung wiederherstellen", exact: true });
-      await input.fill("falscher-schluessel");
+      await input.fill(otherKey);
       await restore.click();
       await expect(recoveryStatus(restored.page)).toHaveText("Wiederherstellung fehlgeschlagen. Schlüssel und Verbindung prüfen.");
       await input.fill(key);
