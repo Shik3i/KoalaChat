@@ -28,6 +28,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let privateReceipts = 0;
   let readWrites = 0;
   const unreadWrites: unknown[] = [];
+  const readPositions: unknown[] = [];
   let directoryRequests = 0;
   const replyTargets: string[] = [];
   const replyText = "Antwort bleibt verschlüsselt 🐨";
@@ -100,6 +101,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (request.method === "GET" && url.pathname.endsWith("/messages")) historyRequests++;
       if (request.method === "POST" && url.pathname.includes("/receipt/m.read.private/")) privateReceipts++;
       if (request.method === "POST" && /\/receipt\/|\/read_markers$/u.test(url.pathname)) readWrites++;
+      if (request.method === "POST" && url.pathname.endsWith("/read_markers")) {
+        readPositions.push(JSON.parse(body.toString()));
+      }
       if (request.method === "PUT" && url.pathname.endsWith("/account_data/m.marked_unread")) {
         unreadWrites.push(JSON.parse(body.toString()));
       }
@@ -486,6 +490,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(charlie.page.locator("#send-status")).toHaveText("Privat als gelesen markiert.");
       expect(privateReceipts).toBe(1);
       await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
+      const groupEvent = await message.getAttribute("data-event-id");
+      const position = (page: Page) => page.locator(`#timeline article[data-event-id="${groupEvent}"] + .read-position`);
+      await bob.page.getByRole("button", { name: "Leseposition am Verlaufsende speichern", exact: true }).click();
+      await expect(position(bob.page)).toHaveText("Gespeicherte Leseposition");
+      expect(readPositions).toEqual([{ "m.fully_read": groupEvent }]);
+      await expect(message.locator(".read-receipt")).toHaveCount(0);
+      await expect(position(alice.page)).toHaveCount(0);
       await bob.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
       await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von @bob:koalachat.test");
       await charlie.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
@@ -505,6 +516,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(older).toHaveCount(0);
       await bob.page.getByRole("button", { name: "Ältere Nachrichten laden" }).click();
       await expect(older).toBeVisible();
+      await expect(position(bob.page)).toHaveText("Gespeicherte Leseposition");
       expect(historyRequests).toBeGreaterThan(0);
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       const edited = bob.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);

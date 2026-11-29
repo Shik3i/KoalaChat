@@ -236,6 +236,21 @@ async function open(session: Session) {
   };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
+  element("save-read-position").onclick = async () => {
+    const room = selected;
+    if (!room?.readPositionTarget || sendingReceipt.has(room.id)) return;
+    sendingReceipt.add(room.id);
+    updateControls();
+    try {
+      await connector.saveReadPosition(room.id, room.readPositionTarget);
+      if (state.selected === room.id) status("Leseposition gespeichert.");
+    } catch {
+      if (state.selected === room.id) status("Leseposition konnte nicht gespeichert werden.");
+    } finally {
+      sendingReceipt.delete(room.id);
+      updateControls();
+    }
+  };
   element("mark-unread").onclick = () => {
     const room = selected;
     if (room) void setUnread(room, !room.markedUnread);
@@ -698,7 +713,8 @@ function render() {
     loadComposer(current);
   }
   const messages = selected?.messages ?? [];
-  const revision = JSON.stringify([selected?.id, fresh, messages]);
+  const readPosition = selected?.readPosition;
+  const revision = JSON.stringify([selected?.id, fresh, readPosition, messages]);
   if (revision !== timelineRevision) {
     const timeline = element("timeline");
     const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 100;
@@ -708,9 +724,14 @@ function render() {
     const firstOffset = first?.offsetTop ?? 0;
     const scroll = timeline.scrollTop;
     const byId = new Map(messages.map((message) => [message.id, message]));
-    timeline.replaceChildren(...messages.map((message) => renderMessage(
-      selected!.id, message, message.replyTo ? byId.get(message.replyTo) : undefined,
-    )));
+    timeline.replaceChildren(...messages.flatMap((message) => {
+      const article = renderMessage(selected!.id, message, message.replyTo ? byId.get(message.replyTo) : undefined);
+      if (message.id !== readPosition) return [article];
+      const marker = document.createElement("div");
+      marker.className = "read-position";
+      marker.textContent = "Gespeicherte Leseposition";
+      return [article, marker];
+    }));
     const anchor = older && Array.from(timeline.children).find((child) =>
       (child as HTMLElement).dataset.eventId === first?.dataset.eventId) as HTMLElement | undefined;
     if (anchor) timeline.scrollTop = scroll + anchor.offsetTop - firstOffset;
@@ -746,6 +767,9 @@ function updateControls() {
   element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id) || changingUnread.has(room.id);
   element("mark-read-private").hidden = !room?.privateReadTarget;
   element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id) || changingUnread.has(room.id);
+  const position = element<HTMLButtonElement>("save-read-position");
+  position.hidden = !room?.readPositionTarget;
+  position.disabled = Boolean(room && sendingReceipt.has(room.id));
   const unread = element<HTMLButtonElement>("mark-unread");
   unread.hidden = !connector.ready || !room || room.invited;
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));

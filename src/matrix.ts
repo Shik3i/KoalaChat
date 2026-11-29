@@ -174,6 +174,9 @@ export class MatrixConnector implements Connector {
           return [message];
         });
         const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
+        const position = room.getAccountData(EventType.FullyRead)?.getContent().event_id;
+        const readPosition = typeof position === "string" ? position : undefined;
+        const latestMessage = joined && this.ready ? events.findLast((event) => this.canReplyTo(event))?.getId() : undefined;
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         const memberCount = room.getInvitedAndJoinedMemberCount();
         const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
@@ -190,6 +193,8 @@ export class MatrixConnector implements Connector {
           readTarget: unreadForPublic ? latest : undefined,
           privateReadTarget: latest && unreadForPublic && !this.hasAcknowledged(room, latest, ReceiptType.ReadPrivate)
             ? latest : undefined,
+          readPosition,
+          readPositionTarget: latestMessage !== readPosition ? latestMessage : undefined,
           messages,
         };
       });
@@ -298,6 +303,15 @@ export class MatrixConnector implements Connector {
     const room = this.client.getRoom(roomId);
     if (!this.ready || room?.getMyMembership() !== "join") throw new Error("Ungelesen-Markierung nicht verfügbar.");
     await this.client.setRoomAccountData(roomId, EventType.MarkedUnread, { unread });
+  }
+
+  async saveReadPosition(roomId: string, id: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    const event = room?.findEventById(id);
+    if (!this.ready || room?.getMyMembership() !== "join" || !event || !this.canReplyTo(event)) {
+      throw new Error("Leseposition für diese Nachricht nicht verfügbar.");
+    }
+    await this.client.setRoomReadMarkers(roomId, id);
   }
 
   private hasAcknowledged(room: Room, id: string, type: ReceiptType.Read | ReceiptType.ReadPrivate): boolean {

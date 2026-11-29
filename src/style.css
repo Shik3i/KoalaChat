@@ -207,6 +207,8 @@ summary::-webkit-details-marker { display: none; }
   background: var(--panel);
 }
 #timeline article.outgoing { margin-left: auto; margin-right: 0; background: color-mix(in srgb, var(--accent) 15%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+.read-position { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .75rem; margin: .3rem 0; }
+.read-position::before, .read-position::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
 .message-meta time, .message-edited, .read-receipt { color: var(--muted); }
 .read-receipt { display: block; margin-top: .3rem; }

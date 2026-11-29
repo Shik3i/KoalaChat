@@ -78,6 +78,7 @@ export const workspace = `
           <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
           <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
           <button id="mark-unread" hidden>Als ungelesen markieren</button>
+          <button id="save-read-position" hidden>Leseposition am Verlaufsende speichern</button>
           <button id="leave" class="danger" hidden>Raum verlassen</button>
         </div>
       </details>

@@ -6,7 +6,8 @@ const messagesPerRoom = 40;
 const encoder = new TextEncoder();
 
 function readOnly(room: Conversation): Conversation {
-  return { ...room, canSend: false, canLoadOlder: false, readTarget: undefined, privateReadTarget: undefined };
+  return { ...room, canSend: false, canLoadOlder: false,
+    readTarget: undefined, privateReadTarget: undefined, readPositionTarget: undefined };
 }
 
 function snapshot(rooms: Conversation[]): Conversation[] {

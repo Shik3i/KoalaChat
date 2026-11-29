@@ -30,6 +30,8 @@ export type Conversation = {
   canLoadOlder: boolean;
   readTarget?: string;
   privateReadTarget?: string;
+  readPosition?: string;
+  readPositionTarget?: string;
   messages: Message[];
 };
 
@@ -76,6 +78,7 @@ export interface Connector {
   setMarkedUnread(room: string, unread: boolean): Promise<void>;
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
+  saveReadPosition(room: string, event: string): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
   download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
