@@ -1,7 +1,11 @@
+import type { Session } from "./matrix";
+
 export interface Platform {
   load(key: string): Promise<string | null>;
   save(key: string, value: string): Promise<void>;
+  login(server: string, user: string, password: string): Promise<Session>;
   forgetSession(): Promise<void>;
+  removeProfile(): Promise<void>;
   copy(value: string): Promise<void>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;

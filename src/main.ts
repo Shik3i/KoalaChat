@@ -2,7 +2,7 @@ import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
-import { login, MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
+import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
@@ -90,11 +90,9 @@ function showLogin() {
     submit.disabled = true;
     try {
       const password = element<HTMLInputElement>("password");
-      const request = login(element<HTMLInputElement>("server").value, element<HTMLInputElement>("user").value, password.value);
+      const request = platform.login(element<HTMLInputElement>("server").value, element<HTMLInputElement>("user").value, password.value);
       password.value = "";
-      const session = await request;
-      await platform.save("session", JSON.stringify(session));
-      await open(session);
+      await open(await request);
     } catch {
       element("login-status").textContent = "Anmeldung fehlgeschlagen. Zugangsdaten, Homeserver und lokalen Schlüsselspeicher prüfen.";
     } finally {
@@ -157,15 +155,28 @@ async function open(session: Session) {
   notice.hidden = !expired;
   notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status("Die lokale Sitzung konnte nicht entfernt werden."));
   const logout = element<HTMLButtonElement>("logout");
+  const removeProfile = element<HTMLButtonElement>("remove-profile");
   logout.onclick = async () => {
     if (!window.confirm("Von diesem Gerät abmelden? Die nächste Anmeldung beginnt mit einer neuen Gerätesitzung.")) return;
-    logout.disabled = true;
+    logout.disabled = removeProfile.disabled = true;
     try {
       await sessionConnector.logout();
       await restartLogin(element<HTMLInputElement>("keep-drafts").checked);
     } catch {
       element("settings-status").textContent = "Abmeldung fehlgeschlagen. Verbindung und lokalen Speicher prüfen.";
-      logout.disabled = false;
+      logout.disabled = removeProfile.disabled = false;
+    }
+  };
+  removeProfile.onclick = async () => {
+    if (!window.confirm("Lokale Profildaten dieses Geräts löschen und abmelden? Entwürfe, gespeicherte Verläufe und lokale Raumschlüssel werden gelöscht.")) return;
+    logout.disabled = removeProfile.disabled = true;
+    try {
+      await sessionConnector.logout();
+      await sessionConnector.clearProfileCrypto();
+      await platform.removeProfile();
+    } catch {
+      element("settings-status").textContent = "Profildaten konnten nicht entfernt werden. Verbindung und lokalen Speicher prüfen.";
+      logout.disabled = removeProfile.disabled = false;
     }
   };
   attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls);

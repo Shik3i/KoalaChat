@@ -90,6 +90,7 @@ export const settingsTemplate = `
         <button id="settings-copy-id" type="button">Matrix-ID kopieren</button>
         <label><input id="keep-drafts" type="checkbox" checked> Textentwürfe für die nächste Anmeldung behalten</label>
         <button id="logout" type="button">Von diesem Gerät abmelden</button>
+        <button id="remove-profile" type="button" class="danger">Lokale Profildaten entfernen</button>
       </section>
       <section id="settings-devices" class="settings-content" aria-label="Geräte" hidden>
         <h3>Geräteidentität</h3>

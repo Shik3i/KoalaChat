@@ -1,6 +1,7 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { AuthType, createClient, MatrixError } from "matrix-js-sdk";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -968,6 +969,20 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       };
       const retained = "Textentwurf vor der Abmeldung";
       await openGroup();
+      const profile = async (page: Page) => page.evaluate(async () => {
+        const { baseUrl, userId, deviceId } = JSON.parse((await window.koalaPlatform.load("session"))!);
+        return { baseUrl, userId, deviceId };
+      });
+      const keysOf = ({ baseUrl, userId, deviceId }: Awaited<ReturnType<typeof profile>>) => {
+        const digest = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+        const scope = digest([baseUrl, userId, deviceId]);
+        return { state: "state-" + scope, cache: "cache-" + scope, drafts: "drafts-" + digest([baseUrl, userId]) };
+      };
+      const prior = keysOf(await profile(bob.page));
+      const accountVault = join(directory, "bob", "vault");
+      const attachmentId = crypto.randomUUID();
+      await bob.page.evaluate(({ scope, id }) => window.koalaPlatform.storeAttachment(scope, id, new Uint8Array([12, 34])),
+        { scope: prior.state, id: attachmentId });
       await bob.page.locator("#draft").fill(retained);
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
@@ -975,16 +990,50 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
       await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
       expect(browserLogouts).toBe(1);
+      expect(await readdir(accountVault)).toEqual(expect.arrayContaining([prior.state, prior.cache, prior.drafts]));
+      expect(await readdir(join(accountVault, "attachments"))).toContain(prior.state + "-" + attachmentId);
 
       await close(bob.running);
       bob = await launch("bob");
       await login(bob.page, homeserver, accounts.alice);
       await openGroup();
       await expect(bob.page.locator("#draft")).toBeEmpty();
+      const denials = await bob.page.evaluate(async ({ keys, id }) => {
+        const platform = window.koalaPlatform;
+        const attempts = [
+          ...Object.values(keys).flatMap((key) => [platform.load(key), platform.save(key, "{}")]),
+          platform.save("session", "{}"),
+          platform.readAttachment(keys.state, id),
+          platform.storeAttachment(keys.state, id, new Uint8Array([99])),
+          platform.discardAttachment(keys.state, id),
+          fetch("http://127.0.0.1:8008/_matrix/client/versions"),
+        ];
+        return (await Promise.allSettled(attempts)).map((attempt) => attempt.status);
+      }, { keys: prior, id: attachmentId });
+      expect(denials).toEqual(Array(11).fill("rejected"));
+      const current = keysOf(await profile(bob.page));
+      await bob.page.evaluate(async ({ keys, id }) => {
+        const platform = window.koalaPlatform;
+        await platform.save(keys.cache, '{"version":1,"rooms":[]}');
+        await platform.save(keys.drafts, "null");
+        await platform.storeAttachment(keys.state, id, new Uint8Array([56]));
+      }, { keys: current, id: attachmentId });
+      const database = "koala-" + current.state;
+      await expect.poll(() => bob.page.evaluate(async (prefix) =>
+        (await indexedDB.databases()).some(({ name }) => name?.startsWith(prefix)), database)).toBe(true);
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
       bob.page.once("dialog", (dialog) => void dialog.accept());
-      await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Lokale Profildaten entfernen", exact: true }).click();
+      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+      const remaining = await readdir(accountVault);
+      expect(remaining).toEqual(expect.arrayContaining(Object.values(prior)));
+      for (const key of Object.values(current)) expect(remaining).not.toContain(key);
+      const storedAttachments = await readdir(join(accountVault, "attachments"));
+      expect(storedAttachments).toContain(prior.state + "-" + attachmentId);
+      expect(storedAttachments).not.toContain(current.state + "-" + attachmentId);
+      expect(await bob.page.evaluate(async (prefix) =>
+        (await indexedDB.databases()).some(({ name }) => name?.startsWith(prefix)), database)).toBe(false);
       await login(bob.page, homeserver, accounts.bob);
       await expect(bob.page.locator("#draft")).toHaveValue(retained);
       expect(Boolean(bobAuthorization)).toBe(true);

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
-import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
+import { login, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
 const entry = origin + "/index.html";
@@ -93,9 +94,56 @@ async function open() {
     writeFileSync(target + ".tmp", safeStorage.encryptString(value), { mode: 0o600, flush: true });
     renameSync(target + ".tmp", target);
   }
+  function readSecure(target: string) {
+    requireSecureStorage();
+    try {
+      return safeStorage.decryptString(readFileSync(target));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error("Could not read the secure vault");
+    }
+  }
+  function unlinkIfPresent(path: string) {
+    try { unlinkSync(path); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  let active: { origin: string; keys: ReturnType<typeof profileKeys>; session: Session } | undefined;
+  let sessionReadError: unknown;
+  let loggingIn = false;
+  const sessionFile = join(vault, "session");
+  function activateSession(session: Session) {
+    active = { session, keys: profileKeys(session), origin: new URL(session.baseUrl).origin };
+  }
+  try {
+    const stored = readSecure(sessionFile);
+    if (stored !== null) activateSession(parseSession(stored));
+  } catch (error) {
+    sessionReadError = error;
+  }
+  window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+    const target = new URL(details.url);
+    const local = target.protocol === "koala:" && target.host === "app";
+    const matrix = active?.origin === target.origin && ["https:", "http:"].includes(target.protocol);
+    callback({ cancel: !local && !matrix });
+  });
+  ipcMain.handle("session:login", async (event, server: unknown, user: unknown, password: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (active || sessionReadError || loggingIn) throw new Error("A Matrix session is already active");
+    loggingIn = true;
+    try {
+      const session = await login(server, user, password);
+      validateSender(event);
+      writeSecure(sessionFile, JSON.stringify(session));
+      activateSession(session);
+      return session;
+    } finally {
+      loggingIn = false;
+    }
+  });
   function attachmentPath(event: IpcMainInvokeEvent, scope: unknown, id: unknown) {
     validateSender(event);
-    if (typeof scope !== "string" || !/^state-[a-f0-9]{64}$/.test(scope) ||
+    if (!active || scope !== active.keys.state ||
         typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
       throw new Error("Invalid attachment reference");
     }
@@ -112,8 +160,7 @@ async function open() {
   ipcMain.handle("attachment:read", (event, scope: unknown, id: unknown) =>
     new Uint8Array(Buffer.from(safeStorage.decryptString(readFileSync(attachmentPath(event, scope, id))), "base64")));
   ipcMain.handle("attachment:discard", (event, scope: unknown, id: unknown) => {
-    try { unlinkSync(attachmentPath(event, scope, id)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    unlinkIfPresent(attachmentPath(event, scope, id));
   });
   ipcMain.handle("platform:copy", (event, value: unknown) => {
     validateSender(event);
@@ -147,32 +194,46 @@ async function open() {
   for (const action of ["load", "save"]) {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {
       validateSender(event);
-      if (typeof key !== "string" ||
-          !/^(session|(?:state|cache|drafts)-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
-      requireSecureStorage();
-      const target = join(vault, key);
-      if (action === "load") {
-        try {
-          return safeStorage.decryptString(readFileSync(target));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-          throw new Error("Could not read the secure vault");
-        }
+      if (action === "load" && key === "session") {
+        if (sessionReadError) throw sessionReadError;
+        return active ? JSON.stringify(active.session) : null;
       }
+      if (typeof key !== "string" || !active || !Object.values(active.keys).includes(key)) {
+        throw new Error("Invalid vault request");
+      }
+      const target = join(vault, key);
+      if (action === "load") return readSecure(target);
+      requireSecureStorage();
       if (typeof value !== "string" || Buffer.byteLength(value) > 8 * 1024 * 1024) {
         throw new Error("Invalid vault value");
       }
       writeSecure(target, value);
     });
   }
+  function forgetSession() {
+    if (loggingIn) throw new Error("A Matrix login is in progress");
+    unlinkIfPresent(sessionFile);
+    unlinkIfPresent(sessionFile + ".tmp");
+    active = undefined;
+    sessionReadError = undefined;
+    setImmediate(() => { void window.loadURL(entry); });
+  }
   ipcMain.handle("vault:forget-session", (event) => {
     validateSender(event);
-    try {
-      unlinkSync(join(vault, "session"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    forgetSession();
+  });
+  ipcMain.handle("vault:remove-profile", (event) => {
+    validateSender(event);
+    if (!active) throw new Error("No active Matrix profile");
+    const keys = active.keys;
+    for (const key of Object.values(keys)) {
+      unlinkIfPresent(join(vault, key));
+      unlinkIfPresent(join(vault, key + ".tmp"));
     }
-    setImmediate(() => { void window.loadURL(entry); });
+    for (const name of readdirSync(attachmentVault)) {
+      if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(attachmentVault, name));
+    }
+    forgetSession();
   });
   app.on("second-instance", () => {
     if (window.isMinimized()) window.restore();

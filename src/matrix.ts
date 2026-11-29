@@ -40,26 +40,6 @@ export type Session = {
   storagePassword: string;
 };
 
-export async function login(server: string, user: string, password: string): Promise<Session> {
-  const url = new URL(server);
-  if ((url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) ||
-      url.username || url.password || url.search || url.hash) {
-    throw new Error("Eine HTTPS-Homeserver-URL eingeben. Das lokale Labor darf HTTP verwenden.");
-  }
-  const baseUrl = url.href.replace(/\/$/, "");
-  const result = await createClient({ baseUrl, fetchFn: guardedFetch, logger }).loginRequest({
-    type: "m.login.password",
-    identifier: { type: "m.id.user", user },
-    password,
-    initial_device_display_name: "KoalaChat Desktop",
-  });
-  return {
-    baseUrl, userId: result.user_id, deviceId: result.device_id, accessToken: result.access_token,
-    storagePassword: crypto.randomUUID() + crypto.randomUUID(),
-  };
-}
-
 // Enforce the wire invariant independently of the SDK's room-state decision.
 const guardedFetch: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
@@ -90,7 +70,8 @@ export class MatrixConnector implements Connector {
   private currentDeviceSigned?: boolean;
   private readonly changedIdentities = new Set<string>();
   private constructor(private readonly client: MatrixClient, private readonly session: Session,
-    private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>()) {}
+    private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
+    private readonly cryptoDatabasePrefix?: string) {}
 
   static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
     const recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -106,8 +87,9 @@ export class MatrixConnector implements Connector {
         cacheSecretStorageKey: (id, _info, bytes) => { recoveryKeys.set(id, new Uint8Array(bytes)); },
       },
     });
-    const connector = new MatrixConnector(client, session, recoveryKeys);
-    await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
+    const cryptoDatabasePrefix = "koala-" + key;
+    const connector = new MatrixConnector(client, session, recoveryKeys, cryptoDatabasePrefix);
+    await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
     let deviceStatusRequest = 0;
@@ -419,6 +401,10 @@ export class MatrixConnector implements Connector {
     }
     this.synced = false;
     this.client.stopClient();
+  }
+
+  async clearProfileCrypto(): Promise<void> {
+    await this.client.clearStores({ cryptoDatabasePrefix: this.cryptoDatabasePrefix });
   }
 
   private canSend(room: Room | null): boolean {
