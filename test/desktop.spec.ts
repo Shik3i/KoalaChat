@@ -1,5 +1,5 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +43,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let mediaUploads = 0;
   let previewId: string | undefined;
   let failPreviewRead = false;
+  let disconnected = false;
+  let offlineRequests = 0;
+  let offlineSends = 0;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -62,6 +65,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const body = Buffer.concat(chunks);
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      if (disconnected) {
+        offlineRequests++;
+        if (send || upload) offlineSends++;
+        response.writeHead(503, {
+          "content-type": "application/json", "access-control-allow-origin": "*",
+        }).end(JSON.stringify({ errcode: "M_UNKNOWN", error: "Injected network outage" }));
+        return;
+      }
       const previewUpload = upload && Boolean(image) && [1, 3, 5].includes(mediaUploads);
       const secondImagePreview = previewUpload && mediaUploads === 3;
       const redact = request.method === "PUT" && url.pathname.includes("/redact/");
@@ -463,6 +474,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await close(bob.running);
       shortInitialSync = true;
       bob = await launch("bob");
+      await expect(bob.page.locator("#sync")).toHaveText("Verbunden");
       await expect(bob.page.locator(".message-body").getByText(latest, { exact: true })).toBeVisible();
       expect(shortenedSyncs).toBe(1);
       const older = bob.page.locator(".message-body").getByText(beforeJoin, { exact: true });
@@ -624,6 +636,45 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         const bytes = await readFile(saved).catch(() => null);
         return bytes?.equals(binary) ?? false;
       }).toBe(true);
+    });
+    await test.step("Open cached messages and queued files offline, then resume live Matrix sync", async () => {
+      image = undefined;
+      original = undefined;
+      const draftText = "Entwurf ohne Verbindung";
+      await bob.page.locator("#draft").fill(draftText);
+      const chooser = bob.page.waitForEvent("filechooser");
+      await bob.page.getByRole("button", { name: "Anhänge auswählen" }).click();
+      await (await chooser).setFiles({ name: "morgen.txt", mimeType: "text/plain", buffer: Buffer.from("Wartender Anhang") });
+      const waiting = () => bob.page.locator("#attachment-queue li").filter({ hasText: "morgen.txt" });
+      await expect(waiting()).toContainText("Wartet");
+      const accountVault = join(directory, "bob", "vault");
+      const cache = (await readdir(accountVault)).find((name) => name.startsWith("cache-") && !name.endsWith(".tmp"));
+      expect(cache).toBeTruthy();
+      expect((await readFile(join(accountVault, cache!))).includes(Buffer.from(retriedText))).toBe(false);
+
+      disconnected = true;
+      await close(bob.running);
+      bob = await launch("bob");
+      await expect(bob.page.locator("#sync")).toHaveText("Offline · gespeicherter Verlauf");
+      await expect(bob.page.locator("#timeline article").filter({ hasText: retriedText })).toHaveCount(1);
+      await expect(bob.page.locator("#draft")).toHaveValue(draftText);
+      await expect(waiting()).toContainText("Wartet");
+      await expect(waiting().getByRole("button", { name: "Datei senden", exact: true })).toBeDisabled();
+      await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
+      await expect.poll(() => offlineRequests).toBeGreaterThan(0);
+      expect(offlineSends).toBe(0);
+
+      disconnected = false;
+      await expect(bob.page.locator("#sync")).toHaveText("Verbunden", { timeout: 45_000 });
+      await alice.page.getByRole("button", { name: "Schließen" }).click();
+      const live = "Neue Nachricht nach Wiederverbindung";
+      await alice.page.locator("#draft").fill(live);
+      await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(bob.page.locator("#timeline article").filter({ hasText: live })).toHaveCount(1);
+      await expect(bob.page.locator("#draft")).toHaveValue(draftText);
+      await waiting().getByRole("button", { name: "Datei senden", exact: true }).click();
+      await expect(waiting()).toContainText("Vom Server angenommen");
+      await expect(alice.page.getByRole("button", { name: "Öffnen: morgen.txt" })).toHaveCount(1);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

@@ -98,7 +98,7 @@ export class MatrixConnector implements Connector {
     client.on(RoomEvent.MyMembership, update);
     client.on(MatrixEventEvent.Decrypted, update);
     client.on(MatrixEventEvent.Replaced, update);
-    await client.startClient({ initialSyncLimit: 50 });
+    void client.startClient({ initialSyncLimit: 50 }).catch(update);
     return connector;
   }
 

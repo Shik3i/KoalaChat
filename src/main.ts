@@ -5,6 +5,7 @@ import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
+import { TimelineCache } from "./timeline-cache";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
@@ -21,6 +22,7 @@ const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
 let connector: Connector;
 let attachmentQueue: AttachmentQueue;
+let timelineCache: TimelineCache;
 let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
@@ -96,8 +98,10 @@ function showLogin() {
 }
 
 async function open(session: Session) {
-  stateKey = "state-" + await sessionKey(session);
-  const saved = await platform.load(stateKey);
+  const accountKey = await sessionKey(session);
+  stateKey = "state-" + accountKey;
+  timelineCache = new TimelineCache(platform, "cache-" + accountKey);
+  const [saved] = await Promise.all([platform.load(stateKey), timelineCache.load()]);
   if (saved) state = JSON.parse(saved);
   state.appearance = parseAppearance(state.appearance) ??
     { ...defaultAppearance, mode: state.theme === "light" ? "light" : defaultAppearance.mode };
@@ -598,11 +602,13 @@ async function select(room: string) {
 }
 
 function render() {
-  roomList = connector.conversations().sort((a, b) =>
+  const fresh = connector.ready;
+  roomList = (fresh ? connector.conversations() : timelineCache.rooms.slice()).sort((a, b) =>
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
+  if (fresh) timelineCache.remember(roomList, state.selected);
   selected = roomList.find((room) => room.id === state.selected);
   renderSidebar();
-  element("sync").textContent = connector.ready ? "Verbunden" : "Synchronisiere …";
+  element("sync").textContent = fresh ? "Verbunden" : roomList.length ? "Offline · gespeicherter Verlauf" : "Synchronisiere …";
   element("sync").dataset.connected = String(connector.ready);
   element("chat-head").hidden = !selected;
   element("chat-empty").hidden = Boolean(selected || (state.selected && !connector.ready));
@@ -611,7 +617,7 @@ function render() {
   if (selected) setAvatar(element("room-avatar"), selected.name, selected.id);
   element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
   element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
-    selected?.invited ? "Einladung" : selected ? "Lesemodus" : "";
+    selected?.invited ? "Einladung" : selected ? fresh ? "Lesemodus" : "Gespeicherter Verlauf" : "";
   element("join").hidden = !selected?.invited;
   if (state.selected !== visibleRoom) {
     visibleRoom = state.selected;
@@ -624,7 +630,7 @@ function render() {
     loadComposer(current);
   }
   const messages = selected?.messages ?? [];
-  const revision = JSON.stringify([selected?.id, messages]);
+  const revision = JSON.stringify([selected?.id, fresh, messages]);
   if (revision !== timelineRevision) {
     const timeline = element("timeline");
     const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 100;
@@ -838,10 +844,12 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
       const preview = document.createElement("button");
       preview.type = "button";
       preview.textContent = "Vorschau: " + message.attachment.name;
+      preview.disabled = !connector.ready;
       preview.onclick = () => void showAttachment(room, message, "preview");
       item.append(preview);
     }
     const open = document.createElement("button");
+    open.disabled = !connector.ready;
     open.textContent = "Öffnen: " + message.attachment.name;
     open.onclick = () => void showAttachment(room, message);
     item.append(open);

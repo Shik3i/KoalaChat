@@ -148,7 +148,7 @@ async function open() {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {
       validateSender(event);
       if (typeof key !== "string" ||
-          !/^(session|state-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
+          !/^(session|(?:state|cache)-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
       requireSecureStorage();
       const target = join(vault, key);
       if (action === "load") {
