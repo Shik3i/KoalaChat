@@ -59,7 +59,69 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
       }
     };
     item.append(heading, details, form);
+    if (device.id !== currentDevice) bindRevocation(item, device.id, device.name);
     return item;
+  }
+
+  function bindRevocation(item: HTMLLIElement, id: string, name: string) {
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.className = "danger";
+    revoke.textContent = "Sitzung widerrufen";
+    const form = document.createElement("form");
+    form.hidden = true;
+    const password = document.createElement("input");
+    password.type = "password";
+    password.autocomplete = "current-password";
+    password.required = true;
+    password.setAttribute("aria-label", "Passwort zur Bestätigung");
+    const submit = document.createElement("button");
+    submit.textContent = "Widerruf bestätigen";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Bestätigung abbrechen";
+    form.append(password, submit, cancel);
+    item.append(revoke, form);
+    let session: string | undefined;
+
+    async function revokeSession(authentication?: { session: string; password: string }) {
+      revoke.disabled = password.disabled = submit.disabled = cancel.disabled = true;
+      try {
+        const result = await connector.revokeDevice(id, authentication);
+        if (result.revoked) {
+          item.remove();
+          status.textContent = "Sitzung widerrufen.";
+          refreshButton.focus();
+          return;
+        }
+        session = result.session;
+        form.hidden = false;
+        status.textContent = authentication ? "Bestätigung fehlgeschlagen. Passwort prüfen." : "Der Homeserver verlangt dein Passwort.";
+      } catch {
+        status.textContent = "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen.";
+      } finally {
+        revoke.disabled = password.disabled = submit.disabled = cancel.disabled = false;
+        if (!form.hidden && item.isConnected) password.focus();
+      }
+    }
+
+    revoke.onclick = () => {
+      if (window.confirm(`Die Sitzung „${name || id}“ widerrufen?`)) void revokeSession();
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!session) return;
+      const value = password.value;
+      password.value = "";
+      void revokeSession({ session, password: value });
+    };
+    cancel.onclick = () => {
+      session = undefined;
+      password.value = "";
+      form.hidden = true;
+      status.textContent = "";
+      revoke.focus();
+    };
   }
 
   refreshButton.onclick = () => void refresh();

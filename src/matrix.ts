@@ -1,5 +1,5 @@
 import {
-  ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
+  AuthType, ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
   MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
@@ -132,6 +132,30 @@ export class MatrixConnector implements Connector {
     const displayName = name.trim();
     if (!displayName || displayName.length > 128) throw new Error("Ungültiger Gerätename.");
     await this.client.setDeviceDetails(id, { display_name: displayName });
+  }
+
+  async revokeDevice(id: string, authentication?: { session: string; password: string }):
+    Promise<{ revoked: true } | { revoked: false; session: string }> {
+    if (!id || id === this.session.deviceId) throw new Error("Das aktuelle Gerät wird über Konto abgemeldet.");
+    try {
+      await this.client.deleteDevice(id, authentication && {
+        type: AuthType.Password,
+        identifier: { type: "m.id.user", user: this.account },
+        password: authentication.password,
+        session: authentication.session,
+      });
+      return { revoked: true };
+    } catch (error) {
+      if (!(error instanceof MatrixError) || error.httpStatus !== 401) throw error;
+      const { session, flows, completed } = error.data;
+      const passwordSupported = Array.isArray(flows) && flows.some((flow) => {
+        if (!Array.isArray(flow?.stages)) return false;
+        const remaining = flow.stages.filter((stage: string) => !Array.isArray(completed) || !completed.includes(stage));
+        return remaining.length === 1 && remaining[0] === AuthType.Password;
+      });
+      if (typeof session === "string" && session && passwordSupported) return { revoked: false, session };
+      throw new Error("Diese Bestätigungsmethode des Homeservers wird noch nicht unterstützt.");
+    }
   }
 
   async logout(): Promise<void> {

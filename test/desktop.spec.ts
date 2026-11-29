@@ -978,6 +978,41 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.getByRole("button", { name: "Anhänge auswählen", exact: true })).toBeDisabled();
       expect(transportWrites).toBe(ciphertextWrites);
     });
+    await test.step("Revoke only the selected device after successful authentication", async () => {
+      const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
+      const first = await alice.page.locator("#settings-device").textContent();
+      const devices = async (page: Page) => {
+        await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+        await page.getByRole("button", { name: "Geräte", exact: true }).click();
+      };
+      await devices(alice.page);
+      const current = alice.page.locator(`#device-list [data-device-id="${first}"]`);
+      const other = alice.page.locator(`#device-list [data-device-id="${second}"]`);
+      const revoke = other.getByRole("button", { name: "Sitzung widerrufen", exact: true });
+      await expect(current).toContainText("Dieses Gerät");
+      await expect(current.getByRole("button", { name: "Sitzung widerrufen" })).toHaveCount(0);
+      alice.page.once("dialog", (dialog) => void dialog.dismiss());
+      await revoke.click();
+      await expect(other.getByLabel("Passwort zur Bestätigung")).toBeHidden();
+      alice.page.once("dialog", (dialog) => void dialog.accept());
+      await revoke.click();
+      const password = other.getByLabel("Passwort zur Bestätigung");
+      const confirm = other.getByRole("button", { name: "Widerruf bestätigen", exact: true });
+      await expect(password).toBeVisible();
+      await password.fill("falsches-laborpasswort");
+      await confirm.click();
+      await expect(alice.page.locator("#device-status")).toHaveText("Bestätigung fehlgeschlagen. Passwort prüfen.");
+      await expect(password).toBeEmpty();
+      await password.fill(accounts.alice + "-koalachat-lab");
+      await confirm.click();
+      await expect(alice.page.locator("#device-status")).toHaveText("Sitzung widerrufen.");
+      await expect(other).toHaveCount(0);
+      await expect(current).toBeVisible();
+      await devices(aliceSecondDevice.page);
+      await expect(aliceSecondDevice.page.locator("#expired-session")).not.toHaveAttribute("hidden");
+      await expect(aliceSecondDevice.page.locator("#sync")).not.toHaveText("Verbunden");
+      await expect(alice.page.locator("#sync")).toHaveText("Verbunden");
+    });
   } finally {
     await Promise.allSettled([...opened].map(close));
     await new Promise<void>((resolve) => relay.close(() => resolve()));
