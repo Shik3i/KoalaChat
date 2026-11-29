@@ -336,6 +336,30 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(settings).toBeHidden();
       await expect(root).toHaveAttribute("data-accent", "mint");
     });
+    await test.step("List and rename a Matrix device from another session", async () => {
+      const panel = async (page: Page) => {
+        await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+        await page.getByRole("button", { name: "Geräte", exact: true }).click();
+      };
+      const device = (page: Page, id: string | null) => page.locator(`#device-list [data-device-id="${id}"]`);
+      const first = await alice.page.locator("#settings-device").textContent();
+      const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
+      expect(first).toBeTruthy();
+      expect(second).toBeTruthy();
+      expect(first).not.toBe(second);
+      await panel(alice.page);
+      await expect(device(alice.page, first)).toContainText("Dieses Gerät");
+      const other = device(alice.page, second);
+      await expect(other).toContainText("Weitere Sitzung");
+      await other.getByRole("textbox", { name: "Gerätename" }).fill("Alice Zweitgerät");
+      await other.getByRole("button", { name: "Name speichern" }).click();
+      await expect(alice.page.locator("#device-status")).toHaveText("Gerätename gespeichert.");
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await panel(aliceSecondDevice.page);
+      await expect(device(aliceSecondDevice.page, second)).toContainText("Dieses Gerät");
+      await expect(device(aliceSecondDevice.page, second).getByRole("textbox", { name: "Gerätename" })).toHaveValue("Alice Zweitgerät");
+      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+    });
     await alice.page.locator("#compose-room").click();
     await alice.page.locator("#invitee").fill(bobId);
     await alice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();

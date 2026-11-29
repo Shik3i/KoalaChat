@@ -1,0 +1,67 @@
+import type { MatrixConnector } from "./matrix";
+
+const lastSeenFormat = new Intl.DateTimeFormat("de", { dateStyle: "medium", timeStyle: "short" });
+
+export function bindDeviceSettings(connector: MatrixConnector, currentDevice: string) {
+  const list = document.querySelector<HTMLUListElement>("#device-list")!;
+  const status = document.querySelector<HTMLElement>("#device-status")!;
+  const refreshButton = document.querySelector<HTMLButtonElement>("#refresh-devices")!;
+  let request = 0;
+
+  async function refresh() {
+    const currentRequest = ++request;
+    refreshButton.disabled = true;
+    status.textContent = "Geräte werden geladen …";
+    try {
+      const devices = await connector.devices();
+      if (request !== currentRequest) return;
+      devices.sort((a, b) => Number(b.id === currentDevice) - Number(a.id === currentDevice) ||
+        (b.seen ?? 0) - (a.seen ?? 0) || a.id.localeCompare(b.id));
+      list.replaceChildren(...devices.map(deviceRow));
+      status.textContent = devices.length ? "" : "Der Homeserver meldet keine Geräte.";
+    } catch {
+      if (request === currentRequest) status.textContent = "Geräte konnten nicht geladen werden.";
+    } finally {
+      if (request === currentRequest) refreshButton.disabled = false;
+    }
+  }
+
+  function deviceRow(device: Awaited<ReturnType<MatrixConnector["devices"]>>[number]) {
+    const item = document.createElement("li");
+    item.dataset.deviceId = device.id;
+    const heading = document.createElement("strong");
+    heading.textContent = device.id === currentDevice ? "Dieses Gerät" : "Weitere Sitzung";
+    const details = document.createElement("span");
+    const trust = device.verified === undefined ? "Vertrauensstatus unbekannt" : device.verified ? "Verifiziert" : "Unverifiziert";
+    details.textContent = device.id + " · " + trust;
+    const seen = device.seen ? new Date(device.seen) : undefined;
+    if (seen && Number.isFinite(seen.getTime())) details.textContent += " · Zuletzt aktiv " + lastSeenFormat.format(seen);
+    const form = document.createElement("form");
+    const name = document.createElement("input");
+    name.value = device.name;
+    name.required = true;
+    name.maxLength = 128;
+    name.setAttribute("aria-label", "Gerätename");
+    const submit = document.createElement("button");
+    submit.textContent = "Name speichern";
+    form.append(name, submit);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      name.disabled = submit.disabled = true;
+      try {
+        await connector.renameDevice(device.id, name.value);
+        name.value = name.value.trim();
+        status.textContent = "Gerätename gespeichert.";
+      } catch {
+        status.textContent = "Gerätename konnte nicht gespeichert werden.";
+      } finally {
+        name.disabled = submit.disabled = false;
+      }
+    };
+    item.append(heading, details, form);
+    return item;
+  }
+
+  refreshButton.onclick = () => void refresh();
+  return () => void refresh();
+}

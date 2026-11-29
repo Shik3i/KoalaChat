@@ -7,6 +7,7 @@ import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
+import { bindDeviceSettings } from "./device-settings";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
@@ -167,7 +168,7 @@ async function open(session: Session) {
     const previous = state.appearance;
     state.appearance = appearance;
     try { await persist(); } catch (error) { state.appearance = previous; throw error; }
-  }, session.baseUrl, session.userId, session.deviceId);
+  }, session.baseUrl, session.userId, session.deviceId, bindDeviceSettings(sessionConnector, session.deviceId));
   bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();

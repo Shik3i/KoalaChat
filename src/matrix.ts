@@ -115,6 +115,25 @@ export class MatrixConnector implements Connector {
   get account(): string { return this.session.userId; }
   get ready(): boolean { return this.synced; }
 
+  async devices() {
+    const { devices } = await this.client.getDevices();
+    return Promise.all(devices.map(async (device) => {
+      const trust = await this.client.getCrypto()?.getDeviceVerificationStatus(this.account, device.device_id);
+      return {
+        id: device.device_id,
+        name: device.display_name ?? "",
+        seen: device.last_seen_ts,
+        verified: trust ? trust.isVerified() : undefined,
+      };
+    }));
+  }
+
+  async renameDevice(id: string, name: string): Promise<void> {
+    const displayName = name.trim();
+    if (!displayName || displayName.length > 128) throw new Error("Ungültiger Gerätename.");
+    await this.client.setDeviceDetails(id, { display_name: displayName });
+  }
+
   async logout(): Promise<void> {
     try {
       await this.client.logout();

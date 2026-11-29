@@ -55,6 +55,7 @@ export const settingsTemplate = `
         <button type="button" data-settings-page="appearance" aria-current="true">Darstellung</button>
         <button type="button" data-settings-page="profiles" aria-current="false">Profile</button>
         <button type="button" data-settings-page="account" aria-current="false">Konto</button>
+        <button type="button" data-settings-page="devices" aria-current="false">Geräte</button>
       </nav>
       <section id="settings-appearance" class="settings-content" aria-label="Darstellung">
         <div class="appearance-preview" aria-label="Live-Vorschau">
@@ -89,6 +90,11 @@ export const settingsTemplate = `
         <label><input id="keep-drafts" type="checkbox" checked> Textentwürfe für die nächste Anmeldung behalten</label>
         <button id="logout" type="button">Von diesem Gerät abmelden</button>
       </section>
+      <section id="settings-devices" class="settings-content" aria-label="Geräte" hidden>
+        <button id="refresh-devices" type="button">Geräte aktualisieren</button>
+        <p id="device-status" role="status"></p>
+        <ul id="device-list"></ul>
+      </section>
     </div>
     <footer class="settings-footer">
       <p id="settings-status" role="status"></p>
@@ -104,7 +110,8 @@ const presets: Record<string, Appearance> = {
 };
 
 export function bindSettings(platform: Platform, current: () => Appearance,
-  save: (value: Appearance) => Promise<void>, homeserver: string, user: string, device: string) {
+  save: (value: Appearance) => Promise<void>, homeserver: string, user: string, device: string,
+  showDevices: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -123,6 +130,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       button.setAttribute("aria-current", String(name === page));
       $(`#settings-${name}`).hidden = name !== page;
     }
+    if (page === "devices") showDevices();
   }
 
   function preview(value: Appearance) {
