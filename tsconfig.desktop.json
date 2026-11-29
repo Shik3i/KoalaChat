@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
+    "rootDir": "desktop",
     "outDir": "dist-main"
   },
   "include": ["desktop"]
