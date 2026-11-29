@@ -43,6 +43,7 @@ const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
 const changingFavorite = new Set<string>();
+const changingUnread = new Set<string>();
 const removing = new Set<string>();
 
 app.addEventListener("click", (event) => {
@@ -235,10 +236,14 @@ async function open(session: Session) {
   };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
+  element("mark-unread").onclick = () => {
+    const room = selected;
+    if (room) void setUnread(room, !room.markedUnread);
+  };
   async function markRead(visibility: "public" | "private") {
     const room = selected;
     const target = visibility === "private" ? room?.privateReadTarget : room?.readTarget;
-    if (!room || !target || sendingReceipt.has(room.id)) return;
+    if (!room || !target || sendingReceipt.has(room.id) || changingUnread.has(room.id)) return;
     sendingReceipt.add(room.id);
     updateControls();
     try {
@@ -246,6 +251,7 @@ async function open(session: Session) {
       if (state.selected === room.id) {
         status(visibility === "private" ? "Privat als gelesen markiert." : "Öffentliche Lesebestätigung gesendet.");
       }
+      if (room.markedUnread) await setUnread(room, false);
     } catch {
       if (state.selected === room.id) status("Lesebestätigung fehlgeschlagen.");
     } finally {
@@ -426,7 +432,7 @@ function renderSidebar() {
   const rooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
     if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
-    if (view === "recent" && activityFilter === "unread" && (room.invited || room.unread < 1)) return false;
+    if (view === "recent" && activityFilter === "unread" && (room.invited || (!room.markedUnread && room.unread < 1))) return false;
     return contains(room.name) || Boolean(room.direct && contains(room.direct));
   });
   const localContacts = new Map<string, Conversation>();
@@ -452,10 +458,11 @@ function renderSidebar() {
   empty.textContent = term ? "Keine passenden Einträge." : contactsView ?
     "Suche auf deinem Homeserver oder starte einen Direktchat." : view === "group" ?
       "Hier erscheinen deine Gruppenräume." : activityFilter === "invites" ? "Keine offenen Einladungen." :
-        activityFilter === "unread" ? "Keine ungelesenen Benachrichtigungen." : "Hier erscheinen deine Unterhaltungen.";
+        activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
 
   const signature = contactsView ? JSON.stringify([view, matched]) : JSON.stringify([view, state.selected, rooms.map((room) => [
-    room.id, room.name, room.invited, room.favorite, room.updatedAt, room.unread, roomCaption(room, Boolean(state.drafts[room.id]?.text)),
+    room.id, room.name, room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
+    roomCaption(room, Boolean(state.drafts[room.id]?.text)),
   ])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
@@ -641,9 +648,25 @@ function updatePreview() {
 }
 
 async function select(room: string) {
+  const opening = room !== state.selected;
   state.selected = room;
   render();
+  if (opening && selected?.markedUnread) void setUnread(selected, false);
   await persist();
+}
+
+async function setUnread(room: Conversation, unread: boolean) {
+  if (!connector.ready || room.invited || changingUnread.has(room.id)) return;
+  changingUnread.add(room.id);
+  updateControls();
+  try {
+    await connector.setMarkedUnread(room.id, unread);
+  } catch {
+    if (state.selected === room.id) status("Ungelesen-Markierung konnte nicht geändert werden.");
+  } finally {
+    changingUnread.delete(room.id);
+    updateControls();
+  }
 }
 
 function render() {
@@ -720,9 +743,13 @@ function updateControls() {
   element("history-bar").hidden = !room?.canLoadOlder;
   element<HTMLButtonElement>("load-older").disabled = !room || loadingHistory.has(room.id);
   element("mark-read").hidden = !room?.readTarget;
-  element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id);
+  element<HTMLButtonElement>("mark-read").disabled = !room || sendingReceipt.has(room.id) || changingUnread.has(room.id);
   element("mark-read-private").hidden = !room?.privateReadTarget;
-  element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id);
+  element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id) || changingUnread.has(room.id);
+  const unread = element<HTMLButtonElement>("mark-unread");
+  unread.hidden = !connector.ready || !room || room.invited;
+  unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
+  unread.textContent = room?.markedUnread ? "Ungelesen-Markierung entfernen" : "Als ungelesen markieren";
   element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);

@@ -25,6 +25,7 @@ export type Conversation = {
   memberCount: number;
   updatedAt: number;
   unread: number;
+  markedUnread?: boolean;
   canSend: boolean;
   canLoadOlder: boolean;
   readTarget?: string;
@@ -72,6 +73,7 @@ export interface Connector {
   invite(room: string, user: string): Promise<void>;
   leave(room: string): Promise<void>;
   setFavorite(room: string, favorite: boolean): Promise<void>;
+  setMarkedUnread(room: string, unread: boolean): Promise<void>;
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;

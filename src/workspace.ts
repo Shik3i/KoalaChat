@@ -77,6 +77,7 @@ export const workspace = `
           </details>
           <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
           <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
+          <button id="mark-unread" hidden>Als ungelesen markieren</button>
           <button id="leave" class="danger" hidden>Raum verlassen</button>
         </div>
       </details>
@@ -195,6 +196,13 @@ export function roomRow(room: Conversation, active: boolean, draft: boolean): HT
     badge.textContent = room.unread > 99 ? "99+" : String(room.unread);
     badge.setAttribute("aria-label", `${room.unread} ungelesene Benachrichtigungen`);
     metadata.append(badge);
+  }
+  if (room.markedUnread) {
+    const marker = document.createElement("span");
+    marker.className = "unread-marker";
+    marker.setAttribute("role", "img");
+    marker.setAttribute("aria-label", "Als ungelesen markiert");
+    metadata.append(marker);
   }
   button.append(metadata);
   return button;

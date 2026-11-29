@@ -26,6 +26,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let shortenedSyncs = 0;
   let historyRequests = 0;
   let privateReceipts = 0;
+  let readWrites = 0;
+  const unreadWrites: unknown[] = [];
   let directoryRequests = 0;
   const replyTargets: string[] = [];
   const replyText = "Antwort bleibt verschlüsselt 🐨";
@@ -97,6 +99,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       if (request.method === "GET" && url.pathname.endsWith("/messages")) historyRequests++;
       if (request.method === "POST" && url.pathname.includes("/receipt/m.read.private/")) privateReceipts++;
+      if (request.method === "POST" && /\/receipt\/|\/read_markers$/u.test(url.pathname)) readWrites++;
+      if (request.method === "PUT" && url.pathname.endsWith("/account_data/m.marked_unread")) {
+        unreadWrites.push(JSON.parse(body.toString()));
+      }
       if (request.method === "POST" && url.pathname.endsWith("/user_directory/search")) directoryRequests++;
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
@@ -296,6 +302,24 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await bob.page.getByRole("button", { name: "Beitreten" }).click();
     await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     await bob.page.getByRole("button", { name: "Alle", exact: true }).click();
+
+    await test.step("A manual unread marker syncs across devices and clears when opening the room", async () => {
+      const roomRow = (page: Page) => page.locator(`#rooms [data-room-id="${id}"]`);
+      const marker = (page: Page) => roomRow(page).getByRole("img", { name: "Als ungelesen markiert" });
+      const readsBefore = readWrites;
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Als ungelesen markieren", exact: true }).click();
+      await expect(marker(alice.page)).toBeVisible();
+      await expect(marker(aliceSecondDevice.page)).toBeVisible();
+      await expect(marker(bob.page)).toHaveCount(0);
+      await aliceSecondDevice.page.getByRole("button", { name: "Ungelesen", exact: true }).click();
+      await roomRow(aliceSecondDevice.page).click();
+      await expect(roomRow(aliceSecondDevice.page)).toHaveCount(0);
+      await expect(marker(alice.page)).toHaveCount(0);
+      expect(unreadWrites).toEqual([{ unread: true }, { unread: false }]);
+      expect(readWrites).toBe(readsBefore);
+      await alice.page.locator("#draft").click();
+    });
 
     const markdown = "**" + marker + "**\n\n" + "Lange verschlüsselte Nachricht.\n".repeat(310) +
       "\n```js\nconst k = 1;\n```";

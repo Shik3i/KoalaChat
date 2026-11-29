@@ -90,6 +90,7 @@ export class MatrixConnector implements Connector {
     client.on(ClientEvent.AccountData, update);
     client.on(RoomEvent.Name, update);
     client.on(RoomEvent.Tags, update);
+    client.on(RoomEvent.AccountData, update);
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
     client.on(RoomEvent.Redaction, update);
@@ -184,6 +185,7 @@ export class MatrixConnector implements Connector {
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
+          markedUnread: room.getAccountData(EventType.MarkedUnread)?.getContent().unread === true,
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
           readTarget: unreadForPublic ? latest : undefined,
           privateReadTarget: latest && unreadForPublic && !this.hasAcknowledged(room, latest, ReceiptType.ReadPrivate)
@@ -290,6 +292,12 @@ export class MatrixConnector implements Connector {
 
   private canAcknowledge(event: MatrixEvent): boolean {
     return Boolean(event.getSender() && event.getSender() !== this.account && this.canReplyTo(event));
+  }
+
+  async setMarkedUnread(roomId: string, unread: boolean): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!this.ready || room?.getMyMembership() !== "join") throw new Error("Ungelesen-Markierung nicht verfügbar.");
+    await this.client.setRoomAccountData(roomId, EventType.MarkedUnread, { unread });
   }
 
   private hasAcknowledged(room: Room, id: string, type: ReceiptType.Read | ReceiptType.ReadPrivate): boolean {
