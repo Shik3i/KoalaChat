@@ -113,13 +113,30 @@ export class MatrixConnector implements Connector {
       room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === algorithm);
   }
 
-  conversations(): Conversation[] {
+  private directRoomOwners(): Map<string, string> {
     const direct = new Map(this.recentDirectRooms);
     const accountDirect = this.client.getAccountData(EventType.Direct)?.getContent() ?? {};
     for (const [user, roomIds] of Object.entries(accountDirect)) {
       if (!user.startsWith("@") || user === this.account || !Array.isArray(roomIds)) continue;
       for (const id of roomIds) if (typeof id === "string") direct.set(id, user);
     }
+    return direct;
+  }
+
+  private directContact(room: Room, owners: Map<string, string>): string | undefined {
+    const memberCount = room.getInvitedAndJoinedMemberCount();
+    if (memberCount > 2) return undefined;
+    const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
+    const candidate = owners.get(room.roomId) ?? room.getMember(this.account)?.getDMInviter() ??
+      (!namedRoom && memberCount === 2 ? room.guessDMUserId() : undefined);
+    if (!candidate || candidate === this.account) return undefined;
+    const otherParticipant = [...room.getMembersWithMembership("join"), ...room.getMembersWithMembership("invite")]
+      .some((member) => member.userId !== this.account && member.userId !== candidate);
+    return otherParticipant ? undefined : candidate;
+  }
+
+  conversations(): Conversation[] {
+    const direct = this.directRoomOwners();
     return this.client.getRooms().filter((room) => !room.isSpaceRoom() && ["join", "invite"].includes(room.getMyMembership()))
       .map((room) => {
         const timeline = room.getLiveTimeline();
@@ -181,11 +198,7 @@ export class MatrixConnector implements Connector {
         const latestMessage = joined && this.ready ? events.findLast((event) => this.canReplyTo(event))?.getId() : undefined;
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         const memberCount = room.getInvitedAndJoinedMemberCount();
-        const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
-        const directInviter = room.getMember(this.account)?.getDMInviter();
-        const candidate = direct.get(room.roomId) ?? directInviter ??
-          (!namedRoom && memberCount === 2 ? room.guessDMUserId() : undefined);
-        const directUser = candidate && candidate !== this.account ? candidate : undefined;
+        const directUser = this.directContact(room, direct);
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
@@ -281,9 +294,11 @@ export class MatrixConnector implements Connector {
 
   async invite(roomId: string, user: string): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.canSend(room) || user === this.account || !matrixId.test(user)) {
+    if (!room || !this.canSend(room) || user === this.account || !matrixId.test(user)) {
       throw new Error("Verschlüsselter Raum und gültige Matrix-ID erforderlich.");
     }
+    const contact = this.directContact(room, this.directRoomOwners());
+    if (contact && contact !== user) throw new Error("Für weitere Personen eine neue Gruppe öffnen.");
     await this.client.invite(roomId, user);
   }
 

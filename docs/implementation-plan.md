@@ -54,3 +54,4 @@ Ein grüner lokaler Lauf und der daraus entstandene Commit werden je Phase nachg
 | Phase | Nachweis |
 | --- | --- |
 | 01 | Windows, `npm run verify`, 2 Tests bestanden. Der Desktop-Test prüft den gemeinsamen Ungelesen-Hinweis, das unveränderte Standardziel und den Sprung zum manuell markierten Nebenverlauf. Commit `Surface unread activity across direct chat histories`. |
+| 02 | Windows, `npm run verify`, 2 Tests bestanden. Getrennte Gruppenerstellung, erneute Einladung und extern erweiterte Mitgliedschaft geprüft. Zwei zeitgleiche Erstanlagen können auf Matrix zwei Räume erzeugen. Beide bleiben über den Kontakteintrag und die Einladungen erreichbar. Commit `Separate direct chat membership from group invitations`. |

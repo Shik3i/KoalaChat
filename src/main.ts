@@ -203,10 +203,24 @@ async function open(session: Session) {
   };
   element<HTMLFormElement>("invite-member-form").onsubmit = async (event) => {
     event.preventDefault();
+    if (selected?.direct) return;
+    await inviteMember(element<HTMLInputElement>("new-member").value.trim());
+  };
+  element("reinvite-direct").onclick = () => {
+    if (selected?.direct && !selected.directMembership) void inviteMember(selected.direct);
+  };
+  element("start-group-from-direct").onclick = () => {
+    if (!selected?.direct) return;
+    setComposeMode("group");
+    element<HTMLInputElement>("group-invitees").value = selected.direct;
+    element<HTMLDetailsElement>("room-actions").open = false;
+    element<HTMLDialogElement>("create-dialog").showModal();
+    focusCompose();
+  };
+  async function inviteMember(user: string) {
     const room = selected;
     if (!room?.canSend || changingMembership.has(room.id)) return;
     const form = element<HTMLFormElement>("invite-member-form");
-    const user = element<HTMLInputElement>("new-member").value.trim();
     changingMembership.add(room.id);
     updateControls();
     try {
@@ -222,7 +236,7 @@ async function open(session: Session) {
       changingMembership.delete(room.id);
       updateControls();
     }
-  };
+  }
   element("load-older").onclick = async () => {
     const room = selected;
     if (!room?.canLoadOlder || loadingHistory.has(room.id)) return;
@@ -797,7 +811,11 @@ function updateControls() {
   leave.disabled = membershipBusy || sending;
   leave.textContent = room?.invited ? "Einladung ablehnen" : "Raum verlassen";
   element<HTMLButtonElement>("join").disabled = membershipBusy || !connector.ready;
-  element("invite-member").hidden = !room?.canSend;
+  element("invite-member").hidden = !room?.canSend || Boolean(room.direct);
+  const reinvite = element<HTMLButtonElement>("reinvite-direct");
+  reinvite.hidden = !room?.canSend || !room.direct || Boolean(room.directMembership);
+  reinvite.disabled = membershipBusy;
+  element("start-group-from-direct").hidden = !connector.ready || !room?.direct || room.invited;
   element<HTMLFormElement>("invite-member-form").querySelector("button")!.disabled = membershipBusy;
   element("load-older").hidden = !room?.canLoadOlder;
   element("history-bar").hidden = !room?.canLoadOlder;

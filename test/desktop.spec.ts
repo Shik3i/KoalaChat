@@ -25,6 +25,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const opened = new Set<ElectronApplication>();
   let aliceAuthorization = "";
   let directCreates = 0;
+  let parallelDirectCreates: string[] | undefined;
+  let releaseDirectCreate: (() => void) | undefined;
   let dropSendResponse = true;
   let failUpload = true;
   let lostResponse = false;
@@ -80,6 +82,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         if (payload.is_direct && payload.invite?.some((id: string) => id === bobId || id === aliceId)) {
           directCreates++;
           if (directCreates === 1) aliceAuthorization = request.headers.authorization ?? "";
+        }
+        if (parallelDirectCreates && payload.is_direct) {
+          parallelDirectCreates.push(...payload.invite);
+          if (releaseDirectCreate) releaseDirectCreate();
+          else await new Promise<void>((resolve) => {
+            const timeout = setTimeout(resolve, 5000);
+            releaseDirectCreate = () => { clearTimeout(timeout); resolve(); };
+          });
         }
       }
       const send = request.method === "PUT" && url.pathname.includes("/send/");
@@ -448,8 +458,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(editTargets).toEqual([editedReplyId]);
     });
 
+    const charlie = await launch("charlie");
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
-      const charlie = await launch("charlie");
       await login(charlie.page, homeserver, accounts.charlie);
       await alice.page.locator("#compose-room").click();
       await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
@@ -786,6 +796,66 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bobRows(alice.page).click();
       await expect(bobRows(alice.page).getByRole("img", { name: "Als ungelesen markiert" })).toHaveCount(0);
       expect(directCreates).toBe(2);
+    });
+    await test.step("A direct chat separates the existing conversation from group creation", async () => {
+      await alice.page.getByRole("button", { name: "Alle", exact: true }).click();
+      await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await expect(alice.page.getByText("Person hinzufügen", { exact: true })).toBeHidden();
+      await expect(alice.page.getByRole("button", { name: "Erneut einladen" })).toBeHidden();
+      await alice.page.getByRole("button", { name: "Neue Gruppe mit diesem Kontakt" }).click();
+      await expect(alice.page.locator("#group-invitees")).toHaveValue(bobId);
+      await alice.page.locator("#group-name").fill("Separater Gruppenchat");
+      await alice.page.locator("#group-invitees").fill(bobId + ", " + charlieId);
+      await alice.page.getByRole("button", { name: "Gruppe erstellen", exact: true }).click();
+      await expect(alice.page.locator("#room-title")).toHaveText("Separater Gruppenchat");
+      await expect(alice.page.locator("#direct-user")).toBeEmpty();
+      await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toBeVisible();
+
+      await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+      await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await bob.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
+      await expect(bob.page.locator(`#rooms [data-room-id="${id}"]`)).toHaveCount(0);
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Erneut einladen", exact: true }).click();
+      await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
+
+      const invite = await fetch(homeserver + "/_matrix/client/v3/rooms/" + encodeURIComponent(id!) + "/invite", {
+        method: "POST",
+        headers: { authorization: aliceAuthorization, "content-type": "application/json" },
+        body: JSON.stringify({ user_id: charlieId }),
+      });
+      expect(invite.ok).toBe(true);
+      const expandedRoom = alice.page.locator(`#rooms [data-room-id="${id}"]`);
+      await expect(expandedRoom).not.toHaveAttribute("data-direct-user");
+      await expandedRoom.click();
+      await expect(alice.page.locator("#room-members")).toHaveText("3 Personen");
+      await expect(alice.page.locator("#direct-user")).toBeEmpty();
+    });
+    await test.step("Parallel first chats keep both Matrix rooms reachable under one contact", async () => {
+      parallelDirectCreates = [];
+      const pairs = [[bob.page, charlieId], [charlie.page, bobId]] as const;
+      await Promise.all(pairs.map(async ([page, peer]) => {
+        await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+        await page.getByRole("button", { name: "Alle", exact: true }).click();
+        await page.locator("#compose-room").click();
+        await page.locator("#invitee").fill(peer);
+        await page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
+        await expect(page.locator("#create-dialog")).toBeHidden();
+      }));
+      expect(parallelDirectCreates.slice().sort()).toEqual([bobId, charlieId]);
+      parallelDirectCreates = undefined;
+      for (const [page, peer] of pairs) {
+        const contact = page.locator(`#rooms [data-direct-user="${peer}"]`);
+        await expect(contact).toHaveCount(1);
+        await expect(page.locator("#direct-histories")).not.toHaveAttribute("hidden");
+        await page.getByRole("button", { name: "Einladungen", exact: true }).click();
+        await contact.click();
+        await expect(page.getByRole("button", { name: "Beitreten", exact: true })).toBeVisible();
+      }
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

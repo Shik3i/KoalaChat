@@ -72,6 +72,8 @@ export const workspace = `
             <summary>Direktchat-Verläufe</summary>
             <div id="direct-history-list"></div>
           </details>
+          <button id="reinvite-direct" hidden>Erneut einladen</button>
+          <button id="start-group-from-direct" hidden>Neue Gruppe mit diesem Kontakt</button>
           <details id="invite-member" hidden>
             <summary>Person hinzufügen</summary>
             <form id="invite-member-form">
