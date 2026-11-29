@@ -99,6 +99,9 @@ export const workspace = `
       <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
       <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
     </div>
+    <div id="missing-room-keys" class="history-bar" hidden>
+      <button id="open-room-recovery" type="button">Fehlende Raumschlüssel wiederherstellen</button>
+    </div>
     <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
     <div id="timeline" aria-label="Nachrichten" hidden></div>
     <form id="composer" hidden>

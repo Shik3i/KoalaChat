@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { TooLarge } from "../src/connector";
-import { checkMatrixSend } from "../src/matrix-wire";
+import { checkBackupRequest, checkMatrixSend } from "../src/matrix-wire";
+
+test("The client preserves existing key backup versions during setup", () => {
+  const url = new URL("https://matrix.invalid/_matrix/client/v3/room_keys/version/42");
+  expect(() => checkBackupRequest(url, "DELETE")).toThrow("Vorhandene Schlüsselsicherungen dürfen nicht gelöscht werden.");
+  expect(() => checkBackupRequest(url, "GET")).not.toThrow();
+});
 
 test("Matrix transport rejects plaintext message fallback and oversized ciphertext", () => {
   const url = (type: string) => new URL("https://matrix.invalid/_matrix/client/v3/rooms/!example/send/" + type + "/txn");

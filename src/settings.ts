@@ -56,6 +56,7 @@ export const settingsTemplate = `
         <button type="button" data-settings-page="profiles" aria-current="false">Profile</button>
         <button type="button" data-settings-page="account" aria-current="false">Konto</button>
         <button type="button" data-settings-page="devices" aria-current="false">Geräte</button>
+        <button type="button" data-settings-page="recovery" aria-current="false">Schlüsselsicherung</button>
       </nav>
       <section id="settings-appearance" class="settings-content" aria-label="Darstellung">
         <div class="appearance-preview" aria-label="Live-Vorschau">
@@ -103,6 +104,21 @@ export const settingsTemplate = `
         <p id="device-status" role="status"></p>
         <ul id="device-list"></ul>
       </section>
+      <section id="settings-recovery" class="settings-content" aria-label="Schlüsselsicherung" hidden>
+        <p id="recovery-status" role="status"></p>
+        <button id="recovery-generate" type="button" hidden>Wiederherstellungsschlüssel erzeugen</button>
+        <form id="recovery-activate" class="dialog-form" hidden>
+          <label>Neuer Wiederherstellungsschlüssel<input id="recovery-generated" type="password" autocomplete="off" readonly></label>
+          <button id="recovery-show" type="button" aria-pressed="false">Schlüssel anzeigen</button>
+          <label><input id="recovery-saved" type="checkbox" required> Ich habe den Schlüssel separat gesichert.</label>
+          <button type="submit">Sicherung aktivieren</button>
+        </form>
+        <form id="recovery-restore" class="dialog-form" hidden>
+          <label>Wiederherstellungsschlüssel<input id="recovery-input" type="password" autocomplete="off" required></label>
+          <button type="submit">Sicherung wiederherstellen</button>
+        </form>
+        <button id="recovery-refresh" type="button">Status aktualisieren</button>
+      </section>
     </div>
     <footer class="settings-footer">
       <p id="settings-status" role="status"></p>
@@ -119,7 +135,7 @@ const presets: Record<string, Appearance> = {
 
 export function bindSettings(platform: Platform, current: () => Appearance,
   save: (value: Appearance) => Promise<void>, homeserver: string, user: string, device: string,
-  showDevices: () => void) {
+  showDevices: () => void, showRecovery: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -139,6 +155,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       $(`#settings-${name}`).hidden = name !== page;
     }
     if (page === "devices") showDevices();
+    if (page === "recovery") showRecovery();
   }
 
   function preview(value: Appearance) {

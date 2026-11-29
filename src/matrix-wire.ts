@@ -2,6 +2,12 @@ import { TooLarge } from "./connector";
 
 const encoder = new TextEncoder();
 
+export function checkBackupRequest(url: URL, method: string) {
+  if (method.toUpperCase() === "DELETE" && /\/_matrix\/client\/[^/]+\/room_keys\/version(?:\/|$)/.test(url.pathname)) {
+    throw new Error("Vorhandene Schlüsselsicherungen dürfen nicht gelöscht werden.");
+  }
+}
+
 export function checkMatrixSend(url: URL, body: BodyInit | null | undefined) {
   const send = /\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/([^/]+)\//.exec(url.pathname);
   if (!send) return;

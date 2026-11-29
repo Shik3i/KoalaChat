@@ -1085,6 +1085,80 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
       await close(third.running);
     });
+    await test.step("Restore account identity, encrypted history and media on a fresh device", async () => {
+      const openRecovery = async (page: Page) => {
+        await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+        await page.getByRole("button", { name: "Schlüsselsicherung", exact: true }).click();
+      };
+      const recoveryStatus = (page: Page) => page.locator("#recovery-status");
+      await openRecovery(alice.page);
+      await alice.page.getByRole("button", { name: "Wiederherstellungsschlüssel erzeugen", exact: true }).click();
+      const output = alice.page.getByLabel("Neuer Wiederherstellungsschlüssel");
+      await expect(output).toBeVisible();
+      await expect(output).toHaveAttribute("type", "password");
+      const key = await output.inputValue();
+      expect(key.length > 20).toBe(true);
+      await alice.page.getByLabel("Ich habe den Schlüssel separat gesichert.").check();
+      await alice.page.getByRole("button", { name: "Sicherung aktivieren", exact: true }).click();
+      await expect(recoveryStatus(alice.page)).toHaveText("Schlüsselsicherung wurde aktiviert.");
+      await expect(output).toBeHidden();
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+
+      const backup = async (path: string) => {
+        const response = await fetch(homeserver + "/_matrix/client/v3/room_keys/" + path, {
+          headers: { authorization: aliceAuthorization },
+        });
+        expect(response.ok).toBe(true);
+        return response.json();
+      };
+      const { version } = await backup("version");
+      const group = alice.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" });
+      await alice.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Gruppen", exact: true }).click();
+      const room = await group.getAttribute("data-room-id");
+      expect(Boolean(room)).toBe(true);
+      await group.click();
+      const history = "Dieser verschlüsselte Verlauf stammt aus der Sicherung";
+      await alice.page.locator("#draft").fill(history);
+      await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(alice.page.locator(".message-body").getByText(history, { exact: true })).toBeVisible();
+      const png = await alice.page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 16;
+        const context = canvas.getContext("2d")!;
+        context.fillStyle = "#531f87";
+        context.fillRect(0, 0, 16, 16);
+        return canvas.toDataURL("image/png").split(",")[1];
+      });
+      const chooser = alice.page.waitForEvent("filechooser");
+      await alice.page.getByRole("button", { name: "Anhänge auswählen", exact: true }).click();
+      await (await chooser).setFiles({ name: "sicherung.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await alice.page.getByRole("button", { name: "Datei senden", exact: true }).click();
+      await expect(alice.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true })).toBeVisible();
+      await expect.poll(async () => Object.keys((await backup("keys?version=" + encodeURIComponent(version)))
+        .rooms?.[room!]?.sessions ?? {}).length).toBeGreaterThan(0);
+
+      const restored = await launch("alice-recovery");
+      await login(restored.page, homeserver, accounts.alice);
+      await restored.page.locator(`#rooms [data-room-id="${room}"]`).click();
+      const received = restored.page.locator(".message-body").getByText(history, { exact: true });
+      await expect(received).toHaveCount(0);
+      await restored.page.getByRole("button", { name: "Fehlende Raumschlüssel wiederherstellen", exact: true }).click();
+      const input = restored.page.getByLabel("Wiederherstellungsschlüssel", { exact: true });
+      const restore = restored.page.getByRole("button", { name: "Sicherung wiederherstellen", exact: true });
+      await input.fill("falscher-schluessel");
+      await restore.click();
+      await expect(recoveryStatus(restored.page)).toHaveText("Wiederherstellung fehlgeschlagen. Schlüssel und Verbindung prüfen.");
+      await input.fill(key);
+      await restore.click();
+      await expect(recoveryStatus(restored.page)).toHaveText(/^Identität wiederhergestellt\. [1-9][0-9]* von [1-9][0-9]* Raumschlüsseln importiert\.$/);
+      await restored.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await expect(received).toBeVisible();
+      await expect(restored.page.getByRole("button", { name: "Fehlende Raumschlüssel wiederherstellen", exact: true })).toBeHidden();
+      await restored.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true }).click();
+      await expect(restored.page.getByRole("img", { name: "sicherung.png", exact: true })).toBeVisible();
+      expect((await backup("version")).version).toBe(version);
+      await close(restored.running);
+    });
     await test.step("Revoke only the selected device after successful authentication", async () => {
       const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
       const first = await alice.page.locator("#settings-device").textContent();

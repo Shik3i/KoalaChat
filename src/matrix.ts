@@ -8,6 +8,7 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { CryptoEvent, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
+import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
@@ -17,7 +18,7 @@ import { makeThumbnail } from "./image-thumbnail";
 import { format } from "./format";
 import { directChats } from "./direct-chats";
 import { encryptAndUpload } from "./encrypted-upload";
-import { checkMatrixSend } from "./matrix-wire";
+import { checkBackupRequest, checkMatrixSend } from "./matrix-wire";
 
 const silent = () => {};
 const logger: Logger = {
@@ -59,7 +60,9 @@ export async function login(server: string, user: string, password: string): Pro
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
 const guardedFetch: typeof fetch = (input, init) => {
-  checkMatrixSend(new URL(input instanceof Request ? input.url : input.toString()), init?.body);
+  const url = new URL(input instanceof Request ? input.url : input.toString());
+  checkMatrixSend(url, init?.body);
+  checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
   return fetch(input, { ...init, redirect: "error" });
 };
 
@@ -81,14 +84,25 @@ export class MatrixConnector implements Connector {
   private readonly recentDirectRooms = new Map<string, string>();
   private readonly openingDirect = new Map<string, Promise<{ room: string; created: boolean }>>();
   private directWrites: Promise<void> = Promise.resolve();
-  private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
+  private recoveryBusy = false;
+  private constructor(private readonly client: MatrixClient, private readonly session: Session,
+    private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>()) {}
 
   static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
+    const recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>();
     const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true,
       verificationMethods: [
         VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
-      ] });
-    const connector = new MatrixConnector(client, session);
+      ],
+      cryptoCallbacks: {
+        getSecretStorageKey: async ({ keys }) => {
+          for (const [id, bytes] of recoveryKeys) if (Object.hasOwn(keys, id)) return [id, bytes];
+          return null;
+        },
+        cacheSecretStorageKey: (id, _info, bytes) => { recoveryKeys.set(id, new Uint8Array(bytes)); },
+      },
+    });
+    const connector = new MatrixConnector(client, session, recoveryKeys);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
       connector.synced = false;
@@ -172,6 +186,99 @@ export class MatrixConnector implements Connector {
     if (!crypto) return "remote";
     const { privateKeysCachedLocally: keys } = await crypto.getCrossSigningStatus();
     return keys.masterKey && keys.selfSigningKey && keys.userSigningKey ? "local" : "remote";
+  }
+
+  private async recoveryStateFromServer() {
+    const optional = <T>(path: string): Promise<T | null> =>
+      this.client.http.authedRequest<T>(Method.Get, path).catch((error: unknown) => {
+        if (error instanceof MatrixError && error.httpStatus === 404 && error.errcode === "M_NOT_FOUND") return null;
+        throw error;
+      });
+    const [storage, backup] = await Promise.all([
+      optional<{ key: string }>("/user/" + encodeURIComponent(this.account) + "/account_data/m.secret_storage.default_key"),
+      optional<{ version: string }>("/room_keys/version"),
+    ]);
+    if (storage && !storage.key || backup && !backup.version) throw new Error("Ungültiger Sicherungsstatus des Homeservers.");
+    return { defaultKey: storage?.key, backupVersion: backup?.version };
+  }
+
+  async recoveryStatus() {
+    const state = await this.recoveryStateFromServer();
+    return { ...state, localIdentity: await this.deviceIdentity() === "local" };
+  }
+
+  async generateRecoveryKey() {
+    const crypto = this.client.getCrypto();
+    if (!this.ready || !crypto) throw new Error("Schlüsselspeicher ist nicht verfügbar.");
+    const generated = await crypto.createRecoveryKeyFromPassphrase();
+    generated.privateKey.fill(0);
+    if (!generated.encodedPrivateKey) throw new Error("Wiederherstellungsschlüssel konnte nicht erzeugt werden.");
+    return generated.encodedPrivateKey;
+  }
+
+  private async withRecoveryKey<T>(encoded: string, operation: (key: Uint8Array<ArrayBuffer>) => Promise<T>): Promise<T> {
+    if (this.recoveryBusy) throw new Error("Eine Schlüsseloperation läuft bereits.");
+    this.recoveryBusy = true;
+    let key: Uint8Array<ArrayBuffer> | undefined;
+    try {
+      key = decodeRecoveryKey(encoded.trim());
+      return await operation(key);
+    } finally {
+      key?.fill(0);
+      for (const bytes of this.recoveryKeys.values()) bytes.fill(0);
+      this.recoveryKeys.clear();
+      this.recoveryBusy = false;
+    }
+  }
+
+  private async unlockSecretStorage(id: string, key: Uint8Array<ArrayBuffer>) {
+    const definition = await this.client.secretStorage.getKey(id);
+    if (!definition || !await this.client.secretStorage.checkKey(key, definition[1])) {
+      throw new Error("Der Wiederherstellungsschlüssel passt nicht zum Konto.");
+    }
+    this.recoveryKeys.set(id, key);
+  }
+
+  async setupRecovery(encoded: string, resume: boolean) {
+    const crypto = this.client.getCrypto();
+    if (!this.ready || !crypto || await this.deviceIdentity() !== "local") {
+      throw new Error("Die Identitätsschlüssel müssen auf diesem Gerät verfügbar sein.");
+    }
+    return this.withRecoveryKey(encoded, async (key) => {
+      const initial = await this.recoveryStateFromServer();
+      if (initial.backupVersion || Boolean(initial.defaultKey) !== resume) {
+        throw new Error("Die Schlüsselsicherung hat sich geändert. Status erneut laden.");
+      }
+      if (initial.defaultKey) {
+        await this.unlockSecretStorage(initial.defaultKey, key);
+        await crypto.bootstrapSecretStorage({});
+      } else {
+        await crypto.bootstrapSecretStorage({ createSecretStorageKey: async () => ({ privateKey: key }) });
+      }
+      if ((await this.recoveryStateFromServer()).backupVersion) {
+        throw new Error("Eine andere Sitzung hat bereits eine Schlüsselsicherung angelegt.");
+      }
+      await crypto.resetKeyBackup();
+    });
+  }
+
+  async restoreRecovery(encoded: string) {
+    const crypto = this.client.getCrypto();
+    if (!this.ready || !crypto) throw new Error("Schlüsselspeicher ist nicht verfügbar.");
+    return this.withRecoveryKey(encoded, async (key) => {
+      const state = await this.recoveryStateFromServer();
+      if (!state.defaultKey || !state.backupVersion) throw new Error("Keine vollständige Schlüsselsicherung gefunden.");
+      await this.unlockSecretStorage(state.defaultKey, key);
+      if (!await crypto.userHasCrossSigningKeys(this.account, true) ||
+          !(await crypto.getCrossSigningStatus()).privateKeysInSecretStorage) {
+        throw new Error("In der Sicherung fehlen die Identitätsschlüssel.");
+      }
+      await crypto.bootstrapCrossSigning({ authUploadDeviceSigningKeys: async () => {
+        throw new Error("Die veröffentlichte Kontoidentität kann nicht wiederhergestellt werden.");
+      } });
+      await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
+      return crypto.restoreKeyBackup();
+    });
   }
 
   async setupDeviceIdentity(requestPassword: () => Promise<string>): Promise<void> {

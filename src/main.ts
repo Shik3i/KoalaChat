@@ -9,6 +9,7 @@ import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
+import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
@@ -170,7 +171,8 @@ async function open(session: Session) {
     const previous = state.appearance;
     state.appearance = appearance;
     try { await persist(); } catch (error) { state.appearance = previous; throw error; }
-  }, session.baseUrl, session.userId, session.deviceId, bindDeviceSettings(sessionConnector, session.deviceId, startVerification));
+  }, session.baseUrl, session.userId, session.deviceId,
+    bindDeviceSettings(sessionConnector, session.deviceId, startVerification), bindRecoverySettings(sessionConnector));
   bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();
@@ -298,6 +300,10 @@ async function open(session: Session) {
       loadingHistory.delete(room.id);
       render();
     }
+  };
+  element("open-room-recovery").onclick = () => {
+    element<HTMLButtonElement>("open-settings").click();
+    app.querySelector<HTMLButtonElement>('[data-settings-page="recovery"]')!.click();
   };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
@@ -789,6 +795,7 @@ function render() {
     loadComposer(current);
   }
   const messages = selected?.messages ?? [];
+  element("missing-room-keys").hidden = !fresh || !messages.some((message) => message.missingKeys);
   const readPosition = selected?.readPosition;
   const revision = JSON.stringify([selected?.id, fresh, readPosition, messages]);
   if (revision !== timelineRevision) {
