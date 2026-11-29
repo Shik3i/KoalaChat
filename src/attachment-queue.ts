@@ -8,6 +8,8 @@ type Item = {
 export type AttachmentDrafts = Record<string, Item[]>;
 
 const stateLabels = { waiting: "Wartet", failed: "Fehlgeschlagen", sent: "Vom Server angenommen" };
+const queueBytes = 32 * 1024 * 1024;
+const queueFiles = 64;
 
 export class AttachmentQueue {
   private readonly input = document.querySelector<HTMLInputElement>("#attachment-picker")!;
@@ -18,7 +20,7 @@ export class AttachmentQueue {
   private room?: Conversation;
   private locked = false;
   private storing = false;
-  private active?: { id: string; percent?: number };
+  private active?: { id: string; percent?: number; abortController: AbortController; committing: boolean };
   private transferInProgress = false;
   private pickingFor?: string;
   private readonly notices = new Map<string, string>();
@@ -71,6 +73,14 @@ export class AttachmentQueue {
         ? active.percent === undefined ? "In Übertragung" : `Upload ${active.percent} %`
         : stateLabels[item.state];
       row.append(name, state);
+      if (active && !active.committing) {
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.disabled = active.abortController.signal.aborted;
+        cancel.textContent = "Übertragung abbrechen";
+        cancel.onclick = () => { active.abortController.abort(); cancel.disabled = true; };
+        row.append(cancel);
+      }
       if (item.state !== "sent") {
         const send = document.createElement("button");
         send.type = "button";
@@ -95,10 +105,19 @@ export class AttachmentQueue {
     this.storing = true;
     this.changed();
     const queue = this.drafts[room] ??= [];
+    const pending = Object.values(this.drafts).flat().filter((item) => item.state !== "sent");
+    let reservedBytes = pending.reduce((total, item) => total + item.operation.attachment.size, 0);
+    let reservedFiles = pending.length;
+    let full = false;
     let rejected = 0;
     try {
       for (const file of files) {
         if (!file.size || file.size > attachmentLimit || !file.name || file.name.length > 255) {
+          rejected++;
+          continue;
+        }
+        if (reservedFiles >= queueFiles || reservedBytes + file.size > queueBytes) {
+          full = true;
           rejected++;
           continue;
         }
@@ -109,6 +128,8 @@ export class AttachmentQueue {
           await this.platform.storeAttachment(this.scope, id, new Uint8Array(await file.arrayBuffer()));
           queue.push(item);
           await this.persist();
+          reservedFiles++;
+          reservedBytes += file.size;
         } catch {
           const index = queue.indexOf(item);
           if (index >= 0) queue.splice(index, 1);
@@ -116,7 +137,8 @@ export class AttachmentQueue {
           rejected++;
         }
       }
-      if (rejected) this.notices.set(room, `${rejected} Datei(en) konnten nicht hinzugefügt werden. Dateien bis 5 MiB wählen.`);
+      if (full) this.notices.set(room, "Die Warteschlange ist voll. Insgesamt sind 32 MiB und 64 wartende Dateien möglich.");
+      else if (rejected) this.notices.set(room, `${rejected} Datei(en) konnten nicht hinzugefügt werden. Dateien bis 5 MiB wählen.`);
       else this.notices.delete(room);
     } finally {
       this.storing = false;
@@ -132,12 +154,20 @@ export class AttachmentQueue {
     try {
       for (const item of items) {
         const { operation } = item;
-        this.active = { id: operation.id };
+        const abortController = new AbortController();
+        this.active = { id: operation.id, abortController, committing: false };
         this.render();
         try {
           const bytes = await this.platform.readAttachment(this.scope, operation.id);
           await this.connector.send(operation, this.persist, {
-            bytes, progress: (percent) => {
+            bytes, abortController,
+            committing: () => {
+              if (this.active?.id === operation.id) {
+                this.active.committing = true;
+                this.render();
+              }
+            },
+            progress: (percent) => {
               if (this.active?.id === operation.id && this.active.percent !== percent) {
                 this.active.percent = percent;
                 this.render();
@@ -148,6 +178,7 @@ export class AttachmentQueue {
           await this.persist();
         } catch {
           item.state = "failed";
+          if (abortController.signal.aborted) this.notices.set(room, "Übertragung abgebrochen. Die Datei kann erneut gesendet werden.");
           await this.persist().catch(() => this.notices.set(room, "Der Dateistatus konnte nicht gespeichert werden."));
         }
         if (item.state === "sent") {

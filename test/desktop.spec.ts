@@ -58,6 +58,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let releaseDirectCreate: (() => void) | undefined;
   let dropSendResponse = true;
   let failUpload = true;
+  let suspendUpload: { entered(): void; resume: Promise<void> } | undefined;
   let lostResponse = false;
   let suppressOwnEcho = true;
   let failedUpload = false;
@@ -148,6 +149,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         }
       }
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      if (upload && suspendUpload) {
+        suspendUpload.entered();
+        await suspendUpload.resume;
+        if (aborter.signal.aborted) return;
+      }
       if (send || upload) transportWrites++;
       if (disconnected) {
         offlineRequests++;
@@ -806,6 +812,64 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         const bytes = await readFile(saved).catch(() => null);
         return bytes?.equals(binary) ?? false;
       }).toBe(true);
+    });
+    await test.step("Limit attachment capacity across rooms and release storage after cancellation and retry", async () => {
+      image = undefined;
+      original = undefined;
+      const originalRoom = await bob.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
+      const selectRoom = async (room: string) => {
+        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+        await bob.page.locator(`#rooms [data-room-id="${room}"]`).click();
+      };
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      const otherRoom = originalRoom === id ?
+        await bob.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" }).getAttribute("data-room-id") : id;
+      expect(Boolean(otherRoom && originalRoom && otherRoom !== originalRoom)).toBe(true);
+      const pick = async (files: string[]) => {
+        const chooser = bob.page.waitForEvent("filechooser");
+        await bob.page.getByRole("button", { name: "Anhänge auswählen" }).click();
+        await (await chooser).setFiles(files);
+      };
+      const payloads = await Promise.all(Array.from({ length: 7 }, async (_, index) => {
+        const path = join(directory, `budget-${index}.bin`);
+        await writeFile(path, Buffer.alloc((index === 6 ? 2 : 5) * 1024 * 1024, index));
+        return path;
+      }));
+      const extra = join(directory, "retry-budget.bin");
+      await writeFile(extra, Buffer.from([1, 2, 3, 4]));
+      const row = (name: string) => bob.page.locator("#attachment-queue li").filter({ hasText: name });
+      await pick(payloads);
+      await expect(row("budget-6.bin")).toContainText("Wartet");
+      await selectRoom(otherRoom!);
+      await pick([extra]);
+      await expect(bob.page.locator("#attachment-queue-status")).toContainText("Die Warteschlange ist voll.");
+      await expect(row("retry-budget.bin")).toHaveCount(0);
+      await selectRoom(originalRoom!);
+      for (let index = 0; index < payloads.length; index++) {
+        await row(`budget-${index}.bin`).getByRole("button", { name: "Eintrag entfernen" }).click();
+      }
+      await selectRoom(otherRoom!);
+      await pick([extra]);
+      const retry = row("retry-budget.bin");
+      await expect(retry).toContainText("Wartet");
+
+      const resumeUpload = Promise.withResolvers<void>();
+      let uploadEntered = false;
+      suspendUpload = { entered: () => { uploadEntered = true; }, resume: resumeUpload.promise };
+      try {
+        await retry.getByRole("button", { name: "Datei senden", exact: true }).click();
+        await expect.poll(() => uploadEntered).toBe(true);
+        await retry.getByRole("button", { name: "Übertragung abbrechen" }).click();
+        await expect(bob.page.locator("#attachment-queue-status")).toContainText("Übertragung abgebrochen.");
+      } finally {
+        suspendUpload = undefined;
+        resumeUpload.resolve();
+      }
+      await expect(retry).toContainText("Fehlgeschlagen");
+      await retry.getByRole("button", { name: "Datei erneut versuchen" }).click();
+      await expect(retry).toContainText("Vom Server angenommen");
+      await expect.poll(() => readdir(join(directory, "bob", "vault", "attachments"))).toEqual([]);
+      await selectRoom(originalRoom!);
     });
     await test.step("Open cached messages and queued files offline, then resume live Matrix sync", async () => {
       image = undefined;

@@ -714,13 +714,15 @@ export class MatrixConnector implements Connector {
   }
 
   private async uploadEncrypted(room: Room, bytes: Uint8Array,
-    progress?: (loaded: number, total: number) => void): Promise<MediaUpload> {
+    progress: (loaded: number, total: number) => void, abortController?: AbortController): Promise<MediaUpload> {
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    abortController?.signal.throwIfAborted();
     this.client.getCrypto()!.prepareToEncrypt(room);
     return encryptAndUpload(bytes, (input) => Attachment.encrypt(input), async (ciphertext) => {
+      abortController?.signal.throwIfAborted();
       const { content_uri } = await this.client.uploadContent(ciphertext, {
-        type: "application/octet-stream", includeFilename: false,
-        progressHandler: progress ? ({ loaded, total }) => progress(loaded, total) : undefined,
+        type: "application/octet-stream", includeFilename: false, abortController,
+        progressHandler: ({ loaded, total }) => progress(loaded, total),
       });
       return content_uri;
     });
@@ -751,19 +753,21 @@ export class MatrixConnector implements Connector {
       const metadata = operation.attachment ?? { name: "Nachricht.txt", mime: "text/plain", size: bytes!.byteLength };
       if (!metadata.size || metadata.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
       const image = supportedImageType(metadata.mime);
+      const controller = transfer?.abortController;
+      controller?.signal.throwIfAborted();
       const prepared = image && bytes && !operation.thumbnail ? await makeThumbnail(bytes, image) : undefined;
       if (!operation.uploaded) {
         if (!bytes || bytes.byteLength !== metadata.size) throw new Error("Die lokale Datei ist nicht verfügbar.");
         operation.uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
           total > 0 ? Math.min(99, Math.floor(loaded * (prepared ? 80 : 100) / total)) : undefined,
-        ));
+        ), controller);
         await checkpoint();
       }
       if (prepared) {
         const { bytes, ...dimensions } = prepared;
         const uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
           total > 0 ? Math.min(99, 80 + Math.floor(loaded * 20 / total)) : undefined,
-        ));
+        ), controller);
         operation.thumbnail = { ...dimensions, uploaded, size: bytes.byteLength };
         await checkpoint();
       }
@@ -803,6 +807,8 @@ export class MatrixConnector implements Connector {
       throw new TooLarge();
     }
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    transfer?.abortController?.signal.throwIfAborted();
+    transfer?.committing?.();
     try {
       const pending = room.getEventForTxnId(operation.id);
       const { event_id } = pending?.status === EventStatus.NOT_SENT ? await this.client.resendEvent(pending, room) :

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
@@ -90,8 +90,8 @@ async function open() {
       throw new Error("Secure platform storage is unavailable");
     }
   }
-  function writeSecure(target: string, value: string) {
-    writeFileSync(target + ".tmp", safeStorage.encryptString(value), { mode: 0o600, flush: true });
+  function writeSecure(target: string, value: Buffer) {
+    writeFileSync(target + ".tmp", value, { mode: 0o600, flush: true });
     renameSync(target + ".tmp", target);
   }
   function readSecure(target: string) {
@@ -134,7 +134,7 @@ async function open() {
     try {
       const session = await login(server, user, password);
       validateSender(event);
-      writeSecure(sessionFile, JSON.stringify(session));
+      writeSecure(sessionFile, safeStorage.encryptString(JSON.stringify(session)));
       activateSession(session);
       return session;
     } finally {
@@ -155,7 +155,16 @@ async function open() {
     if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
       throw new Error("Invalid attachment data");
     }
-    writeSecure(path, Buffer.from(bytes).toString("base64"));
+    const data = safeStorage.encryptString(Buffer.from(bytes).toString("base64"));
+    const prefix = active!.keys.state + "-";
+    const stored = readdirSync(attachmentVault, { withFileTypes: true })
+      .filter((file) => file.isFile() && file.name.startsWith(prefix))
+      .map((file) => join(attachmentVault, file.name))
+      .filter((file) => file !== path && file !== path + ".tmp");
+    const usage = stored.reduce((total, file) => total + statSync(file).size, data.length);
+    // safeStorage protects Base64. The disk limit includes its encoding and encryption overhead.
+    if (stored.length >= 64 || usage > 44 * 1024 * 1024) throw new Error("Attachment vault limit exceeded");
+    writeSecure(path, data);
   });
   ipcMain.handle("attachment:read", (event, scope: unknown, id: unknown) =>
     new Uint8Array(Buffer.from(safeStorage.decryptString(readFileSync(attachmentPath(event, scope, id))), "base64")));
@@ -207,7 +216,7 @@ async function open() {
       if (typeof value !== "string" || Buffer.byteLength(value) > 8 * 1024 * 1024) {
         throw new Error("Invalid vault value");
       }
-      writeSecure(target, value);
+      writeSecure(target, safeStorage.encryptString(value));
     });
   }
   function forgetSession() {

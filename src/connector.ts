@@ -48,7 +48,12 @@ export function supportedImageType(mime: unknown): string | undefined {
 }
 
 export type SelectedAttachment = { name: string; mime: string; size: number };
-export type AttachmentTransfer = { bytes?: Uint8Array; progress(percent: number | undefined): void };
+export type AttachmentTransfer = {
+  bytes?: Uint8Array;
+  progress(percent: number | undefined): void;
+  abortController?: AbortController;
+  committing?(): void;
+};
 export type MediaUpload = { url: string; encryption: string };
 
 export type Operation = {
