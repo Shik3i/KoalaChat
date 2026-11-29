@@ -21,6 +21,7 @@ export type Conversation = {
   invited: boolean;
   direct?: string;
   directName?: string;
+  directMembership?: "join" | "invite";
   favorite: boolean;
   memberCount: number;
   updatedAt: number;
@@ -69,7 +70,7 @@ export interface Connector {
   readonly ready: boolean;
   conversations(): Conversation[];
   searchContacts(term: string): Promise<Contact[]>;
-  createPrivate(invitee: string): Promise<string>;
+  openPrivate(invitee: string): Promise<{ room: string; created: boolean }>;
   createGroup(name: string, invitees: string[]): Promise<string>;
   accept(room: string): Promise<void>;
   invite(room: string, user: string): Promise<void>;

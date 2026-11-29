@@ -14,7 +14,7 @@ npm run build
 npm start
 ```
 
-Im Anmeldefeld `http://127.0.0.1:8008` als Homeserver eintragen. Die Konten heißen `alice`, `bob` und `charlie`. Das Passwortschema ist `<name>-koalachat-lab`. Eine Einladung an `@bob:koalachat.test` erstellt einen privaten verschlüsselten Raum. Jede frische Anmeldung erzeugt eine neue Gerätesitzung. Die automatisierte Prüfung startet zwei Alice-Geräte und Bob in separaten Electron-Profilen.
+Im Anmeldefeld `http://127.0.0.1:8008` als Homeserver eintragen. Für manuelle Tests heißen die Konten `alice`, `bob` und `charlie`. Das Passwortschema ist `<name>-koalachat-lab`. Jede frische Anmeldung erzeugt eine neue Gerätesitzung. Automatisierte Läufe verwenden eigene Matrix-Konten und getrennte Electron-Profile pro Gerät.
 
 Der Laborserver bindet nur an Loopback, verwendet eine eigene SQLite-Datenbank und hält Daten in einem Compose-Volume. `docker compose down` beendet das Labor. `docker compose down --volumes` löscht zusätzlich die lokalen Konten, Räume und Medien.
 
@@ -50,6 +50,7 @@ Am 28. November 2026 unter Windows geprüft. Compose-Konfiguration, wiederholte 
 - **Suche** durchsucht den geladenen Verlauf aller sichtbaren Räume lokal. Ein Treffer öffnet die Nachricht im Verlauf. Beim Offline-Start steht der gespeicherte Ausschnitt zur Verfügung. Ältere Nachrichten werden durch Laden des Verlaufs durchsuchbar.
 - **Raumaktionen → Als ungelesen markieren** zeigt den Raum unter **Zuletzt → Ungelesen** an und synchronisiert die Markierung über das Matrix-Konto. Beim Öffnen aus der Raumliste wird sie entfernt. Lesebestätigungen bleiben eine eigene Aktion.
 - **Raumaktionen → Leseposition am Verlaufsende speichern** setzt eine private Markierung nach der letzten verfügbaren Nachricht. Sie erscheint im Verlauf, sobald die zugehörige Nachricht geladen ist.
+- Ein Direktchat wird über die vollständige Matrix-ID wieder geöffnet. Die Liste zeigt einen Direktchat je Matrix-ID. Falls mehrere Matrix-Räume mit derselben Person existieren, sind deren Nachrichten über **Raumaktionen → Direktchat-Verläufe** erreichbar. [Matrix Direct Messaging](https://spec.matrix.org/latest/client-server-api/#direct-messaging)
 - Matrix-Direktchats und private Gruppen werden mit `m.room.encryption` erstellt. Der Sendepfad benötigt einen synchronisierten, beigetretenen Raum mit unterstütztem Verschlüsselungszustand. Liegt das verschlüsselte Sync-Echo des eigenen Geräts vor, kann KoalaChat daraus die Annahme erkennen. Bei einer erneuten HTTP-Sendeoperation bleibt die Transaktions-ID erhalten. Bei Textdateien werden Upload und Nachrichten-Event getrennt gespeichert. Ein verlorener Upload-Response kann dabei ein verwaistes verschlüsseltes Medienobjekt hinterlassen. [Matrix Client-Server API](https://spec.matrix.org/latest/client-server-api/)
 - Nach der Raumerstellung können Teilnehmer weitere Matrix-Konten einladen. Einladungen lassen sich ablehnen und Räume verlassen. Öffentliche und private Lesebestätigungen sind ausdrückliche Aktionen.
 - Verschlüsselte Antworten behalten ihren Bezug über einen Neustart. Eigene verschlüsselte Textnachrichten lassen sich bearbeiten, ohne den gewöhnlichen Chatentwurf zu verlieren. Über **Entfernen** lässt sich eine eigene verschlüsselte Nachricht nach Bestätigung aus der Unterhaltung entfernen.

@@ -1,10 +1,11 @@
 import json
 import subprocess
+import sys
 import urllib.request
 
 SERVER = "http://synapse:8008"
 
-for account in ("alice", "bob", "charlie"):
+for account in sys.argv[1:] or ("alice", "bob", "charlie"):
     password = f"{account}-koalachat-lab"
     # The admin command prints no access token. Ignore an existing account only
     # after confirming that its deterministic lab credentials work.

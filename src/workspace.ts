@@ -62,12 +62,16 @@ export const workspace = `
   <section class="conversation">
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
-      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span></div></div>
+      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
       <button id="join" class="primary" hidden>Beitreten</button>
       <details id="room-actions" class="room-actions">
         <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
         <div class="room-action-list">
           <button id="favorite" hidden>Zu Favoriten hinzufügen</button>
+          <details id="direct-histories" hidden>
+            <summary>Direktchat-Verläufe</summary>
+            <div id="direct-history-list"></div>
+          </details>
           <details id="invite-member" hidden>
             <summary>Person hinzufügen</summary>
             <form id="invite-member-form">
@@ -118,14 +122,14 @@ export const workspace = `
     <div id="send-status" role="status"></div>
   </section>
   <dialog id="create-dialog" aria-labelledby="compose-title">
-    <header class="dialog-head"><h2 id="compose-title">Neue Unterhaltung</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
     <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">
       <button type="button" data-compose="direct" aria-pressed="true">Direktchat</button>
       <button type="button" data-compose="group" aria-pressed="false">Neue Gruppe</button>
     </div>
     <form id="create" class="dialog-form">
       <label>Matrix-ID<input id="invitee" placeholder="@name:server" required></label>
-      <button class="primary">Einladen</button>
+      <button class="primary">Chat öffnen</button>
     </form>
     <form id="create-group" class="dialog-form" hidden>
       <label>Gruppenname<input id="group-name" required maxlength="128"></label>
@@ -183,6 +187,10 @@ export function roomCaption(room: Conversation, draft: boolean): string {
 export function roomRow(room: Conversation, active: boolean, draft: boolean): HTMLButtonElement {
   const button = row(room.name, room.id, roomCaption(room, draft));
   button.dataset.roomId = room.id;
+  if (room.direct) {
+    button.dataset.directUser = room.direct;
+    button.title = room.direct;
+  }
   button.setAttribute("aria-current", String(active));
   const metadata = document.createElement("span");
   metadata.className = "entry-meta";

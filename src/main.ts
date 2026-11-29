@@ -5,6 +5,7 @@ import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
+import { directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
@@ -39,6 +40,7 @@ let activityFilter: ActivityFilter = "all";
 let directory: Contact[] = [];
 let directoryRequest = 0;
 let sidebarRevision = "";
+let historiesRevision = "";
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -128,13 +130,14 @@ async function open(session: Session) {
     const submit = form.querySelector("button")!;
     submit.disabled = true;
     try {
-      await select(await connector.createPrivate(element<HTMLInputElement>("invitee").value.trim()));
+      const result = await connector.openPrivate(element<HTMLInputElement>("invitee").value.trim());
+      await select(result.room);
       if (view === "group") changeView("recent");
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
-      status("Einladung gesendet.");
+      status(result.created ? "Einladung gesendet." : "");
     } catch {
-      element("create-status").textContent = "Verschlüsselter Chat konnte nicht erstellt werden.";
+      element("create-status").textContent = "Direktchat konnte nicht geöffnet werden. Matrix-ID und Verbindung prüfen.";
     } finally {
       submit.disabled = false;
     }
@@ -444,17 +447,16 @@ function renderSidebar() {
     return;
   }
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
-  const rooms = roomList.filter((room) => {
+  const matchingRooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
     if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
     if (view === "recent" && activityFilter === "unread" && (room.invited || (!room.markedUnread && room.unread < 1))) return false;
-    return contains(room.name) || Boolean(room.direct && contains(room.direct));
+    return contains(room.name) || Boolean(room.direct && (contains(room.direct) || contains(room.directName ?? "")));
   });
-  const localContacts = new Map<string, Conversation>();
-  for (const room of roomList) {
-    if (room.direct && !room.invited && !localContacts.has(room.direct)) localContacts.set(room.direct, room);
-  }
-  const contacts = new Map(Array.from(localContacts, ([id, room]) => [id, { id, name: room.directName || id }]));
+  const primary = directChats(matchingRooms);
+  const rooms = matchingRooms.filter((room) => !room.direct || primary.get(room.direct)?.[0] === room);
+  const localContacts = directChats(roomList);
+  const contacts = new Map(Array.from(localContacts, ([id, [room]]) => [id, { id, name: room.directName || id }]));
   for (const contact of directory) contacts.set(contact.id, contact);
   const matched = Array.from(contacts.values()).filter((person) =>
     directory.some((match) => match.id === person.id) || contains(person.name) || contains(person.id))
@@ -485,7 +487,7 @@ function renderSidebar() {
     people.replaceChildren(...matched.map((person) => {
       const button = contactRow(person);
       button.onclick = () => {
-        const existing = roomList.find((room) => room.direct === person.id && !room.invited);
+        const existing = directChats(roomList).get(person.id)?.[0];
         if (existing) {
           void select(existing.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
           return;
@@ -515,7 +517,8 @@ function renderSidebar() {
     heading.className = "list-label";
     heading.textContent = label;
     section.append(heading, ...rooms.map((room) => {
-      const button = roomRow(room, room.id === state.selected, Boolean(state.drafts[room.id]?.text));
+      const active = room.id === state.selected || Boolean(room.direct && room.direct === selected?.direct);
+      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text));
       button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
       if (room.id === focused) restoreFocus = button;
       return button;
@@ -699,6 +702,8 @@ function render() {
   element("room-title").textContent = selected?.name ?? "Unterhaltungen";
   if (selected) setAvatar(element("room-avatar"), selected.name, selected.id);
   element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
+  element("direct-user").textContent = selected?.direct ?? "";
+  renderDirectHistories();
   element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
     selected?.invited ? "Einladung" : selected ? fresh ? "Lesemodus" : "Gespeicherter Verlauf" : "";
   element("join").hidden = !selected?.invited;
@@ -708,6 +713,7 @@ function render() {
     allowFile = false;
     element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("invite-member").open = false;
+    element<HTMLDetailsElement>("direct-histories").open = false;
     element<HTMLFormElement>("invite-member-form").reset();
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
     loadComposer(current);
@@ -740,6 +746,30 @@ function render() {
     timelineRoom = selected?.id;
   }
   updateControls();
+}
+
+function renderDirectHistories() {
+  const histories = selected?.direct ? directChats(roomList).get(selected.direct) ?? [] : [];
+  const menu = element<HTMLDetailsElement>("direct-histories");
+  menu.hidden = histories.length < 2;
+  const alternatives = histories.filter((room) => room.id !== selected?.id);
+  const revision = JSON.stringify([histories[0]?.id, alternatives.map((room) =>
+    [room.id, room.updatedAt, room.invited, roomCaption(room, Boolean(state.drafts[room.id]?.text))])]);
+  if (revision === historiesRevision) return;
+  historiesRevision = revision;
+  element("direct-history-list").replaceChildren(...alternatives.map((room) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.historyRoom = room.id;
+    const label = document.createElement("strong");
+    label.textContent = room === histories[0] ? "Aktueller Direktchat" : room.invited ? "Einladung" : "Weiterer Verlauf";
+    const details = document.createElement("span");
+    const time = room.updatedAt > 0 ? new Date(room.updatedAt).toLocaleString("de") + " · " : "";
+    details.textContent = time + roomCaption(room, Boolean(state.drafts[room.id]?.text));
+    button.append(label, details);
+    button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+    return button;
+  }));
 }
 
 function updateControls() {

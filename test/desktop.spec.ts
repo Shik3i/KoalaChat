@@ -1,4 +1,5 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -14,8 +15,16 @@ async function login(page: Page, homeserver: string, account: string) {
 }
 
 test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
+  const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  const accounts = { alice: "alice-" + suffix, bob: "bob-" + suffix, charlie: "charlie-" + suffix };
+  const aliceId = `@${accounts.alice}:koalachat.test`;
+  const bobId = `@${accounts.bob}:koalachat.test`;
+  const charlieId = `@${accounts.charlie}:koalachat.test`;
+  execFileSync("docker", ["compose", "run", "--rm", "accounts", ...Object.values(accounts)], { timeout: 45_000 });
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
+  let aliceAuthorization = "";
+  let directCreates = 0;
   let dropSendResponse = true;
   let failUpload = true;
   let lostResponse = false;
@@ -66,6 +75,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks);
+      if (request.method === "POST" && url.pathname.endsWith("/createRoom")) {
+        const payload = JSON.parse(body.toString());
+        if (payload.is_direct && payload.invite?.some((id: string) => id === bobId || id === aliceId)) {
+          directCreates++;
+          if (directCreates === 1) aliceAuthorization = request.headers.authorization ?? "";
+        }
+      }
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
       if (disconnected) {
@@ -248,9 +264,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     let alice = await launch("alice-1");
     let bob = await launch("bob");
     const aliceSecondDevice = await launch("alice-2");
-    await login(alice.page, homeserver, "alice");
-    await login(bob.page, homeserver, "bob");
-    await login(aliceSecondDevice.page, homeserver, "alice");
+    await login(alice.page, homeserver, accounts.alice);
+    await login(bob.page, homeserver, accounts.bob);
+    await login(aliceSecondDevice.page, homeserver, accounts.alice);
     await test.step("Preview, validate and save an appearance profile", async () => {
       const page = alice.page;
       const settings = page.getByRole("dialog", { name: "Einstellungen" });
@@ -289,21 +305,24 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return contents ? JSON.parse(contents) : null;
       }).toEqual(profile);
       await settings.getByRole("button", { name: "Konto", exact: true }).click();
-      await expect(settings.locator("#settings-user")).toHaveText("@alice:koalachat.test");
+      await expect(settings.locator("#settings-user")).toHaveText(aliceId);
       await settings.getByRole("button", { name: "Übernehmen" }).click();
       await expect(settings).toBeHidden();
       await expect(root).toHaveAttribute("data-accent", "mint");
     });
     await alice.page.locator("#compose-room").click();
-    await alice.page.locator("#invitee").fill("@bob:koalachat.test");
-    await alice.page.getByRole("button", { name: "Einladen" }).click();
+    await alice.page.locator("#invitee").fill(bobId);
+    await alice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
     await expect(alice.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     const id = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
     await bob.page.getByRole("button", { name: "Einladungen", exact: true }).click();
     await expect(bob.page.locator("#rooms .entry").first()).toBeVisible();
     await expect(bob.page.getByRole("region", { name: "Unterhaltungen", exact: true })).toHaveCount(0);
-    await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+    await bob.page.locator("#compose-room").click();
+    await bob.page.locator("#invitee").fill(aliceId);
+    await bob.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
     await bob.page.getByRole("button", { name: "Beitreten" }).click();
+    expect(directCreates).toBe(1);
     await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     await bob.page.getByRole("button", { name: "Alle", exact: true }).click();
 
@@ -431,12 +450,12 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
 
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       const charlie = await launch("charlie");
-      await login(charlie.page, homeserver, "charlie");
+      await login(charlie.page, homeserver, accounts.charlie);
       await alice.page.locator("#compose-room").click();
       await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
       const groupName = "Projekt Koala " + marker.slice(-6);
       await alice.page.getByLabel("Gruppenname").fill(groupName);
-      await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill("@bob:koalachat.test");
+      await alice.page.getByLabel("Matrix-IDs, durch Komma getrennt").fill(bobId);
       await alice.page.getByRole("button", { name: "Gruppe erstellen" }).click();
       await expect(alice.page.locator("#room-title")).toHaveText(groupName);
       const group = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
@@ -446,9 +465,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator(invitation)).toBeVisible();
       await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toHaveCount(0);
       await nav.getByRole("button", { name: "Kontakte" }).click();
-      await alice.page.locator('#contact-list [data-contact-id="@bob:koalachat.test"]').click();
+      await alice.page.locator(`#contact-list [data-contact-id="${bobId}"]`).click();
       await expect(alice.page.locator("#room-members")).toHaveText("Direktchat");
-      await alice.page.getByRole("searchbox").fill("bob");
+      await alice.page.getByRole("searchbox").fill(accounts.bob);
       await alice.page.getByRole("button", { name: "Suchen", exact: true }).click();
       await expect(alice.page.locator("#rooms-label")).toHaveText("Kontakte und Suchtreffer");
       expect(directoryRequests).toBe(1);
@@ -473,7 +492,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.locator(".message-body").getByText(beforeJoin, { exact: true })).toBeVisible();
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByText("Person hinzufügen", { exact: true }).click();
-      await alice.page.locator("#invite-member-form").getByLabel("Matrix-ID", { exact: true }).fill("@charlie:koalachat.test");
+      await alice.page.locator("#invite-member-form").getByLabel("Matrix-ID", { exact: true }).fill(charlieId);
       await alice.page.getByRole("button", { name: "Einladung senden", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
       await alice.page.locator("#draft").click();
@@ -498,9 +517,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(message.locator(".read-receipt")).toHaveCount(0);
       await expect(position(alice.page)).toHaveCount(0);
       await bob.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
-      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von @bob:koalachat.test");
+      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von " + bobId);
       await charlie.page.getByRole("button", { name: "Öffentlich als gelesen markieren" }).click();
-      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", "Gelesen von @bob:koalachat.test, @charlie:koalachat.test");
+      await expect(message.locator(".read-receipt")).toHaveAttribute("aria-label", `Gelesen von ${bobId}, ${charlieId}`);
       const latest = "Verschlüsselte Antwort von Charlie";
       await send(charlie.page, latest);
       for (const page of [alice.page, bob.page]) {
@@ -558,8 +577,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await charlie.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
       await expect(charlie.page.locator(invitation)).toHaveCount(0);
       await alice.page.locator("#compose-room").click();
-      await alice.page.locator("#invitee").fill("@charlie:koalachat.test");
-      await alice.page.getByRole("button", { name: "Einladen", exact: true }).click();
+      await alice.page.locator("#invitee").fill(charlieId);
+      await alice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
       const rejected = await alice.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const pendingInvitation = charlie.page.locator(`#rooms [data-room-id="${rejected}"]`);
@@ -720,6 +739,41 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await waiting().getByRole("button", { name: "Datei senden", exact: true }).click();
       await expect(waiting()).toContainText("Vom Server angenommen");
       await expect(alice.page.getByRole("button", { name: "Öffnen: morgen.txt" })).toHaveCount(1);
+    });
+    await test.step("Reuse one direct chat per Matrix ID and keep older rooms accessible", async () => {
+      const bobRows = (page: Page) => page.locator(`#rooms [data-direct-user="${bobId}"]`);
+      await aliceSecondDevice.page.getByRole("button", { name: "Alle", exact: true }).click();
+      await expect(bobRows(aliceSecondDevice.page)).toHaveCount(1);
+      await aliceSecondDevice.page.locator("#compose-room").click();
+      await aliceSecondDevice.page.locator("#invitee").fill(bobId);
+      await aliceSecondDevice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
+      await expect(bobRows(aliceSecondDevice.page)).toHaveAttribute("aria-current", "true");
+      await expect(bobRows(aliceSecondDevice.page)).toHaveAttribute("data-room-id", id!);
+      expect(directCreates).toBe(1);
+
+      expect(Boolean(aliceAuthorization)).toBe(true);
+      const seed = await fetch(homeserver + "/_matrix/client/v3/createRoom", {
+        method: "POST",
+        headers: { authorization: aliceAuthorization, "content-type": "application/json" },
+        body: JSON.stringify({
+          preset: "private_chat", is_direct: true, invite: [bobId],
+          initial_state: [{ type: "m.room.encryption", state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } }],
+        }),
+      });
+      expect(seed.ok).toBe(true);
+      const alternate: string = (await seed.json()).room_id;
+      await expect(alice.page.locator("#direct-histories")).not.toHaveAttribute("hidden");
+      await expect(bobRows(alice.page)).toHaveCount(1);
+      await expect(bobRows(alice.page)).toHaveAttribute("data-room-id", id!);
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByText("Direktchat-Verläufe", { exact: true }).click();
+      await alice.page.locator(`[data-history-room="${alternate}"]`).click();
+      await expect(alice.page.locator("#direct-user")).toHaveText(bobId);
+      await expect(alice.page.locator("#timeline").getByText(retriedText, { exact: true })).toHaveCount(0);
+      await expect(bobRows(alice.page)).toHaveAttribute("aria-current", "true");
+      await bobRows(alice.page).click();
+      await expect(alice.page.locator("#timeline").getByText(retriedText, { exact: true })).toHaveCount(1);
+      expect(directCreates).toBe(2);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

@@ -13,6 +13,7 @@ import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImage
 import { latestReplacement, replacementContent } from "./matrix-edits";
 import { makeThumbnail } from "./image-thumbnail";
 import { format } from "./format";
+import { directChats } from "./direct-chats";
 
 const silent = () => {};
 const logger: Logger = {
@@ -75,6 +76,7 @@ export async function sessionKey(session: Session): Promise<string> {
 export class MatrixConnector implements Connector {
   private synced = false;
   private readonly recentDirectRooms = new Map<string, string>();
+  private readonly openingDirect = new Map<string, Promise<{ room: string; created: boolean }>>();
   private directWrites: Promise<void> = Promise.resolve();
   private constructor(private readonly client: MatrixClient, private readonly session: Session) {}
 
@@ -180,12 +182,15 @@ export class MatrixConnector implements Connector {
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         const memberCount = room.getInvitedAndJoinedMemberCount();
         const namedRoom = room.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name;
-        const candidate = direct.get(room.roomId) ?? (!namedRoom && memberCount === 2
-          ? room.getDMInviter() ?? room.guessDMUserId() : undefined);
+        const directInviter = room.getMember(this.account)?.getDMInviter();
+        const candidate = direct.get(room.roomId) ?? directInviter ??
+          (!namedRoom && memberCount === 2 ? room.guessDMUserId() : undefined);
         const directUser = candidate && candidate !== this.account ? candidate : undefined;
+        const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         return {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
+          directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
           markedUnread: room.getAccountData(EventType.MarkedUnread)?.getContent().unread === true,
@@ -206,11 +211,29 @@ export class MatrixConnector implements Connector {
       .map(({ user_id, display_name }) => ({ id: user_id, name: display_name || user_id }));
   }
 
-  async createPrivate(invitee: string): Promise<string> {
+  async openPrivate(invitee: string): Promise<{ room: string; created: boolean }> {
     if (invitee === this.account || !matrixId.test(invitee)) throw new Error("Gültige Matrix-ID erforderlich.");
-    const id = await this.createEncrypted({ is_direct: true, invite: [invitee] });
-    this.rememberDirect(id, invitee);
-    return id;
+    if (!this.ready) throw new Error("Direktchats sind erst nach der Synchronisierung verfügbar.");
+    const pending = this.openingDirect.get(invitee);
+    if (pending) return { room: (await pending).room, created: false };
+    const opening = this.findOrCreateDirect(invitee);
+    this.openingDirect.set(invitee, opening);
+    try {
+      return await opening;
+    } finally {
+      this.openingDirect.delete(invitee);
+    }
+  }
+
+  private async findOrCreateDirect(invitee: string): Promise<{ room: string; created: boolean }> {
+    const existing = directChats(this.conversations()).get(invitee)?.[0];
+    if (existing) return { room: existing.id, created: false };
+    for (const [room, user] of this.recentDirectRooms) {
+      if (user === invitee && !this.client.getRoom(room)) return { room, created: false };
+    }
+    const room = await this.createEncrypted({ is_direct: true, invite: [invitee] });
+    this.rememberDirect(room, invitee);
+    return { room, created: true };
   }
 
   async createGroup(name: string, invitees: string[]): Promise<string> {
@@ -241,9 +264,7 @@ export class MatrixConnector implements Connector {
     const room = this.client.getRoom(roomId);
     const inviter = room?.getMember(this.account)?.getDMInviter();
     await this.client.joinRoom(roomId);
-    if (inviter && !room?.currentState.getStateEvents(EventType.RoomName, "")?.getContent().name) {
-      this.rememberDirect(roomId, inviter);
-    }
+    if (inviter) this.rememberDirect(roomId, inviter);
   }
 
   private rememberDirect(room: string, user: string) {

@@ -182,7 +182,10 @@ summary::-webkit-details-marker { display: none; }
 .room-actions { position: relative; }
 .room-actions > summary { border: 1px solid var(--line); background: var(--surface); border-radius: 9px; }
 .room-action-list { z-index: 2; position: absolute; top: calc(100% + .45rem); right: 0; width: min(20rem, 72vw); padding: .45rem; display: grid; gap: .2rem; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 32px #0004; }
-.room-action-list button, #invite-member summary { border-color: transparent; background: transparent; text-align: left; }
+.room-action-list button, .room-action-list details summary { border-color: transparent; background: transparent; text-align: left; }
+#direct-history-list { display: grid; gap: .2rem; max-height: 14rem; overflow-y: auto; padding: .2rem 0 .2rem .45rem; }
+#direct-history-list button { display: grid; gap: .15rem; }
+#direct-history-list span, #direct-user { color: var(--muted); overflow-wrap: anywhere; }
 #invite-member summary { padding: .53rem .8rem; border-radius: 8px; }
 #invite-member summary:hover { background: var(--hover); }
 #invite-member-form { display: grid; padding: .35rem .7rem; gap: .4rem; }
