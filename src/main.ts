@@ -1,6 +1,6 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
@@ -816,6 +816,13 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
   }
   item.append(body);
   if (message.attachment) {
+    if (message.attachment.previewType) {
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.textContent = "Vorschau: " + message.attachment.name;
+      preview.onclick = () => void showAttachment(room, message, "preview");
+      item.append(preview);
+    }
     const open = document.createElement("button");
     open.textContent = "Öffnen: " + message.attachment.name;
     open.onclick = () => void showAttachment(room, message);
@@ -858,43 +865,56 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
 }
 
 let mediaRequest = 0;
+let mediaUrl: string | undefined;
 
-async function showAttachment(room: string, message: Message) {
+async function showAttachment(room: string, message: Message, kind: "original" | "preview" = "original") {
   const dialog = element<HTMLDialogElement>("attachment");
+  const attachment = message.attachment!;
   const download = element("attachment-download");
   const copy = element("attachment-copy");
+  const original = element("attachment-original");
   const image = element<HTMLImageElement>("attachment-image");
-  let url: string | undefined;
   const request = ++mediaRequest;
-  element("attachment-name").textContent = message.attachment!.name;
-  element("attachment-status").textContent = "Anhang wird geladen";
-  element("attachment-text").textContent = "";
-  image.hidden = download.hidden = copy.hidden = true;
-  dialog.showModal();
-  dialog.addEventListener("close", () => {
+  const clear = () => {
     download.onclick = null;
     copy.onclick = null;
     image.onload = image.onerror = null;
     image.removeAttribute("src");
-    if (url) URL.revokeObjectURL(url);
+    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+    mediaUrl = undefined;
+    image.hidden = download.hidden = copy.hidden = true;
     element("attachment-text").textContent = "";
-  }, { once: true });
+  };
+  clear();
+  element("attachment-name").textContent = attachment.name;
+  const status = element("attachment-status");
+  status.textContent = kind === "preview" ? "Vorschau wird geladen" : "Anhang wird geladen";
+  original.hidden = kind === "original";
+  original.onclick = () => void showAttachment(room, message);
+  dialog.onclose = () => { mediaRequest++; clear(); original.onclick = null; };
+  if (!dialog.open) dialog.showModal();
   try {
-    const bytes = await connector.download(room, message.id);
+    const bytes = await connector.download(room, message.id, kind);
     if (!dialog.open || request !== mediaRequest) return;
-    download.onclick = () => void platform.download(message.attachment!.name, bytes).catch(() => {
-      element("attachment-status").textContent = "Speichern fehlgeschlagen.";
-    });
-    download.hidden = false;
-    if (message.attachment!.imageType) {
-      url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: message.attachment!.imageType }));
-      image.alt = message.attachment!.name;
-      image.onload = () => { image.hidden = false; };
+    if (kind === "original") {
+      download.onclick = () => void platform.download(attachment.name, bytes).catch(() => {
+        if (request === mediaRequest) status.textContent = "Speichern fehlgeschlagen.";
+      });
+      download.hidden = false;
+    }
+    const mime = kind === "preview" ? attachment.previewType : attachment.imageType;
+    if (mime) {
+      mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
+      image.alt = kind === "preview" ? attachment.name + " – Vorschau" : attachment.name;
+      image.onload = () => { image.hidden = false; status.textContent = ""; };
       image.onerror = () => {
-        element("attachment-status").textContent = "Dieses Bild kann hier nicht angezeigt werden.";
+        status.textContent = kind === "preview" ? "Die Vorschau kann nicht angezeigt werden." :
+          "Dieses Bild kann hier nicht angezeigt werden.";
       };
-      image.src = url;
-    } else if (message.attachment!.text) {
+      image.src = mediaUrl;
+      return;
+    }
+    if (attachment.text && kind === "original") {
       const text = new TextDecoder().decode(bytes);
       element("attachment-text").textContent = text;
       copy.hidden = false;
@@ -902,9 +922,12 @@ async function showAttachment(room: string, message: Message) {
         element("attachment-status").textContent = "Kopieren fehlgeschlagen.";
       });
     }
-    element("attachment-status").textContent = "";
-  } catch {
-    if (dialog.open && request === mediaRequest) element("attachment-status").textContent = "Download oder Entschlüsselung fehlgeschlagen.";
+    status.textContent = "";
+  } catch (error) {
+    if (!dialog.open || request !== mediaRequest) return;
+    status.textContent = error instanceof AttachmentAccessError
+      ? error.reason === "keys" ? "Anhangsschlüssel fehlen." : "Die Datei konnte nicht entschlüsselt werden."
+      : kind === "preview" ? "Vorschau konnte nicht geladen werden." : "Download fehlgeschlagen.";
   }
 }
 

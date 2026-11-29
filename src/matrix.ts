@@ -8,9 +8,10 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
-  type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
+  type Connector, type Contact, type Conversation, type MediaUpload, type Message, type Operation } from "./connector";
 import { latestReplacement, replacementContent } from "./matrix-edits";
+import { makeThumbnail } from "./image-thumbnail";
 import { format } from "./format";
 
 const silent = () => {};
@@ -159,12 +160,14 @@ export class MatrixConnector implements Connector {
             message.html = content.formatted_body;
           }
           if (event.isEncrypted() && content.file && typeof content.body === "string") {
-            const info = content.info;
-            const mime = info && typeof info === "object" && "mimetype" in info ? info.mimetype : undefined;
+            const info = content.info && typeof content.info === "object" ? content.info as Record<string, unknown> : {};
+            const name = typeof content.filename === "string" ? content.filename : content.body;
+            const thumbnail = info.thumbnail_info && typeof info.thumbnail_info === "object" &&
+              "mimetype" in info.thumbnail_info ? info.thumbnail_info.mimetype : undefined;
             message.attachment = {
-              name: typeof content.filename === "string" ? content.filename : content.body,
-              text: mime === "text/plain" || /\.txt$/i.test(typeof content.filename === "string" ? content.filename : content.body),
-              imageType: content.msgtype === MsgType.Image ? supportedImageType(mime) : undefined,
+              name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
+              imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
+              previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
             };
           }
           return [message];
@@ -346,6 +349,29 @@ export class MatrixConnector implements Connector {
     if (pending?.status === EventStatus.NOT_SENT) this.client.cancelPendingEvent(pending);
   }
 
+  private async uploadEncrypted(room: Room, bytes: Uint8Array,
+    progress?: (loaded: number, total: number) => void): Promise<MediaUpload> {
+    if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    this.client.getCrypto()!.prepareToEncrypt(room);
+    const sealed = Attachment.encrypt(bytes);
+    try {
+      const encryption = sealed.mediaEncryptionInfo;
+      if (!encryption) throw new Error("Anhang konnte nicht verschlüsselt werden.");
+      const ciphertext = new Blob([new Uint8Array(sealed.encryptedData)], { type: "application/octet-stream" });
+      const { content_uri } = await this.client.uploadContent(ciphertext, {
+        type: "application/octet-stream", includeFilename: false,
+        progressHandler: progress ? ({ loaded, total }) => progress(loaded, total) : undefined,
+      });
+      return { url: content_uri, encryption };
+    } finally {
+      sealed.free();
+    }
+  }
+
+  private mediaFile(value: MediaUpload): EncryptedFile {
+    return { ...JSON.parse(value.encryption) as Omit<EncryptedFile, "url">, url: value.url };
+  }
+
   async send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
@@ -366,32 +392,35 @@ export class MatrixConnector implements Connector {
       const bytes = operation.attachment ? transfer?.bytes : encoder.encode(operation.text);
       const metadata = operation.attachment ?? { name: "Nachricht.txt", mime: "text/plain", size: bytes!.byteLength };
       if (!metadata.size || metadata.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
+      const image = supportedImageType(metadata.mime);
+      const prepared = image && bytes && !operation.thumbnail ? await makeThumbnail(bytes, image) : undefined;
       if (!operation.uploaded) {
         if (!bytes || bytes.byteLength !== metadata.size) throw new Error("Die lokale Datei ist nicht verfügbar.");
-        this.client.getCrypto()!.prepareToEncrypt(room);
-        if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
-        const sealed = Attachment.encrypt(bytes);
-        try {
-          const encryption = sealed.mediaEncryptionInfo;
-          if (!encryption) throw new Error("Anhang konnte nicht verschlüsselt werden.");
-          const ciphertext = new Blob([new Uint8Array(sealed.encryptedData)], { type: "application/octet-stream" });
-          const { content_uri } = await this.client.uploadContent(ciphertext, {
-            type: "application/octet-stream", includeFilename: false,
-            progressHandler: transfer ? ({ loaded, total }) => transfer.progress(
-              total > 0 ? Math.min(99, Math.floor(loaded * 100 / total)) : undefined,
-            ) : undefined,
-          });
-          operation.uploaded = { url: content_uri, encryption };
-        } finally {
-          sealed.free();
-        }
+        operation.uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
+          total > 0 ? Math.min(99, Math.floor(loaded * (prepared ? 80 : 100) / total)) : undefined,
+        ));
+        await checkpoint();
+      }
+      if (prepared) {
+        const { bytes, ...dimensions } = prepared;
+        const uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
+          total > 0 ? Math.min(99, 80 + Math.floor(loaded * 20 / total)) : undefined,
+        ));
+        operation.thumbnail = { ...dimensions, uploaded, size: bytes.byteLength };
         await checkpoint();
       }
       transfer?.progress(undefined);
-      const file = { ...JSON.parse(operation.uploaded.encryption) as Omit<EncryptedFile, "url">, url: operation.uploaded.url };
-      const info = { size: metadata.size, mimetype: metadata.mime };
-      const media = { body: metadata.name, filename: metadata.name, file, info };
-      content = supportedImageType(metadata.mime) ? { ...media, msgtype: MsgType.Image } : { ...media, msgtype: MsgType.File };
+      const thumbnail = operation.thumbnail;
+      const info = {
+        size: metadata.size, mimetype: metadata.mime,
+        ...(thumbnail ? {
+          w: thumbnail.originalWidth, h: thumbnail.originalHeight,
+          thumbnail_file: this.mediaFile(thumbnail.uploaded),
+          thumbnail_info: { w: thumbnail.width, h: thumbnail.height, size: thumbnail.size, mimetype: "image/png" },
+        } : {}),
+      };
+      const media = { body: metadata.name, filename: metadata.name, file: this.mediaFile(operation.uploaded), info };
+      content = image ? { ...media, msgtype: MsgType.Image } : { ...media, msgtype: MsgType.File };
     } else {
       const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };
       if (operation.markdown) {
@@ -442,15 +471,19 @@ export class MatrixConnector implements Connector {
     if (!event_id) throw new Error("Matrix hat das Entfernen nicht bestätigt.");
   }
 
-  async download(room: string, id: string): Promise<Uint8Array> {
+  async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
     const conversation = this.client.getRoom(room);
     const event = conversation?.findEventById(id);
     if (!event?.isEncrypted()) throw new Error("Verschlüsselter Anhang nicht verfügbar.");
     const related = conversation?.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
     const replacement = latestReplacement(event, related);
-    const file: unknown = ((replacement && replacementContent(replacement)) ?? event.getOriginalContent())?.file;
-    if (!file || typeof file !== "object" || !("url" in file) || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
-      throw new Error("Fehlende Anhangsschlüssel.");
+    const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent();
+    const info = content?.info;
+    const file: unknown = kind === "original" ? content?.file :
+      info && typeof info === "object" && "thumbnail_file" in info ? info.thumbnail_file : undefined;
+    if (!file || typeof file !== "object" || !("key" in file) || !file.key ||
+        !("url" in file) || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
+      throw new AttachmentAccessError("keys");
     }
     const url = this.client.mxcUrlToHttp(file.url, undefined, undefined, undefined, false, false, true);
     if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) {
@@ -480,11 +513,12 @@ export class MatrixConnector implements Connector {
       offset += chunk.byteLength;
     }
     const { url: _url, ...metadata } = file;
-    const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
     try {
-      return Attachment.decrypt(encrypted);
-    } finally {
-      encrypted.free();
+      const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
+      try { return Attachment.decrypt(encrypted); }
+      finally { encrypted.free(); }
+    } catch {
+      throw new AttachmentAccessError("integrity");
     }
   }
 }

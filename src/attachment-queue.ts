@@ -135,7 +135,7 @@ export class AttachmentQueue {
         this.active = { id: operation.id };
         this.render();
         try {
-          const bytes = operation.uploaded ? undefined : await this.platform.readAttachment(this.scope, operation.id);
+          const bytes = await this.platform.readAttachment(this.scope, operation.id);
           await this.connector.send(operation, this.persist, {
             bytes, progress: (percent) => {
               if (this.active?.id === operation.id && this.active.percent !== percent) {

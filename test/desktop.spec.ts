@@ -40,6 +40,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const binary = Buffer.from([23, 10, 0, 255, 19, 32, 65, 80, 99]);
   let image: Buffer | undefined;
   let mediaUploads = 0;
+  let previewId: string | undefined;
+  let failPreviewRead = false;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -59,6 +61,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const body = Buffer.concat(chunks);
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      const previewUpload = upload && Boolean(image) && mediaUploads === 2;
       const redact = request.method === "PUT" && url.pathname.includes("/redact/");
       if (redact) {
         redactionPaths.push(url.pathname);
@@ -114,8 +117,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       if (upload && image) {
         const expected = mediaUploads === 1 ? image : binary;
-        expect(body.length).toBe(expected.length);
-        expect(body.equals(expected)).toBe(false);
+        if (previewUpload) {
+          expect(body.length).toBeGreaterThan(10);
+          expect(body.subarray(0, 8).equals(image.subarray(0, 8))).toBe(false);
+        } else {
+          expect(body.length).toBe(expected.length);
+          expect(body.equals(expected)).toBe(false);
+        }
         expect(request.headers["content-type"]).toBe("application/octet-stream");
         expect(url.searchParams.has("filename")).toBe(false);
         mediaUploads++;
@@ -139,6 +147,12 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         }
         uploadInspected = true;
       }
+      if (failPreviewRead && previewId && request.method === "GET" && url.pathname.endsWith("/download/koalachat.test/" + previewId)) {
+        response.writeHead(502, {
+          "content-type": "application/json", "access-control-allow-origin": "*",
+        }).end(JSON.stringify({ errcode: "M_UNKNOWN", error: "Injected preview download fault" }));
+        return;
+      }
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && !["host", "connection", "content-length", "accept-encoding"].includes(key)) {
@@ -156,6 +170,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         return;
       }
       let output = Buffer.from(await upstream.arrayBuffer());
+      if (previewUpload && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
       const failedTransaction = transactions[0]?.split("/").at(-1);
       if (suppressOwnEcho && failedTransaction && request.method === "GET" &&
           url.pathname.endsWith("/sync") && upstream.ok && output.length) {
@@ -539,11 +554,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await test.step("Keep each encrypted attachment independent and retry one after restart", async () => {
       const dataUrl = await bob.page.evaluate(() => {
         const canvas = document.createElement("canvas");
-        canvas.width = 7;
-        canvas.height = 3;
+        canvas.width = 640;
+        canvas.height = 480;
         const context = canvas.getContext("2d")!;
         context.fillStyle = "#9555ce";
-        context.fillRect(0, 0, 7, 3);
+        context.fillRect(0, 0, canvas.width, canvas.height);
         return canvas.toDataURL("image/png");
       });
       image = Buffer.from(dataUrl.split(",")[1], "base64");
@@ -561,9 +576,20 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
       const openImage = alice.page.getByRole("button", { name: "Öffnen: bild.png" });
       await expect(openImage).toHaveCount(1);
-      await openImage.click();
+      expect(previewId).toBeTruthy();
+      const preview = alice.page.getByRole("button", { name: "Vorschau: bild.png", exact: true });
+      const imageElement = alice.page.locator("#attachment-image");
+      failPreviewRead = true;
+      await preview.click();
+      await expect(alice.page.locator("#attachment-status")).toHaveText("Vorschau konnte nicht geladen werden.");
+      await alice.page.getByRole("button", { name: "Original öffnen", exact: true }).click();
       await expect(alice.page.getByRole("img", { name: "bild.png" })).toBeVisible();
-      expect(await alice.page.locator("#attachment-image").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(7);
+      expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(640);
+      await alice.page.getByRole("button", { name: "Schließen" }).click();
+      failPreviewRead = false;
+      await preview.click();
+      await expect(alice.page.getByRole("img", { name: "bild.png – Vorschau" })).toBeVisible();
+      expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
       await alice.page.getByRole("button", { name: "Schließen" }).click();
 
       await close(bob.running);
@@ -573,7 +599,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
       await fileRow("beleg.bin").getByRole("button", { name: "Datei erneut versuchen" }).click();
       await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
-      expect(mediaUploads).toBe(3);
+      expect(mediaUploads).toBe(4);
       await expect(openImage).toHaveCount(1);
       const openFile = alice.page.getByRole("button", { name: "Öffnen: beleg.bin" });
       await expect(openFile).toHaveCount(1);

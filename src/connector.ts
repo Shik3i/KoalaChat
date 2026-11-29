@@ -12,7 +12,7 @@ export type Message = {
   edited?: boolean;
   canRemove?: boolean;
   readBy?: string[];
-  attachment?: { name: string; text: boolean; imageType?: string };
+  attachment?: { name: string; text: boolean; imageType?: string; previewType?: string };
 };
 
 export type Conversation = {
@@ -43,6 +43,7 @@ export function supportedImageType(mime: unknown): string | undefined {
 
 export type SelectedAttachment = { name: string; mime: string; size: number };
 export type AttachmentTransfer = { bytes?: Uint8Array; progress(percent: number | undefined): void };
+export type MediaUpload = { url: string; encryption: string };
 
 export type Operation = {
   id: string;
@@ -53,7 +54,10 @@ export type Operation = {
   replyTo?: string;
   editOf?: string;
   attachment?: SelectedAttachment;
-  uploaded?: { url: string; encryption: string };
+  uploaded?: MediaUpload;
+  thumbnail?: {
+    uploaded: MediaUpload; width: number; height: number; originalWidth: number; originalHeight: number; size: number;
+  };
 };
 
 export interface Connector {
@@ -71,8 +75,11 @@ export interface Connector {
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
-  download(room: string, event: string): Promise<Uint8Array>;
+  download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
 }
 
 export class TooLarge extends Error {}
 export class InvalidRelation extends Error {}
+export class AttachmentAccessError extends Error {
+  constructor(readonly reason: "keys" | "integrity") { super(reason); }
+}

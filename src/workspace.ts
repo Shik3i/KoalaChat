@@ -131,6 +131,7 @@ export const workspace = `
   <dialog id="attachment" aria-labelledby="attachment-name">
     <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
     <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><pre id="attachment-text"></pre>
+    <button id="attachment-original" class="primary" hidden>Original öffnen</button>
     <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" class="primary" hidden>Herunterladen</button>
   </dialog>`;
 
