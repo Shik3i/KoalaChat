@@ -267,6 +267,13 @@ dialog::backdrop { background: #080915b0; }
 .segmented button[aria-pressed="true"] { color: var(--accent); background: var(--panel); border-color: var(--line); }
 #attachment { width: min(52rem, 88vw); }
 #attachment-text { max-height: 55vh; }
+#attachment-text:empty, #attachment-queue-status:empty { display: none; }
+#attachment-image { display: block; max-width: 100%; max-height: 55vh; margin: .35rem auto .6rem; object-fit: contain; }
+#attachment-queue { display: grid; margin: 0; padding: 0; gap: .3rem; list-style: none; max-height: 18vh; overflow: auto; }
+#attachment-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .24rem .4rem; background: var(--surface); border-radius: 7px; }
+#attachment-queue li strong { flex: 1; min-width: 6rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.attachment-state, #attachment-queue-status { color: var(--muted); font-size: .8rem; }
+#attachment-queue button { padding: .2rem .4rem; font-size: .75rem; }
 
 .settings { width: min(58rem, 94vw); padding: 0; }
 .settings > .dialog-head { margin: 0; padding: .8rem 1rem; border-bottom: 1px solid var(--line); }

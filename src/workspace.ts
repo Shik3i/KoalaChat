@@ -11,6 +11,7 @@ const paths = {
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   send: '<path d="m3 11 17-7-7 17-2.5-7.5L3 11Zm7.5 2.5L20 4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  paperclip: '<path d="m8 13 7-7a2.8 2.8 0 0 1 4 4l-9 9a4 4 0 1 1-6-6l8-8m-6 10 8-8"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -95,7 +96,12 @@ export const workspace = `
       <label class="sr-only" for="draft">Nachricht</label>
       <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
+      <input id="attachment-picker" type="file" multiple hidden aria-label="Anhänge auswählen">
+      <ul id="attachment-queue" aria-label="Dateiübertragungen" hidden></ul>
+      <p id="attachment-queue-status" role="status"></p>
       <div class="actions">
+        <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
+        <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
         <label><input type="checkbox" id="markdown"> Markdown</label>
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
         <button type="button" id="send-file" hidden>Als Textdatei senden</button>
@@ -124,7 +130,7 @@ export const workspace = `
   </dialog>
   <dialog id="attachment" aria-labelledby="attachment-name">
     <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
-    <p role="status" id="attachment-status"></p><pre id="attachment-text"></pre>
+    <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><pre id="attachment-text"></pre>
     <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" class="primary" hidden>Herunterladen</button>
   </dialog>`;
 

@@ -4,6 +4,9 @@ export interface Platform {
   copy(value: string): Promise<void>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
+  storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;
+  readAttachment(scope: string, id: string): Promise<Uint8Array>;
+  discardAttachment(scope: string, id: string): Promise<void>;
 }
 
 declare global {

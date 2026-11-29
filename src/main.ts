@@ -4,6 +4,7 @@ import { InvalidRelation, TooLarge, type Connector, type Contact, type Conversat
 import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
+import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
@@ -13,11 +14,13 @@ type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
   drafts: Record<string, RoomDraft>;
   redactions?: Record<string, string>;
+  attachments?: AttachmentDrafts;
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
 let connector: Connector;
+let attachmentQueue: AttachmentQueue;
 let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
@@ -105,6 +108,7 @@ async function open(session: Session) {
     if (element("rooms")) render();
   });
   app.innerHTML = workspace + settingsTemplate;
+  attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls);
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account);
   bindSettings(platform, () => state.appearance!, async (appearance) => {
@@ -638,10 +642,12 @@ function updateControls() {
   favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
   const current = draft();
   const active = current?.editing ?? current;
+  attachmentQueue.update(room, busy || Boolean(current?.pending || current?.editing));
+  const sending = busy || attachmentQueue.busy;
   const membershipBusy = Boolean(room && changingMembership.has(room.id));
   const leave = element<HTMLButtonElement>("leave");
   leave.hidden = !room || !connector.ready;
-  leave.disabled = membershipBusy || busy;
+  leave.disabled = membershipBusy || sending;
   leave.textContent = room?.invited ? "Einladung ablehnen" : "Raum verlassen";
   element<HTMLButtonElement>("join").disabled = membershipBusy || !connector.ready;
   element("invite-member").hidden = !room?.canSend;
@@ -654,13 +660,13 @@ function updateControls() {
   element("mark-read-private").hidden = !room?.privateReadTarget;
   element<HTMLButtonElement>("mark-read-private").disabled = !room || sendingReceipt.has(room.id);
   element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
-  element<HTMLTextAreaElement>("draft").readOnly = busy || Boolean(current?.pending);
-  element<HTMLInputElement>("markdown").disabled = busy || Boolean(current?.pending);
-  element<HTMLButtonElement>("send").disabled = busy || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
+  element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
+  element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
+  element<HTMLButtonElement>("send").disabled = sending || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
   element("send-label").textContent = current?.editing ? "Änderung speichern" : "Senden";
-  element<HTMLButtonElement>("retry").disabled = busy || !room?.canSend;
+  element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
-  element<HTMLButtonElement>("send-file").disabled = busy || !room?.canSend || Boolean(current?.pending);
+  element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending);
   element("send-file").hidden = !allowFile;
   const ref = current?.editing?.event ?? current?.replyTo;
   const target = ref ? room?.messages.find((message) => message.id === ref) : undefined;
@@ -668,9 +674,9 @@ function updateControls() {
   element("composer-relation-title").textContent = current?.editing ? "Nachricht bearbeiten" :
     target ? "Antwort an " + senderName(target) : "Antwort";
   element("composer-relation-text").textContent = excerpt(target);
-  element<HTMLButtonElement>("cancel-relation").disabled = busy || Boolean(current?.pending);
+  element<HTMLButtonElement>("cancel-relation").disabled = sending || Boolean(current?.pending);
   element("cancel-relation").setAttribute("aria-label", current?.editing ? "Bearbeitung abbrechen" : "Antwortbezug entfernen");
-  const locked = busy || !room?.canSend || Boolean(current?.pending || current?.editing);
+  const locked = sending || !room?.canSend || Boolean(current?.pending || current?.editing);
   for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) {
     button.disabled = locked || Boolean(button.dataset.removal && removing.has(button.dataset.removal));
   }
@@ -680,7 +686,7 @@ async function submit(asFile?: boolean) {
   const current = draft();
   const room = state.selected;
   const active = current?.editing ?? current;
-  if (!current || !active || !room || busy || (!current.pending && !active.text.trim())) return;
+  if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
   const operation = current.pending ?? {
     id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
     replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
@@ -857,15 +863,20 @@ async function showAttachment(room: string, message: Message) {
   const dialog = element<HTMLDialogElement>("attachment");
   const download = element("attachment-download");
   const copy = element("attachment-copy");
+  const image = element<HTMLImageElement>("attachment-image");
+  let url: string | undefined;
   const request = ++mediaRequest;
   element("attachment-name").textContent = message.attachment!.name;
   element("attachment-status").textContent = "Anhang wird geladen";
   element("attachment-text").textContent = "";
-  download.hidden = copy.hidden = true;
+  image.hidden = download.hidden = copy.hidden = true;
   dialog.showModal();
   dialog.addEventListener("close", () => {
     download.onclick = null;
     copy.onclick = null;
+    image.onload = image.onerror = null;
+    image.removeAttribute("src");
+    if (url) URL.revokeObjectURL(url);
     element("attachment-text").textContent = "";
   }, { once: true });
   try {
@@ -875,7 +886,15 @@ async function showAttachment(room: string, message: Message) {
       element("attachment-status").textContent = "Speichern fehlgeschlagen.";
     });
     download.hidden = false;
-    if (message.attachment!.text) {
+    if (message.attachment!.imageType) {
+      url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: message.attachment!.imageType }));
+      image.alt = message.attachment!.name;
+      image.onload = () => { image.hidden = false; };
+      image.onerror = () => {
+        element("attachment-status").textContent = "Dieses Bild kann hier nicht angezeigt werden.";
+      };
+      image.src = url;
+    } else if (message.attachment!.text) {
       const text = new TextDecoder().decode(bytes);
       element("attachment-text").textContent = text;
       copy.hidden = false;

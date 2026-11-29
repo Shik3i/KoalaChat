@@ -37,6 +37,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const inSessionSends: string[] = [];
   let checkInSessionRetry = false;
   const retriedText = "Einmal sichtbar nach direkter Wiederholung";
+  const binary = Buffer.from([23, 10, 0, 255, 19, 32, 65, 80, 99]);
+  let image: Buffer | undefined;
+  let mediaUploads = 0;
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -109,7 +112,20 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
           return;
         }
       }
-      if (upload && original) {
+      if (upload && image) {
+        const expected = mediaUploads === 1 ? image : binary;
+        expect(body.length).toBe(expected.length);
+        expect(body.equals(expected)).toBe(false);
+        expect(request.headers["content-type"]).toBe("application/octet-stream");
+        expect(url.searchParams.has("filename")).toBe(false);
+        mediaUploads++;
+        if (mediaUploads === 1) {
+          response.writeHead(403, {
+            "content-type": "application/json", "access-control-allow-origin": "*",
+          }).end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected file upload fault" }));
+          return;
+        }
+      } else if (upload && original) {
         expect(body.length).toBe(Buffer.byteLength(original));
         expect(body.equals(Buffer.from(original))).toBe(false);
         expect(request.headers["content-type"]).toBe("application/octet-stream");
@@ -518,6 +534,59 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator("#timeline article").filter({ hasText: retriedText })).toHaveCount(1);
       expect(inSessionSends).toHaveLength(2);
       expect(new Set(inSessionSends).size).toBe(1);
+      checkInSessionRetry = false;
+    });
+    await test.step("Keep each encrypted attachment independent and retry one after restart", async () => {
+      const dataUrl = await bob.page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 7;
+        canvas.height = 3;
+        const context = canvas.getContext("2d")!;
+        context.fillStyle = "#9555ce";
+        context.fillRect(0, 0, 7, 3);
+        return canvas.toDataURL("image/png");
+      });
+      image = Buffer.from(dataUrl.split(",")[1], "base64");
+      const chooser = bob.page.waitForEvent("filechooser");
+      await bob.page.getByRole("button", { name: "Anhänge auswählen" }).click();
+      await (await chooser).setFiles([
+        { name: "beleg.bin", mimeType: "application/octet-stream", buffer: binary },
+        { name: "bild.png", mimeType: "image/png", buffer: image },
+      ]);
+      const fileRow = (name: string) => bob.page.locator("#attachment-queue li").filter({ hasText: name });
+      await expect(fileRow("beleg.bin")).toContainText("Wartet");
+      await expect(fileRow("bild.png")).toContainText("Wartet");
+      await bob.page.getByRole("button", { name: "Wartende Dateien senden" }).click();
+      await expect(fileRow("beleg.bin")).toContainText("Fehlgeschlagen");
+      await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
+      const openImage = alice.page.getByRole("button", { name: "Öffnen: bild.png" });
+      await expect(openImage).toHaveCount(1);
+      await openImage.click();
+      await expect(alice.page.getByRole("img", { name: "bild.png" })).toBeVisible();
+      expect(await alice.page.locator("#attachment-image").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(7);
+      await alice.page.getByRole("button", { name: "Schließen" }).click();
+
+      await close(bob.running);
+      shortInitialSync = false;
+      bob = await launch("bob");
+      await expect(fileRow("beleg.bin")).toContainText("Fehlgeschlagen");
+      await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
+      await fileRow("beleg.bin").getByRole("button", { name: "Datei erneut versuchen" }).click();
+      await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
+      expect(mediaUploads).toBe(3);
+      await expect(openImage).toHaveCount(1);
+      const openFile = alice.page.getByRole("button", { name: "Öffnen: beleg.bin" });
+      await expect(openFile).toHaveCount(1);
+      await openFile.click();
+      const saved = join(directory, "downloaded.bin");
+      await alice.running.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      }, saved);
+      await alice.page.getByRole("button", { name: "Herunterladen" }).click();
+      await expect.poll(async () => {
+        const bytes = await readFile(saved).catch(() => null);
+        return bytes?.equals(binary) ?? false;
+      }).toBe(true);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));

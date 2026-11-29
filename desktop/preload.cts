@@ -6,4 +6,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   copy: (value: string) => ipcRenderer.invoke("platform:copy", value),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
+  storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
+  readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),
+  discardAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:discard", scope, id),
 });

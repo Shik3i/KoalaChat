@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
-import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
@@ -77,10 +77,44 @@ async function open() {
 
   const vault = join(app.getPath("userData"), "vault");
   mkdirSync(vault, { recursive: true, mode: 0o700 });
+  const attachmentVault = join(vault, "attachments");
+  mkdirSync(attachmentVault, { recursive: true, mode: 0o700 });
   function validateSender(event: IpcMainInvokeEvent) {
     if (event.sender !== window.webContents || event.senderFrame?.parent !== null ||
         event.senderFrame?.url !== entry) throw new Error("Invalid platform request");
   }
+  function requireSecureStorage() {
+    if (!safeStorage.isEncryptionAvailable() ||
+        (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
+      throw new Error("Secure platform storage is unavailable");
+    }
+  }
+  function writeSecure(target: string, value: string) {
+    writeFileSync(target + ".tmp", safeStorage.encryptString(value), { mode: 0o600, flush: true });
+    renameSync(target + ".tmp", target);
+  }
+  function attachmentPath(event: IpcMainInvokeEvent, scope: unknown, id: unknown) {
+    validateSender(event);
+    if (typeof scope !== "string" || !/^state-[a-f0-9]{64}$/.test(scope) ||
+        typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
+      throw new Error("Invalid attachment reference");
+    }
+    requireSecureStorage();
+    return join(attachmentVault, scope + "-" + id);
+  }
+  ipcMain.handle("attachment:store", (event, scope: unknown, id: unknown, bytes: unknown) => {
+    const path = attachmentPath(event, scope, id);
+    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
+      throw new Error("Invalid attachment data");
+    }
+    writeSecure(path, Buffer.from(bytes).toString("base64"));
+  });
+  ipcMain.handle("attachment:read", (event, scope: unknown, id: unknown) =>
+    new Uint8Array(Buffer.from(safeStorage.decryptString(readFileSync(attachmentPath(event, scope, id))), "base64")));
+  ipcMain.handle("attachment:discard", (event, scope: unknown, id: unknown) => {
+    try { unlinkSync(attachmentPath(event, scope, id)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  });
   ipcMain.handle("platform:copy", (event, value: unknown) => {
     validateSender(event);
     if (typeof value !== "string" || Buffer.byteLength(value) > 5 * 1024 * 1024) {
@@ -115,10 +149,7 @@ async function open() {
       validateSender(event);
       if (typeof key !== "string" ||
           !/^(session|state-[a-f0-9]{64})$/.test(key)) throw new Error("Invalid vault request");
-      if (!safeStorage.isEncryptionAvailable() ||
-          (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
-        throw new Error("Secure platform storage is unavailable");
-      }
+      requireSecureStorage();
       const target = join(vault, key);
       if (action === "load") {
         try {
@@ -131,8 +162,7 @@ async function open() {
       if (typeof value !== "string" || Buffer.byteLength(value) > 8 * 1024 * 1024) {
         throw new Error("Invalid vault value");
       }
-      writeFileSync(target + ".tmp", safeStorage.encryptString(value), { mode: 0o600, flush: true });
-      renameSync(target + ".tmp", target);
+      writeSecure(target, value);
     });
   }
   app.on("second-instance", () => {

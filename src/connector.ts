@@ -12,7 +12,7 @@ export type Message = {
   edited?: boolean;
   canRemove?: boolean;
   readBy?: string[];
-  attachment?: { name: string; text: boolean };
+  attachment?: { name: string; text: boolean; imageType?: string };
 };
 
 export type Conversation = {
@@ -34,6 +34,16 @@ export type Conversation = {
 
 export type Contact = { id: string; name: string };
 
+export const attachmentLimit = 5 * 1024 * 1024;
+const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+export function supportedImageType(mime: unknown): string | undefined {
+  return typeof mime === "string" && imageTypes.has(mime) ? mime : undefined;
+}
+
+export type SelectedAttachment = { name: string; mime: string; size: number };
+export type AttachmentTransfer = { bytes?: Uint8Array; progress(percent: number | undefined): void };
+
 export type Operation = {
   id: string;
   room: string;
@@ -42,6 +52,7 @@ export type Operation = {
   asFile: boolean;
   replyTo?: string;
   editOf?: string;
+  attachment?: SelectedAttachment;
   uploaded?: { url: string; encryption: string };
 };
 
@@ -58,7 +69,7 @@ export interface Connector {
   setFavorite(room: string, favorite: boolean): Promise<void>;
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
-  send(operation: Operation, checkpoint: () => Promise<void>): Promise<void>;
+  send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
   download(room: string, event: string): Promise<Uint8Array>;
 }

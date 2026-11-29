@@ -8,7 +8,8 @@ import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
+  type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { latestReplacement, replacementContent } from "./matrix-edits";
 import { format } from "./format";
 
@@ -18,7 +19,6 @@ const logger: Logger = {
 };
 const encoder = new TextEncoder();
 const algorithm = "m.megolm.v1.aes-sha2";
-const fileLimit = 5 * 1024 * 1024;
 const matrixId = /^@[^\s:]+:[^\s]+$/u;
 const favoriteTag = "m.favourite";
 const replyFallback = /^(?:> <(?:\* )?@[^>]+>[^\n]*\n)(?:>[^\n]*\n)*\n/u;
@@ -160,9 +160,11 @@ export class MatrixConnector implements Connector {
           }
           if (event.isEncrypted() && content.file && typeof content.body === "string") {
             const info = content.info;
+            const mime = info && typeof info === "object" && "mimetype" in info ? info.mimetype : undefined;
             message.attachment = {
               name: typeof content.filename === "string" ? content.filename : content.body,
-              text: Boolean(info && typeof info === "object" && "mimetype" in info && info.mimetype === "text/plain"),
+              text: mime === "text/plain" || /\.txt$/i.test(typeof content.filename === "string" ? content.filename : content.body),
+              imageType: content.msgtype === MsgType.Image ? supportedImageType(mime) : undefined,
             };
           }
           return [message];
@@ -344,7 +346,7 @@ export class MatrixConnector implements Connector {
     if (pending?.status === EventStatus.NOT_SENT) this.client.cancelPendingEvent(pending);
   }
 
-  async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
+  async send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     if (this.acceptedInSync(room, operation.id)) return;
@@ -361,9 +363,11 @@ export class MatrixConnector implements Connector {
     }
     let content: RoomMessageEventContent;
     if (operation.asFile) {
-      const bytes = encoder.encode(operation.text);
-      if (bytes.byteLength > fileLimit) throw new Error("Die Textdatei darf bis zu 5 MiB groß sein.");
+      const bytes = operation.attachment ? transfer?.bytes : encoder.encode(operation.text);
+      const metadata = operation.attachment ?? { name: "Nachricht.txt", mime: "text/plain", size: bytes!.byteLength };
+      if (!metadata.size || metadata.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
       if (!operation.uploaded) {
+        if (!bytes || bytes.byteLength !== metadata.size) throw new Error("Die lokale Datei ist nicht verfügbar.");
         this.client.getCrypto()!.prepareToEncrypt(room);
         if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
         const sealed = Attachment.encrypt(bytes);
@@ -373,6 +377,9 @@ export class MatrixConnector implements Connector {
           const ciphertext = new Blob([new Uint8Array(sealed.encryptedData)], { type: "application/octet-stream" });
           const { content_uri } = await this.client.uploadContent(ciphertext, {
             type: "application/octet-stream", includeFilename: false,
+            progressHandler: transfer ? ({ loaded, total }) => transfer.progress(
+              total > 0 ? Math.min(99, Math.floor(loaded * 100 / total)) : undefined,
+            ) : undefined,
           });
           operation.uploaded = { url: content_uri, encryption };
         } finally {
@@ -380,11 +387,11 @@ export class MatrixConnector implements Connector {
         }
         await checkpoint();
       }
-      content = {
-        msgtype: MsgType.File, body: "Nachricht.txt", filename: "Nachricht.txt",
-        file: { ...JSON.parse(operation.uploaded.encryption) as Omit<EncryptedFile, "url">, url: operation.uploaded.url },
-        info: { size: bytes.byteLength, mimetype: "text/plain" },
-      };
+      transfer?.progress(undefined);
+      const file = { ...JSON.parse(operation.uploaded.encryption) as Omit<EncryptedFile, "url">, url: operation.uploaded.url };
+      const info = { size: metadata.size, mimetype: metadata.mime };
+      const media = { body: metadata.name, filename: metadata.name, file, info };
+      content = supportedImageType(metadata.mime) ? { ...media, msgtype: MsgType.Image } : { ...media, msgtype: MsgType.File };
     } else {
       const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };
       if (operation.markdown) {
@@ -460,7 +467,7 @@ export class MatrixConnector implements Connector {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > fileLimit) {
+      if (total > attachmentLimit) {
         await reader.cancel();
         throw new Error("Der Anhang überschreitet 5 MiB.");
       }
