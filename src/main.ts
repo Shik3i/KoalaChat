@@ -12,6 +12,7 @@ type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: 
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
   drafts: Record<string, RoomDraft>;
+  redactions?: Record<string, string>;
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -37,6 +38,7 @@ const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
 const changingFavorite = new Set<string>();
+const removing = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -510,6 +512,31 @@ function beginEdit(room: string, message: Message) {
   void persist().catch(() => status("Bearbeitung konnte nicht gespeichert werden."));
 }
 
+async function removeMessage(room: string, message: Message) {
+  const current = draft();
+  const key = JSON.stringify([room, message.id]);
+  if (selected?.id !== room || !selected.canSend || !message.canRemove ||
+      current?.pending || current?.editing || busy || removing.has(key)) return;
+  if (!window.confirm("Diese Nachricht aus der Unterhaltung entfernen? Die Aktion ist endgültig.")) return;
+  const transactions = state.redactions ??= {};
+  const transaction = transactions[key] ??= crypto.randomUUID();
+  removing.add(key);
+  updateControls();
+  try {
+    await persist();
+    await connector.removeMessage(room, message.id, transaction);
+    delete transactions[key];
+    await persist();
+    if (state.selected === room) status("Nachricht entfernt.");
+  } catch {
+    transactions[key] = transaction;
+    if (state.selected === room) status("Entfernen konnte nicht bestätigt werden. Versuche es erneut.");
+  } finally {
+    removing.delete(key);
+    updateControls();
+  }
+}
+
 function loadComposer(current?: RoomDraft) {
   const active = current?.editing ?? current;
   element<HTMLTextAreaElement>("draft").value = active?.text ?? "";
@@ -644,7 +671,9 @@ function updateControls() {
   element<HTMLButtonElement>("cancel-relation").disabled = busy || Boolean(current?.pending);
   element("cancel-relation").setAttribute("aria-label", current?.editing ? "Bearbeitung abbrechen" : "Antwortbezug entfernen");
   const locked = busy || !room?.canSend || Boolean(current?.pending || current?.editing);
-  for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) button.disabled = locked;
+  for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) {
+    button.disabled = locked || Boolean(button.dataset.removal && removing.has(button.dataset.removal));
+  }
 }
 
 async function submit(asFile?: boolean) {
@@ -808,6 +837,15 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     action.className = "message-action";
     action.textContent = "Bearbeiten";
     action.onclick = () => beginEdit(room, message);
+    item.append(action);
+  }
+  if (message.canRemove) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action danger";
+    action.dataset.removal = JSON.stringify([room, message.id]);
+    action.textContent = "Entfernen";
+    action.onclick = () => void removeMessage(room, message);
     item.append(action);
   }
   return item;

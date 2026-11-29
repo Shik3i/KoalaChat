@@ -10,6 +10,7 @@ export type Message = {
   canReply?: boolean;
   canEdit?: boolean;
   edited?: boolean;
+  canRemove?: boolean;
   readBy?: string[];
   attachment?: { name: string; text: boolean };
 };
@@ -58,6 +59,7 @@ export interface Connector {
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>): Promise<void>;
+  removeMessage(room: string, event: string, transaction: string): Promise<void>;
   download(room: string, event: string): Promise<Uint8Array>;
 }
 

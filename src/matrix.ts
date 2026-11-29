@@ -1,6 +1,6 @@
 import {
   ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility,
-  MatrixEventEvent, MatrixError, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
+  MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
@@ -92,6 +92,7 @@ export class MatrixConnector implements Connector {
     client.on(RoomEvent.Timeline, update);
     client.on(RoomEvent.TimelineReset, update);
     client.on(RoomEvent.Redaction, update);
+    client.on(RoomEvent.RedactionCancelled, update);
     client.on(RoomEvent.Receipt, update);
     client.on(RoomEvent.MyMembership, update);
     client.on(MatrixEventEvent.Decrypted, update);
@@ -151,6 +152,7 @@ export class MatrixConnector implements Connector {
             missingKeys: event.isDecryptionFailure(),
             replyTo, canReply: this.canReplyTo(event),
             canEdit: content.msgtype === MsgType.Text && this.canEdit(event), edited: Boolean(replacement),
+            canRemove: this.canRemove(event),
           };
           if (message.sender === this.account) message.readBy = readers.get(message.id)?.sort();
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
@@ -314,8 +316,11 @@ export class MatrixConnector implements Connector {
   }
 
   private canEdit(event: MatrixEvent): boolean {
-    return this.canReplyTo(event) && event.isEncrypted() && event.getSender() === this.account &&
-      event.getOriginalContent().msgtype === MsgType.Text;
+    return this.canRemove(event) && event.getOriginalContent().msgtype === MsgType.Text;
+  }
+
+  private canRemove(event: MatrixEvent): boolean {
+    return this.canReplyTo(event) && event.isEncrypted() && event.getSender() === this.account;
   }
 
   private async relationTarget(room: Room, id: string): Promise<MatrixEvent> {
@@ -334,6 +339,11 @@ export class MatrixConnector implements Connector {
     return event;
   }
 
+  private abandonPending(room: Room, transaction: string) {
+    const pending = room.getEventForTxnId(transaction);
+    if (pending?.status === EventStatus.NOT_SENT) this.client.cancelPendingEvent(pending);
+  }
+
   async send(operation: Operation, checkpoint: () => Promise<void>): Promise<void> {
     const room = this.client.getRoom(operation.room);
     if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
@@ -341,8 +351,13 @@ export class MatrixConnector implements Connector {
     if (operation.editOf && (operation.asFile || operation.replyTo)) throw new InvalidRelation();
     const target = operation.editOf ?? operation.replyTo;
     if (target) {
-      const event = await this.relationTarget(room, target);
-      if (!(operation.editOf ? this.canEdit(event) : this.canReplyTo(event))) throw new InvalidRelation();
+      try {
+        const event = await this.relationTarget(room, target);
+        if (!(operation.editOf ? this.canEdit(event) : this.canReplyTo(event))) throw new InvalidRelation();
+      } catch (error) {
+        if (error instanceof InvalidRelation) this.abandonPending(room, operation.id);
+        throw error;
+      }
     }
     let content: RoomMessageEventContent;
     if (operation.asFile) {
@@ -386,22 +401,38 @@ export class MatrixConnector implements Connector {
     if (operation.replyTo) content = {
       ...content, "m.new_content": undefined, "m.relates_to": { "m.in_reply_to": { event_id: operation.replyTo } },
     };
-    if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) throw new TooLarge();
+    if (encoder.encode(JSON.stringify(content)).byteLength > 42_000) {
+      this.abandonPending(room, operation.id);
+      throw new TooLarge();
+    }
     if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
     try {
-      const { event_id } = await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
+      const pending = room.getEventForTxnId(operation.id);
+      const { event_id } = pending?.status === EventStatus.NOT_SENT ? await this.client.resendEvent(pending, room) :
+        await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
       if (!event_id && !this.acceptedInSync(room, operation.id)) {
         throw new Error("Matrix hat keine Annahme bestätigt.");
       }
     } catch (error) {
-      const pending = room.getLiveTimeline().getEvents()
-        .find((event) => event.getTxnId() === operation.id && event.status === EventStatus.NOT_SENT);
-      if (pending) this.client.cancelPendingEvent(pending);
-      if (error instanceof MatrixError && (error.errcode === "M_TOO_LARGE" || error.httpStatus === 413)) {
+      const tooLarge = error instanceof TooLarge ||
+        (error instanceof MatrixError && (error.errcode === "M_TOO_LARGE" || error.httpStatus === 413));
+      if (tooLarge) {
+        this.abandonPending(room, operation.id);
         throw new TooLarge();
       }
       throw error;
     }
+  }
+
+  async removeMessage(roomId: string, id: string, transaction: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!room || !this.canSend(room)) throw new InvalidRelation();
+    const event = await this.relationTarget(room, id);
+    if (event.isRedacted()) return;
+    if (!this.canSend(room) || !this.canRemove(event)) throw new InvalidRelation();
+    const path = `/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(id)}/${encodeURIComponent(transaction)}`;
+    const { event_id } = await this.client.http.authedRequest<{ event_id?: string }>(Method.Put, path, undefined, {});
+    if (!event_id) throw new Error("Matrix hat das Entfernen nicht bestätigt.");
   }
 
   async download(room: string, id: string): Promise<Uint8Array> {

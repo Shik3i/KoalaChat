@@ -32,6 +32,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const editedText = "Bearbeitete verschlüsselte Antwort 🐨";
   const editTargets: string[] = [];
   let editedReplyId: string | null;
+  const redactionPaths: string[] = [];
+  let failRedaction = true;
+  const inSessionSends: string[] = [];
+  let checkInSessionRetry = false;
+  const retriedText = "Einmal sichtbar nach direkter Wiederholung";
   let original: string | undefined;
   const marker = "Koala-" + crypto.randomUUID();
   const transactions: string[] = [];
@@ -51,6 +56,17 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const body = Buffer.concat(chunks);
       const send = request.method === "PUT" && url.pathname.includes("/send/");
       const upload = request.method === "POST" && /\/_matrix\/media\/[^/]+\/upload$/.test(url.pathname);
+      const redact = request.method === "PUT" && url.pathname.includes("/redact/");
+      if (redact) {
+        redactionPaths.push(url.pathname);
+        expect(JSON.parse(body.toString())).toEqual({});
+        if (failRedaction) {
+          response.writeHead(403, {
+            "content-type": "application/json", "access-control-allow-origin": "*",
+          }).end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected redaction fault" }));
+          return;
+        }
+      }
       if (shortInitialSync && request.method === "GET" && url.pathname.endsWith("/sync")) {
         const inlineFilter = url.searchParams.get("filter");
         if (inlineFilter?.startsWith("{")) {
@@ -66,7 +82,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (send) {
         expect(url.pathname).toContain("/send/m.room.encrypted/");
         expect(body.includes(marker)).toBe(false);
-        const relation = JSON.parse(body.toString())["m.relates_to"];
+        const wire = JSON.parse(body.toString());
+        const relation = wire["m.relates_to"];
         if (relation?.["m.in_reply_to"]) {
           replyTargets.push(relation["m.in_reply_to"].event_id);
           expect(body.includes(replyText)).toBe(false);
@@ -74,7 +91,17 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         if (relation?.rel_type === "m.replace") {
           editTargets.push(relation.event_id);
           expect(body.includes(editedText)).toBe(false);
-          expect(JSON.parse(body.toString())["m.new_content"]).toBeUndefined();
+          expect(wire["m.new_content"]).toBeUndefined();
+        }
+        if (checkInSessionRetry) {
+          inSessionSends.push(url.pathname);
+          expect(body.includes(retriedText)).toBe(false);
+          if (inSessionSends.length === 1) {
+            response.writeHead(403, {
+              "content-type": "application/json", "access-control-allow-origin": "*",
+            }).end(JSON.stringify({ errcode: "M_FORBIDDEN", error: "Injected same-session send fault" }));
+            return;
+          }
         }
         if (!original) transactions.push(url.pathname);
         if (dropSendResponse && lostResponse) {
@@ -455,6 +482,42 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await charlie.page.getByLabel("Raumaktionen", { exact: true }).click();
       await charlie.page.getByRole("button", { name: "Einladung ablehnen", exact: true }).click();
       await expect(pendingInvitation).toHaveCount(0);
+    });
+    await test.step("Confirm removal of an own message and reuse its transaction after failure", async () => {
+      await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      const fromBob = bob.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
+      const forAlice = alice.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
+      await expect(forAlice.getByRole("button", { name: "Entfernen", exact: true })).toHaveCount(0);
+      const remove = fromBob.getByRole("button", { name: "Entfernen", exact: true });
+      bob.page.once("dialog", (dialog) => void dialog.dismiss());
+      await remove.click();
+      await expect(fromBob).toBeVisible();
+      expect(redactionPaths).toHaveLength(0);
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await remove.click();
+      await expect(bob.page.locator("#send-status")).toContainText("Entfernen konnte nicht bestätigt werden.");
+      await expect(fromBob).toBeVisible();
+      await expect(forAlice).toBeVisible();
+      failRedaction = false;
+      bob.page.once("dialog", (dialog) => void dialog.accept());
+      await remove.click();
+      await expect(bob.page.locator("#send-status")).toHaveText("Nachricht entfernt.");
+      await expect(fromBob).toHaveCount(0);
+      await expect(forAlice).toHaveCount(0);
+      expect(redactionPaths).toHaveLength(2);
+      expect(new Set(redactionPaths).size).toBe(1);
+      expect(decodeURIComponent(redactionPaths[0])).toContain("/redact/" + editedReplyId + "/");
+    });
+    await test.step("Retry a failed send without restarting or changing its Matrix transaction", async () => {
+      checkInSessionRetry = true;
+      await bob.page.locator("#draft").fill(retriedText);
+      await bob.page.getByRole("button", { name: "Senden", exact: true }).click();
+      await expect(bob.page.locator("#send-status")).toContainText("Fehlgeschlagen");
+      await bob.page.getByRole("button", { name: "Erneut versuchen" }).click();
+      await expect(bob.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+      await expect(alice.page.locator("#timeline article").filter({ hasText: retriedText })).toHaveCount(1);
+      expect(inSessionSends).toHaveLength(2);
+      expect(new Set(inSessionSends).size).toBe(1);
     });
   } finally {
     await Promise.allSettled([...opened].map(close));
