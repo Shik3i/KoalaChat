@@ -1043,6 +1043,43 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect((await queryKeys()).master_keys[aliceId].keys).toEqual(masterKey);
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
     });
+    await test.step("A fresh device scans a Matrix QR code and is signed only after confirmation", async () => {
+      const third = await launch("alice-qr");
+      await login(third.page, homeserver, accounts.alice);
+      const id = await third.page.locator("#settings-device").textContent();
+      await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      const target = alice.page.locator(`#device-list [data-device-id="${id}"]`);
+      const origin = alice.page.locator("#device-verification");
+      const scanner = third.page.locator("#device-verification");
+      await target.getByRole("button", { name: "Gerät verifizieren", exact: true }).click();
+      await scanner.getByRole("button", { name: "Anfrage annehmen", exact: true }).click();
+      await origin.getByRole("button", { name: "QR-Code anzeigen", exact: true }).click();
+      const code = origin.getByRole("img", { name: "Matrix-Verifizierungscode" });
+      await expect(code).toBeVisible();
+      await expect(scanner.getByRole("button", { name: "QR-Bild auswählen", exact: true })).toBeVisible();
+      const image = scanner.locator("#verification-qr-file");
+      await image.setInputFiles({
+        name: "ohne-code.png", mimeType: "image/png",
+        buffer: await scanner.getByRole("heading", { name: "Gerät verifizieren" }).screenshot(),
+      });
+      await expect(scanner.locator("#verification-status")).toHaveText(
+        "Das Bild konnte nicht als QR-Code für diese Verifizierung verwendet werden.",
+      );
+      await image.setInputFiles({ name: "matrix.png", mimeType: "image/png", buffer: await code.screenshot() });
+      const confirm = origin.getByRole("button", { name: "Scan bestätigen", exact: true });
+      await expect(confirm).toBeVisible();
+      await expect(scanner.locator("#verification-status")).toHaveText("Warte auf die Scan-Bestätigung des anderen Geräts.");
+      await confirm.click();
+      for (const dialog of [origin, scanner]) {
+        await expect(dialog.locator("#verification-status")).toHaveText("QR-Verifizierung abgeschlossen.");
+        await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
+      }
+      await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
+      await expect(target).toContainText("· Vom Konto signiert");
+      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await close(third.running);
+    });
     await test.step("Revoke only the selected device after successful authentication", async () => {
       const second = await aliceSecondDevice.page.locator("#settings-device").textContent();
       const first = await alice.page.locator("#settings-device").textContent();

@@ -272,6 +272,7 @@ blockquote { margin-left: .25rem; padding-left: .75rem; border-left: 2px solid v
 dialog { width: min(29rem, 92vw); max-height: 88vh; padding: 1.05rem; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--ink); box-shadow: 0 24px 80px #0006; }
 dialog::backdrop { background: #080915b0; }
 .verification-actions, #verification-emojis { display: flex; flex-wrap: wrap; gap: .5rem; }
+#verification-qr { display: block; margin: .7rem auto; max-width: 100%; height: auto; image-rendering: pixelated; }
 #verification-emojis { list-style: none; padding: 0; }
 #verification-emojis li { border: 1px solid var(--line); border-radius: 8px; padding: .35rem .5rem; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .8rem; }

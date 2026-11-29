@@ -85,7 +85,9 @@ export class MatrixConnector implements Connector {
 
   static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
     const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true,
-      verificationMethods: [VerificationMethod.Sas] });
+      verificationMethods: [
+        VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
+      ] });
     const connector = new MatrixConnector(client, session);
     await client.initRustCrypto({ cryptoDatabasePrefix: "koala-" + key, storagePassword: session.storagePassword });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
