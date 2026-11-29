@@ -22,3 +22,13 @@ export function directChats(rooms: Conversation[]): Map<string, Conversation[]> 
   for (const histories of chats.values()) histories.sort(compare);
   return chats;
 }
+
+export function directChatActivity(primary: Conversation, histories: Conversation[]): Conversation {
+  if (histories.length < 2) return primary;
+  return {
+    ...primary,
+    updatedAt: Math.max(...histories.map((room) => room.updatedAt)),
+    unread: histories.reduce((total, room) => total + room.unread, 0),
+    markedUnread: histories.some((room) => room.markedUnread),
+  };
+}

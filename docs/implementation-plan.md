@@ -50,3 +50,7 @@ Ausgangspunkt ist der Desktop-Audit von `b1e8192` vom 29. November 2026. Reihenf
 | 24 · Android | APK, Plattform-Speicher, Share-Sheet, Push, Hintergrund-Sync, Berechtigungen, Gesten, Signierung und Update. | APK-Installation, Login, Chat, Medien, Offline- und Hintergrundwechsel, bei gesperrtem Gerät keine unerwünschte Vorschau. Abnahme auf echten Geräten. |
 
 Ein grüner lokaler Lauf und der daraus entstandene Commit werden je Phase nachgetragen. Geräteabhängige oder externe Nachweise bleiben bis zur tatsächlichen Ausführung offen.
+
+| Phase | Nachweis |
+| --- | --- |
+| 01 | Windows, `npm run verify`, 2 Tests bestanden. Der Desktop-Test prüft den gemeinsamen Ungelesen-Hinweis, das unveränderte Standardziel und den Sprung zum manuell markierten Nebenverlauf. Commit `Surface unread activity across direct chat histories`. |

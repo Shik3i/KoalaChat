@@ -771,8 +771,20 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator("#direct-user")).toHaveText(bobId);
       await expect(alice.page.locator("#timeline").getByText(retriedText, { exact: true })).toHaveCount(0);
       await expect(bobRows(alice.page)).toHaveAttribute("aria-current", "true");
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Als ungelesen markieren", exact: true }).click();
+      await expect(bobRows(alice.page).getByRole("img", { name: "Als ungelesen markiert" })).toBeVisible();
+      await alice.page.locator("#draft").click();
       await bobRows(alice.page).click();
       await expect(alice.page.locator("#timeline").getByText(retriedText, { exact: true })).toHaveCount(1);
+      await expect(bobRows(alice.page)).toHaveAttribute("data-room-id", id!);
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByText("Direktchat-Verläufe", { exact: true }).click();
+      await expect(alice.page.locator(`[data-history-room="${alternate}"]`)).toContainText("Als ungelesen markiert");
+      await alice.page.getByRole("button", { name: "Ungelesen", exact: true }).click();
+      await expect(bobRows(alice.page)).toHaveAttribute("data-room-id", alternate);
+      await bobRows(alice.page).click();
+      await expect(bobRows(alice.page).getByRole("img", { name: "Als ungelesen markiert" })).toHaveCount(0);
       expect(directCreates).toBe(2);
     });
   } finally {

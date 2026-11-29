@@ -5,7 +5,7 @@ import { format, safeHtml } from "./format";
 import { login, MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
-import { directChats } from "./direct-chats";
+import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
 import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
@@ -454,7 +454,13 @@ function renderSidebar() {
     return contains(room.name) || Boolean(room.direct && (contains(room.direct) || contains(room.directName ?? "")));
   });
   const primary = directChats(matchingRooms);
-  const rooms = matchingRooms.filter((room) => !room.direct || primary.get(room.direct)?.[0] === room);
+  const unreadView = view === "recent" && activityFilter === "unread";
+  const rooms = matchingRooms.filter((room) => !room.direct)
+    .concat(Array.from(primary.values(), (histories) => {
+      const marked = unreadView ? histories.find((room) => room.markedUnread) : undefined;
+      return directChatActivity(marked ?? histories[0], histories);
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   const localContacts = directChats(roomList);
   const contacts = new Map(Array.from(localContacts, ([id, [room]]) => [id, { id, name: room.directName || id }]));
   for (const contact of directory) contacts.set(contact.id, contact);
@@ -754,7 +760,8 @@ function renderDirectHistories() {
   menu.hidden = histories.length < 2;
   const alternatives = histories.filter((room) => room.id !== selected?.id);
   const revision = JSON.stringify([histories[0]?.id, alternatives.map((room) =>
-    [room.id, room.updatedAt, room.invited, roomCaption(room, Boolean(state.drafts[room.id]?.text))])]);
+    [room.id, room.updatedAt, room.invited, room.unread, room.markedUnread,
+      roomCaption(room, Boolean(state.drafts[room.id]?.text))])]);
   if (revision === historiesRevision) return;
   historiesRevision = revision;
   element("direct-history-list").replaceChildren(...alternatives.map((room) => {
@@ -765,7 +772,9 @@ function renderDirectHistories() {
     label.textContent = room === histories[0] ? "Aktueller Direktchat" : room.invited ? "Einladung" : "Weiterer Verlauf";
     const details = document.createElement("span");
     const time = room.updatedAt > 0 ? new Date(room.updatedAt).toLocaleString("de") + " · " : "";
-    details.textContent = time + roomCaption(room, Boolean(state.drafts[room.id]?.text));
+    const activity = room.unread > 0 ? ` · ${room.unread} ungelesene Benachrichtigungen` :
+      room.markedUnread ? " · Als ungelesen markiert" : "";
+    details.textContent = time + roomCaption(room, Boolean(state.drafts[room.id]?.text)) + activity;
     button.append(label, details);
     button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
     return button;
