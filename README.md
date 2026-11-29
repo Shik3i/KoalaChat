@@ -4,7 +4,7 @@ Eigenständiger Matrix-Client. Erster Meilenstein ist ein Electron-Desktop-Durch
 
 ## Lokal starten
 
-Voraussetzungen sind Node.js 24 oder neuer, npm und eine laufende Docker-Engine mit Compose. Unter Linux benötigt Electron einen entsperrten Secret-Service- oder KWallet-Schlüsselspeicher.
+Voraussetzungen sind die Node.js-Version aus `.node-version`, das mitgelieferte npm und eine laufende Docker-Engine mit Compose. Unter Linux benötigt Electron einen entsperrten Secret-Service- oder KWallet-Schlüsselspeicher.
 
 ```powershell
 npm ci
@@ -39,6 +39,8 @@ npm run test:lab
 ```
 
 Der Desktop-Test startet den gebauten Electron-Client, bedient die Oberfläche und lässt die Matrix-Anfragen über ein lokales Relay zu Synapse laufen. Das Relay verwirft eine erfolgreiche Sendeantwort und liefert beim ersten Upload einen Fehler aus. Testprofile sind temporär. Fotos, Videos und Traces bleiben ausgeschaltet.
+
+Lokale Build-Werkzeuge, Benchmark-Ausgaben, Diagnosedaten und SBOMs können unter `.local/` liegen. `lab/.element-cache/` ist für die Element-Web-Gegenstelle vorgesehen.
 
 Am 28. November 2026 unter Windows geprüft. Compose-Konfiguration, wiederholte Kontobereitstellung, Typecheck, Build und Electron-End-to-End-Test bestanden. Bob erhielt die formatierte Nachricht nach Wiederholung mit derselben Transaktions-ID genau einmal. Der `.txt`-Upload bestand nach Neustart, und Anzeige sowie gespeicherte Datei entsprachen bytegenau dem UTF-8-Original. Der Test ersetzt für das Speichern den nativen Dateidialog durch einen temporären Zielpfad. Die Prüfungen laufen lokal.
 

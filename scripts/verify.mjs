@@ -1,4 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const expectedNode = readFileSync(new URL("../.node-version", import.meta.url), "utf8").trim();
+if (process.versions.node !== expectedNode) {
+  console.error(`KoalaChat requires Node.js ${expectedNode} for verify. Found ${process.versions.node}.`);
+  process.exit(1);
+}
 
 const checks = [
   ["docker", "compose", "config", "--quiet"],
