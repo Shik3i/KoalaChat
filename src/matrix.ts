@@ -127,6 +127,7 @@ export class MatrixConnector implements Connector {
         name: device.display_name ?? "",
         seen: device.last_seen_ts,
         verified: trust ? trust.isVerified() : undefined,
+        signedByOwner: trust?.signedByOwner ?? false,
       };
     }));
   }
@@ -150,6 +151,51 @@ export class MatrixConnector implements Connector {
     return crypto.requestDeviceVerification(this.account, id);
   }
 
+  private async publishedIdentity(): Promise<boolean> {
+    const result = await this.client.http.authedRequest<{
+      master_keys?: Record<string, unknown>;
+      failures?: Record<string, unknown>;
+    }>(Method.Post, "/keys/query", undefined, { device_keys: { [this.account]: [] } });
+    if (Object.keys(result.failures ?? {}).length) throw new Error("Geräteidentität konnte nicht geprüft werden.");
+    return Object.hasOwn(result.master_keys ?? {}, this.account);
+  }
+
+  async deviceIdentity(): Promise<"absent" | "remote" | "local"> {
+    if (!await this.publishedIdentity()) return "absent";
+    const crypto = this.client.getCrypto();
+    if (!crypto) return "remote";
+    const { privateKeysCachedLocally: keys } = await crypto.getCrossSigningStatus();
+    return keys.masterKey && keys.selfSigningKey && keys.userSigningKey ? "local" : "remote";
+  }
+
+  async setupDeviceIdentity(requestPassword: () => Promise<string>): Promise<void> {
+    const crypto = this.client.getCrypto();
+    if (!this.ready || !crypto || await this.publishedIdentity()) {
+      throw new Error("Eine vorhandene Geräteidentität wird nicht ersetzt.");
+    }
+    await crypto.bootstrapCrossSigning({
+      // The SDK may already have generated local keys during an interrupted first upload.
+      setupNewCrossSigning: true,
+      authUploadDeviceSigningKeys: async (submit) => {
+        const checkPublishedIdentity = async () => {
+          if (await this.publishedIdentity()) throw new Error("Eine vorhandene Geräteidentität wird nicht ersetzt.");
+        };
+        await checkPublishedIdentity();
+        try {
+          return await submit(null);
+        } catch (error) {
+          const session = this.passwordSession(error);
+          if (!session) throw error;
+          const password = await requestPassword();
+          await checkPublishedIdentity();
+          return submit({
+            type: AuthType.Password, identifier: { type: "m.id.user", user: this.account }, password, session,
+          });
+        }
+      },
+    });
+  }
+
   async revokeDevice(id: string, authentication?: { session: string; password: string }):
     Promise<{ revoked: true } | { revoked: false; session: string }> {
     if (!id || id === this.session.deviceId) throw new Error("Das aktuelle Gerät wird über Konto abgemeldet.");
@@ -163,15 +209,21 @@ export class MatrixConnector implements Connector {
       return { revoked: true };
     } catch (error) {
       if (!(error instanceof MatrixError) || error.httpStatus !== 401) throw error;
-      const { session, flows, completed } = error.data;
-      const passwordSupported = Array.isArray(flows) && flows.some((flow) => {
-        if (!Array.isArray(flow?.stages)) return false;
-        const remaining = flow.stages.filter((stage: string) => !Array.isArray(completed) || !completed.includes(stage));
-        return remaining.length === 1 && remaining[0] === AuthType.Password;
-      });
-      if (typeof session === "string" && session && passwordSupported) return { revoked: false, session };
+      const session = this.passwordSession(error);
+      if (session) return { revoked: false, session };
       throw new Error("Diese Bestätigungsmethode des Homeservers wird noch nicht unterstützt.");
     }
+  }
+
+  private passwordSession(error: unknown): string | undefined {
+    if (!(error instanceof MatrixError) || error.httpStatus !== 401) return;
+    const { session, flows, completed } = error.data;
+    const passwordSupported = Array.isArray(flows) && flows.some((flow) => {
+      if (!Array.isArray(flow?.stages)) return false;
+      const remaining = flow.stages.filter((stage: string) => !Array.isArray(completed) || !completed.includes(stage));
+      return remaining.length === 1 && remaining[0] === AuthType.Password;
+    });
+    if (typeof session === "string" && session && passwordSupported) return session;
   }
 
   async logout(): Promise<void> {

@@ -986,6 +986,35 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
       const other = alice.page.locator(`#device-list [data-device-id="${second}"]`);
+      await alice.page.getByRole("button", { name: "Geräteidentität einrichten", exact: true }).click();
+      const identity = alice.page.locator("#identity-status");
+      const identityPassword = alice.page.getByLabel("Passwort zur Einrichtung");
+      const ready = "Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.";
+      await expect(identity).toHaveText(/^(Der Homeserver verlangt dein Passwort\.|Geräteidentität eingerichtet\.)/);
+      if (await identityPassword.isVisible()) {
+        await identityPassword.fill(accounts.alice + "-koalachat-lab");
+        await alice.page.getByRole("button", { name: "Einrichtung bestätigen", exact: true }).click();
+      }
+      await expect(identity).toHaveText(ready);
+      const queryKeys = async () => {
+        const response = await fetch(homeserver + "/_matrix/client/v3/keys/query", {
+          method: "POST",
+          headers: { authorization: aliceAuthorization, "content-type": "application/json" },
+          body: JSON.stringify({ device_keys: { [aliceId]: [] } }),
+        });
+        expect(response.ok).toBe(true);
+        return response.json();
+      };
+      const initialKeys = await queryKeys();
+      const masterKey = initialKeys.master_keys[aliceId].keys;
+      const signingKey = Object.keys(initialKeys.self_signing_keys[aliceId].keys)[0];
+      expect(signingKey).toMatch(/^ed25519:/);
+      await aliceSecondDevice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+      await aliceSecondDevice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      await expect(aliceSecondDevice.page.locator("#identity-status"))
+        .toHaveText("Geräteidentität vorhanden. Die privaten Identitätsschlüssel fehlen auf diesem Gerät.");
+      await expect(aliceSecondDevice.page.getByRole("button", { name: "Geräteidentität einrichten", exact: true })).toBeHidden();
+      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
       for (const matches of [false, true]) {
         await other.getByRole("button", { name: "Gerät verifizieren", exact: true }).click();
         await receiver.getByRole("button", { name: "Anfrage annehmen", exact: true }).click();
@@ -1008,6 +1037,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
       await expect(other).toContainText("· Verifiziert");
+      await expect(other).toContainText("· Vom Konto signiert");
+      await expect.poll(async () => (await queryKeys()).device_keys?.[aliceId]?.[second!]?.signatures?.[aliceId]?.[signingKey])
+        .toEqual(expect.any(String));
+      expect((await queryKeys()).master_keys[aliceId].keys).toEqual(masterKey);
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
     });
     await test.step("Revoke only the selected device after successful authentication", async () => {

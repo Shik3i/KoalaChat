@@ -1,4 +1,5 @@
 import type { MatrixConnector } from "./matrix";
+import { bindDeviceIdentity } from "./device-identity";
 
 const lastSeenFormat = new Intl.DateTimeFormat("de", { dateStyle: "medium", timeStyle: "short" });
 
@@ -6,6 +7,7 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
   const list = document.querySelector<HTMLUListElement>("#device-list")!;
   const status = document.querySelector<HTMLElement>("#device-status")!;
   const refreshButton = document.querySelector<HTMLButtonElement>("#refresh-devices")!;
+  const refreshIdentity = bindDeviceIdentity(connector);
   let request = 0;
 
   async function refresh() {
@@ -34,6 +36,7 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     const details = document.createElement("span");
     const trust = device.verified === undefined ? "Vertrauensstatus unbekannt" : device.verified ? "Verifiziert" : "Unverifiziert";
     details.textContent = device.id + " · " + trust;
+    if (device.signedByOwner) details.textContent += " · Vom Konto signiert";
     const seen = device.seen ? new Date(device.seen) : undefined;
     if (seen && Number.isFinite(seen.getTime())) details.textContent += " · Zuletzt aktiv " + lastSeenFormat.format(seen);
     const form = document.createElement("form");
@@ -131,6 +134,10 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     };
   }
 
-  refreshButton.onclick = () => void refresh();
-  return () => void refresh();
+  const refreshAll = () => {
+    void refresh();
+    void refreshIdentity();
+  };
+  refreshButton.onclick = refreshAll;
+  return refreshAll;
 }

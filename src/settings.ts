@@ -91,6 +91,14 @@ export const settingsTemplate = `
         <button id="logout" type="button">Von diesem Gerät abmelden</button>
       </section>
       <section id="settings-devices" class="settings-content" aria-label="Geräte" hidden>
+        <h3>Geräteidentität</h3>
+        <p id="identity-status" role="status"></p>
+        <button id="identity-start" type="button" hidden>Geräteidentität einrichten</button>
+        <form id="identity-setup" class="dialog-form" hidden>
+          <label>Passwort zur Einrichtung<input id="identity-password" type="password" autocomplete="current-password" required></label>
+          <button type="submit">Einrichtung bestätigen</button>
+          <button id="identity-cancel" type="button">Einrichtung abbrechen</button>
+        </form>
         <button id="refresh-devices" type="button">Geräte aktualisieren</button>
         <p id="device-status" role="status"></p>
         <ul id="device-list"></ul>
