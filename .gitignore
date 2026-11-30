@@ -7,3 +7,6 @@ playwright-report/
 .env*
 /.local/
 /lab/.element-cache/
+/lab/external-accounts/*
+!/lab/external-accounts/README.md
+!/lab/external-accounts/*.example.*

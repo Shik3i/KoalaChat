@@ -1,0 +1,33 @@
+{
+  "$comment": "Vorlage fuer externe Matrix-Testkonten. Kopiere diese Datei nach accounts.local.json (wird von Git ignoriert) und trage dort echte Zugangsdaten ein.",
+  "version": 1,
+  "servers": [
+    {
+      "id": "kumpel-matrix",
+      "label": "Matrix-Server vom Kumpel",
+      "homeserverUrl": "https://matrix.example.org",
+      "serverName": "example.org",
+      "notes": "Falls /.well-known genutzt wird: homeserverUrl ist die echte Client-API-URL (z. B. https://matrix.example.org), serverName die Domain hinter dem Doppelpunkt (@name:example.org).",
+      "accounts": [
+        {
+          "role": "primary",
+          "label": "Testnutzer 1 (Hauptkonto)",
+          "userId": "@koala-test1:example.org",
+          "username": "koala-test1",
+          "password": "CHANGE_ME",
+          "recoveryKey": "",
+          "notes": "Hauptaccount fuer Desktop-Tests"
+        },
+        {
+          "role": "peer",
+          "label": "Testnutzer 2 (Gegenstelle / Element-Vergleich)",
+          "userId": "@koala-test2:example.org",
+          "username": "koala-test2",
+          "password": "CHANGE_ME",
+          "recoveryKey": "",
+          "notes": "Gegenstelle fuer DMs, Gruppen, Medien und Verifikation"
+        }
+      ]
+    }
+  ]
+}
