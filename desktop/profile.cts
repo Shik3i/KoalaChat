@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 
 export type Session = {
   baseUrl: string;
@@ -7,6 +9,43 @@ export type Session = {
   accessToken: string;
   storagePassword: string;
 };
+
+function isPrivateIp(address: string): boolean {
+  const clean = address.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  const mapped = clean.startsWith("::ffff:") ? clean.slice(7) : clean;
+  const kind = isIP(mapped);
+  if (kind === 4) {
+    const [a, b] = mapped.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  if (kind === 6) {
+    return mapped === "::" || mapped === "::1" || mapped.startsWith("fc") || mapped.startsWith("fd") ||
+      /^fe[89ab]/u.test(mapped);
+  }
+  return false;
+}
+
+export function isDisallowedDiscoveryHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
+      host.endsWith(".internal")) {
+    return true;
+  }
+  return isIP(host) > 0 && isPrivateIp(host);
+}
+
+export async function assertSafeExternalUrl(url: URL): Promise<void> {
+  if (url.protocol !== "https:" || url.username || url.password || isDisallowedDiscoveryHost(url.hostname)) {
+    throw new Error("Blocked unsafe external URL");
+  }
+  if (isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0) {
+    const records = await lookup(url.hostname, { all: true });
+    if (!records.length || records.some((record) => isPrivateIp(record.address))) {
+      throw new Error("Blocked private network resolution");
+    }
+  }
+}
 
 export function homeserver(value: unknown): URL {
   if (typeof value !== "string" || value.length > 8192) throw new Error("Invalid homeserver URL");
@@ -33,8 +72,32 @@ export function profileKeys({ baseUrl, userId, deviceId }: Session) {
   return { state: "state-" + device, cache: "cache-" + device, drafts: "drafts-" + digest([baseUrl, userId]) };
 }
 
+async function resolveHomeserver(entered: URL): Promise<string> {
+  const fallback = entered.href.replace(/\/$/, "");
+  if (entered.protocol !== "https:" || entered.pathname !== "/") return fallback;
+  try {
+    await assertSafeExternalUrl(entered);
+    const wellKnown = await fetch(entered.origin + "/.well-known/matrix/client", {
+      redirect: "follow", signal: AbortSignal.timeout(5_000),
+    });
+    if (!wellKnown.ok) return fallback;
+    const text = await wellKnown.text();
+    if (text.length > 65_536) return fallback;
+    const parsed = JSON.parse(text) as { "m.homeserver"?: { base_url?: unknown } };
+    const candidate = homeserver(parsed?.["m.homeserver"]?.base_url);
+    await assertSafeExternalUrl(candidate);
+    const resolved = candidate.href.replace(/\/$/, "");
+    const versions = await fetch(resolved + "/_matrix/client/versions", {
+      redirect: "error", signal: AbortSignal.timeout(5_000),
+    });
+    return versions.ok ? resolved : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function login(server: unknown, user: unknown, password: unknown): Promise<Session> {
-  const baseUrl = homeserver(server).href.replace(/\/$/, "");
+  const baseUrl = await resolveHomeserver(homeserver(server));
   if (typeof user !== "string" || !user || user.length > 1024 || typeof password !== "string" ||
       !password || password.length > 8192) throw new Error("Invalid login details");
   const response = await fetch(baseUrl + "/_matrix/client/v3/login", {

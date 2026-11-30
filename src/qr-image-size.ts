@@ -1,9 +1,11 @@
 export const qrFileLimit = 4 * 1024 * 1024;
-const pixelLimit = 4_194_304;
-const edgeLimit = 4096;
+const qrPixelLimit = 4_194_304;
+const qrEdgeLimit = 4096;
+const imagePixelLimit = 36_000_000;
+const imageEdgeLimit = 12_000;
 
 export function checkQrDimensions(width: number, height: number) {
-  if (!width || !height || width > edgeLimit || height > edgeLimit || width * height > pixelLimit) {
+  if (!width || !height || width > qrEdgeLimit || height > qrEdgeLimit || width * height > qrPixelLimit) {
     throw new Error("Das Bild ist zu groß.");
   }
 }
@@ -37,6 +39,40 @@ function webpSize(bytes: DataView): [number, number] | undefined {
   if (chunkType === 0x56503820 && bytes.getUint8(23) === 0x9d && bytes.getUint16(24) === 0x012a) {
     return [bytes.getUint16(26, true) & 0x3fff, bytes.getUint16(28, true) & 0x3fff];
   }
+}
+
+function gifSize(bytes: DataView): [number, number] | undefined {
+  if (bytes.byteLength < 10) return;
+  const sig = bytes.getUint32(0);
+  const ver = bytes.getUint16(4);
+  if (sig === 0x47494638 && (ver === 0x3761 || ver === 0x3961)) {
+    return [bytes.getUint16(6, true), bytes.getUint16(8, true)];
+  }
+}
+
+export function parseImageDimensions(bytes: DataView): [number, number] | undefined {
+  if (bytes.byteLength >= 24 && bytes.getUint32(0) === 0x89504e47 && bytes.getUint32(4) === 0x0d0a1a0a &&
+      bytes.getUint32(8) === 13 && bytes.getUint32(12) === 0x49484452) {
+    return [bytes.getUint32(16), bytes.getUint32(20)];
+  }
+  if (bytes.byteLength >= 4 && bytes.getUint16(0) === 0xffd8) {
+    return jpegSize(bytes);
+  }
+  if (bytes.byteLength >= 30 && bytes.getUint32(0) === 0x52494646 && bytes.getUint32(8) === 0x57454250) {
+    return webpSize(bytes);
+  }
+  return gifSize(bytes);
+}
+
+/** Reject decompression-bomb or malformed image headers before passing bytes to image decoders. */
+export function checkImageDimensions(bytes: Uint8Array, maxEdge = imageEdgeLimit, maxPixels = imagePixelLimit): [number, number] {
+  const size = parseImageDimensions(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (!size) throw new Error("Ungültiges Bildformat.");
+  const [width, height] = size;
+  if (!width || !height || width > maxEdge || height > maxEdge || width * height > maxPixels) {
+    throw new Error("Bildabmessungen überschreiten das Sicherheitslimit.");
+  }
+  return size;
 }
 
 export function checkQrImage(bytes: DataView) {

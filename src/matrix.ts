@@ -7,7 +7,9 @@ import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matri
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
-import { CryptoEvent, DecryptionFailureCode, OnlySignedDevicesIsolationMode, type VerificationRequest } from "matrix-js-sdk/lib/crypto-api/index.js";
+import {
+  AllDevicesIsolationMode, CryptoEvent, DecryptionFailureCode, OnlySignedDevicesIsolationMode, type VerificationRequest,
+} from "matrix-js-sdk/lib/crypto-api/index.js";
 import type { KeyBackupInfo } from "matrix-js-sdk/lib/crypto-api/keybackup.js";
 import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js";
 import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storage.js";
@@ -21,6 +23,7 @@ import { format } from "./format";
 import { directChats } from "./direct-chats";
 import { encryptAndUpload } from "./encrypted-upload";
 import { checkBackupRequest, checkMatrixSend } from "./matrix-wire";
+import type { Platform } from "./platform";
 
 const silent = () => {};
 const logger: Logger = {
@@ -41,12 +44,14 @@ export type Session = {
 };
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
-const guardedFetch: typeof fetch = (input, init) => {
-  const url = new URL(input instanceof Request ? input.url : input.toString());
-  checkMatrixSend(url, init?.body);
-  checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
-  return fetch(input, { ...init, redirect: "error" });
-};
+function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    checkMatrixSend(url, init?.body, allowPlaintextRoom);
+    checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
+    return fetch(input, { ...init, redirect: "error" });
+  };
+}
 
 export async function sessionKey(session: Session): Promise<string> {
   return identityKey([session.baseUrl, session.userId, session.deviceId]);
@@ -71,13 +76,20 @@ export class MatrixConnector implements Connector {
   private recoveryBusy = false;
   private currentDeviceSigned?: boolean;
   private readonly changedIdentities = new Set<string>();
+  private readonly loadingMembers = new Set<string>();
   private constructor(private readonly client: MatrixClient, private readonly session: Session,
+    private readonly unlockedPlaintextRooms: Set<string>,
+    private readonly onUpdate: () => void,
+    private readonly platform?: Platform,
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
     private readonly cryptoDatabasePrefix?: string) {}
 
-  static async open(session: Session, key: string, update: () => void, expired: () => void): Promise<MatrixConnector> {
+  static async open(session: Session, key: string, update: () => void, expired: () => void,
+    platform?: Platform): Promise<MatrixConnector> {
     const recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>();
-    const client = createClient({ ...session, fetchFn: guardedFetch, logger, timelineSupport: true,
+    const unlockedPlaintextRooms = new Set<string>();
+    const client = createClient({ ...session, fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId)),
+      logger, timelineSupport: true,
       verificationMethods: [
         VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
       ],
@@ -90,7 +102,7 @@ export class MatrixConnector implements Connector {
       },
     });
     const cryptoDatabasePrefix = "koala-" + key;
-    const connector = new MatrixConnector(client, session, recoveryKeys, cryptoDatabasePrefix);
+    const connector = new MatrixConnector(client, session, unlockedPlaintextRooms, update, platform, recoveryKeys, cryptoDatabasePrefix);
     await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
@@ -163,12 +175,43 @@ export class MatrixConnector implements Connector {
     });
     client.on(MatrixEventEvent.Decrypted, (event) => eventChanged(event));
     client.on(MatrixEventEvent.Replaced, (event) => eventChanged(event));
-    void client.startClient({ initialSyncLimit: 50 }).catch(update);
+    void client.startClient({ initialSyncLimit: 50, lazyLoadMembers: true }).catch(update);
     return connector;
   }
 
   get account(): string { return this.session.userId; }
   get ready(): boolean { return this.synced; }
+
+  setUnlockedPlaintextRooms(rooms: Iterable<string>) {
+    this.unlockedPlaintextRooms.clear();
+    for (const room of rooms) this.unlockedPlaintextRooms.add(room);
+    this.roomSnapshots.clear();
+  }
+
+  isPlaintextUnlocked(roomId: string): boolean {
+    return this.unlockedPlaintextRooms.has(roomId);
+  }
+
+  setAllowUnverifiedDevices(allow: boolean) {
+    const crypto = this.client.getCrypto();
+    if (!crypto) return;
+    crypto.setDeviceIsolationMode(allow ? new AllDevicesIsolationMode(false) : new OnlySignedDevicesIsolationMode());
+  }
+
+  ensureRoomMembers(roomId: string) {
+    const room = this.client.getRoom(roomId);
+    if (!this.synced || !room || room.getMyMembership() !== "join" || this.loadingMembers.has(roomId)) return;
+    if (room.currentState.getMembers().length >= room.getInvitedAndJoinedMemberCount()) return;
+    this.loadingMembers.add(roomId);
+    void room.loadMembersIfNeeded().then((loaded) => {
+      if (loaded) {
+        this.roomSnapshots.delete(roomId);
+        this.onUpdate();
+      }
+    }).catch(silent).finally(() => {
+      this.loadingMembers.delete(roomId);
+    });
+  }
 
   get deviceNeedsVerification(): boolean { return this.currentDeviceSigned === false; }
 
@@ -433,8 +476,10 @@ export class MatrixConnector implements Connector {
   }
 
   private canSend(room: Room | null): boolean {
-    return Boolean(this.synced && this.client.getCrypto() && room?.getMyMembership() === "join" &&
-      room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === algorithm);
+    if (!this.synced || room?.getMyMembership() !== "join") return false;
+    const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
+    if (!encryption) return this.unlockedPlaintextRooms.has(room.roomId);
+    return Boolean(this.client.getCrypto() && encryption.getContent().algorithm === algorithm);
   }
 
   private directRoomOwners(): Map<string, string> {
@@ -544,8 +589,12 @@ export class MatrixConnector implements Connector {
         const order = Array.isArray(savedHistory) ? savedHistory.indexOf(room.roomId) : -1;
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
+        if (joined && memberCount <= 50 && room.currentState.getMembers().length < memberCount) {
+          this.ensureRoomMembers(room.roomId);
+        }
         const snapshot: Conversation = {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
+          unencrypted: joined ? !encryption : false,
           unsupportedEncryption: Boolean(encryption && encryption.getContent().algorithm !== algorithm),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
           directOrder: order < 0 ? undefined : order,
@@ -721,7 +770,8 @@ export class MatrixConnector implements Connector {
   }
 
   private acceptedInSync(room: Room, transaction: string): boolean {
-    return room.getLiveTimeline().getEvents().some((event) => !event.status && event.isEncrypted() &&
+    const encrypted = Boolean(room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+    return room.getLiveTimeline().getEvents().some((event) => !event.status && (!encrypted || event.isEncrypted()) &&
       event.getSender() === this.account && event.getUnsigned().transaction_id === transaction);
   }
 
@@ -737,7 +787,10 @@ export class MatrixConnector implements Connector {
   }
 
   private canRemove(event: MatrixEvent): boolean {
-    return this.canReplyTo(event) && event.isEncrypted() && event.getSender() === this.account;
+    const roomId = event.getRoomId();
+    const plaintextAllowed = Boolean(roomId && this.unlockedPlaintextRooms.has(roomId) &&
+      !this.client.getRoom(roomId)?.currentState.getStateEvents(EventType.RoomEncryption, ""));
+    return this.canReplyTo(event) && (event.isEncrypted() || plaintextAllowed) && event.getSender() === this.account;
   }
 
   private async relationTarget(room: Room, id: string): Promise<MatrixEvent> {
@@ -797,6 +850,9 @@ export class MatrixConnector implements Connector {
     }
     let content: RoomMessageEventContent;
     if (operation.asFile) {
+      if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
+        throw new Error("Dateianhänge sind in unverschlüsselten Räumen gesperrt.");
+      }
       const bytes = operation.attachment ? transfer?.bytes : encoder.encode(operation.text);
       const metadata = operation.attachment ?? { name: "Nachricht.txt", mime: "text/plain", size: bytes!.byteLength };
       if (!metadata.size || metadata.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
@@ -904,6 +960,18 @@ export class MatrixConnector implements Connector {
     if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) {
       throw new Error("Ungültige Medienadresse.");
     }
+    const bytes = this.platform?.downloadMedia ? await this.platform.downloadMedia(url) : await this.fetchMedia(url);
+    const { url: _url, ...metadata } = file;
+    try {
+      const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
+      try { return Attachment.decrypt(encrypted); }
+      finally { encrypted.free(); }
+    } catch {
+      throw new AttachmentAccessError("integrity");
+    }
+  }
+
+  private async fetchMedia(url: string): Promise<Uint8Array> {
     const response = await fetch(url, {
       headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
     });
@@ -917,7 +985,7 @@ export class MatrixConnector implements Connector {
       total += value.byteLength;
       if (total > attachmentLimit) {
         await reader.cancel();
-        throw new Error("Der Anhang überschreitet 5 MiB.");
+        throw new Error("Der Anhang überschreitet 25 MiB.");
       }
       chunks.push(value);
     }
@@ -927,13 +995,6 @@ export class MatrixConnector implements Connector {
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const { url: _url, ...metadata } = file;
-    try {
-      const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
-      try { return Attachment.decrypt(encrypted); }
-      finally { encrypted.free(); }
-    } catch {
-      throw new AttachmentAccessError("integrity");
-    }
+    return bytes;
   }
 }

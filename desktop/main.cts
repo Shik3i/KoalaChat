@@ -1,9 +1,9 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
-import { login, parseSession, profileKeys, type Session } from "./profile.cjs";
+import { assertSafeExternalUrl, login, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
 const entry = origin + "/index.html";
@@ -181,7 +181,7 @@ async function open() {
   }
   ipcMain.handle("attachment:store", (event, scope: unknown, id: unknown, bytes: unknown) => {
     const path = attachmentPath(event, scope, id);
-    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) {
+    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 25 * 1024 * 1024) {
       throw new Error("Invalid attachment data");
     }
     const data = safeStorage.encryptString(Buffer.from(bytes).toString("base64"));
@@ -218,7 +218,7 @@ async function open() {
   });
   ipcMain.handle("platform:download", async (event, name: unknown, bytes: unknown) => {
     validateSender(event);
-    if (typeof name !== "string" || !types.isUint8Array(bytes) || bytes.byteLength > 5 * 1024 * 1024) {
+    if (typeof name !== "string" || !types.isUint8Array(bytes) || bytes.byteLength > 25 * 1024 * 1024) {
       throw new Error("Invalid download");
     }
     const sanitized = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 180).replace(/^[. ]+|[. ]+$/g, "");
@@ -228,6 +228,72 @@ async function open() {
       defaultPath: join(app.getPath("downloads"), filename),
     });
     if (!target.canceled && target.filePath) await writeFile(target.filePath, bytes);
+  });
+  ipcMain.handle("session:download-media", async (event, value: unknown) => {
+    validateSender(event);
+    if (!active || typeof value !== "string" || value.length > 8192) throw new Error("Invalid media URL");
+    let current = new URL(value);
+    if (current.origin !== active.origin) throw new Error("Invalid media URL");
+    let response: Response | undefined;
+    for (let hop = 0; hop < 4; hop++) {
+      const sameOrigin = current.origin === active.origin;
+      if (!sameOrigin) await assertSafeExternalUrl(current);
+      const next = await fetch(current, {
+        headers: sameOrigin ? { Authorization: "Bearer " + active.session.accessToken } : undefined,
+        redirect: "manual",
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (next.status >= 300 && next.status < 400) {
+        const location = next.headers.get("location");
+        void next.body?.cancel();
+        if (!location || hop === 3) throw new Error("Too many media redirects");
+        const resolved = new URL(location, current);
+        if (resolved.origin !== active.origin) await assertSafeExternalUrl(resolved);
+        current = resolved;
+        continue;
+      }
+      response = next;
+      break;
+    }
+    if (!response?.ok || !response.body) throw new Error("Download fehlgeschlagen.");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const limit = 25 * 1024 * 1024;
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      total += chunk.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new Error("Der Anhang überschreitet 25 MiB.");
+      }
+      chunks.push(chunk);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  });
+  ipcMain.handle("platform:notify", (event, title: unknown, body: unknown) => {
+    validateSender(event);
+    if (process.env.KOALA_LAB_PROFILE || typeof title !== "string" || typeof body !== "string" ||
+        !Notification.isSupported()) return;
+    const note = new Notification({ title: title.slice(0, 120), body: body.slice(0, 280) });
+    note.on("click", () => {
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    });
+    note.show();
+  });
+  ipcMain.handle("platform:badge", (event, count: unknown) => {
+    validateSender(event);
+    if (process.env.KOALA_LAB_PROFILE || typeof count !== "number" || !Number.isFinite(count)) return;
+    app.setBadgeCount(Math.max(0, Math.min(9999, Math.trunc(count))));
   });
   for (const action of ["load", "save"]) {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {

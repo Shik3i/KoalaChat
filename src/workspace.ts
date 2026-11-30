@@ -24,18 +24,16 @@ export const viewNames: Record<View, string> = {
 };
 
 export const workspace = `
-  <aside class="rail" aria-label="Arbeitsbereiche">
-    <div class="brand-mark" aria-label="KoalaChat"><span>K</span><i></i></div>
-    <nav id="workspace-nav" aria-label="Chatnavigation">
-      ${(Object.keys(viewNames) as View[]).map((view) =>
-        `<button type="button" data-view="${view}" aria-label="${viewNames[view]}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
-    </nav>
-    <button id="open-settings" class="rail-settings" type="button" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}<span>Einstellungen</span></button>
-  </aside>
   <aside class="sidebar">
     <header class="sidebar-head">
-      <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
-      <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-label="KoalaChat"><span>K</span><i></i></div>
+        <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
+      </div>
+      <div class="sidebar-actions">
+        <button id="open-settings" class="icon-button" type="button" aria-label="Einstellungen" title="Einstellungen" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
+        <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
+      </div>
     </header>
     <div class="sidebar-tools">
       <form id="sidebar-search" class="search">
@@ -43,6 +41,10 @@ export const workspace = `
         <input id="filter" type="search" placeholder="Unterhaltungen filtern" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
         <button id="directory-search" type="submit" hidden>Suchen</button>
       </form>
+      <nav id="workspace-nav" class="view-tabs" aria-label="Chatnavigation">
+        ${(Object.keys(viewNames) as View[]).map((view) =>
+          `<button type="button" data-view="${view}" aria-label="${viewNames[view]}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
+      </nav>
       <div id="activity-filters" aria-label="Aktivitätsfilter">
         <button type="button" data-activity="all" aria-pressed="true">Alle</button>
         <button type="button" data-activity="unread" aria-pressed="false">Ungelesen</button>
@@ -96,6 +98,7 @@ export const workspace = `
           <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
           <button id="mark-unread" hidden>Als ungelesen markieren</button>
           <button id="save-read-position" hidden>Leseposition am Verlaufsende speichern</button>
+          <button id="mute-room" hidden>Stummschalten</button>
           <button id="leave" class="danger" hidden>Raum verlassen</button>
         </div>
       </details>
@@ -105,6 +108,25 @@ export const workspace = `
       <h2>Deine Unterhaltungen</h2>
       <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
       <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
+    </div>
+    <div id="unverified-mode-warning" class="security-banner warn" role="alert" hidden>
+      <div>
+        <strong>WARNUNG: Unverifizierte Geräte zugelassen</strong>
+        <p>Neue Raumschlüssel werden auch mit nicht verifizierten Sitzungen geteilt. Prüfe Geräte unter Einstellungen → Geräte.</p>
+      </div>
+      <div class="security-banner-actions">
+        <button id="restore-strict-devices" type="button">Strikten Modus aktivieren</button>
+      </div>
+    </div>
+    <div id="unencrypted-room-warning" class="security-banner danger" role="alert" hidden>
+      <div>
+        <strong id="unencrypted-room-title">WARNUNG: Unverschlüsselter Raum (Klartext)</strong>
+        <p id="unencrypted-room-text">Dieser Raum ist nicht Ende-zu-Ende-verschlüsselt. Nachrichten sind für den Homeserver und Dritte im Klartext sichtbar. Das Senden ist standardmäßig gesperrt.</p>
+      </div>
+      <div class="security-banner-actions">
+        <button id="unlock-plaintext" type="button">Klartext-Senden für diesen Raum freigeben</button>
+        <button id="lock-plaintext" type="button" hidden>Wieder sperren</button>
+      </div>
     </div>
     <div id="missing-room-keys" class="history-bar" hidden>
       <button id="open-room-recovery" type="button">Fehlende Raumschlüssel wiederherstellen</button>
@@ -130,8 +152,10 @@ export const workspace = `
         <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
         <label><input type="checkbox" id="markdown"> Markdown</label>
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
+        <button type="button" id="send-split" hidden>In Teilnachrichten aufteilen</button>
         <button type="button" id="send-file" hidden>Als Textdatei senden</button>
         <button type="button" id="retry" hidden>Erneut versuchen</button>
+        <span id="draft-length" class="draft-length" hidden></span>
         <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">Senden</span> ${icon("send")}</button>
       </div>
     </form>

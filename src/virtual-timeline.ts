@@ -1,11 +1,30 @@
 import type { Message } from "./connector";
 
 type Anchor = { id: string; offset: number } | "end";
-type Row = { node: HTMLElement; revision: string };
+type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; ready: boolean; dayKey: string; grouped: boolean };
 
 const virtualThreshold = 120;
 const estimatedHeight = 112;
 const emptyMessages: Message[] = [];
+const dayFormat = new Intl.DateTimeFormat("de", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+
+function localDayKey(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "";
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatDayLabel(timestamp: number): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return "";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86_400_000);
+  if (diffDays === 0) return "Heute";
+  if (diffDays === 1) return "Gestern";
+  return dayFormat.format(date);
+}
 
 export class VirtualTimeline {
   private readonly before = this.spacer();
@@ -23,7 +42,7 @@ export class VirtualTimeline {
   private scrollFrame?: number;
 
   constructor(private readonly scroller: HTMLElement,
-    private readonly renderMessage: (room: string, message: Message, quoted?: Message) => HTMLElement,
+    private readonly renderMessage: (room: string, message: Message, quoted?: Message, grouped?: boolean) => HTMLElement,
     private readonly updated: () => void, private readonly loadEarlier: () => void) {
     scroller.append(this.before, this.after);
     this.observer = new ResizeObserver((entries) => {
@@ -175,16 +194,31 @@ export class VirtualTimeline {
     let insertBefore = this.before.nextElementSibling;
     for (let index = start; index < end; index++) {
       const message = this.messages[index];
+      const previous = index > 0 ? this.messages[index - 1] : undefined;
+      const dayKey = localDayKey(message.timestamp);
+      const prevDayKey = previous ? localDayKey(previous.timestamp) : "";
+      const showDay = Boolean(dayKey && dayKey !== prevDayKey);
+      const grouped = Boolean(!showDay && previous && !previous.missingKeys && !message.missingKeys &&
+        previous.sender === message.sender && message.timestamp >= previous.timestamp &&
+        message.timestamp - previous.timestamp < 180_000);
       const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
       const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
       const marked = message.id === this.readPosition;
-      const revision = JSON.stringify([message, quoted, marked, this.ready]);
       let row = this.nodes.get(message.id);
-      if (row?.revision !== revision) {
+      const same = Boolean(row && row.message === message && row.quoted === quoted &&
+        row.marked === marked && row.ready === this.ready &&
+        row.dayKey === (showDay ? dayKey : "") && row.grouped === grouped);
+      if (!same || !row) {
         const node = document.createElement("div");
         node.className = "timeline-row";
         node.dataset.timelineEvent = message.id;
-        const article = this.renderMessage(this.room!, message, quoted);
+        if (showDay) {
+          const separator = document.createElement("div");
+          separator.className = "date-separator";
+          separator.textContent = formatDayLabel(message.timestamp);
+          node.append(separator);
+        }
+        const article = this.renderMessage(this.room!, message, quoted, grouped);
         node.append(article);
         if (marked) {
           const marker = document.createElement("div");
@@ -202,7 +236,7 @@ export class VirtualTimeline {
             replacement.focus({ preventScroll: true });
           }
         }
-        row = { node, revision };
+        row = { node, message, quoted, marked, ready: this.ready, dayKey: showDay ? dayKey : "", grouped };
         this.nodes.set(message.id, row);
         this.observer.observe(node);
         insertBefore = node.nextElementSibling;

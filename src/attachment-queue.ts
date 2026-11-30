@@ -46,6 +46,11 @@ export class AttachmentQueue {
 
   get busy(): boolean { return this.storing || this.transferInProgress; }
 
+  async ingestFiles(room: string, files: File[]): Promise<void> {
+    if (!files.length || this.locked || this.room?.id !== room || !this.room.canSend) return;
+    await this.addFiles(room, files);
+  }
+
   update(room: Conversation | undefined, locked: boolean) {
     this.room = room;
     this.locked = locked;
@@ -138,7 +143,7 @@ export class AttachmentQueue {
         }
       }
       if (full) this.notices.set(room, "Die Warteschlange ist voll. Insgesamt sind 32 MiB und 64 wartende Dateien möglich.");
-      else if (rejected) this.notices.set(room, `${rejected} Datei(en) konnten nicht hinzugefügt werden. Dateien bis 5 MiB wählen.`);
+      else if (rejected) this.notices.set(room, `${rejected} Datei(en) konnten nicht hinzugefügt werden. Dateien bis 25 MiB wählen.`);
       else this.notices.delete(room);
     } finally {
       this.storing = false;

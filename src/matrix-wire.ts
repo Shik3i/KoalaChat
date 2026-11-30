@@ -8,10 +8,21 @@ export function checkBackupRequest(url: URL, method: string) {
   }
 }
 
-export function checkMatrixSend(url: URL, body: BodyInit | null | undefined) {
-  const send = /\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/([^/]+)\//.exec(url.pathname);
+export function checkMatrixSend(url: URL, body: BodyInit | null | undefined, allowPlaintextRoom?: (roomId: string) => boolean) {
+  const send = /\/_matrix\/client\/[^/]+\/rooms\/([^/]+)\/send\/([^/]+)\//.exec(url.pathname);
   if (!send) return;
-  if (send[1] !== "m.room.encrypted" || typeof body !== "string") {
+  const roomId = decodeURIComponent(send[1]);
+  const eventType = send[2];
+  if (eventType === "m.room.message" && allowPlaintextRoom?.(roomId)) {
+    if (typeof body !== "string") throw new Error("Unverschlüsseltes Nachrichten-Event blockiert.");
+    if (encoder.encode(body).byteLength > 60_000) throw new TooLarge();
+    const content = JSON.parse(body);
+    if (!content || typeof content.msgtype !== "string" || typeof content.body !== "string") {
+      throw new Error("Ungültiges Nachrichten-Event blockiert.");
+    }
+    return;
+  }
+  if (eventType !== "m.room.encrypted" || typeof body !== "string") {
     throw new Error("Unverschlüsseltes Nachrichten-Event blockiert.");
   }
   if (encoder.encode(body).byteLength > 60_000) throw new TooLarge();

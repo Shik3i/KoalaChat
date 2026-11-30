@@ -1,3 +1,5 @@
+import { checkImageDimensions } from "./qr-image-size";
+
 export type ImageThumbnail = {
   bytes: Uint8Array;
   width: number;
@@ -7,6 +9,7 @@ export type ImageThumbnail = {
 };
 
 export async function makeThumbnail(bytes: Uint8Array, mime: string): Promise<ImageThumbnail | undefined> {
+  checkImageDimensions(bytes);
   let bitmap: ImageBitmap;
   try { bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: mime })); }
   catch { return; }

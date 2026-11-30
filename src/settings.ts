@@ -1,4 +1,5 @@
 import type { Platform } from "./platform";
+import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
 import { icon } from "./workspace";
 
 const choices = {
@@ -53,7 +54,9 @@ export const settingsTemplate = `
     <div class="settings-layout">
       <nav id="settings-nav" aria-label="Einstellungsbereiche">
         <button type="button" data-settings-page="appearance" aria-current="true">Darstellung</button>
+        <button type="button" data-settings-page="behavior" aria-current="false">Bedienung</button>
         <button type="button" data-settings-page="profiles" aria-current="false">Profile</button>
+        <button type="button" data-settings-page="security" aria-current="false">Sicherheit</button>
         <button type="button" data-settings-page="account" aria-current="false">Konto</button>
         <button type="button" data-settings-page="devices" aria-current="false">Geräte</button>
         <button type="button" data-settings-page="recovery" aria-current="false">Schlüsselsicherung</button>
@@ -65,7 +68,56 @@ export const settingsTemplate = `
           <div class="sample-message outgoing">So sieht er aus.</div>
         </div>
         <form id="appearance-form">${fields}</form>
+        <div class="custom-appearance-grid">
+          <label class="setting-field"><span>Chat-Stil</span>
+            <select id="pref-chat-style">
+              <option value="bubbles">Sprechblasen (Eigene rechts)</option>
+              <option value="bubbles-left">Sprechblasen (Alle links)</option>
+              <option value="flat">Kompakt / Flach (Discord-Stil)</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Seitenleiste</span>
+            <select id="pref-sidebar-width">
+              <option value="compact">Schmal</option>
+              <option value="normal">Standard</option>
+              <option value="wide">Breit</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Freier Farbton</span>
+            <div class="accent-picker-row">
+              <input id="pref-custom-accent" type="color" value="#8c7ae6" aria-label="Freier Farbton">
+              <button id="pref-clear-accent" type="button">Preset nutzen</button>
+            </div>
+          </label>
+          <label class="setting-checkbox"><input id="pref-group-messages" type="checkbox" checked> Aufeinanderfolgende Nachrichten gruppieren</label>
+        </div>
         <button id="appearance-reset" type="button">Standard wiederherstellen</button>
+      </section>
+      <section id="settings-behavior" class="settings-content" aria-label="Bedienung" hidden>
+        <div class="preferences-form">
+          <label class="setting-field"><span>Sendetaste</span>
+            <select id="pref-send-key">
+              <option value="enter">Enter sendet (Shift+Enter für Zeilenumbruch)</option>
+              <option value="ctrl-enter">Strg+Enter sendet (Enter für Zeilenumbruch)</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Sehr lange Nachrichten (&gt; 42 KB)</span>
+            <select id="pref-long-mode">
+              <option value="ask">Nachfragen (Aufteilen oder Textdatei)</option>
+              <option value="split">Automatisch in Teilnachrichten aufteilen</option>
+              <option value="file">Hinweis für Textdatei-Versand</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Desktop-Benachrichtigungen</span>
+            <select id="pref-notifications">
+              <option value="all">Alle neuen Nachrichten</option>
+              <option value="mentions">Nur Erwähnungen</option>
+              <option value="off">Aus</option>
+            </select>
+          </label>
+          <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> Nachrichtentext in System-Benachrichtigungen anzeigen</label>
+        </div>
+        <p class="setting-hint">Tastenkürzel im Textfeld: Strg+B (Fett), Strg+I (Kursiv), Strg+E (Code), Strg+V (Bilder einfügen), Drag &amp; Drop auf den Chat für Dateien bis 25 MiB.</p>
       </section>
       <section id="settings-profiles" class="settings-content" aria-label="Profile" hidden>
         <h3>Vorlagen</h3>
@@ -80,6 +132,15 @@ export const settingsTemplate = `
           <input id="profile-import" type="file" accept=".json,application/json" hidden>
           <button id="profile-export" type="button">Exportieren</button>
         </div>
+      </section>
+      <section id="settings-security" class="settings-content" aria-label="Sicherheit" hidden>
+        <div class="security-banner warn">
+          <div>
+            <strong>Geräte- und Raum-Richtlinien</strong>
+            <p>Standardmäßig teilt KoalaChat Raumschlüssel nur mit verifizierten Geräten und blockiert das Senden in unverschlüsselten Räumen bis zur ausdrücklichen Freigabe pro Raum.</p>
+          </div>
+        </div>
+        <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> Raumschlüssel auch an unverifizierte Geräte senden (reduzierte Sicherheit, zeigt große Warnung im Chat)</label>
       </section>
       <section id="settings-account" class="settings-content" aria-label="Konto" hidden>
         <dl class="account-details">
@@ -135,7 +196,8 @@ const presets: Record<string, Appearance> = {
 };
 
 export function bindSettings(platform: Platform, current: () => Appearance,
-  save: (value: Appearance) => Promise<void>, homeserver: string, user: string, device: string,
+  currentPrefs: () => Preferences,
+  save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
   showDevices: () => void, showRecovery: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
@@ -145,7 +207,19 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const submit = $<HTMLButtonElement>("#settings-save");
   const file = $<HTMLInputElement>("#profile-import");
   const navigation = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]"));
+  const chatStyle = $<HTMLSelectElement>("#pref-chat-style");
+  const sidebarWidth = $<HTMLSelectElement>("#pref-sidebar-width");
+  const customAccent = $<HTMLInputElement>("#pref-custom-accent");
+  const clearAccent = $<HTMLButtonElement>("#pref-clear-accent");
+  const groupMessages = $<HTMLInputElement>("#pref-group-messages");
+  const sendKey = $<HTMLSelectElement>("#pref-send-key");
+  const longMode = $<HTMLSelectElement>("#pref-long-mode");
+  const notifications = $<HTMLSelectElement>("#pref-notifications");
+  const notificationPreview = $<HTMLInputElement>("#pref-notification-preview");
+  const allowUnverified = $<HTMLInputElement>("#pref-allow-unverified");
+
   let draft = current();
+  let prefDraft = currentPrefs();
   let saving = false;
   let importRequest = 0;
 
@@ -159,28 +233,63 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (page === "recovery") showRecovery();
   }
 
-  function preview(value: Appearance) {
+  function preview(value: Appearance, prefs = prefDraft) {
     draft = value;
+    prefDraft = prefs;
     for (const select of fields) select.value = value[select.name as Choice];
+    chatStyle.value = prefs.chatStyle;
+    sidebarWidth.value = prefs.sidebarWidth;
+    customAccent.value = prefs.customAccent || "#8c7ae6";
+    clearAccent.disabled = !prefs.customAccent;
+    groupMessages.checked = prefs.groupMessages;
+    sendKey.value = prefs.sendKey;
+    longMode.value = prefs.longMessageMode;
+    notifications.value = prefs.desktopNotifications;
+    notificationPreview.checked = prefs.notificationPreview;
+    allowUnverified.checked = prefs.allowUnverifiedDevices;
     applyAppearance(value);
+    applyPreferences(prefs);
+  }
+
+  function readPrefs(): Preferences {
+    return parsePreferences({
+      chatStyle: chatStyle.value,
+      sidebarWidth: sidebarWidth.value,
+      groupMessages: groupMessages.checked,
+      customAccent: prefDraft.customAccent,
+      sendKey: sendKey.value,
+      longMessageMode: longMode.value,
+      desktopNotifications: notifications.value,
+      notificationPreview: notificationPreview.checked,
+      allowUnverifiedDevices: allowUnverified.checked,
+    });
   }
 
   document.querySelector<HTMLButtonElement>("#open-settings")!.onclick = () => {
     status.textContent = "";
-    preview(current());
+    preview(current(), currentPrefs());
     showPage("appearance");
     dialog.showModal();
   };
   dialog.oncancel = (event) => { if (saving) event.preventDefault(); };
-  dialog.onclose = () => { importRequest++; applyAppearance(current()); };
+  dialog.onclose = () => {
+    importRequest++;
+    applyAppearance(current());
+    applyPreferences(currentPrefs());
+  };
   for (const button of navigation) button.onclick = () => showPage(button.dataset.settingsPage!);
   form.onchange = () => {
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
-    if (value) preview(value);
+    if (value) preview(value, prefDraft);
   };
-  $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance);
+  for (const input of [chatStyle, sidebarWidth, groupMessages, sendKey, longMode, notifications, notificationPreview, allowUnverified]) {
+    input.onchange = () => preview(draft, readPrefs());
+  }
+  customAccent.oninput = () => preview(draft, { ...readPrefs(), customAccent: customAccent.value });
+  clearAccent.onclick = () => preview(draft, { ...readPrefs(), customAccent: "" });
+  $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance, { ...defaultPreferences });
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
-    button.onclick = () => { preview(presets[button.dataset.preset!]); showPage("appearance"); };
+    button.onclick = () => { preview(presets[button.dataset.preset!], prefDraft); showPage("appearance"); };
   }
   $<HTMLButtonElement>("#profile-import-button").onclick = () => file.click();
   file.onchange = async () => {
@@ -195,7 +304,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       const appearance = profile?.format === "koalachat.appearance" && profile.version === 1 &&
         parseAppearance(profile.appearance);
       if (!appearance) throw new Error("Invalid profile");
-      preview(appearance);
+      preview(appearance, prefDraft);
       showPage("appearance");
       status.textContent = "Profil geladen. Mit Übernehmen speichern.";
     } catch {
@@ -217,16 +326,17 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   submit.onclick = async () => {
     saving = true;
-    const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"));
-    for (const input of [...buttons, ...fields, file]) input.disabled = true;
+    const allInputs = Array.from(dialog.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>("button, select, input"));
+    for (const input of allInputs) input.disabled = true;
     try {
-      await save(draft);
+      await save(draft, prefDraft);
       dialog.close();
     } catch {
       status.textContent = "Darstellung konnte nicht gespeichert werden.";
     } finally {
       saving = false;
-      for (const input of [...buttons, ...fields, file]) input.disabled = false;
+      for (const input of allInputs) input.disabled = false;
+      clearAccent.disabled = !prefDraft.customAccent;
     }
   };
 }

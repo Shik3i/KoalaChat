@@ -31,6 +31,7 @@ export type Conversation = {
   unread: number;
   markedUnread?: boolean;
   canSend: boolean;
+  unencrypted?: boolean;
   unsupportedEncryption?: boolean;
   canLoadOlder: boolean;
   readTarget?: string;
@@ -42,7 +43,7 @@ export type Conversation = {
 
 export type Contact = { id: string; name: string };
 
-export const attachmentLimit = 5 * 1024 * 1024;
+export const attachmentLimit = 25 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export function supportedImageType(mime: unknown): string | undefined {

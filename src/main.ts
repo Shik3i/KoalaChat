@@ -3,7 +3,10 @@ import hljs from "highlight.js/lib/common";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format, safeHtml } from "./format";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
+import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
+import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
+import { checkImageDimensions } from "./qr-image-size";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
@@ -17,14 +20,20 @@ import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, wor
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
 type State = {
-  selected?: string; theme?: "dark" | "light"; appearance?: Appearance; view?: View;
+  selected?: string; theme?: "dark" | "light"; appearance?: Appearance; preferences?: Preferences; view?: View;
   drafts: Record<string, RoomDraft>;
   redactions?: Record<string, string>;
   attachments?: AttachmentDrafts;
+  unlockedPlaintextRooms?: string[];
+  mutedRooms?: string[];
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
+const formattedCache = new WeakMap<Message, string>();
+const seenIncoming = new Set<string>();
+let notificationsPrimed = false;
+let lastBadge = -1;
 let connector: MatrixConnector;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
@@ -56,6 +65,11 @@ const removing = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
+  const spoiler = event.target.closest<HTMLElement>("[data-mx-spoiler]");
+  if (spoiler) {
+    spoiler.dataset.revealed = spoiler.dataset.revealed === "true" ? "false" : "true";
+    return;
+  }
   const link = event.target.closest<HTMLAnchorElement>(".message-body a[href]");
   if (!link) return;
   event.preventDefault();
@@ -138,8 +152,10 @@ async function open(session: Session) {
   }
   state.appearance = parseAppearance(state.appearance) ??
     { ...defaultAppearance, mode: state.theme === "light" ? "light" : defaultAppearance.mode };
+  state.preferences = parsePreferences(state.preferences);
   delete state.theme;
   applyAppearance(state.appearance);
+  applyPreferences(state.preferences);
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   let expired = false;
   let renderFrame: number | undefined;
@@ -152,7 +168,9 @@ async function open(session: Session) {
   }, () => {
     expired = true;
     if (element("expired-session")) element("expired-session").hidden = false;
-  });
+  }, platform);
+  sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms ?? []);
+  sessionConnector.setAllowUnverifiedDevices(state.preferences.allowUnverifiedDevices);
   connector = sessionConnector;
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
   platform.beforeClose(async () => {
@@ -222,11 +240,23 @@ async function open(session: Session) {
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account);
   const startVerification = bindDeviceVerification(sessionConnector);
-  bindSettings(platform, () => state.appearance!, async (appearance) => {
-    const previous = state.appearance;
-    state.appearance = appearance;
-    try { await persist(); } catch (error) { state.appearance = previous; throw error; }
-  }, session.baseUrl, session.userId, session.deviceId,
+  bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
+    async (appearance, prefs) => {
+      const previousAppearance = state.appearance;
+      const previousPrefs = state.preferences;
+      state.appearance = appearance;
+      state.preferences = prefs;
+      sessionConnector.setAllowUnverifiedDevices(prefs.allowUnverifiedDevices);
+      try {
+        await persist();
+      } catch (error) {
+        state.appearance = previousAppearance;
+        state.preferences = previousPrefs;
+        sessionConnector.setAllowUnverifiedDevices(previousPrefs?.allowUnverifiedDevices ?? false);
+        throw error;
+      }
+      render();
+    }, session.baseUrl, session.userId, session.deviceId,
     bindDeviceSettings(sessionConnector, session.deviceId, startVerification), bindRecoverySettings(sessionConnector));
   bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
@@ -360,6 +390,43 @@ async function open(session: Session) {
     element<HTMLButtonElement>("open-settings").click();
     app.querySelector<HTMLButtonElement>('[data-settings-page="recovery"]')!.click();
   };
+  element("unlock-plaintext").onclick = async () => {
+    const room = selected;
+    if (!room || !room.unencrypted) return;
+    if (!window.confirm("WARNUNG: Dieser Raum ist unverschlüsselt. Nachrichten werden im Klartext über den Homeserver übertragen. Klartext-Senden für diesen Raum wirklich freigeben?")) {
+      return;
+    }
+    const unlocked = new Set(state.unlockedPlaintextRooms ?? []);
+    unlocked.add(room.id);
+    state.unlockedPlaintextRooms = Array.from(unlocked);
+    sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
+    await persist();
+    render();
+  };
+  element("lock-plaintext").onclick = async () => {
+    const room = selected;
+    if (!room) return;
+    state.unlockedPlaintextRooms = (state.unlockedPlaintextRooms ?? []).filter((id) => id !== room.id);
+    sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
+    await persist();
+    render();
+  };
+  element("restore-strict-devices").onclick = async () => {
+    state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
+    sessionConnector.setAllowUnverifiedDevices(false);
+    await persist();
+    render();
+  };
+  element("mute-room").onclick = async () => {
+    const room = selected;
+    if (!room) return;
+    const muted = new Set(state.mutedRooms ?? []);
+    if (muted.has(room.id)) muted.delete(room.id);
+    else muted.add(room.id);
+    state.mutedRooms = Array.from(muted);
+    await persist();
+    updateControls();
+  };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
   element("save-read-position").onclick = async () => {
@@ -424,6 +491,7 @@ async function open(session: Session) {
     event.preventDefault();
     void submit(false);
   };
+  element("send-split").onclick = () => void submit(false, true);
   element("send-file").onclick = () => void submit(true);
   element("retry").onclick = () => void submit();
   element("cancel-relation").onclick = () => {
@@ -508,12 +576,52 @@ function bindWorkspace() {
       element("open-settings").click();
     }
   });
-  element<HTMLTextAreaElement>("draft").onkeydown = (event) => {
-    if (event.key === "Enter" && !event.isComposing && (event.ctrlKey || event.metaKey) &&
-        !element<HTMLButtonElement>("send").disabled) {
-      event.preventDefault();
-      element<HTMLFormElement>("composer").requestSubmit();
+  const draftInput = element<HTMLTextAreaElement>("draft");
+  draftInput.onkeydown = (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const wrap = event.key === "b" ? "**" : event.key === "i" ? "*" : event.key === "e" ? "`" : "";
+      if (wrap) {
+        event.preventDefault();
+        const start = draftInput.selectionStart;
+        const end = draftInput.selectionEnd;
+        const inner = draftInput.value.slice(start, end);
+        draftInput.setRangeText(wrap + inner + wrap, start, end, inner ? "select" : "end");
+        if (!inner) draftInput.setSelectionRange(start + wrap.length, start + wrap.length);
+        edit();
+        return;
+      }
     }
+    if (event.key === "Enter" && !event.isComposing && !element<HTMLButtonElement>("send").disabled) {
+      const wantsSend = (event.ctrlKey || event.metaKey) ||
+        (state.preferences?.sendKey !== "ctrl-enter" && !event.shiftKey && !event.altKey);
+      if (wantsSend) {
+        event.preventDefault();
+        element<HTMLFormElement>("composer").requestSubmit();
+      }
+    }
+  };
+  draftInput.onpaste = (event) => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (!files.length || !selected?.canSend || selected.unencrypted) return;
+    event.preventDefault();
+    void attachmentQueue.ingestFiles(selected.id, files);
+  };
+  const conversationPane = document.querySelector<HTMLElement>(".conversation")!;
+  conversationPane.ondragover = (event) => {
+    if (!selected?.canSend || selected.unencrypted || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    conversationPane.dataset.dropTarget = "true";
+  };
+  conversationPane.ondragleave = (event) => {
+    if (event.relatedTarget instanceof Node && conversationPane.contains(event.relatedTarget)) return;
+    delete conversationPane.dataset.dropTarget;
+  };
+  conversationPane.ondrop = (event) => {
+    delete conversationPane.dataset.dropTarget;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (!files.length || !selected?.canSend || selected.unencrypted) return;
+    event.preventDefault();
+    void attachmentQueue.ingestFiles(selected.id, files);
   };
 }
 
@@ -776,6 +884,7 @@ function edit() {
   const saved = draft();
   const current = saved?.editing ?? saved;
   if (!current) return;
+  const hadDraft = Boolean(current.text);
   current.text = element<HTMLTextAreaElement>("draft").value;
   current.markdown = element<HTMLInputElement>("markdown").checked;
   if (allowFile) {
@@ -784,7 +893,7 @@ function edit() {
   }
   updatePreview();
   updateControls();
-  renderSidebar();
+  if (!saved?.editing && hadDraft !== Boolean(current.text)) renderSidebar();
   scheduleDraftWrite();
 }
 
@@ -805,6 +914,7 @@ function updatePreview() {
 async function select(room: string) {
   const opening = room !== state.selected;
   state.selected = room;
+  if (connector.ready) connector.ensureRoomMembers(room);
   render();
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   await persist();
@@ -847,10 +957,29 @@ function render() {
   element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
   element("direct-user").textContent = selected?.direct ?? "";
   renderDirectHistories();
-  element("encryption").textContent = selected?.canSend ? "Ende-zu-Ende-verschlüsselt" :
-    selected?.invited ? "Einladung" : selected ? fresh ?
-      selected.unsupportedEncryption ? "Unbekannte Raumverschlüsselung · Lesemodus" : "Lesemodus" :
+  element("encryption").textContent = selected?.canSend
+    ? selected.unencrypted ? "Unverschlüsselt · Klartext freigegeben" : "Ende-zu-Ende-verschlüsselt"
+    : selected?.invited ? "Einladung" : selected ? fresh ?
+      selected.unsupportedEncryption ? "Unbekannte Raumverschlüsselung · Lesemodus" :
+      selected.unencrypted ? "Unverschlüsselt · Lesemodus" : "Lesemodus" :
       "Gespeicherter Verlauf" : "";
+  element("unverified-mode-warning").hidden = !(fresh && state.preferences?.allowUnverifiedDevices);
+  const unencryptedWarning = element("unencrypted-room-warning");
+  const showUnencryptedWarning = Boolean(fresh && selected && !selected.invited && selected.unencrypted);
+  unencryptedWarning.hidden = !showUnencryptedWarning;
+  if (showUnencryptedWarning && selected) {
+    const unlocked = connector.isPlaintextUnlocked(selected.id);
+    const title = unlocked
+      ? "WARNUNG: Unverschlüsselter Raum · Klartext-Senden aktiv"
+      : "WARNUNG: Unverschlüsselter Raum (Klartext)";
+    const text = unlocked
+      ? "Nachrichten in diesem Raum werden unverschlüsselt gesendet. Dateianhänge bleiben zum Schutz gesperrt."
+      : "Dieser Raum ist nicht Ende-zu-Ende-verschlüsselt. Nachrichten sind für den Homeserver und Dritte im Klartext sichtbar. Das Senden ist standardmäßig gesperrt.";
+    if (element("unencrypted-room-title").textContent !== title) element("unencrypted-room-title").textContent = title;
+    if (element("unencrypted-room-text").textContent !== text) element("unencrypted-room-text").textContent = text;
+    element("unlock-plaintext").hidden = unlocked;
+    element("lock-plaintext").hidden = !unlocked;
+  }
   element("join").hidden = !selected?.invited;
   if (state.selected !== visibleRoom) {
     visibleRoom = state.selected;
@@ -865,7 +994,41 @@ function render() {
   }
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
+  updateNotifications(fresh);
   updateControls();
+}
+
+function updateNotifications(fresh: boolean) {
+  if (!fresh) return;
+  const muted = new Set(state.mutedRooms ?? []);
+  const unreadTotal = roomList.reduce((sum, room) => sum + (muted.has(room.id) ? 0 : room.unread), 0);
+  if (unreadTotal !== lastBadge) {
+    lastBadge = unreadTotal;
+    void platform.setBadge?.(unreadTotal);
+  }
+  if (!notificationsPrimed) {
+    for (const room of roomList) {
+      for (const message of room.messages) if (message.id) seenIncoming.add(message.id);
+    }
+    notificationsPrimed = true;
+    return;
+  }
+  const mode = state.preferences?.desktopNotifications ?? "all";
+  const shortAccount = connector.account.split(":")[0];
+  for (const room of roomList) {
+    for (const message of room.messages) {
+      if (!message.id || seenIncoming.has(message.id)) continue;
+      seenIncoming.add(message.id);
+      if (seenIncoming.size > 4000) seenIncoming.delete(seenIncoming.values().next().value!);
+      if (mode === "off" || document.hasFocus() || room.invited || muted.has(room.id) ||
+          message.sender === connector.account || message.missingKeys) continue;
+      if (mode === "mentions" && !message.body.includes(connector.account) && !message.body.includes(shortAccount)) continue;
+      const preview = state.preferences?.notificationPreview === false
+        ? "Neue Nachricht"
+        : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || "Neue Nachricht";
+      void platform.notify?.(room.name, preview);
+    }
+  }
 }
 
 function renderDirectHistories() {
@@ -903,13 +1066,16 @@ function updateControls() {
   favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
   const current = draft();
   const active = current?.editing ?? current;
-  attachmentQueue.update(room, busy || Boolean(current?.pending || current?.editing));
+  attachmentQueue.update(room, busy || Boolean(current?.pending || current?.editing || room?.unencrypted));
   const sending = busy || attachmentQueue.busy;
   const membershipBusy = Boolean(room && changingMembership.has(room.id));
   const leave = element<HTMLButtonElement>("leave");
   leave.hidden = !room || !connector.ready;
   leave.disabled = membershipBusy || sending;
   leave.textContent = room?.invited ? "Einladung ablehnen" : "Raum verlassen";
+  const mute = element<HTMLButtonElement>("mute-room");
+  mute.hidden = !connector.ready || !room || room.invited;
+  mute.textContent = room && (state.mutedRooms ?? []).includes(room.id) ? "Stummschaltung aufheben" : "Stummschalten";
   element<HTMLButtonElement>("join").disabled = membershipBusy || !connector.ready;
   element("invite-member").hidden = !room?.canSend || Boolean(room.direct);
   const reinvite = element<HTMLButtonElement>("reinvite-direct");
@@ -932,14 +1098,24 @@ function updateControls() {
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
   unread.textContent = room?.markedUnread ? "Ungelesen-Markierung entfernen" : "Als ungelesen markieren";
   element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
+  element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
   element<HTMLButtonElement>("send").disabled = sending || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
-  element("send-label").textContent = current?.editing ? "Änderung speichern" : "Senden";
+  element("send-label").textContent = current?.editing ? "Änderung speichern" : room?.unencrypted ? "Klartext senden" : "Senden";
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
-  element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending);
-  element("send-file").hidden = !allowFile;
+  element<HTMLButtonElement>("send-split").disabled = sending || !room?.canSend || Boolean(current?.pending);
+  element("send-split").hidden = !allowFile;
+  element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending || room?.unencrypted);
+  element("send-file").hidden = !allowFile || Boolean(room?.unencrypted);
+  const lengthBadge = element("draft-length");
+  const textLen = active?.text.length ?? 0;
+  lengthBadge.hidden = textLen < 20_000;
+  if (!lengthBadge.hidden) {
+    const kb = Math.ceil(new TextEncoder().encode(active!.text).byteLength / 1024);
+    lengthBadge.textContent = `${kb} KB`;
+  }
   const caption = element<HTMLInputElement>("file-caption");
   element("file-caption-label").hidden = !allowFile && !current?.pending?.asFile;
   caption.disabled = sending || Boolean(current?.pending);
@@ -962,11 +1138,58 @@ function updateMessageActions() {
   }
 }
 
-async function submit(asFile?: boolean) {
+async function submit(asFile?: boolean, split?: boolean) {
   const current = draft();
   const room = state.selected;
   const active = current?.editing ?? current;
   if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
+  const splitLimit = active.markdown ? 14_000 : 32_000;
+  const shouldAutoSplit = !current.pending && !asFile && !current.editing &&
+    (split || (state.preferences?.longMessageMode === "split" &&
+      new TextEncoder().encode(active.text).byteLength > splitLimit));
+  if (shouldAutoSplit) {
+    const chunks = splitLongMessage(active.text, splitLimit);
+    if (chunks.length > 1) {
+      busy = true;
+      updateControls();
+      status(`Sende ${chunks.length} Teilnachrichten …`);
+      try {
+        for (let index = 0; index < chunks.length; index++) {
+          const partOp: Operation = {
+            id: crypto.randomUUID(), room, text: chunks[index], markdown: active.markdown,
+            asFile: false, replyTo: index === 0 ? current.replyTo : undefined,
+          };
+          current.pending = partOp;
+          await persist();
+          await connector.send(partOp, persist);
+          delete current.pending;
+          current.text = chunks.slice(index + 1).join("\n\n");
+          if (index === 0) delete current.replyTo;
+          await persist();
+        }
+        current.text = "";
+        delete current.fileCaption;
+        await persist();
+        if (state.selected === room) {
+          allowFile = false;
+          loadComposer(current);
+          status(`${chunks.length} Teilnachrichten gesendet`);
+        }
+      } catch {
+        delete current.pending;
+        await persist().catch(() => {});
+        if (state.selected === room) {
+          loadComposer(current);
+          status("Teilversand fehlgeschlagen · Resttext bleibt im Entwurf erhalten");
+        }
+      } finally {
+        busy = false;
+        updateControls();
+        renderSidebar();
+      }
+      return;
+    }
+  }
   const operation = current.pending ?? {
     id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
     replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
@@ -1039,12 +1262,13 @@ function decorateCode(parent: HTMLElement) {
   }
 }
 
-function renderMessage(room: string, message: Message, quoted?: Message): HTMLElement {
+function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
   const item = document.createElement("article");
   item.dataset.eventId = message.id;
   item.tabIndex = -1;
   const mine = message.sender === connector.account;
   item.classList.toggle("outgoing", mine);
+  item.classList.toggle("grouped", Boolean(grouped));
   const meta = document.createElement("div");
   meta.className = "message-meta";
   const sender = document.createElement("strong");
@@ -1089,7 +1313,12 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
       "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
   } else if (message.html) {
     body.classList.add("formatted");
-    body.innerHTML = safeHtml(message.html);
+    let clean = formattedCache.get(message);
+    if (clean === undefined) {
+      clean = safeHtml(message.html);
+      formattedCache.set(message, clean);
+    }
+    body.innerHTML = clean;
     decorateCode(body);
   } else {
     body.textContent = message.body;
@@ -1118,13 +1347,14 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     seen.textContent = message.readBy.length === 1 ? "Gelesen" : `Gelesen · ${message.readBy.length}`;
     item.append(seen);
   }
+  const actions: HTMLButtonElement[] = [];
   if (message.canReply) {
     const action = document.createElement("button");
     action.type = "button";
     action.className = "message-action";
     action.textContent = "Antworten";
     action.onclick = () => reply(room, message);
-    item.append(action);
+    actions.push(action);
   }
   if (message.canEdit) {
     const action = document.createElement("button");
@@ -1132,7 +1362,7 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     action.className = "message-action";
     action.textContent = "Bearbeiten";
     action.onclick = () => beginEdit(room, message);
-    item.append(action);
+    actions.push(action);
   }
   if (message.canRemove) {
     const action = document.createElement("button");
@@ -1141,7 +1371,13 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
     action.dataset.removal = JSON.stringify([room, message.id]);
     action.textContent = "Entfernen";
     action.onclick = () => void removeMessage(room, message);
-    item.append(action);
+    actions.push(action);
+  }
+  if (actions.length) {
+    const bar = document.createElement("div");
+    bar.className = "message-actions";
+    bar.append(...actions);
+    item.append(bar);
   }
   return item;
 }
@@ -1190,6 +1426,11 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     }
     const mime = kind === "preview" ? attachment.previewType : attachment.imageType;
     if (mime) {
+      try { checkImageDimensions(bytes); }
+      catch {
+        status.textContent = "Dieses Bild überschreitet das Sicherheitslimit für die Anzeige.";
+        return;
+      }
       mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
       image.alt = kind === "preview" ? attachment.name + " – Vorschau" : attachment.name;
       image.onload = () => { image.hidden = false; status.textContent = ""; };
