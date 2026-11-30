@@ -2,7 +2,16 @@
 
 Referenzversionen sind Element Web und das zugehörige Element Desktop v1.12.36, Element X Android v26.11.0 und Element Android Classic v1.6.50. Die Liste dient der Abnahmeplanung. Element-Funktionen werden im jeweiligen Referenzclient überprüft. [Element Web und Desktop](https://github.com/element-hq/element-web/releases/tag/v1.12.36) · [Element X Android](https://github.com/element-hq/element-x-android/releases/tag/v26.11.0) · [Element Android Classic](https://github.com/element-hq/element-android/releases/tag/v1.6.50)
 
-Labornachweis vom 29. November 2026 mit KoalaChat Desktop `0.1.0`, Element Web `1.12.36` und Synapse `1.166.0`. Element nahm die Direktchat-Einladung an. KoalaChat → Element Web und Element Web → KoalaChat bestanden für verschlüsselten Text mit Anzeige des Klartexts auf der jeweiligen Gegenstelle. Relationen, Medien, Lesebestätigungen, SAS, QR und Recovery stehen für die Element-Gegenprobe aus.
+Labornachweis vom 29. November 2026 mit KoalaChat Desktop `0.1.0`, Element Web `1.12.36` und Synapse `1.166.0`. Element nahm die Direktchat-Einladung an. KoalaChat nutzte ein HTTPS-Relay mit Testzertifikat. Anmeldung und authentifizierter Matrix-Mediendownload über dieses Relay bestanden.
+
+| Funktion | KoalaChat → Element Web | Element Web → KoalaChat |
+| --- | --- | --- |
+| Verschlüsselter Text | Klartext angezeigt | Klartext angezeigt |
+| Antwort | Zitat und Antworttext angezeigt | Zitat und Antworttext angezeigt |
+| Bearbeiten | Neuer Text angezeigt | Neuer Text als bearbeitet angezeigt |
+| Löschen | Ursprungstext entfernt | Ursprungstext entfernt |
+| PNG | Verschlüsselte PNG-Vorschau mit Originalbreite angezeigt | Verschlüsseltes PNG im Anhangsdialog mit Originalbreite geöffnet |
+| Lesebestätigung, SAS, QR, Recovery | Offen | Offen |
 
 Desktop zuerst, danach Web und Android. Alle drei Plattformen übernehmen die gemeinsamen Matrix-Abläufe. Die Plattformfreigaben erfordern separate Ausführung der zutreffenden Tests.
 
