@@ -461,6 +461,7 @@ export class MatrixConnector implements Connector {
 
   conversations(): Conversation[] {
     const direct = this.directRoomOwners();
+    const preferred = this.client.getAccountData(EventType.Direct)?.getContent() ?? {};
     return this.client.getRooms().filter((room) => !room.isSpaceRoom() && ["join", "invite"].includes(room.getMyMembership()))
       .map((room) => {
         const cached = this.roomSnapshots.get(room.roomId);
@@ -539,12 +540,16 @@ export class MatrixConnector implements Connector {
         const unreadForPublic = latest && !this.hasAcknowledged(room, latest, ReceiptType.Read);
         const memberCount = room.getInvitedAndJoinedMemberCount();
         const directUser = this.directContact(room, direct);
+        const savedHistory = directUser ? preferred[directUser] : undefined;
+        const order = Array.isArray(savedHistory) ? savedHistory.indexOf(room.roomId) : -1;
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
         const snapshot: Conversation = {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
           unsupportedEncryption: Boolean(encryption && encryption.getContent().algorithm !== algorithm),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
+          directOrder: order < 0 ? undefined : order,
+          createdAt: room.currentState.getStateEvents(EventType.RoomCreate, "")?.getTs(),
           directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),

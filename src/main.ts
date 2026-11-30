@@ -572,6 +572,7 @@ function renderSidebar() {
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
   const matchingRooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
+    if (view === "direct" && !room.direct) return false;
     if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
     if (view === "recent" && activityFilter === "unread" && (room.invited || (!room.markedUnread && room.unread < 1))) return false;
     return contains(room.name) || Boolean(room.direct && (contains(room.direct) || contains(room.directName ?? "")));
@@ -585,6 +586,13 @@ function renderSidebar() {
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   const localContacts = directChats(roomList);
+  const nameCounts = new Map<string, number>();
+  for (const [room] of localContacts.values()) {
+    const label = room.name.toLocaleLowerCase("de");
+    nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+  }
+  const showIdentity = (room: Conversation) =>
+    Boolean(room.direct && (nameCounts.get(room.name.toLocaleLowerCase("de")) ?? 0) > 1);
   const contacts = new Map(Array.from(localContacts, ([id, [room]]) => [id, { id, name: room.directName || id }]));
   for (const contact of directory) contacts.set(contact.id, contact);
   const matched = Array.from(contacts.values()).filter((person) =>
@@ -607,7 +615,7 @@ function renderSidebar() {
         activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
 
   const signature = contactsView ? JSON.stringify([view, matched]) : JSON.stringify([view, state.selected, rooms.map((room) => [
-    room.id, room.name, room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
+    room.id, room.name, room.direct, showIdentity(room), room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
     roomCaption(room, Boolean(state.drafts[room.id]?.text)),
   ])]);
   if (sidebarRevision === signature) return;
@@ -647,7 +655,7 @@ function renderSidebar() {
     heading.textContent = label;
     section.append(heading, ...rooms.map((room) => {
       const active = room.id === state.selected || Boolean(room.direct && room.direct === selected?.direct);
-      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text));
+      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text), showIdentity(room));
       button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
       if (room.id === focused) restoreFocus = button;
       return button;

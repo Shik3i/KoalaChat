@@ -52,6 +52,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let failBackupSecret = false;
   let backupCreates = 0;
   let bobAuthorization = "";
+  let charlieAuthorization = "";
   let browserLogouts = 0;
   let directCreates = 0;
   let parallelDirectCreates: string[] | undefined;
@@ -287,6 +288,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (request.method === "POST" && url.pathname.endsWith("/login") && upstream.ok) {
         const result = JSON.parse(output.toString());
         if (result.user_id === bobId) bobAuthorization = "Bearer " + result.access_token;
+        if (result.user_id === charlieId) charlieAuthorization = "Bearer " + result.access_token;
         if (result.user_id === aliceId && ++aliceLogins === 2) secondDeviceAuthorization = "Bearer " + result.access_token;
       }
       if (secondImagePreview && upstream.ok) previewId = JSON.parse(output.toString()).content_uri.split("/").at(-1);
@@ -1458,6 +1460,58 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
       await expect(alice.page.locator(".message-body").getByText(after, { exact: true })).toBeVisible();
       expect(keyRecipients.has(second!)).toBe(false);
+    });
+    await test.step("Show two contacts named Bob with distinct Matrix IDs across a restart", async () => {
+      const leaveExpanded = await fetch(homeserver + "/_matrix/client/v3/rooms/" + encodeURIComponent(id!) + "/leave", {
+        method: "POST", headers: { authorization: charlieAuthorization, "content-type": "application/json" }, body: "{}",
+      });
+      expect(leaveExpanded.ok).toBe(true);
+      for (const [user, token] of [[bobId, bobAuthorization], [charlieId, charlieAuthorization]]) {
+        const changed = await fetch(homeserver + "/_matrix/client/v3/profile/" + encodeURIComponent(user) + "/displayname", {
+          method: "PUT", headers: { authorization: token, "content-type": "application/json" },
+          body: JSON.stringify({ displayname: "Bob" }),
+        });
+        expect(changed.ok).toBe(true);
+      }
+      const rejoinDirect = await fetch(homeserver + "/_matrix/client/v3/rooms/" + encodeURIComponent(id!) + "/join", {
+        method: "POST", headers: { authorization: bobAuthorization, "content-type": "application/json" }, body: "{}",
+      });
+      expect(rejoinDirect.ok).toBe(true);
+      const nav = () => alice.page.getByRole("navigation", { name: "Chatnavigation" });
+      await alice.running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(720, 540));
+      const directNavigation = nav().getByRole("button", { name: "Unterhaltungen", exact: true });
+      await directNavigation.focus();
+      await directNavigation.press("Enter");
+      await expect(directNavigation).toHaveAttribute("aria-pressed", "true");
+      await expect(alice.page.locator(`#rooms [data-direct-user="${bobId}"]`)).toHaveAttribute("data-room-id", id!);
+      await alice.page.locator("#compose-room").click();
+      await alice.page.locator("#invitee").fill(charlieId);
+      await alice.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
+      const invite = await alice.page.locator(`#rooms [data-direct-user="${charlieId}"]`).getAttribute("data-room-id");
+      await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
+      await alice.page.getByRole("button", { name: "Erneut einladen", exact: true }).click();
+      await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
+      await charlie.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      await charlie.page.getByRole("button", { name: "Einladungen", exact: true }).click();
+      await charlie.page.locator(`#rooms [data-room-id="${invite}"]`).click();
+      await charlie.page.getByRole("button", { name: "Beitreten", exact: true }).click();
+      const check = async () => {
+        for (const user of [bobId, charlieId]) {
+          const row = alice.page.locator(`#rooms [data-direct-user="${user}"]`);
+          await expect(row).toHaveCount(1);
+          await expect(row.locator("strong")).toHaveText("Bob");
+          await expect(row.getByText(user, { exact: true })).toBeVisible();
+        }
+        await expect(alice.page.locator(`#rooms [data-direct-user="${bobId}"]`)).toHaveAttribute("data-room-id", id!);
+      };
+      await check();
+      await close(alice.running);
+      alice = await launch("alice-1");
+      await expect(alice.page.locator("#sync")).toHaveText("Verbunden");
+      await check();
+      await nav().getByRole("button", { name: "Gruppen", exact: true }).click();
+      await expect(alice.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" })).toHaveCount(1);
+      await expect(alice.page.locator("#rooms [data-direct-user]")).toHaveCount(0);
     });
     await test.step("Warn a signed-in device when another client replaces its account identity", async () => {
       const password = accounts.charlie + "-koalachat-lab";

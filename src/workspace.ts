@@ -1,6 +1,7 @@
 import type { Contact, Conversation } from "./connector";
 
 const paths = {
+  direct: '<path d="M4 5h16v11h-6l-4 3v-3H4z"/><path d="M8 9h8m-8 3h5"/>',
   recent: '<path d="M3 8a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2Z"/><path d="M8 10h8m-8 4h5"/>',
   group: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m4 9v-2a4 4 0 0 0-3-4"/>',
   contacts: '<rect x="5" y="3" width="15" height="18" rx="3"/><path d="M3 8h4m-4 4h4m-4 4h4"/><circle cx="13" cy="9" r="2"/><path d="M10 16a3 3 0 0 1 6 0"/>',
@@ -17,15 +18,17 @@ const paths = {
 export const icon = (name: keyof typeof paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
-export type View = "recent" | "group" | "contacts" | "search";
-export const viewNames: Record<View, string> = { recent: "Zuletzt", group: "Gruppen", contacts: "Kontakte", search: "Suche" };
+export type View = "recent" | "direct" | "group" | "contacts" | "search";
+export const viewNames: Record<View, string> = {
+  recent: "Zuletzt", direct: "Unterhaltungen", group: "Gruppen", contacts: "Kontakte", search: "Suche",
+};
 
 export const workspace = `
   <aside class="rail" aria-label="Arbeitsbereiche">
     <div class="brand-mark" aria-label="KoalaChat"><span>K</span><i></i></div>
     <nav id="workspace-nav" aria-label="Chatnavigation">
       ${(Object.keys(viewNames) as View[]).map((view) =>
-        `<button type="button" data-view="${view}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
+        `<button type="button" data-view="${view}" aria-label="${viewNames[view]}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
     </nav>
     <button id="open-settings" class="rail-settings" type="button" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}<span>Einstellungen</span></button>
   </aside>
@@ -170,7 +173,7 @@ export function setAvatar(avatar: HTMLElement, name: string, key = name) {
   avatar.dataset.color = String(color);
 }
 
-function row(name: string, key: string, caption: string): HTMLButtonElement {
+function row(name: string, key: string, caption: string, identity?: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "entry";
@@ -185,7 +188,14 @@ function row(name: string, key: string, caption: string): HTMLButtonElement {
   const detail = document.createElement("span");
   detail.className = "entry-caption";
   detail.textContent = caption;
-  text.append(title, detail);
+  text.append(title);
+  if (identity) {
+    const address = document.createElement("span");
+    address.className = "entry-caption";
+    address.textContent = identity;
+    text.append(address);
+  }
+  text.append(detail);
   button.append(avatar, text);
   return button;
 }
@@ -197,8 +207,8 @@ export function roomCaption(room: Conversation, draft: boolean): string {
     latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
 }
 
-export function roomRow(room: Conversation, active: boolean, draft: boolean): HTMLButtonElement {
-  const button = row(room.name, room.id, roomCaption(room, draft));
+export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean): HTMLButtonElement {
+  const button = row(room.name, room.id, roomCaption(room, draft), showIdentity ? room.direct : undefined);
   button.dataset.roomId = room.id;
   if (room.direct) {
     button.dataset.directUser = room.direct;

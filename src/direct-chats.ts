@@ -8,7 +8,9 @@ function priority(room: Conversation): number {
 }
 
 function compare(a: Conversation, b: Conversation): number {
-  return priority(b) - priority(a) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
+  const last = Number.MAX_SAFE_INTEGER;
+  return priority(b) - priority(a) || (a.directOrder ?? last) - (b.directOrder ?? last) ||
+    (a.createdAt ?? last) - (b.createdAt ?? last) || a.id.localeCompare(b.id);
 }
 
 export function directChats(rooms: Conversation[]): Map<string, Conversation[]> {

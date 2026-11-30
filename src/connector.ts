@@ -22,6 +22,8 @@ export type Conversation = {
   invited: boolean;
   direct?: string;
   directName?: string;
+  directOrder?: number;
+  createdAt?: number;
   directMembership?: "join" | "invite";
   favorite: boolean;
   memberCount: number;
