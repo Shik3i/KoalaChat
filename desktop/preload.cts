@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   load: (key: string) => ipcRenderer.invoke("vault:load", key),
   save: (key: string, value: string) => ipcRenderer.invoke("vault:save", key, value),
   login: (server: string, user: string, password: string) => ipcRenderer.invoke("session:login", server, user, password),
+  listExtraSessions: () => ipcRenderer.invoke("session:list-extra"),
+  addExtraSession: (server: string, user: string, password: string) => ipcRenderer.invoke("session:add-extra", server, user, password),
+  removeExtraSession: (userId: string) => ipcRenderer.invoke("session:remove-extra", userId),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
   removeProfile: () => ipcRenderer.invoke("vault:remove-profile"),
   beforeClose: (flush: () => Promise<boolean>, cancel: () => void) => {

@@ -1,8 +1,13 @@
+import { parseSlashSnippets, type SlashSnippet } from "./extensions";
+import { applyThemeV2 } from "./theme-engine";
+
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
 export type ChatStyle = "bubbles" | "bubbles-left" | "flat";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
+export type ChatWallpaper = "none" | "aurora" | "dots" | "warm";
+export type FontFamilyChoice = "default" | "mono" | "rounded";
 
 export type Preferences = {
   sendKey: SendKey;
@@ -22,6 +27,14 @@ export type Preferences = {
   quietHoursEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+  customOwnBubble: string;
+  customOtherBubble: string;
+  customBg: string;
+  chatWallpaper: ChatWallpaper;
+  wallpaperDim: number;
+  fontFamily: FontFamilyChoice;
+  customCssVars: string;
+  slashSnippets: SlashSnippet[];
 };
 
 export const defaultPreferences: Preferences = {
@@ -42,6 +55,14 @@ export const defaultPreferences: Preferences = {
   quietHoursEnabled: false,
   quietHoursStart: "22:00",
   quietHoursEnd: "07:00",
+  customOwnBubble: "",
+  customOtherBubble: "",
+  customBg: "",
+  chatWallpaper: "none",
+  wallpaperDim: 0,
+  fontFamily: "default",
+  customCssVars: "",
+  slashSnippets: [],
 };
 
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
@@ -49,6 +70,12 @@ const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
 const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
+const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm"]);
+const fontFamilies = new Set<FontFamilyChoice>(["default", "mono", "rounded"]);
+
+function parseHexColor(value: unknown): string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "";
+}
 
 export function parsePreferences(value: unknown): Preferences {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...defaultPreferences };
@@ -62,8 +89,7 @@ export function parsePreferences(value: unknown): Preferences {
     sidebarWidth: sidebarWidths.has(input.sidebarWidth as SidebarWidth)
       ? input.sidebarWidth as SidebarWidth : defaultPreferences.sidebarWidth,
     groupMessages: typeof input.groupMessages === "boolean" ? input.groupMessages : defaultPreferences.groupMessages,
-    customAccent: typeof input.customAccent === "string" && /^#[0-9a-f]{6}$/i.test(input.customAccent)
-      ? input.customAccent.toLowerCase() : "",
+    customAccent: parseHexColor(input.customAccent),
     allowUnverifiedDevices: typeof input.allowUnverifiedDevices === "boolean"
       ? input.allowUnverifiedDevices : defaultPreferences.allowUnverifiedDevices,
     desktopNotifications: notifyModes.has(input.desktopNotifications as NotificationMode)
@@ -86,6 +112,17 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.quietHoursStart : defaultPreferences.quietHoursStart,
     quietHoursEnd: typeof input.quietHoursEnd === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.quietHoursEnd)
       ? input.quietHoursEnd : defaultPreferences.quietHoursEnd,
+    customOwnBubble: parseHexColor(input.customOwnBubble),
+    customOtherBubble: parseHexColor(input.customOtherBubble),
+    customBg: parseHexColor(input.customBg),
+    chatWallpaper: wallpapers.has(input.chatWallpaper as ChatWallpaper)
+      ? input.chatWallpaper as ChatWallpaper : defaultPreferences.chatWallpaper,
+    wallpaperDim: typeof input.wallpaperDim === "number" && Number.isFinite(input.wallpaperDim)
+      ? Math.max(0, Math.min(80, Math.round(input.wallpaperDim))) : defaultPreferences.wallpaperDim,
+    fontFamily: fontFamilies.has(input.fontFamily as FontFamilyChoice)
+      ? input.fontFamily as FontFamilyChoice : defaultPreferences.fontFamily,
+    customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
+    slashSnippets: parseSlashSnippets(input.slashSnippets),
   };
 }
 
@@ -108,4 +145,5 @@ export function applyPreferences(prefs: Preferences) {
     root.style.removeProperty("--accent");
     root.style.removeProperty("--accent-ink");
   }
+  applyThemeV2(prefs);
 }

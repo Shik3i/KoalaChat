@@ -1,0 +1,90 @@
+import type { Preferences } from "./preferences";
+import { parseAppearance, type Appearance } from "./settings";
+import { defaultPreferences, parsePreferences } from "./preferences";
+
+const safeVarLine = /^\s*(--koala-[a-z0-9-]+)\s*:\s*([^;{}\\]+)\s*;?\s*$/iu;
+const forbiddenCss = /(?:url\s*\(|@import|expression\s*\(|javascript:|data:)/iu;
+
+export function parseSafeCssVars(input: string): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  const seen = new Set<string>();
+  for (const rawLine of input.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = safeVarLine.exec(line);
+    if (!match) continue;
+    const key = match[1].toLowerCase();
+    const val = match[2].trim();
+    if (!val || val.length > 120 || forbiddenCss.test(val) || seen.has(key)) continue;
+    seen.add(key);
+    entries.push([key, val]);
+    if (entries.length >= 24) break;
+  }
+  return entries;
+}
+
+const appliedCustomVarKeys = new Set<string>();
+
+function setOrRemove(style: CSSStyleDeclaration, prop: string, value: string) {
+  if (value) style.setProperty(prop, value);
+  else style.removeProperty(prop);
+}
+
+const wallpaperGradients: Record<Preferences["chatWallpaper"], string> = {
+  none: "",
+  aurora: "radial-gradient(circle at 18% 20%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 52%), radial-gradient(circle at 82% 78%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 48%)",
+  dots: "radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 1px, transparent 1px)",
+  warm: "linear-gradient(140deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, #e08d4f 10%, transparent))",
+};
+
+export function applyThemeV2(prefs: Preferences) {
+  const root = document.documentElement;
+  const style = root.style;
+  root.dataset.wallpaper = prefs.chatWallpaper;
+  root.dataset.fontFamily = prefs.fontFamily;
+  setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
+  setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
+  setOrRemove(style, "--custom-page", prefs.customBg);
+  setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
+  style.setProperty("--wallpaper-dim", String(Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100));
+
+  for (const oldKey of appliedCustomVarKeys) style.removeProperty(oldKey);
+  appliedCustomVarKeys.clear();
+  for (const [key, val] of parseSafeCssVars(prefs.customCssVars)) {
+    style.setProperty(key, val);
+    appliedCustomVarKeys.add(key);
+  }
+}
+
+export type ThemePack = {
+  format: "koalachat.theme";
+  version: 1;
+  appearance: Appearance;
+  preferences: Preferences;
+};
+
+export function serializeThemePack(appearance: Appearance, preferences: Preferences): string {
+  const safePrefs: Preferences = { ...preferences, allowUnverifiedDevices: false };
+  return JSON.stringify({
+    format: "koalachat.theme",
+    version: 1,
+    appearance,
+    preferences: safePrefs,
+  } satisfies ThemePack, null, 2);
+}
+
+export function parseThemePack(input: unknown, fallbackPrefs: Preferences = defaultPreferences): ThemePack | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const raw = input as Record<string, unknown>;
+  if (raw.format !== "koalachat.theme" || raw.version !== 1) return undefined;
+  const appearance = parseAppearance(raw.appearance);
+  if (!appearance) return undefined;
+  const importedPrefs = parsePreferences(raw.preferences);
+  // Importing a visual theme pack must never relax E2EE device verification policy.
+  return {
+    format: "koalachat.theme",
+    version: 1,
+    appearance,
+    preferences: { ...importedPrefs, allowUnverifiedDevices: fallbackPrefs.allowUnverifiedDevices },
+  };
+}

@@ -174,11 +174,34 @@ async function open() {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   let active: { origin: string; keys: ReturnType<typeof profileKeys>; session: Session } | undefined;
+  let extraSessions: Session[] = [];
   let sessionReadError: unknown;
   let loggingIn = false;
   const sessionFile = join(vault, "session");
+  function extraSessionsPath() {
+    return active ? join(vault, active.keys.state + "-extra-sessions") : undefined;
+  }
+  function loadExtraSessions(): Session[] {
+    const file = extraSessionsPath();
+    if (!file) return [];
+    try {
+      const raw = readSecure(file);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map((item) => parseSession(JSON.stringify(item))) : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveExtraSessions() {
+    const file = extraSessionsPath();
+    if (!file) throw new Error("No active Matrix session");
+    requireSecureStorage();
+    writeSecure(file, safeStorage.encryptString(JSON.stringify(extraSessions)));
+  }
   function activateSession(session: Session) {
     active = { session, keys: profileKeys(session), origin: new URL(session.baseUrl).origin };
+    extraSessions = loadExtraSessions();
   }
   try {
     const stored = readSecure(sessionFile);
@@ -229,7 +252,9 @@ async function open() {
   window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
     const target = new URL(details.url);
     const local = target.protocol === "koala:" && target.host === "app";
-    const matrix = active?.origin === target.origin && ["https:", "http:"].includes(target.protocol);
+    const allowedOrigin = active?.origin === target.origin ||
+      extraSessions.some((item) => new URL(item.baseUrl).origin === target.origin);
+    const matrix = allowedOrigin && ["https:", "http:"].includes(target.protocol);
     callback({ cancel: !local && !matrix });
   });
   ipcMain.handle("session:login", async (event, server: unknown, user: unknown, password: unknown) => {
@@ -246,6 +271,32 @@ async function open() {
     } finally {
       loggingIn = false;
     }
+  });
+  ipcMain.handle("session:list-extra", (event) => {
+    validateSender(event);
+    return active ? extraSessions.slice() : [];
+  });
+  ipcMain.handle("session:add-extra", async (event, server: unknown, user: unknown, password: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (!active || loggingIn) throw new Error("Primary session required");
+    loggingIn = true;
+    try {
+      const session = await login(server, user, password);
+      validateSender(event);
+      if (session.userId === active.session.userId) throw new Error("Account already connected as primary session");
+      extraSessions = [...extraSessions.filter((item) => item.userId !== session.userId), session];
+      saveExtraSessions();
+      return session;
+    } finally {
+      loggingIn = false;
+    }
+  });
+  ipcMain.handle("session:remove-extra", (event, userId: unknown) => {
+    validateSender(event);
+    if (!active || typeof userId !== "string") throw new Error("Invalid extra session");
+    extraSessions = extraSessions.filter((item) => item.userId !== userId);
+    saveExtraSessions();
   });
   function attachmentPath(event: IpcMainInvokeEvent, scope: unknown, id: unknown) {
     validateSender(event);
@@ -310,13 +361,16 @@ async function open() {
     validateSender(event);
     if (!active || typeof value !== "string" || value.length > 8192) throw new Error("Invalid media URL");
     let current = new URL(value);
-    if (current.origin !== active.origin) throw new Error("Invalid media URL");
+    const ownerSession = current.origin === active.origin ? active.session :
+      extraSessions.find((item) => new URL(item.baseUrl).origin === current.origin);
+    if (!ownerSession) throw new Error("Invalid media URL");
+    const ownerOrigin = new URL(ownerSession.baseUrl).origin;
     let response: Response | undefined;
     for (let hop = 0; hop < 4; hop++) {
-      const sameOrigin = current.origin === active.origin;
+      const sameOrigin = current.origin === ownerOrigin;
       if (!sameOrigin) await assertSafeExternalUrl(current);
       const next = await fetch(current, {
-        headers: sameOrigin ? { Authorization: "Bearer " + active.session.accessToken } : undefined,
+        headers: sameOrigin ? { Authorization: "Bearer " + ownerSession.accessToken } : undefined,
         redirect: "manual",
         signal: AbortSignal.timeout(30_000),
       });
@@ -325,7 +379,7 @@ async function open() {
         void next.body?.cancel();
         if (!location || hop === 3) throw new Error("Too many media redirects");
         const resolved = new URL(location, current);
-        if (resolved.origin !== active.origin) await assertSafeExternalUrl(resolved);
+        if (resolved.origin !== ownerOrigin) await assertSafeExternalUrl(resolved);
         current = resolved;
         continue;
       }
@@ -412,6 +466,7 @@ async function open() {
     unlinkIfPresent(sessionFile);
     unlinkIfPresent(sessionFile + ".tmp");
     active = undefined;
+    extraSessions = [];
     sessionReadError = undefined;
     setImmediate(() => { void window.loadURL(entry); });
   }
@@ -426,6 +481,11 @@ async function open() {
     for (const key of Object.values(keys)) {
       unlinkIfPresent(join(vault, key));
       unlinkIfPresent(join(vault, key + ".tmp"));
+    }
+    const extraFile = extraSessionsPath();
+    if (extraFile) {
+      unlinkIfPresent(extraFile);
+      unlinkIfPresent(extraFile + ".tmp");
     }
     for (const name of readdirSync(attachmentVault)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(attachmentVault, name));

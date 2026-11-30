@@ -1,5 +1,6 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
+import { expandSlashCommand, matchingSlashCommands } from "./extensions";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { format } from "./format";
 import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
@@ -8,6 +9,7 @@ import { NotificationTracker } from "./notifications";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
+import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
@@ -36,6 +38,7 @@ const platform: Platform = window.koalaPlatform;
 const formattedCache = new WeakMap<Message, string>();
 const notificationTracker = new NotificationTracker();
 let connector: MatrixConnector;
+let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
 let state: State = { drafts: {} };
@@ -62,6 +65,7 @@ let profileSynced = false;
 let lastTypingRoom = "";
 let lastTypingAt = 0;
 let typingStopTimer: number | undefined;
+let slashIndex = 0;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -173,19 +177,35 @@ async function open(session: Session) {
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   let expired = false;
   let renderFrame: number | undefined;
-  const sessionConnector = await MatrixConnector.open(session, stateKey, () => {
+  const scheduleRender = () => {
     if (!element("rooms") || renderFrame !== undefined) return;
     renderFrame = requestAnimationFrame(() => {
       renderFrame = undefined;
       render();
     });
-  }, () => {
+  };
+  const sessionConnector = await MatrixConnector.open(session, stateKey, scheduleRender, () => {
     expired = true;
     if (element("expired-session")) element("expired-session").hidden = false;
   }, platform);
   sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms ?? []);
   sessionConnector.setAllowUnverifiedDevices(state.preferences.allowUnverifiedDevices);
   connector = sessionConnector;
+  registry = new ProviderRegistry(sessionConnector, session);
+  const extraSessions = await platform.listExtraSessions?.().catch(() => []) ?? [];
+  for (const extraSession of extraSessions) {
+    void registry.addSession(
+      extraSession,
+      state.unlockedPlaintextRooms ?? [],
+      state.preferences.allowUnverifiedDevices,
+      scheduleRender,
+      (expiredId) => {
+        registry.removeAccount(expiredId);
+        render();
+      },
+      platform,
+    ).catch(() => {});
+  }
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
   platform.beforeClose(async () => {
     app.inert = true;
@@ -231,6 +251,7 @@ async function open(session: Session) {
     if (!window.confirm("Von diesem Gerät abmelden? Die nächste Anmeldung beginnt mit einer neuen Gerätesitzung.")) return;
     logout.disabled = removeProfile.disabled = true;
     try {
+      registry.stopAll();
       await sessionConnector.logout();
       await restartLogin(element<HTMLInputElement>("keep-drafts").checked);
     } catch {
@@ -242,6 +263,7 @@ async function open(session: Session) {
     if (!window.confirm("Lokale Profildaten dieses Geräts löschen und abmelden? Entwürfe, gespeicherte Verläufe und lokale Raumschlüssel werden gelöscht.")) return;
     logout.disabled = removeProfile.disabled = true;
     try {
+      registry.stopAll();
       await sessionConnector.logout();
       await sessionConnector.clearProfileCrypto();
       clearMediaCache();
@@ -251,10 +273,16 @@ async function open(session: Session) {
       logout.disabled = removeProfile.disabled = false;
     }
   };
-  attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls,
+  const routeConnector = {
+    get account() { return registry.connectorForRoom(selected?.id).account; },
+    get ready() { return registry.anyReady(); },
+    send: (op: Operation, cp: () => Promise<void>, t?: Parameters<Connector["send"]>[2]) =>
+      registry.connectorForRoom(op.room).send(op, cp, t),
+  } as unknown as Connector;
+  attachmentQueue = new AttachmentQueue(platform, routeConnector, stateKey, state.attachments ??= {}, persist, updateControls,
     (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)));
   element("account").textContent = connector.account;
-  setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, loadAvatar);
+  setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector);
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
@@ -262,14 +290,14 @@ async function open(session: Session) {
       const previousPrefs = state.preferences;
       state.appearance = appearance;
       state.preferences = prefs;
-      sessionConnector.setAllowUnverifiedDevices(prefs.allowUnverifiedDevices);
+      registry.setAllowUnverifiedDevices(prefs.allowUnverifiedDevices);
       void platform.configureDesktop?.({ closeToTray: prefs.closeToTray });
       try {
         await persist();
       } catch (error) {
         state.appearance = previousAppearance;
         state.preferences = previousPrefs;
-        sessionConnector.setAllowUnverifiedDevices(previousPrefs?.allowUnverifiedDevices ?? false);
+        registry.setAllowUnverifiedDevices(previousPrefs?.allowUnverifiedDevices ?? false);
         throw error;
       }
       render();
@@ -281,8 +309,29 @@ async function open(session: Session) {
         const info = await sessionConnector.profile().catch(() => undefined);
         if (info) {
           accountAvatarUrl = info.avatarUrl;
-          setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, loadAvatar);
+          setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
         }
+      },
+    }, {
+      list: () => registry.accounts(),
+      connect: async (serverUrl, username, pw) => {
+        if (!platform.addExtraSession) throw new Error("Multi-Account nicht verfügbar.");
+        const newSession = await platform.addExtraSession(serverUrl, username, pw);
+        await registry.addSession(
+          newSession,
+          state.unlockedPlaintextRooms ?? [],
+          state.preferences?.allowUnverifiedDevices ?? false,
+          () => render(),
+          (expiredId) => { registry.removeAccount(expiredId); render(); },
+          platform,
+        );
+        render();
+      },
+      disconnect: async (userId) => {
+        await registry.connectorForAccount(userId).logout().catch(() => {});
+        registry.removeAccount(userId);
+        await platform.removeExtraSession?.(userId);
+        render();
       },
     });
   bindWorkspace();
@@ -292,7 +341,7 @@ async function open(session: Session) {
     const submit = form.querySelector("button")!;
     submit.disabled = true;
     try {
-      const result = await connector.openPrivate(element<HTMLInputElement>("invitee").value.trim());
+      const result = await registry.providerForCreate().openPrivate(element<HTMLInputElement>("invitee").value.trim());
       await select(result.room);
       if (view === "group") changeView("recent");
       form.reset();
@@ -312,7 +361,7 @@ async function open(session: Session) {
     try {
       const name = element<HTMLInputElement>("group-name").value;
       const invitees = element<HTMLInputElement>("group-invitees").value.split(",").map((id) => id.trim()).filter(Boolean);
-      await select(await connector.createGroup(name, invitees));
+      await select(await registry.providerForCreate().createGroup(name, invitees));
       if (view === "contacts") changeView("group");
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
@@ -325,7 +374,7 @@ async function open(session: Session) {
   };
   element("join").onclick = async () => {
     if (!state.selected) return;
-    try { await connector.accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
+    try { await registry.connectorForRoom(state.selected).accept(state.selected); } catch { status("Beitritt fehlgeschlagen."); }
   };
   element("favorite").onclick = async () => {
     const room = selected;
@@ -333,7 +382,7 @@ async function open(session: Session) {
     changingFavorite.add(room.id);
     updateControls();
     try {
-      await connector.setFavorite(room.id, !room.favorite);
+      await registry.connectorForRoom(room.id).setFavorite(room.id, !room.favorite);
       if (state.selected === room.id) element<HTMLDetailsElement>("room-actions").open = false;
     } catch {
       if (state.selected === room.id) status("Favorit konnte nicht geändert werden.");
@@ -349,7 +398,7 @@ async function open(session: Session) {
     changingMembership.add(room.id);
     updateControls();
     try {
-      await connector.leave(room.id);
+      await registry.connectorForRoom(room.id).leave(room.id);
       if (state.selected === room.id) {
         delete state.selected;
         render();
@@ -386,7 +435,7 @@ async function open(session: Session) {
     changingMembership.add(room.id);
     updateControls();
     try {
-      await connector.invite(room.id, user);
+      await registry.connectorForRoom(room.id).invite(room.id, user);
       if (state.selected === room.id) {
         form.reset();
         element<HTMLDetailsElement>("invite-member").open = false;
@@ -405,7 +454,7 @@ async function open(session: Session) {
     loadingHistory.add(room.id);
     updateControls();
     try {
-      await connector.loadOlder(room.id);
+      await registry.connectorForRoom(room.id).loadOlder(room.id);
     } catch {
       if (state.selected === room.id) status("Ältere Nachrichten konnten nicht geladen werden.");
     } finally {
@@ -426,7 +475,7 @@ async function open(session: Session) {
     const unlocked = new Set(state.unlockedPlaintextRooms ?? []);
     unlocked.add(room.id);
     state.unlockedPlaintextRooms = Array.from(unlocked);
-    sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
+    registry.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
     await persist();
     render();
   };
@@ -434,13 +483,13 @@ async function open(session: Session) {
     const room = selected;
     if (!room) return;
     state.unlockedPlaintextRooms = (state.unlockedPlaintextRooms ?? []).filter((id) => id !== room.id);
-    sessionConnector.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
+    registry.setUnlockedPlaintextRooms(state.unlockedPlaintextRooms);
     await persist();
     render();
   };
   element("restore-strict-devices").onclick = async () => {
     state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
-    sessionConnector.setAllowUnverifiedDevices(false);
+    registry.setAllowUnverifiedDevices(false);
     await persist();
     render();
   };
@@ -462,7 +511,7 @@ async function open(session: Session) {
     sendingReceipt.add(room.id);
     updateControls();
     try {
-      await connector.saveReadPosition(room.id, room.readPositionTarget);
+      await registry.connectorForRoom(room.id).saveReadPosition(room.id, room.readPositionTarget);
       if (state.selected === room.id) status("Leseposition gespeichert.");
     } catch {
       if (state.selected === room.id) status("Leseposition konnte nicht gespeichert werden.");
@@ -482,7 +531,7 @@ async function open(session: Session) {
     sendingReceipt.add(room.id);
     updateControls();
     try {
-      await connector.markRead(room.id, target, visibility);
+      await registry.connectorForRoom(room.id).markRead(room.id, target, visibility);
       if (state.selected === room.id) {
         status(visibility === "private" ? "Privat als gelesen markiert." : "Öffentliche Lesebestätigung gesendet.");
       }
@@ -574,13 +623,13 @@ function bindWorkspace() {
   element<HTMLFormElement>("sidebar-search").onsubmit = async (event) => {
     event.preventDefault();
     const term = search.value.trim();
-    if (view !== "contacts" || !term || !connector.ready) return;
+    if (view !== "contacts" || !term || !registry.anyReady()) return;
     const request = ++directoryRequest;
     const feedback = element("directory-status");
     feedback.hidden = false;
     feedback.textContent = "Homeserver-Suche läuft …";
     try {
-      const found = await connector.searchContacts(term);
+      const found = await registry.searchContacts(term);
       if (request !== directoryRequest) return;
       directory = found;
       feedback.textContent = found.length ? "" : "Der Homeserver hat keine Treffer gefunden.";
@@ -631,6 +680,26 @@ function bindWorkspace() {
   });
   const draftInput = element<HTMLTextAreaElement>("draft");
   draftInput.onkeydown = (event) => {
+    const slashMenu = element("slash-menu");
+    if (!slashMenu.hidden) {
+      const buttons = Array.from(slashMenu.querySelectorAll<HTMLButtonElement>("button"));
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        slashIndex = buttons.length ? (slashIndex + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length : 0;
+        renderSlashMenu(draftInput.value);
+        return;
+      }
+      if (event.key === "Tab" && buttons[slashIndex]) {
+        event.preventDefault();
+        buttons[slashIndex].click();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        slashMenu.hidden = true;
+        return;
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const wrap = event.key === "b" ? "**" : event.key === "i" ? "*" : event.key === "e" ? "`" : "";
       if (wrap) {
@@ -754,7 +823,9 @@ function renderSidebar() {
   }
   const showIdentity = (room: Conversation) =>
     Boolean(room.direct && (nameCounts.get(room.name.toLocaleLowerCase("de")) ?? 0) > 1);
-  const contacts = new Map(Array.from(localContacts, ([id, [room]]) => [id, { id, name: room.directName || id }]));
+  const contacts = new Map<string, Contact>(Array.from(localContacts, ([id, [room]]) => [
+    id, { id, name: room.directName || id, avatarUrl: room.avatarUrl, accountId: room.accountId },
+  ]));
   for (const contact of directory) contacts.set(contact.id, contact);
   const matched = Array.from(contacts.values()).filter((person) =>
     directory.some((match) => match.id === person.id) || contains(person.name) || contains(person.id))
@@ -775,15 +846,15 @@ function renderSidebar() {
       "Hier erscheinen deine Gruppenräume." : activityFilter === "invites" ? "Keine offenen Einladungen." :
         activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
 
-  const signature = contactsView ? JSON.stringify([view, matched]) : JSON.stringify([view, state.selected, rooms.map((room) => [
-    room.id, room.name, room.direct, showIdentity(room), room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
+  const signature = contactsView ? JSON.stringify([view, registry.accountFilter, matched]) : JSON.stringify([view, registry.accountFilter, state.selected, rooms.map((room) => [
+    room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
     roomCaption(room, Boolean(state.drafts[room.id]?.text)),
   ])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
   if (contactsView) {
     people.replaceChildren(...matched.map((person) => {
-      const button = contactRow(person, loadAvatar);
+      const button = contactRow(person, (u) => loadAvatar(u, person.accountId));
       button.onclick = () => {
         const existing = directChats(roomList).get(person.id)?.[0];
         if (existing) {
@@ -816,7 +887,9 @@ function renderSidebar() {
     heading.textContent = label;
     section.append(heading, ...rooms.map((room) => {
       const active = room.id === state.selected || Boolean(room.direct && room.direct === selected?.direct);
-      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text), showIdentity(room), loadAvatar);
+      const accountBadge = registry.activeCount >= 2 && registry.accountFilter === "all" ? room.accountId : undefined;
+      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text), showIdentity(room),
+        (u) => loadAvatar(u, room.accountId), accountBadge);
       button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
       if (room.id === focused) restoreFocus = button;
       return button;
@@ -869,7 +942,7 @@ function draft(): RoomDraft | undefined {
 }
 
 function senderName(message: Message): string {
-  return message.sender === connector.account ? "Du" : message.senderName ||
+  return registry.hasAccount(message.sender) ? "Du" : message.senderName ||
     message.sender.replace(/^@/, "").split(":")[0] || "Unbekannt";
 }
 
@@ -912,7 +985,7 @@ async function removeMessage(room: string, message: Message) {
   updateControls();
   try {
     await persist();
-    await connector.removeMessage(room, message.id, transaction);
+    await registry.connectorForRoom(room).removeMessage(room, message.id, transaction);
     delete transactions[key];
     await persist();
     if (state.selected === room) status("Nachricht entfernt.");
@@ -925,11 +998,41 @@ async function removeMessage(room: string, message: Message) {
   }
 }
 
+function renderSlashMenu(text: string) {
+  const menu = element("slash-menu");
+  const matches = matchingSlashCommands(text, state.preferences?.slashSnippets ?? []);
+  menu.hidden = !matches.length;
+  if (!matches.length) {
+    slashIndex = 0;
+    return;
+  }
+  if (slashIndex >= matches.length) slashIndex = 0;
+  menu.replaceChildren(...matches.map((cmd, idx) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(idx === slashIndex));
+    const name = document.createElement("strong");
+    name.textContent = `/${cmd.trigger}`;
+    const desc = document.createElement("span");
+    desc.textContent = cmd.description;
+    button.append(name, desc);
+    button.onclick = () => {
+      const draftEl = element<HTMLTextAreaElement>("draft");
+      draftEl.value = `/${cmd.trigger} `;
+      draftEl.focus();
+      edit();
+    };
+    return button;
+  }));
+}
+
 function loadComposer(current?: RoomDraft) {
   const active = current?.editing ?? current;
   element<HTMLTextAreaElement>("draft").value = active?.text ?? "";
   element<HTMLInputElement>("markdown").checked = active?.markdown ?? true;
   element<HTMLInputElement>("file-caption").value = current?.pending?.caption ?? current?.fileCaption ?? "";
+  renderSlashMenu(active?.text ?? "");
   updatePreview();
 }
 
@@ -944,22 +1047,24 @@ function edit() {
     allowFile = false;
     status("");
   }
+  renderSlashMenu(current.text);
   updatePreview();
   updateControls();
   if (!saved?.editing && hadDraft !== Boolean(current.text)) renderSidebar();
-  if (!saved?.editing && connector.ready && selected?.canSend && state.preferences?.sendTyping !== false) {
+  const roomOwner = selected ? registry.connectorForRoom(selected.id) : connector;
+  if (!saved?.editing && roomOwner.ready && selected?.canSend && state.preferences?.sendTyping !== false) {
     const typingRoom = selected.id;
     if (current.text.trim()) {
       const now = Date.now();
       if (lastTypingRoom !== typingRoom || now - lastTypingAt > 4000) {
         lastTypingRoom = typingRoom;
         lastTypingAt = now;
-        void connector.sendTyping?.(typingRoom, true);
+        void roomOwner.sendTyping?.(typingRoom, true);
       }
       if (typingStopTimer !== undefined) clearTimeout(typingStopTimer);
       typingStopTimer = window.setTimeout(() => {
         typingStopTimer = undefined;
-        if (lastTypingRoom) void connector.sendTyping?.(lastTypingRoom, false);
+        if (lastTypingRoom) void registry.connectorForRoom(lastTypingRoom).sendTyping?.(lastTypingRoom, false);
         lastTypingRoom = "";
         lastTypingAt = 0;
       }, 4200);
@@ -970,7 +1075,7 @@ function edit() {
       }
       lastTypingRoom = "";
       lastTypingAt = 0;
-      void connector.sendTyping?.(typingRoom, false);
+      void roomOwner.sendTyping?.(typingRoom, false);
     }
   }
   scheduleDraftWrite();
@@ -993,18 +1098,20 @@ function updatePreview() {
 async function select(room: string) {
   const opening = room !== state.selected;
   state.selected = room;
-  if (connector.ready) connector.ensureRoomMembers(room);
+  const owner = registry.connectorForRoom(room);
+  if (owner.ready) owner.ensureRoomMembers(room);
   render();
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   await persist();
 }
 
 async function setUnread(room: Conversation, unread: boolean) {
-  if (!connector.ready || room.invited || changingUnread.has(room.id)) return;
+  const owner = registry.connectorForRoom(room.id);
+  if (!owner.ready || room.invited || changingUnread.has(room.id)) return;
   changingUnread.add(room.id);
   updateControls();
   try {
-    await connector.setMarkedUnread(room.id, unread);
+    await owner.setMarkedUnread(room.id, unread);
   } catch {
     if (state.selected === room.id) status("Ungelesen-Markierung konnte nicht geändert werden.");
   } finally {
@@ -1013,8 +1120,10 @@ async function setUnread(room: Conversation, unread: boolean) {
   }
 }
 
-function loadAvatar(mxcUrl: string): Promise<string | undefined> {
-  return loadCachedImageUrl("avatar:" + mxcUrl, () => connector.fetchAvatar?.(mxcUrl) ?? Promise.resolve(undefined));
+function loadAvatar(mxcUrl: string, accountId?: string): Promise<string | undefined> {
+  const owner = registry.connectorForAccount(accountId);
+  return loadCachedImageUrl(`avatar:${owner.account}:${mxcUrl}`,
+    () => owner.fetchAvatar?.(mxcUrl) ?? Promise.resolve(undefined));
 }
 
 function updateJumpBottom() {
@@ -1086,39 +1195,62 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
 
 async function toggleReaction(room: string, messageId: string, emoji: string) {
   try {
-    await connector.toggleReaction?.(room, messageId, emoji);
+    await registry.connectorForRoom(room).toggleReaction?.(room, messageId, emoji);
   } catch {
     if (state.selected === room) status("Reaktion konnte nicht gesendet werden.");
   }
 }
 
+function renderAccountSwitcher() {
+  const host = element("account-switcher");
+  const accounts = registry.accounts();
+  host.hidden = accounts.length < 2;
+  if (accounts.length < 2) return;
+  const items = [{ id: "all", label: "Alle Konten" }, ...accounts.map((acc) => ({
+    id: acc.userId, label: acc.userId.replace(/^@/, "").split(":")[0] || acc.userId,
+  }))];
+  host.replaceChildren(...items.map((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(registry.accountFilter === item.id));
+    button.textContent = item.label;
+    button.onclick = () => {
+      registry.accountFilter = item.id;
+      render();
+    };
+    return button;
+  }));
+}
+
 function render() {
-  const fresh = connector.ready;
-  if (fresh && !profileSynced) {
+  const fresh = registry.anyReady();
+  if (connector.ready && !profileSynced) {
     profileSynced = true;
     void connector.profile?.().then((info) => {
       accountAvatarUrl = info.avatarUrl;
-      setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, loadAvatar);
+      setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
     }).catch(() => {});
   }
-  roomList = (fresh ? connector.conversations() : timelineCache.rooms.slice()).sort((a, b) =>
+  renderAccountSwitcher();
+  roomList = (fresh ? registry.conversations() : timelineCache.rooms.slice()).sort((a, b) =>
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   if (fresh) timelineCache.remember(roomList, state.selected);
   selected = roomList.find((room) => room.id === state.selected);
+  const roomOwner = selected ? registry.connectorForRoom(selected.id) : connector;
   const trustNotice = element("device-trust-notice");
-  const changedIdentity = connector.changedIdentityIn(selected?.id);
+  const changedIdentity = roomOwner.changedIdentityIn(selected?.id);
   const trustMessage = changedIdentity ? "Die Kontosignatur von " + changedIdentity + " hat sich geändert." :
-    connector.deviceNeedsVerification ? "Dieses Gerät muss verifiziert werden, um neue Raumschlüssel zu erhalten." : "";
+    roomOwner.deviceNeedsVerification ? "Dieses Gerät muss verifiziert werden, um neue Raumschlüssel zu erhalten." : "";
   if (trustNotice.firstElementChild!.textContent !== trustMessage) trustNotice.firstElementChild!.textContent = trustMessage;
   trustNotice.hidden = !trustMessage;
   renderSidebar();
   element("sync").textContent = fresh ? "Verbunden" : roomList.length ? "Offline · gespeicherter Verlauf" : "Synchronisiere …";
-  element("sync").dataset.connected = String(connector.ready);
+  element("sync").dataset.connected = String(fresh);
   element("chat-head").hidden = !selected;
-  element("chat-empty").hidden = Boolean(selected || (state.selected && !connector.ready));
+  element("chat-empty").hidden = Boolean(selected || (state.selected && !fresh));
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? "Unterhaltungen";
-  if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, loadAvatar);
+  if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, (u) => loadAvatar(u, selected?.accountId));
   const typing = selected?.typingNames ?? [];
   const typingNode = element("typing-indicator");
   typingNode.hidden = !typing.length;
@@ -1138,7 +1270,7 @@ function render() {
   const showUnencryptedWarning = Boolean(fresh && selected && !selected.invited && selected.unencrypted);
   unencryptedWarning.hidden = !showUnencryptedWarning;
   if (showUnencryptedWarning && selected) {
-    const unlocked = connector.isPlaintextUnlocked(selected.id);
+    const unlocked = roomOwner.isPlaintextUnlocked(selected.id);
     const title = unlocked
       ? "WARNUNG: Unverschlüsselter Raum · Klartext-Senden aktiv"
       : "WARNUNG: Unverschlüsselter Raum (Klartext)";
@@ -1170,7 +1302,7 @@ function render() {
 
 function updateNotifications(fresh: boolean) {
   notificationTracker.update(
-    fresh, roomList, state.mutedRooms ?? [], new Set([connector.account]),
+    fresh, roomList, state.mutedRooms ?? [], registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform,
   );
 }
@@ -1204,8 +1336,9 @@ function renderDirectHistories() {
 
 function updateControls() {
   const room = selected;
+  const ownerReady = room ? registry.connectorForRoom(room.id).ready : registry.anyReady();
   const favorite = element<HTMLButtonElement>("favorite");
-  favorite.hidden = !connector.ready || !room || room.invited;
+  favorite.hidden = !ownerReady || !room || room.invited;
   favorite.disabled = Boolean(room && changingFavorite.has(room.id));
   favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
   const current = draft();
@@ -1214,18 +1347,18 @@ function updateControls() {
   const sending = busy || attachmentQueue.busy;
   const membershipBusy = Boolean(room && changingMembership.has(room.id));
   const leave = element<HTMLButtonElement>("leave");
-  leave.hidden = !room || !connector.ready;
+  leave.hidden = !room || !ownerReady;
   leave.disabled = membershipBusy || sending;
   leave.textContent = room?.invited ? "Einladung ablehnen" : "Raum verlassen";
   const mute = element<HTMLButtonElement>("mute-room");
-  mute.hidden = !connector.ready || !room || room.invited;
+  mute.hidden = !ownerReady || !room || room.invited;
   mute.textContent = room && (state.mutedRooms ?? []).includes(room.id) ? "Stummschaltung aufheben" : "Stummschalten";
-  element<HTMLButtonElement>("join").disabled = membershipBusy || !connector.ready;
+  element<HTMLButtonElement>("join").disabled = membershipBusy || !ownerReady;
   element("invite-member").hidden = !room?.canSend || Boolean(room.direct);
   const reinvite = element<HTMLButtonElement>("reinvite-direct");
   reinvite.hidden = !room?.canSend || !room.direct || Boolean(room.directMembership);
   reinvite.disabled = membershipBusy;
-  element("start-group-from-direct").hidden = !connector.ready || !room?.direct || room.invited;
+  element("start-group-from-direct").hidden = !ownerReady || !room?.direct || room.invited;
   element<HTMLFormElement>("invite-member-form").querySelector("button")!.disabled = membershipBusy;
   element("load-older").hidden = !room?.canLoadOlder;
   element("history-bar").hidden = !room?.canLoadOlder;
@@ -1238,10 +1371,10 @@ function updateControls() {
   position.hidden = !room?.readPositionTarget;
   position.disabled = Boolean(room && sendingReceipt.has(room.id));
   const unread = element<HTMLButtonElement>("mark-unread");
-  unread.hidden = !connector.ready || !room || room.invited;
+  unread.hidden = !ownerReady || !room || room.invited;
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
   unread.textContent = room?.markedUnread ? "Ungelesen-Markierung entfernen" : "Als ungelesen markieren";
-  element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && connector.ready));
+  element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && ownerReady));
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
@@ -1288,6 +1421,12 @@ async function submit(asFile?: boolean, split?: boolean) {
   const room = state.selected;
   const active = current?.editing ?? current;
   if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
+  if (!current.pending && !asFile && !current.editing) {
+    const expanded = expandSlashCommand(active.text, state.preferences?.slashSnippets ?? []);
+    active.text = expanded.text;
+    if (expanded.markdown !== undefined) active.markdown = expanded.markdown;
+  }
+  const owner = registry.connectorForRoom(room);
   const splitLimit = active.markdown ? 14_000 : 32_000;
   const shouldAutoSplit = !current.pending && !asFile && !current.editing &&
     (split || (state.preferences?.longMessageMode === "split" &&
@@ -1306,7 +1445,7 @@ async function submit(asFile?: boolean, split?: boolean) {
           };
           current.pending = partOp;
           await persist();
-          await connector.send(partOp, persist);
+          await owner.send(partOp, persist);
           delete current.pending;
           current.text = chunks.slice(index + 1).join("\n\n");
           if (index === 0) delete current.replyTo;
@@ -1347,7 +1486,7 @@ async function submit(asFile?: boolean, split?: boolean) {
   try {
     await persist();
     if (state.selected === room) status("In Übertragung");
-    await connector.send(operation, persist);
+    await owner.send(operation, persist);
     const before = { ...current };
     if (operation.editOf) delete current.editing;
     else {
@@ -1409,8 +1548,8 @@ function decorateCode(parent: HTMLElement) {
 
 function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
   return createMessageArticle({
-    account: () => connector.account,
-    connectorFor: () => connector,
+    account: () => registry.connectorForRoom(room).account,
+    connectorFor: (targetRoom) => registry.connectorForRoom(targetRoom),
     autoLoadImages: () => state.preferences?.autoLoadImages !== false,
     formattedCache,
     senderName,
@@ -1461,7 +1600,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   dialog.onclose = () => { mediaRequest++; clear(); original.onclick = null; };
   if (!dialog.open) dialog.showModal();
   try {
-    const bytes = await connector.download(room, message.id, kind);
+    const bytes = await registry.connectorForRoom(room).download(room, message.id, kind);
     if (!dialog.open || request !== mediaRequest) return;
     if (kind === "original") {
       download.onclick = () => void platform.download(attachment.name, bytes).catch(() => {

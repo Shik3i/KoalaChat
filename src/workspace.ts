@@ -61,7 +61,11 @@ export const workspace = `
     </div>
     <footer class="account-footer">
       <span id="account-avatar" class="avatar" aria-hidden="true"></span>
-      <div><strong id="account"></strong><span id="sync" role="status"></span></div>
+      <div>
+        <strong id="account"></strong>
+        <span id="sync" role="status"></span>
+        <div id="account-switcher" class="account-switcher" role="group" aria-label="Aktive Konten" hidden></div>
+      </div>
     </footer>
   </aside>
   <section class="conversation">
@@ -140,6 +144,7 @@ export const workspace = `
         <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>
         <button type="button" id="cancel-relation" class="icon-button" aria-label="Antwortbezug entfernen">${icon("close")}</button>
       </div>
+      <div id="slash-menu" class="slash-menu" role="listbox" aria-label="Slash-Befehle" hidden></div>
       <label class="sr-only" for="draft">Nachricht</label>
       <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
@@ -266,8 +271,10 @@ export function roomCaption(room: Conversation, draft: boolean): string {
     latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
 }
 
-export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean, loadAvatar?: AvatarLoader): HTMLButtonElement {
-  const button = row(room.name, room.id, roomCaption(room, draft), showIdentity ? room.direct : undefined, room.avatarUrl, loadAvatar);
+export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean, loadAvatar?: AvatarLoader, accountBadge?: string): HTMLButtonElement {
+  const subtitle = showIdentity && accountBadge ? `${room.direct} · ${accountBadge}` :
+    showIdentity ? room.direct : accountBadge;
+  const button = row(room.name, room.id, roomCaption(room, draft), subtitle, room.avatarUrl, loadAvatar);
   button.dataset.roomId = room.id;
   if (room.direct) {
     button.dataset.directUser = room.direct;

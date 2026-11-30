@@ -16,7 +16,7 @@ import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storag
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
-  type Connector, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ReactionSummary } from "./connector";
+  type ChatProvider, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type ReactionSummary } from "./connector";
 import { checkImageDimensions } from "./qr-image-size";
 import { latestReplacement, replacementContent } from "./matrix-edits";
 import { makeThumbnail } from "./image-thumbnail";
@@ -71,7 +71,12 @@ async function identityKey(parts: string[]): Promise<string> {
   return Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export class MatrixConnector implements Connector {
+export class MatrixConnector implements ChatProvider {
+  readonly providerId = "matrix";
+  readonly capabilities: ProviderCapabilities = {
+    e2ee: true, reactions: true, typing: true, profileEdit: true,
+    directorySearch: true, deviceVerification: true, keyBackup: true,
+  };
   private synced = false;
   private readonly roomSnapshots = new Map<string, Conversation>();
   private readonly messageSnapshots = new WeakMap<MatrixEvent, { inputs: unknown[]; message: Message }>();
@@ -186,7 +191,12 @@ export class MatrixConnector implements Connector {
   }
 
   get account(): string { return this.session.userId; }
+  get homeserver(): string { return this.session.baseUrl; }
   get ready(): boolean { return this.synced; }
+
+  stop() {
+    this.client.stopClient();
+  }
 
   setUnlockedPlaintextRooms(rooms: Iterable<string>) {
     this.unlockedPlaintextRooms.clear();

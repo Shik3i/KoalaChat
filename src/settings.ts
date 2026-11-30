@@ -1,6 +1,8 @@
+import { builtinSlashCommands, parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
+import { parseThemePack, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 
 const choices = {
@@ -56,6 +58,7 @@ export const settingsTemplate = `
       <nav id="settings-nav" aria-label="Einstellungsbereiche">
         <button type="button" data-settings-page="appearance" aria-current="true">Darstellung</button>
         <button type="button" data-settings-page="behavior" aria-current="false">Bedienung</button>
+        <button type="button" data-settings-page="extensions" aria-current="false">Extensions</button>
         <button type="button" data-settings-page="profiles" aria-current="false">Profile</button>
         <button type="button" data-settings-page="security" aria-current="false">Sicherheit</button>
         <button type="button" data-settings-page="account" aria-current="false">Konto</button>
@@ -91,7 +94,34 @@ export const settingsTemplate = `
             </div>
           </label>
           <label class="setting-checkbox"><input id="pref-group-messages" type="checkbox" checked> Aufeinanderfolgende Nachrichten gruppieren</label>
+          <label class="setting-field"><span>Schriftstil</span>
+            <select id="pref-font-family">
+              <option value="default">Standard</option>
+              <option value="rounded">Weich / Modern</option>
+              <option value="mono">Monospace</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Chat-Hintergrund</span>
+            <select id="pref-wallpaper">
+              <option value="none">Keiner</option>
+              <option value="aurora">Aurora-Schimmer</option>
+              <option value="dots">Dezentes Punktraster</option>
+              <option value="warm">Warmer Verlauf</option>
+            </select>
+          </label>
+          <label class="setting-field"><span>Hintergrund-Abdunkelung (%)</span>
+            <input id="pref-wallpaper-dim" type="range" min="0" max="80" step="5" value="0">
+          </label>
+          <div class="accent-picker-row">
+            <label class="setting-field"><span>Hintergrundfarbe</span><input id="pref-custom-bg" type="color" value="#14151e"></label>
+            <label class="setting-field"><span>Eigene Blase</span><input id="pref-custom-own-bubble" type="color" value="#2c284a"></label>
+            <label class="setting-field"><span>Fremde Blase</span><input id="pref-custom-other-bubble" type="color" value="#1b1c28"></label>
+            <button id="pref-clear-theme-colors" type="button">Farben zurücksetzen</button>
+          </div>
         </div>
+        <label class="setting-field"><span>Eigene CSS-Variablen (--koala-*: Wert, eine pro Zeile)</span>
+          <textarea id="pref-custom-css-vars" rows="2" placeholder="--koala-custom: 1"></textarea>
+        </label>
         <button id="appearance-reset" type="button">Standard wiederherstellen</button>
       </section>
       <section id="settings-behavior" class="settings-content" aria-label="Bedienung" hidden>
@@ -133,6 +163,19 @@ export const settingsTemplate = `
         </div>
         <p class="setting-hint">Tastenkürzel im Textfeld: Strg+B (Fett), Strg+I (Kursiv), Strg+E (Code), Strg+V (Bilder einfügen), Drag &amp; Drop auf den Chat für Dateien bis 25 MiB.</p>
       </section>
+      <section id="settings-extensions" class="settings-content" aria-label="Extensions" hidden>
+        <h3>Eingebaute Slash-Befehle</h3>
+        <ul class="builtin-commands">
+          ${builtinSlashCommands.map((cmd) => `<li><code>/${cmd.trigger}</code> · ${cmd.description}</li>`).join("")}
+        </ul>
+        <h3>Eigene Textbausteine (/kürzel)</h3>
+        <div class="dialog-form">
+          <label>Kürzel (ohne /)<input id="snippet-trigger" maxlength="32" placeholder="z. B. hallo"></label>
+          <label>Text-Ersetzung<input id="snippet-expansion" maxlength="4000" placeholder="Hallo zusammen!"></label>
+          <button id="snippet-add" type="button">Textbaustein hinzufügen</button>
+        </div>
+        <ul id="snippet-list" class="snippet-list"></ul>
+      </section>
       <section id="settings-profiles" class="settings-content" aria-label="Profile" hidden>
         <h3>Vorlagen</h3>
         <div class="preset-list">
@@ -145,6 +188,12 @@ export const settingsTemplate = `
           <button id="profile-import-button" type="button">Importieren</button>
           <input id="profile-import" type="file" accept=".json,application/json" hidden>
           <button id="profile-export" type="button">Exportieren</button>
+        </div>
+        <h3>Theme-Paket (v2 inkl. Farben &amp; Snippets)</h3>
+        <div class="profile-actions">
+          <button id="theme-pack-import-button" type="button">Theme-Paket importieren</button>
+          <input id="theme-pack-import" type="file" accept=".json,application/json" hidden>
+          <button id="theme-pack-export" type="button">Theme-Paket exportieren</button>
         </div>
       </section>
       <section id="settings-security" class="settings-content" aria-label="Sicherheit" hidden>
@@ -163,6 +212,14 @@ export const settingsTemplate = `
           <dt>Geräte-ID</dt><dd id="settings-device"></dd>
         </dl>
         <button id="settings-copy-id" type="button">Matrix-ID kopieren</button>
+        <h3>Weitere Konten (parallel verbunden)</h3>
+        <ul id="extra-account-list" class="snippet-list"></ul>
+        <div id="extra-account-form" class="dialog-form">
+          <label>Server des Zusatzkontos<input id="extra-server" type="url" placeholder="https://matrix.example.org"></label>
+          <label>Zusatzkonto Benutzername<input id="extra-user" autocomplete="off"></label>
+          <label>Zusatzkonto Passwort<input id="extra-password" type="password" autocomplete="off"></label>
+          <button id="extra-connect" type="button">Weiteres Konto verbinden</button>
+        </div>
         <h3>Profil bearbeiten</h3>
         <div class="dialog-form">
           <label>Anzeigename<input id="profile-displayname" maxlength="128" placeholder="Dein Name"></label>
@@ -220,10 +277,17 @@ export type ProfileHandler = {
   save(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;
 };
 
+export type ExtraAccountsHandler = {
+  list(): Array<{ userId: string; baseUrl: string; primary: boolean; ready: boolean }>;
+  connect(server: string, user: string, password: string): Promise<void>;
+  disconnect(userId: string): Promise<void>;
+};
+
 export function bindSettings(platform: Platform, current: () => Appearance,
   currentPrefs: () => Preferences,
   save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
-  showDevices: () => void, showRecovery: () => void, profileHandler?: ProfileHandler) {
+  showDevices: () => void, showRecovery: () => void, profileHandler?: ProfileHandler,
+  extraAccountsHandler?: ExtraAccountsHandler) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -231,11 +295,20 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const status = $<HTMLElement>("#settings-status");
   const submit = $<HTMLButtonElement>("#settings-save");
   const file = $<HTMLInputElement>("#profile-import");
+  const themeFile = $<HTMLInputElement>("#theme-pack-import");
   const navigation = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]"));
   const chatStyle = $<HTMLSelectElement>("#pref-chat-style");
   const sidebarWidth = $<HTMLSelectElement>("#pref-sidebar-width");
   const customAccent = $<HTMLInputElement>("#pref-custom-accent");
   const clearAccent = $<HTMLButtonElement>("#pref-clear-accent");
+  const customBg = $<HTMLInputElement>("#pref-custom-bg");
+  const customOwnBubble = $<HTMLInputElement>("#pref-custom-own-bubble");
+  const customOtherBubble = $<HTMLInputElement>("#pref-custom-other-bubble");
+  const clearThemeColors = $<HTMLButtonElement>("#pref-clear-theme-colors");
+  const wallpaper = $<HTMLSelectElement>("#pref-wallpaper");
+  const wallpaperDim = $<HTMLInputElement>("#pref-wallpaper-dim");
+  const fontFamily = $<HTMLSelectElement>("#pref-font-family");
+  const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
   const groupMessages = $<HTMLInputElement>("#pref-group-messages");
   const sendKey = $<HTMLSelectElement>("#pref-send-key");
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
@@ -253,11 +326,64 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const profileName = $<HTMLInputElement>("#profile-displayname");
   const profileAvatar = $<HTMLInputElement>("#profile-avatar-input");
   const profileSave = $<HTMLButtonElement>("#profile-save");
+  const snippetTrigger = $<HTMLInputElement>("#snippet-trigger");
+  const snippetExpansion = $<HTMLInputElement>("#snippet-expansion");
+  const snippetAdd = $<HTMLButtonElement>("#snippet-add");
+  const snippetList = $<HTMLElement>("#snippet-list");
+  const extraAccountList = $<HTMLElement>("#extra-account-list");
+  const extraServer = $<HTMLInputElement>("#extra-server");
+  const extraUser = $<HTMLInputElement>("#extra-user");
+  const extraPassword = $<HTMLInputElement>("#extra-password");
+  const extraConnect = $<HTMLButtonElement>("#extra-connect");
 
   let draft = current();
   let prefDraft = currentPrefs();
   let saving = false;
   let importRequest = 0;
+
+  function renderSnippets() {
+    snippetList.replaceChildren(...prefDraft.slashSnippets.map((item) => {
+      const li = document.createElement("li");
+      const text = document.createElement("span");
+      text.textContent = `/${item.trigger} → ${item.expansion.slice(0, 80)}`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Entfernen";
+      del.onclick = () => {
+        prefDraft = { ...prefDraft, slashSnippets: prefDraft.slashSnippets.filter((s) => s.trigger !== item.trigger) };
+        renderSnippets();
+      };
+      li.append(text, del);
+      return li;
+    }));
+  }
+
+  function renderExtraAccounts() {
+    if (!extraAccountsHandler) return;
+    const extras = extraAccountsHandler.list().filter((acc) => !acc.primary);
+    extraAccountList.replaceChildren(...extras.map((acc) => {
+      const li = document.createElement("li");
+      const text = document.createElement("span");
+      text.textContent = `${acc.userId} (${acc.ready ? "Verbunden" : "Verbindet …"})`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "danger";
+      del.textContent = "Trennen";
+      del.onclick = async () => {
+        del.disabled = true;
+        try {
+          await extraAccountsHandler.disconnect(acc.userId);
+          renderExtraAccounts();
+          status.textContent = `${acc.userId} getrennt.`;
+        } catch {
+          status.textContent = "Konto konnte nicht getrennt werden.";
+          del.disabled = false;
+        }
+      };
+      li.append(text, del);
+      return li;
+    }));
+  }
 
   function showPage(page: string) {
     for (const button of navigation) {
@@ -267,10 +393,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
     if (page === "devices") showDevices();
     if (page === "recovery") showRecovery();
-    if (page === "account" && profileHandler) {
-      void profileHandler.load().then((info) => {
-        if (dialog.open) profileName.value = info.displayName;
-      }).catch(() => {});
+    if (page === "extensions") renderSnippets();
+    if (page === "account") {
+      renderExtraAccounts();
+      if (profileHandler) {
+        void profileHandler.load().then((info) => {
+          if (dialog.open) profileName.value = info.displayName;
+        }).catch(() => {});
+      }
     }
   }
 
@@ -282,6 +412,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     sidebarWidth.value = prefs.sidebarWidth;
     customAccent.value = prefs.customAccent || "#8c7ae6";
     clearAccent.disabled = !prefs.customAccent;
+    customBg.value = prefs.customBg || "#14151e";
+    customOwnBubble.value = prefs.customOwnBubble || "#2c284a";
+    customOtherBubble.value = prefs.customOtherBubble || "#1b1c28";
+    clearThemeColors.disabled = !prefs.customBg && !prefs.customOwnBubble && !prefs.customOtherBubble;
+    wallpaper.value = prefs.chatWallpaper;
+    wallpaperDim.value = String(prefs.wallpaperDim);
+    fontFamily.value = prefs.fontFamily;
+    customCssVars.value = prefs.customCssVars;
     groupMessages.checked = prefs.groupMessages;
     sendKey.value = prefs.sendKey;
     longMode.value = prefs.longMessageMode;
@@ -306,6 +444,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       sidebarWidth: sidebarWidth.value,
       groupMessages: groupMessages.checked,
       customAccent: prefDraft.customAccent,
+      customBg: prefDraft.customBg,
+      customOwnBubble: prefDraft.customOwnBubble,
+      customOtherBubble: prefDraft.customOtherBubble,
+      chatWallpaper: wallpaper.value,
+      wallpaperDim: Number(wallpaperDim.value),
+      fontFamily: fontFamily.value,
+      customCssVars: customCssVars.value,
+      slashSnippets: prefDraft.slashSnippets,
       sendKey: sendKey.value,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,
@@ -339,11 +485,47 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
     if (value) preview(value, prefDraft);
   };
-  for (const input of [chatStyle, sidebarWidth, groupMessages, sendKey, longMode, notifications, notificationPreview,
-      notificationSound, quietHoursEnabled, quietHoursStart, quietHoursEnd, closeToTray,
+  for (const input of [chatStyle, sidebarWidth, wallpaper, fontFamily, groupMessages, sendKey, longMode, notifications,
+      notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart, quietHoursEnd, closeToTray,
       autoLoadImages, compressImages, sendTyping, allowUnverified]) {
     input.onchange = () => preview(draft, readPrefs());
   }
+  wallpaperDim.oninput = () => preview(draft, readPrefs());
+  customCssVars.onchange = () => preview(draft, readPrefs());
+  customBg.oninput = () => preview(draft, { ...readPrefs(), customBg: customBg.value });
+  customOwnBubble.oninput = () => preview(draft, { ...readPrefs(), customOwnBubble: customOwnBubble.value });
+  customOtherBubble.oninput = () => preview(draft, { ...readPrefs(), customOtherBubble: customOtherBubble.value });
+  clearThemeColors.onclick = () => preview(draft, { ...readPrefs(), customBg: "", customOwnBubble: "", customOtherBubble: "" });
+  snippetAdd.onclick = () => {
+    const nextList = parseSlashSnippets([...prefDraft.slashSnippets, {
+      trigger: snippetTrigger.value, expansion: snippetExpansion.value,
+    }]);
+    if (nextList.length === prefDraft.slashSnippets.length) {
+      status.textContent = "Gültiges Kürzel (a-z, 0-9, -, _) und Text eingeben.";
+      return;
+    }
+    prefDraft = { ...prefDraft, slashSnippets: nextList };
+    snippetTrigger.value = "";
+    snippetExpansion.value = "";
+    renderSnippets();
+    status.textContent = "Textbaustein hinzugefügt. Mit Übernehmen speichern.";
+  };
+  extraConnect.onclick = async () => {
+    if (!extraAccountsHandler) return;
+    extraConnect.disabled = true;
+    try {
+      const pw = extraPassword.value;
+      extraPassword.value = "";
+      await extraAccountsHandler.connect(extraServer.value, extraUser.value, pw);
+      extraUser.value = "";
+      renderExtraAccounts();
+      status.textContent = "Weiteres Konto verbunden.";
+    } catch {
+      status.textContent = "Weiteres Konto konnte nicht verbunden werden.";
+    } finally {
+      extraConnect.disabled = false;
+    }
+  };
   $<HTMLButtonElement>("#pref-test-sound").onclick = () => playNotificationChime();
   profileSave.onclick = async () => {
     if (!profileHandler) return;
@@ -396,6 +578,32 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       status.textContent = "Profil konnte nicht exportiert werden.";
     });
   };
+  $<HTMLButtonElement>("#theme-pack-import-button").onclick = () => themeFile.click();
+  themeFile.onchange = async () => {
+    const request = ++importRequest;
+    const selected = themeFile.files?.[0];
+    themeFile.value = "";
+    if (!selected) return;
+    try {
+      if (selected.size > 32_768) throw new Error("Theme file too large");
+      const raw = JSON.parse(await selected.text());
+      if (request !== importRequest || !dialog.open || saving) return;
+      const pack = parseThemePack(raw, prefDraft);
+      if (!pack) throw new Error("Invalid theme pack");
+      preview(pack.appearance, pack.preferences);
+      renderSnippets();
+      showPage("appearance");
+      status.textContent = "Theme-Paket geladen. Mit Übernehmen speichern.";
+    } catch {
+      if (request === importRequest && dialog.open) status.textContent = "Diese Datei ist kein gültiges KoalaChat-Theme-Paket.";
+    }
+  };
+  $<HTMLButtonElement>("#theme-pack-export").onclick = () => {
+    const content = serializeThemePack(draft, prefDraft);
+    void platform.download("KoalaChat-Theme.koalatheme.json", new TextEncoder().encode(content)).catch(() => {
+      status.textContent = "Theme-Paket konnte nicht exportiert werden.";
+    });
+  };
   $("#settings-user").textContent = user;
   $("#settings-homeserver").textContent = homeserver;
   $("#settings-device").textContent = device;
@@ -405,7 +613,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   submit.onclick = async () => {
     saving = true;
-    const allInputs = Array.from(dialog.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement>("button, select, input"));
+    const allInputs = Array.from(dialog.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement | HTMLTextAreaElement>("button, select, input, textarea"));
     for (const input of allInputs) input.disabled = true;
     try {
       await save(draft, prefDraft);
@@ -416,6 +624,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       saving = false;
       for (const input of allInputs) input.disabled = false;
       clearAccent.disabled = !prefDraft.customAccent;
+      clearThemeColors.disabled = !prefDraft.customBg && !prefDraft.customOwnBubble && !prefDraft.customOtherBubble;
     }
   };
 }

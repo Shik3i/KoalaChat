@@ -54,6 +54,23 @@ export type Conversation = {
 
 export type Contact = { id: string; name: string; avatarUrl?: string; accountId?: string };
 
+export type ProviderCapabilities = {
+  e2ee: boolean;
+  reactions: boolean;
+  typing: boolean;
+  profileEdit: boolean;
+  directorySearch: boolean;
+  deviceVerification: boolean;
+  keyBackup: boolean;
+};
+
+export interface ChatProvider extends Connector {
+  readonly providerId: string;
+  readonly homeserver?: string;
+  readonly capabilities: ProviderCapabilities;
+  stop?(): void;
+}
+
 export const attachmentLimit = 25 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 

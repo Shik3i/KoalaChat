@@ -34,7 +34,7 @@ export function createMessageArticle(
   const item = document.createElement("article");
   item.dataset.eventId = message.id;
   item.tabIndex = -1;
-  const mine = message.sender === context.account();
+  const mine = message.sender === connector.account;
   item.classList.toggle("outgoing", mine);
   item.classList.toggle("grouped", Boolean(grouped));
   item.oncontextmenu = (event) => {
