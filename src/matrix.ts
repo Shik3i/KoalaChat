@@ -1,6 +1,6 @@
 import {
   AuthType, ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
-  MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, SyncState, Visibility,
+  MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
@@ -63,6 +63,8 @@ async function identityKey(parts: string[]): Promise<string> {
 
 export class MatrixConnector implements Connector {
   private synced = false;
+  private readonly roomSnapshots = new Map<string, Conversation>();
+  private readonly messageSnapshots = new WeakMap<MatrixEvent, { inputs: unknown[]; message: Message }>();
   private readonly recentDirectRooms = new Map<string, string>();
   private readonly openingDirect = new Map<string, Promise<{ room: string; created: boolean }>>();
   private directWrites: Promise<void> = Promise.resolve();
@@ -121,23 +123,46 @@ export class MatrixConnector implements Connector {
       expired();
     });
     client.on(ClientEvent.Sync, (state) => {
+      const wasSynced = connector.synced;
       connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
+      if (wasSynced !== connector.synced) connector.roomSnapshots.clear();
       if (state === SyncState.Prepared) refreshTrust();
       update();
     });
-    client.on(ClientEvent.Room, update);
-    client.on(ClientEvent.AccountData, update);
-    client.on(RoomEvent.Name, update);
-    client.on(RoomEvent.Tags, update);
-    client.on(RoomEvent.AccountData, update);
-    client.on(RoomEvent.Timeline, update);
-    client.on(RoomEvent.TimelineReset, update);
-    client.on(RoomEvent.Redaction, update);
-    client.on(RoomEvent.RedactionCancelled, update);
-    client.on(RoomEvent.Receipt, update);
-    client.on(RoomEvent.MyMembership, update);
-    client.on(MatrixEventEvent.Decrypted, update);
-    client.on(MatrixEventEvent.Replaced, update);
+    const roomChanged = (room?: Room) => {
+      if (room) connector.roomSnapshots.delete(room.roomId);
+      update();
+    };
+    const eventChanged = (event: MatrixEvent, room?: Room) => {
+      const id = room?.roomId ?? event.getRoomId();
+      if (id) connector.roomSnapshots.delete(id);
+      update();
+    };
+    client.on(ClientEvent.Room, (room) => {
+      room.on(RoomEvent.UnreadNotifications, () => roomChanged(room));
+      roomChanged(room);
+    });
+    client.on(ClientEvent.AccountData, (event) => {
+      if (event.getType() === EventType.Direct) connector.roomSnapshots.clear();
+      update();
+    });
+    client.on(RoomEvent.Name, roomChanged);
+    client.on(RoomEvent.Tags, eventChanged);
+    client.on(RoomEvent.AccountData, eventChanged);
+    client.on(RoomEvent.Timeline, eventChanged);
+    client.on(RoomEvent.TimelineReset, roomChanged);
+    client.on(RoomEvent.Redaction, eventChanged);
+    client.on(RoomEvent.RedactionCancelled, eventChanged);
+    client.on(RoomEvent.Receipt, eventChanged);
+    client.on(RoomEvent.LocalEchoUpdated, eventChanged);
+    client.on(RoomEvent.MyMembership, roomChanged);
+    client.on(RoomMemberEvent.Name, (event) => event && eventChanged(event));
+    client.on(RoomStateEvent.Members, (_event, state) => {
+      connector.roomSnapshots.delete(state.roomId);
+      update();
+    });
+    client.on(MatrixEventEvent.Decrypted, (event) => eventChanged(event));
+    client.on(MatrixEventEvent.Replaced, (event) => eventChanged(event));
     void client.startClient({ initialSyncLimit: 50 }).catch(update);
     return connector;
   }
@@ -438,6 +463,8 @@ export class MatrixConnector implements Connector {
     const direct = this.directRoomOwners();
     return this.client.getRooms().filter((room) => !room.isSpaceRoom() && ["join", "invite"].includes(room.getMyMembership()))
       .map((room) => {
+        const cached = this.roomSnapshots.get(room.roomId);
+        if (cached) return cached;
         const timeline = room.getLiveTimeline();
         const events = timeline.getEvents();
         const joined = room.getMyMembership() === "join";
@@ -460,26 +487,34 @@ export class MatrixConnector implements Connector {
         const messages = events.flatMap((event): Message[] => {
           if (event.status || event.isRelation(RelationType.Replace) || event.isRedacted() ||
               (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
-          const id = event.getId() ?? "";
+          const id = event.getId();
+          if (!id) return [];
           const related = room.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
           const replacement = latestReplacement(event, [...(timelineEdits.get(id) ?? []), ...related]);
           const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent() ?? {};
           const sender = event.getSender() ?? "";
           const replyTo = typeof event.replyEventId === "string" ? event.replyEventId : undefined;
           const failure = event.decryptionFailureReason;
+          const senderName = room.getMember(sender)?.name;
+          const missingKeys = event.isDecryptionFailure();
+          const canReply = this.canReplyTo(event);
+          const canEdit = content.msgtype === MsgType.Text && this.canEdit(event);
+          const canRemove = this.canRemove(event);
+          const readBy = sender === this.account ? readers.get(id)?.sort() : undefined;
+          const inputs = [id, content, sender, senderName, replyTo, missingKeys, failure, canReply, canEdit, canRemove,
+            Boolean(replacement), readBy?.join("\u0000")];
+          const previous = this.messageSnapshots.get(event);
+          if (previous && inputs.every((value, index) => value === previous.inputs[index])) return [previous.message];
           const message: Message = {
-            id, sender, senderName: room.getMember(sender)?.name, timestamp: event.getTs(),
+            id, sender, senderName, timestamp: event.getTs(),
             body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
-            missingKeys: event.isDecryptionFailure(),
+            missingKeys,
             trustIssue: failure === DecryptionFailureCode.MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE ? "recipient" :
               failure === DecryptionFailureCode.UNSIGNED_SENDER_DEVICE ? "sender" :
               failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
-            replyTo, canReply: this.canReplyTo(event),
-            canEdit: content.msgtype === MsgType.Text && this.canEdit(event), edited: Boolean(replacement),
-            canRemove: this.canRemove(event),
+            replyTo, canReply, canEdit, canRemove, edited: Boolean(replacement), readBy,
           };
-          if (message.sender === this.account) message.readBy = readers.get(message.id)?.sort();
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
           }
@@ -494,6 +529,7 @@ export class MatrixConnector implements Connector {
               previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
             };
           }
+          this.messageSnapshots.set(event, { inputs, message });
           return [message];
         });
         const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
@@ -505,7 +541,7 @@ export class MatrixConnector implements Connector {
         const directUser = this.directContact(room, direct);
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
-        return {
+        const snapshot: Conversation = {
           id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
           unsupportedEncryption: Boolean(encryption && encryption.getContent().algorithm !== algorithm),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
@@ -521,6 +557,8 @@ export class MatrixConnector implements Connector {
           readPositionTarget: latestMessage !== readPosition ? latestMessage : undefined,
           messages,
         };
+        this.roomSnapshots.set(room.roomId, snapshot);
+        return snapshot;
       });
   }
 
@@ -588,6 +626,7 @@ export class MatrixConnector implements Connector {
 
   private rememberDirect(room: string, user: string) {
     this.recentDirectRooms.set(room, user);
+    this.roomSnapshots.delete(room);
     this.directWrites = this.directWrites.catch(() => {}).then(async () => {
       const existing = this.client.getAccountData(EventType.Direct)?.getContent() ?? {};
       const roomIds = Array.isArray(existing[user]) ? existing[user] : [];
@@ -629,11 +668,15 @@ export class MatrixConnector implements Connector {
     if (!this.ready || room?.getMyMembership() !== "join") return;
     const timeline = room.getLiveTimeline();
     if (timeline.getPaginationToken(Direction.Backward)) {
+      const previousStart = timeline.getEvents()[0];
       await this.client.paginateEventTimeline(timeline, { backwards: true, limit: 30 });
-      await Promise.all(timeline.getEvents().flatMap((event) => {
+      const events = timeline.getEvents();
+      const index = previousStart ? events.indexOf(previousStart) : -1;
+      await Promise.all((index < 0 ? events : events.slice(0, index)).flatMap((event) => {
         const replacement = event.replacingEvent();
         return replacement ? [event, replacement] : [event];
       }).map((event) => this.client.decryptEventIfNeeded(event)));
+      this.roomSnapshots.delete(roomId);
     }
   }
 

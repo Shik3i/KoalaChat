@@ -1,0 +1,216 @@
+import type { Message } from "./connector";
+
+type Anchor = { id: string; offset: number } | "end";
+type Row = { node: HTMLElement; revision: string };
+
+const virtualThreshold = 120;
+const estimatedHeight = 112;
+const emptyMessages: Message[] = [];
+
+export class VirtualTimeline {
+  private readonly before = this.spacer();
+  private readonly after = this.spacer();
+  private readonly nodes = new Map<string, Row>();
+  private readonly roomPositions = new Map<string, { anchor: Anchor; heights: Map<string, number> }>();
+  private readonly observer: ResizeObserver;
+  private heights = new Map<string, number>();
+  private offsets = [0];
+  private indices = new Map<string, number>();
+  private messages = emptyMessages;
+  private room?: string;
+  private readPosition?: string;
+  private ready = false;
+  private scrollFrame?: number;
+
+  constructor(private readonly scroller: HTMLElement,
+    private readonly renderMessage: (room: string, message: Message, quoted?: Message) => HTMLElement,
+    private readonly updated: () => void, private readonly loadEarlier: () => void) {
+    scroller.append(this.before, this.after);
+    this.observer = new ResizeObserver((entries) => {
+      const anchor = this.capture();
+      let changed = false;
+      for (const { target, borderBoxSize } of entries) {
+        const node = target as HTMLElement;
+        const id = node.dataset.timelineEvent!;
+        const height = borderBoxSize[0]?.blockSize ?? node.offsetHeight;
+        if (height > 0 && this.nodes.get(id)?.node === node && this.heights.get(id) !== height) {
+          this.heights.set(id, height);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.measureOffsets();
+        this.restore(anchor);
+      }
+    });
+    scroller.addEventListener("scroll", () => {
+      if (this.scrollFrame !== undefined) return;
+      this.scrollFrame = requestAnimationFrame(() => {
+        this.scrollFrame = undefined;
+        this.renderAt(scroller.scrollTop);
+      });
+    }, { passive: true });
+    scroller.addEventListener("wheel", (event) => {
+      if (event.deltaY < 0 && scroller.scrollTop < 64) this.loadEarlier();
+    }, { passive: true });
+    scroller.addEventListener("keydown", (event) => this.navigate(event));
+  }
+
+  set(room: string | undefined, messages: Message[] | undefined, readPosition: string | undefined, ready: boolean) {
+    const items = messages ?? emptyMessages;
+    const sameRoom = this.room === room;
+    if (sameRoom && this.messages === items && this.readPosition === readPosition && this.ready === ready) return;
+    let anchor = this.capture();
+    if (!sameRoom) {
+      if (this.room) {
+        this.roomPositions.delete(this.room);
+        this.roomPositions.set(this.room, { anchor, heights: this.heights });
+        if (this.roomPositions.size > 8) this.roomPositions.delete(this.roomPositions.keys().next().value!);
+      }
+      const previous = room ? this.roomPositions.get(room) : undefined;
+      anchor = previous?.anchor ?? "end";
+      this.heights = previous?.heights ?? new Map();
+      for (const row of this.nodes.values()) this.remove(row.node);
+      this.nodes.clear();
+    }
+    this.room = room;
+    this.messages = items;
+    this.readPosition = readPosition;
+    this.ready = ready;
+    this.indices = new Map(items.map((message, index) => [message.id, index]));
+    for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
+    this.measureOffsets();
+    this.restore(anchor);
+  }
+
+  focusMessage(id: string): boolean {
+    const index = this.indices.get(id);
+    if (index === undefined) return false;
+    if (!this.nodes.has(id)) {
+      const offset = this.offsets[index];
+      this.renderAt(offset);
+      this.scroller.scrollTop = offset;
+    }
+    const article = this.nodes.get(id)?.node.querySelector("article");
+    article?.focus({ preventScroll: true });
+    article?.scrollIntoView({ block: "nearest" });
+    return Boolean(article);
+  }
+
+  private navigate(event: KeyboardEvent) {
+    const direction = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!direction || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.target;
+    if (target !== this.scroller && !(target instanceof HTMLElement && target.tagName === "ARTICLE")) return;
+    const current = target instanceof HTMLElement && target.dataset.eventId ? this.indices.get(target.dataset.eventId) : undefined;
+    const fallback = this.indexAt(this.scroller.scrollTop);
+    const next = this.messages[current === undefined ? fallback : current + direction];
+    if (!next && direction < 0) this.loadEarlier();
+    if (next && this.focusMessage(next.id)) event.preventDefault();
+  }
+
+  private spacer() {
+    const node = document.createElement("div");
+    node.className = "timeline-spacer";
+    node.setAttribute("aria-hidden", "true");
+    return node;
+  }
+
+  private measureOffsets() {
+    const offsets = [0];
+    for (const message of this.messages) offsets.push(offsets.at(-1)! + (this.heights.get(message.id) ?? estimatedHeight));
+    this.offsets = offsets;
+  }
+
+  private indexAt(offset: number): number {
+    let first = 0;
+    let last = Math.max(0, this.messages.length - 1);
+    while (first < last) {
+      const middle = Math.floor((first + last) / 2);
+      if (this.offsets[middle + 1] <= offset) first = middle + 1;
+      else last = middle;
+    }
+    return first;
+  }
+
+  private capture(): Anchor {
+    const { scrollTop, scrollHeight, clientHeight } = this.scroller;
+    if (!this.messages.length || scrollHeight - scrollTop - clientHeight < 80) return "end";
+    const index = this.indexAt(scrollTop);
+    return { id: this.messages[index].id, offset: scrollTop - this.offsets[index] };
+  }
+
+  private restore(anchor: Anchor) {
+    const index = anchor === "end" ? undefined : this.indices.get(anchor.id);
+    const offset = index === undefined ? Math.max(0, this.offsets.at(-1)! - this.scroller.clientHeight) :
+      this.offsets[index] + (anchor === "end" ? 0 : anchor.offset);
+    this.renderAt(offset);
+    this.scroller.scrollTop = index === undefined ? this.scroller.scrollHeight : offset;
+  }
+
+  private remove(node: HTMLElement) {
+    this.observer.unobserve(node);
+    node.remove();
+  }
+
+  private renderAt(offset: number) {
+    const height = this.scroller.clientHeight;
+    const virtual = this.messages.length > virtualThreshold;
+    const overscan = Math.max(height, 500);
+    const start = virtual ? this.indexAt(Math.max(0, offset - overscan)) : 0;
+    const end = virtual ? this.indexAt(offset + height + overscan) + 1 : this.messages.length;
+    this.before.style.height = `${this.offsets[start]}px`;
+    this.after.style.height = `${this.offsets.at(-1)! - this.offsets[end]}px`;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const activeRow = active?.closest<HTMLElement>("[data-timeline-event]");
+    const activeId = activeRow?.dataset.timelineEvent;
+    const activeIndex = activeId ? this.indices.get(activeId) : undefined;
+    for (const [id, row] of this.nodes) {
+      const index = this.indices.get(id);
+      if (index !== undefined && index >= start && index < end) continue;
+      if (id === activeId) this.scroller.focus({ preventScroll: true });
+      this.remove(row.node);
+      this.nodes.delete(id);
+    }
+    let insertBefore = this.before.nextElementSibling;
+    for (let index = start; index < end; index++) {
+      const message = this.messages[index];
+      const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
+      const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
+      const marked = message.id === this.readPosition;
+      const revision = JSON.stringify([message, quoted, marked, this.ready]);
+      let row = this.nodes.get(message.id);
+      if (row?.revision !== revision) {
+        const node = document.createElement("div");
+        node.className = "timeline-row";
+        node.dataset.timelineEvent = message.id;
+        const article = this.renderMessage(this.room!, message, quoted);
+        node.append(article);
+        if (marked) {
+          const marker = document.createElement("div");
+          marker.className = "read-position";
+          marker.textContent = "Gespeicherte Leseposition";
+          node.append(marker);
+        }
+        this.scroller.insertBefore(node, row?.node ?? insertBefore);
+        if (row) {
+          const controls = "button, a[href]";
+          const focusIndex = activeIndex === index ? Array.from(row.node.querySelectorAll(controls)).indexOf(active!) : -1;
+          this.remove(row.node);
+          if (activeIndex === index) {
+            const replacement = focusIndex < 0 ? article : article.querySelectorAll<HTMLElement>(controls)[focusIndex] ?? article;
+            replacement.focus({ preventScroll: true });
+          }
+        }
+        row = { node, revision };
+        this.nodes.set(message.id, row);
+        this.observer.observe(node);
+        insertBefore = node.nextElementSibling;
+      } else {
+        if (row.node !== insertBefore) this.scroller.insertBefore(row.node, insertBefore);
+        insertBefore = row.node.nextElementSibling;
+      }
+    }
+    this.updated();
+  }
+}

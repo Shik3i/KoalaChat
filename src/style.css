@@ -196,8 +196,10 @@ summary::-webkit-details-marker { display: none; }
 .empty-icon svg { width: 2.6rem; height: 2.6rem; }
 .history-bar { text-align: center; padding: .48rem 0 0; }
 .history-bar button { color: var(--muted); background: transparent; border-color: transparent; font-size: .79rem; }
-#timeline { flex: 1; min-height: 0; overflow-y: auto; padding: .8rem clamp(.8rem, 2.6vw, 2rem); display: flex; flex-direction: column; }
+#timeline { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: .8rem clamp(.8rem, 2.6vw, 2rem); display: flex; flex-direction: column; }
 #timeline::before { content: ""; margin-top: auto; }
+.timeline-row, .timeline-spacer { flex: none; }
+.timeline-row { display: flow-root; }
 #timeline article, #composer, #send-status { width: min(100%, var(--reading)); margin-inline: auto; }
 #timeline article {
   width: fit-content;

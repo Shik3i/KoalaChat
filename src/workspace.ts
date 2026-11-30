@@ -107,7 +107,7 @@ export const workspace = `
       <button id="open-room-recovery" type="button">Fehlende Raumschlüssel wiederherstellen</button>
     </div>
     <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
-    <div id="timeline" aria-label="Nachrichten" hidden></div>
+    <div id="timeline" role="region" aria-label="Nachrichten" tabindex="0" hidden></div>
     <form id="composer" hidden>
       <div id="composer-relation" class="composer-relation" hidden>
         <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>

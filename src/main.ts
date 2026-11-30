@@ -7,6 +7,7 @@ import type { Platform } from "./platform";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
+import { VirtualTimeline } from "./virtual-timeline";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
@@ -32,8 +33,7 @@ let stateKey: string;
 let busy = false;
 let writeQueue: Promise<void> = Promise.resolve();
 let visibleRoom: string | undefined;
-let timelineRevision = "";
-let timelineRoom: string | undefined;
+let timeline: VirtualTimeline;
 let allowFile = false;
 let selected: Conversation | undefined;
 let roomList: Conversation[] = [];
@@ -123,14 +123,22 @@ async function open(session: Session) {
   applyAppearance(state.appearance);
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   let expired = false;
+  let renderFrame: number | undefined;
   const sessionConnector = await MatrixConnector.open(session, stateKey, () => {
-    if (element("rooms")) render();
+    if (!element("rooms") || renderFrame !== undefined) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = undefined;
+      render();
+    });
   }, () => {
     expired = true;
     if (element("expired-session")) element("expired-session").hidden = false;
   });
   connector = sessionConnector;
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
+  timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
+    if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
+  });
   const trustNotice = element("device-trust-notice");
   trustNotice.querySelector("button")!.onclick = () => {
     element("open-settings").click();
@@ -816,34 +824,8 @@ function render() {
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
     loadComposer(current);
   }
-  const messages = selected?.messages ?? [];
-  element("missing-room-keys").hidden = !fresh || !messages.some((message) => message.missingKeys && !message.trustIssue);
-  const readPosition = selected?.readPosition;
-  const revision = JSON.stringify([selected?.id, fresh, readPosition, messages]);
-  if (revision !== timelineRevision) {
-    const timeline = element("timeline");
-    const nearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 100;
-    const first = timeline.firstElementChild as HTMLElement | null;
-    const sameRoom = timelineRoom === selected?.id;
-    const older = sameRoom && first?.dataset.eventId && messages[0]?.id !== first.dataset.eventId;
-    const firstOffset = first?.offsetTop ?? 0;
-    const scroll = timeline.scrollTop;
-    const byId = new Map(messages.map((message) => [message.id, message]));
-    timeline.replaceChildren(...messages.flatMap((message) => {
-      const article = renderMessage(selected!.id, message, message.replyTo ? byId.get(message.replyTo) : undefined);
-      if (message.id !== readPosition) return [article];
-      const marker = document.createElement("div");
-      marker.className = "read-position";
-      marker.textContent = "Gespeicherte Leseposition";
-      return [article, marker];
-    }));
-    const anchor = older && Array.from(timeline.children).find((child) =>
-      (child as HTMLElement).dataset.eventId === first?.dataset.eventId) as HTMLElement | undefined;
-    if (anchor) timeline.scrollTop = scroll + anchor.offsetTop - firstOffset;
-    else if (!sameRoom || nearBottom) timeline.scrollTop = timeline.scrollHeight;
-    timelineRevision = revision;
-    timelineRoom = selected?.id;
-  }
+  element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
+  timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
   updateControls();
 }
 
@@ -930,7 +912,12 @@ function updateControls() {
   element("composer-relation-text").textContent = excerpt(target);
   element<HTMLButtonElement>("cancel-relation").disabled = sending || Boolean(current?.pending);
   element("cancel-relation").setAttribute("aria-label", current?.editing ? "Bearbeitung abbrechen" : "Antwortbezug entfernen");
-  const locked = sending || !room?.canSend || Boolean(current?.pending || current?.editing);
+  updateMessageActions();
+}
+
+function updateMessageActions() {
+  const current = draft();
+  const locked = busy || attachmentQueue.busy || !selected?.canSend || Boolean(current?.pending || current?.editing);
   for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) {
     button.disabled = locked || Boolean(button.dataset.removal && removing.has(button.dataset.removal));
   }
@@ -1121,9 +1108,7 @@ function renderMessage(room: string, message: Message, quoted?: Message): HTMLEl
 }
 
 function jumpToMessage(id: string) {
-  const target = element("timeline").querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`);
-  target?.focus({ preventScroll: true });
-  target?.scrollIntoView({ block: "nearest" });
+  if (!timeline.focusMessage(id)) status("Die Bezugsnachricht ist noch nicht geladen.");
 }
 
 let mediaRequest = 0;
