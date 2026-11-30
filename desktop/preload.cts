@@ -2,11 +2,15 @@ import { contextBridge, ipcRenderer } from "electron";
 
 let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
+let openRoomHandler: ((roomId: string) => void) | undefined;
 ipcRenderer.on("drafts:close-request", (_event, id: number) => {
   void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
     .then((saved) => ipcRenderer.invoke("drafts:close-result", id, saved)).catch(() => {});
 });
 ipcRenderer.on("drafts:close-cancelled", () => cancelClose?.());
+ipcRenderer.on("notification:open-room", (_event, roomId: unknown) => {
+  if (typeof roomId === "string") openRoomHandler?.(roomId);
+});
 
 contextBridge.exposeInMainWorld("koalaPlatform", {
   load: (key: string) => ipcRenderer.invoke("vault:load", key),
@@ -22,7 +26,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
   downloadMedia: (url: string) => ipcRenderer.invoke("session:download-media", url),
-  notify: (title: string, body: string) => ipcRenderer.invoke("platform:notify", title, body),
+  notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
+  onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
+  configureDesktop: (config: { closeToTray: boolean }) => ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
   readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),

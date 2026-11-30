@@ -11,7 +11,9 @@ export interface Platform {
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
   downloadMedia?(url: string): Promise<Uint8Array>;
-  notify?(title: string, body: string): Promise<void>;
+  notify?(title: string, body: string, roomId?: string): Promise<void>;
+  onOpenRoom?(handler: (roomId: string) => void): void;
+  configureDesktop?(config: { closeToTray: boolean }): Promise<void>;
   setBadge?(count: number): Promise<void>;
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;
   readAttachment(scope: string, id: string): Promise<Uint8Array>;

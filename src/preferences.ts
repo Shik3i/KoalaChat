@@ -17,6 +17,11 @@ export type Preferences = {
   autoLoadImages: boolean;
   compressImages: boolean;
   sendTyping: boolean;
+  closeToTray: boolean;
+  notificationSound: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
 };
 
 export const defaultPreferences: Preferences = {
@@ -32,6 +37,11 @@ export const defaultPreferences: Preferences = {
   autoLoadImages: true,
   compressImages: false,
   sendTyping: true,
+  closeToTray: true,
+  notificationSound: true,
+  quietHoursEnabled: false,
+  quietHoursStart: "22:00",
+  quietHoursEnd: "07:00",
 };
 
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
@@ -66,6 +76,16 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.compressImages : defaultPreferences.compressImages,
     sendTyping: typeof input.sendTyping === "boolean"
       ? input.sendTyping : defaultPreferences.sendTyping,
+    closeToTray: typeof input.closeToTray === "boolean"
+      ? input.closeToTray : defaultPreferences.closeToTray,
+    notificationSound: typeof input.notificationSound === "boolean"
+      ? input.notificationSound : defaultPreferences.notificationSound,
+    quietHoursEnabled: typeof input.quietHoursEnabled === "boolean"
+      ? input.quietHoursEnabled : defaultPreferences.quietHoursEnabled,
+    quietHoursStart: typeof input.quietHoursStart === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.quietHoursStart)
+      ? input.quietHoursStart : defaultPreferences.quietHoursStart,
+    quietHoursEnd: typeof input.quietHoursEnd === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.quietHoursEnd)
+      ? input.quietHoursEnd : defaultPreferences.quietHoursEnd,
   };
 }
 

@@ -1,3 +1,4 @@
+import { playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
 import { icon } from "./workspace";
@@ -116,6 +117,16 @@ export const settingsTemplate = `
             </select>
           </label>
           <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> Nachrichtentext in System-Benachrichtigungen anzeigen</label>
+          <div class="accent-picker-row">
+            <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> Benachrichtigungston abspielen</label>
+            <button id="pref-test-sound" type="button">Ton testen</button>
+          </div>
+          <label class="setting-checkbox"><input id="pref-quiet-hours" type="checkbox"> Ruhezeiten (Nicht stören) aktivieren</label>
+          <div class="custom-appearance-grid">
+            <label class="setting-field"><span>Ruhezeit Beginn</span><input id="pref-quiet-start" type="time" value="22:00"></label>
+            <label class="setting-field"><span>Ruhezeit Ende</span><input id="pref-quiet-end" type="time" value="07:00"></label>
+          </div>
+          <label class="setting-checkbox"><input id="pref-close-tray" type="checkbox" checked> Beim Schließen in das System-Tray minimieren</label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> Vorschau-Bilder direkt im Chatverlauf laden</label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> Große Bilder vor dem Versand automatisch auf max. 1920 px verkleinern</label>
           <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> Tipp-Indikator („schreibt …“) senden</label>
@@ -230,6 +241,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
   const notifications = $<HTMLSelectElement>("#pref-notifications");
   const notificationPreview = $<HTMLInputElement>("#pref-notification-preview");
+  const notificationSound = $<HTMLInputElement>("#pref-notification-sound");
+  const quietHoursEnabled = $<HTMLInputElement>("#pref-quiet-hours");
+  const quietHoursStart = $<HTMLInputElement>("#pref-quiet-start");
+  const quietHoursEnd = $<HTMLInputElement>("#pref-quiet-end");
+  const closeToTray = $<HTMLInputElement>("#pref-close-tray");
   const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
   const compressImages = $<HTMLInputElement>("#pref-compress-images");
   const sendTyping = $<HTMLInputElement>("#pref-send-typing");
@@ -271,6 +287,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     longMode.value = prefs.longMessageMode;
     notifications.value = prefs.desktopNotifications;
     notificationPreview.checked = prefs.notificationPreview;
+    notificationSound.checked = prefs.notificationSound;
+    quietHoursEnabled.checked = prefs.quietHoursEnabled;
+    quietHoursStart.value = prefs.quietHoursStart;
+    quietHoursEnd.value = prefs.quietHoursEnd;
+    closeToTray.checked = prefs.closeToTray;
     autoLoadImages.checked = prefs.autoLoadImages;
     compressImages.checked = prefs.compressImages;
     sendTyping.checked = prefs.sendTyping;
@@ -289,6 +310,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,
       notificationPreview: notificationPreview.checked,
+      notificationSound: notificationSound.checked,
+      quietHoursEnabled: quietHoursEnabled.checked,
+      quietHoursStart: quietHoursStart.value,
+      quietHoursEnd: quietHoursEnd.value,
+      closeToTray: closeToTray.checked,
       autoLoadImages: autoLoadImages.checked,
       compressImages: compressImages.checked,
       sendTyping: sendTyping.checked,
@@ -314,9 +340,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (value) preview(value, prefDraft);
   };
   for (const input of [chatStyle, sidebarWidth, groupMessages, sendKey, longMode, notifications, notificationPreview,
+      notificationSound, quietHoursEnabled, quietHoursStart, quietHoursEnd, closeToTray,
       autoLoadImages, compressImages, sendTyping, allowUnverified]) {
     input.onchange = () => preview(draft, readPrefs());
   }
+  $<HTMLButtonElement>("#pref-test-sound").onclick = () => playNotificationChime();
   profileSave.onclick = async () => {
     if (!profileHandler) return;
     profileSave.disabled = true;

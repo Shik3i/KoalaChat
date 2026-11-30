@@ -1,8 +1,9 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
+import { createAppIconPng, createBadgePng } from "./icon.cjs";
 import { assertSafeExternalUrl, login, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
@@ -46,8 +47,41 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(open);
 }
 
+type WindowBounds = { x?: number; y?: number; width: number; height: number; maximized?: boolean };
+
+function loadWindowBounds(file: string): WindowBounds {
+  const fallback: WindowBounds = { width: 1120, height: 760 };
+  if (process.env.KOALA_LAB_PROFILE) return fallback;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<WindowBounds>;
+    const width = typeof parsed.width === "number" && parsed.width >= 720 && parsed.width <= 4096 ? parsed.width : 1120;
+    const height = typeof parsed.height === "number" && parsed.height >= 540 && parsed.height <= 4096 ? parsed.height : 760;
+    const hasCoords = typeof parsed.x === "number" && typeof parsed.y === "number" && Number.isFinite(parsed.x) && Number.isFinite(parsed.y);
+    const onDisplay = hasCoords && screen.getAllDisplays().some((d) => {
+      const b = d.workArea;
+      return parsed.x! + width > b.x + 80 && parsed.x! < b.x + b.width - 80 &&
+        parsed.y! + height > b.y + 80 && parsed.y! < b.y + b.height - 80;
+    });
+    return {
+      width, height,
+      ...(onDisplay ? { x: parsed.x, y: parsed.y } : {}),
+      maximized: Boolean(parsed.maximized),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+let tray: Tray | undefined;
+let quitting = false;
+
 async function open() {
   const assets = resolve(__dirname, "../dist");
+  const windowStateFile = join(app.getPath("userData"), "window-state.json");
+  const initialBounds = loadWindowBounds(windowStateFile);
+  const appIcon = nativeImage.createFromBuffer(createAppIconPng(64));
+  let closeToTray = !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1";
+  app.on("before-quit", () => { quitting = true; });
   protocol.handle("koala", async (request) => {
     const url = new URL(request.url);
     if (url.host !== "app" || request.method !== "GET") return new Response(null, { status: 403 });
@@ -64,12 +98,44 @@ async function open() {
   });
 
   const window = new BrowserWindow({
-    width: 1120, height: 760, minWidth: 720, minHeight: 540, backgroundColor: "#14151e",
+    ...initialBounds,
+    minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
     },
   });
+  if (initialBounds.maximized) window.maximize();
+  if (!process.env.KOALA_LAB_PROFILE) {
+    let boundsTimer: NodeJS.Timeout | undefined;
+    const scheduleBoundsSave = () => {
+      if (boundsTimer) clearTimeout(boundsTimer);
+      boundsTimer = setTimeout(() => {
+        if (window.isDestroyed()) return;
+        const maximized = window.isMaximized();
+        const rect = maximized ? window.getNormalBounds() : window.getBounds();
+        writeFileSync(windowStateFile, JSON.stringify({ ...rect, maximized }), { mode: 0o600 });
+      }, 250);
+    };
+    window.on("resize", scheduleBoundsSave);
+    window.on("move", scheduleBoundsSave);
+  }
+  const restoreWindow = () => {
+    if (window.isDestroyed()) return;
+    if (!window.isVisible()) window.show();
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  };
+  if (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") {
+    tray = new Tray(nativeImage.createFromBuffer(createAppIconPng(32)));
+    tray.setToolTip("KoalaChat");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "KoalaChat öffnen", click: restoreWindow },
+      { type: "separator" },
+      { label: "Beenden", click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on("click", restoreWindow);
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
@@ -124,7 +190,14 @@ async function open() {
   let closeRequest: { id: number; timeout: NodeJS.Timeout } | undefined;
   let closeApproved = false;
   window.on("close", (event) => {
-    if (closeApproved || !active || window.webContents.isCrashed()) return;
+    if (closeApproved || window.webContents.isCrashed()) return;
+    if (quitting && !active) return;
+    if (closeToTray && !quitting && !active) {
+      event.preventDefault();
+      window.hide();
+      return;
+    }
+    if (!active) return;
     event.preventDefault();
     if (closeRequest) return;
     const id = ++closeId;
@@ -145,6 +218,10 @@ async function open() {
     clearTimeout(closeRequest.timeout);
     closeRequest = undefined;
     if (saved === true) {
+      if (closeToTray && !quitting && tray) {
+        window.hide();
+        return;
+      }
       closeApproved = true;
       setImmediate(() => window.close());
     }
@@ -278,22 +355,38 @@ async function open() {
     }
     return bytes;
   });
-  ipcMain.handle("platform:notify", (event, title: unknown, body: unknown) => {
+  ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown) => {
     validateSender(event);
-    if (process.env.KOALA_LAB_PROFILE || typeof title !== "string" || typeof body !== "string" ||
-        !Notification.isSupported()) return;
-    const note = new Notification({ title: title.slice(0, 120), body: body.slice(0, 280) });
+    if ((process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1") ||
+        typeof title !== "string" || typeof body !== "string" || !Notification.isSupported()) return;
+    const note = new Notification({ title: title.slice(0, 120), body: body.slice(0, 280), icon: appIcon });
     note.on("click", () => {
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
+      restoreWindow();
+      if (typeof roomId === "string" && roomId.length > 0 && roomId.length <= 256) {
+        window.webContents.send("notification:open-room", roomId);
+      }
     });
     note.show();
+  });
+  ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
+    validateSender(event);
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
+    const raw = (cfg as { closeToTray?: unknown }).closeToTray;
+    if (typeof raw === "boolean") {
+      closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && raw;
+    }
   });
   ipcMain.handle("platform:badge", (event, count: unknown) => {
     validateSender(event);
     if (process.env.KOALA_LAB_PROFILE || typeof count !== "number" || !Number.isFinite(count)) return;
-    app.setBadgeCount(Math.max(0, Math.min(9999, Math.trunc(count))));
+    const clean = Math.max(0, Math.min(9999, Math.trunc(count)));
+    app.setBadgeCount(clean);
+    if (process.platform === "win32" && !window.isDestroyed()) {
+      window.setOverlayIcon(
+        clean > 0 ? nativeImage.createFromBuffer(createBadgePng(clean)) : null,
+        clean > 0 ? `${clean} ungelesene Nachrichten` : "",
+      );
+    }
   });
   for (const action of ["load", "save"]) {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {
@@ -339,11 +432,10 @@ async function open() {
     }
     forgetSession();
   });
-  app.on("second-instance", () => {
-    if (window.isMinimized()) window.restore();
-    window.focus();
-  });
+  app.on("second-instance", restoreWindow);
   await window.loadURL(entry);
 }
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => {
+  if (!tray || quitting || (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1")) app.quit();
+});

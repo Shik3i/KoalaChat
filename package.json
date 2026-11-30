@@ -10,6 +10,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p tsconfig.desktop.json --noEmit",
     "build": "tsc -p tsconfig.desktop.json && vite build",
+    "dist:desktop": "node scripts/package-desktop.mjs",
     "start": "electron .",
     "test:lab": "playwright test",
     "test:external": "node scripts/test-external.mjs",

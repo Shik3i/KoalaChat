@@ -4,6 +4,7 @@ import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type 
 import { format } from "./format";
 import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
+import { NotificationTracker } from "./notifications";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
@@ -33,9 +34,7 @@ type State = {
 const app = document.querySelector<HTMLElement>("#app")!;
 const platform: Platform = window.koalaPlatform;
 const formattedCache = new WeakMap<Message, string>();
-const seenIncoming = new Set<string>();
-let notificationsPrimed = false;
-let lastBadge = -1;
+const notificationTracker = new NotificationTracker();
 let connector: MatrixConnector;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
@@ -167,6 +166,10 @@ async function open(session: Session) {
   delete state.theme;
   applyAppearance(state.appearance);
   applyPreferences(state.preferences);
+  void platform.configureDesktop?.({ closeToTray: state.preferences.closeToTray });
+  platform.onOpenRoom?.((roomId) => {
+    if (roomList.some((room) => room.id === roomId)) void select(roomId);
+  });
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   let expired = false;
   let renderFrame: number | undefined;
@@ -260,6 +263,7 @@ async function open(session: Session) {
       state.appearance = appearance;
       state.preferences = prefs;
       sessionConnector.setAllowUnverifiedDevices(prefs.allowUnverifiedDevices);
+      void platform.configureDesktop?.({ closeToTray: prefs.closeToTray });
       try {
         await persist();
       } catch (error) {
@@ -1165,36 +1169,10 @@ function render() {
 }
 
 function updateNotifications(fresh: boolean) {
-  if (!fresh) return;
-  const muted = new Set(state.mutedRooms ?? []);
-  const unreadTotal = roomList.reduce((sum, room) => sum + (muted.has(room.id) ? 0 : room.unread), 0);
-  if (unreadTotal !== lastBadge) {
-    lastBadge = unreadTotal;
-    void platform.setBadge?.(unreadTotal);
-  }
-  if (!notificationsPrimed) {
-    for (const room of roomList) {
-      for (const message of room.messages) if (message.id) seenIncoming.add(message.id);
-    }
-    notificationsPrimed = true;
-    return;
-  }
-  const mode = state.preferences?.desktopNotifications ?? "all";
-  const shortAccount = connector.account.split(":")[0];
-  for (const room of roomList) {
-    for (const message of room.messages) {
-      if (!message.id || seenIncoming.has(message.id)) continue;
-      seenIncoming.add(message.id);
-      if (seenIncoming.size > 4000) seenIncoming.delete(seenIncoming.values().next().value!);
-      if (mode === "off" || document.hasFocus() || room.invited || muted.has(room.id) ||
-          message.sender === connector.account || message.missingKeys) continue;
-      if (mode === "mentions" && !message.body.includes(connector.account) && !message.body.includes(shortAccount)) continue;
-      const preview = state.preferences?.notificationPreview === false
-        ? "Neue Nachricht"
-        : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || "Neue Nachricht";
-      void platform.notify?.(room.name, preview);
-    }
-  }
+  notificationTracker.update(
+    fresh, roomList, state.mutedRooms ?? [], new Set([connector.account]),
+    state.preferences ?? defaultPreferences, platform,
+  );
 }
 
 function renderDirectHistories() {
