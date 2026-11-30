@@ -110,6 +110,11 @@ export async function login(server: unknown, user: unknown, password: unknown): 
       initial_device_display_name: "KoalaChat Desktop",
     }),
   });
+  if (response.status === 429) {
+    const data = await response.json().catch(() => ({})) as { retry_after_ms?: unknown };
+    const waitSeconds = Math.max(1, Math.ceil((Number(data?.retry_after_ms) || 60_000) / 1000));
+    throw new Error("RATE_LIMIT:" + waitSeconds);
+  }
   if (!response.ok) throw new Error("Matrix login failed");
   const { user_id, device_id, access_token } = await response.json();
   return parseSession(JSON.stringify({

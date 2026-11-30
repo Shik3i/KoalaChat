@@ -3,6 +3,26 @@ import DOMPurify from "dompurify";
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true });
 
+const inlineText = (markdown.inline.ruler as unknown as {
+  __rules__: Array<{ name: string; fn: (state: unknown, silent: boolean) => boolean }>;
+}).__rules__.find((rule) => rule.name === "text")?.fn;
+
+if (inlineText) {
+  markdown.inline.ruler.at("text", (state, silent) => {
+    // Stop markdown-it's greedy text scan at `||` so inline spoilers match anywhere in a line.
+    const doublePipe = state.src.indexOf("||", state.pos);
+    if (doublePipe < 0 || doublePipe >= state.posMax) return inlineText(state, silent);
+    if (doublePipe === state.pos) return false;
+    const savedMax = state.posMax;
+    state.posMax = doublePipe;
+    try {
+      return inlineText(state, silent);
+    } finally {
+      state.posMax = savedMax;
+    }
+  });
+}
+
 markdown.inline.ruler.before("emphasis", "spoiler", (state, silent) => {
   const start = state.pos;
   if (state.src.charCodeAt(start) !== 0x7c || state.src.charCodeAt(start + 1) !== 0x7c) return false;

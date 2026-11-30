@@ -35,6 +35,10 @@ const matrixId = /^@[^\s:]+:[^\s]+$/u;
 const favoriteTag = "m.favourite";
 const replyFallback = /^(?:> <(?:\* )?@[^>]+>[^\n]*\n)(?:>[^\n]*\n)*\n/u;
 
+export function normalizeMatrixId(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 export type Session = {
   baseUrl: string;
   userId: string;
@@ -622,8 +626,9 @@ export class MatrixConnector implements Connector {
       .map(({ user_id, display_name }) => ({ id: user_id, name: display_name || user_id }));
   }
 
-  async openPrivate(invitee: string): Promise<{ room: string; created: boolean }> {
-    if (invitee === this.account || !matrixId.test(invitee)) throw new Error("Gültige Matrix-ID erforderlich.");
+  async openPrivate(rawInvitee: string): Promise<{ room: string; created: boolean }> {
+    const invitee = normalizeMatrixId(rawInvitee);
+    if (invitee === this.account.toLowerCase() || !matrixId.test(invitee)) throw new Error("Gültige Matrix-ID erforderlich.");
     if (!this.ready) throw new Error("Direktchats sind erst nach der Synchronisierung verfügbar.");
     const pending = this.openingDirect.get(invitee);
     if (pending) return { room: (await pending).room, created: false };
@@ -648,8 +653,8 @@ export class MatrixConnector implements Connector {
   }
 
   async createGroup(name: string, invitees: string[]): Promise<string> {
-    const invite = [...new Set(invitees)];
-    if (!name.trim() || !invite.length || invite.some((user) => user === this.account || !matrixId.test(user))) {
+    const invite = [...new Set(invitees.map(normalizeMatrixId).filter(Boolean))];
+    if (!name.trim() || !invite.length || invite.some((user) => user === this.account.toLowerCase() || !matrixId.test(user))) {
       throw new Error("Gruppenname und gültige Matrix-IDs erforderlich.");
     }
     return this.createEncrypted({
@@ -691,9 +696,10 @@ export class MatrixConnector implements Connector {
     void this.directWrites.catch(() => {});
   }
 
-  async invite(roomId: string, user: string): Promise<void> {
+  async invite(roomId: string, rawUser: string): Promise<void> {
+    const user = normalizeMatrixId(rawUser);
     const room = this.client.getRoom(roomId);
-    if (!room || !this.canSend(room) || user === this.account || !matrixId.test(user)) {
+    if (!room || !this.canSend(room) || user === this.account.toLowerCase() || !matrixId.test(user)) {
       throw new Error("Verschlüsselter Raum und gültige Matrix-ID erforderlich.");
     }
     const contact = this.directContact(room, this.directRoomOwners());

@@ -126,8 +126,12 @@ function showLogin() {
       const request = platform.login(element<HTMLInputElement>("server").value, element<HTMLInputElement>("user").value, password.value);
       password.value = "";
       await open(await request);
-    } catch {
-      element("login-status").textContent = "Anmeldung fehlgeschlagen. Zugangsdaten, Homeserver und lokalen Schlüsselspeicher prüfen.";
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const rateMatch = /RATE_LIMIT:(\d+)/.exec(detail);
+      element("login-status").textContent = rateMatch
+        ? `Zu viele Anmeldeversuche (429). Bitte etwa ${rateMatch[1]} Sekunden warten.`
+        : "Anmeldung fehlgeschlagen. Zugangsdaten, Homeserver und lokalen Schlüsselspeicher prüfen.";
     } finally {
       submit.disabled = false;
     }

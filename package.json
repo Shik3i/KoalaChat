@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.desktop.json && vite build",
     "start": "electron .",
     "test:lab": "playwright test",
+    "test:external": "node scripts/test-external.mjs",
     "verify": "node scripts/verify.mjs"
   },
   "dependencies": {

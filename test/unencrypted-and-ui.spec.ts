@@ -7,7 +7,7 @@ import { join } from "node:path";
 test("Single-sidebar UI, HTML sanitization, unencrypted warning opt-in, Enter send, and message splitting", async () => {
   const user = "@tester:koalachat.test";
   const roomId = "!plain:koalachat.test";
-  const sentMessages: Array<{ msgtype: string; body: string }> = [];
+  const sentMessages: Array<{ msgtype: string; body: string; formatted_body?: string }> = [];
   let syncCount = 0;
 
   const cors = {
@@ -133,10 +133,11 @@ test("Single-sidebar UI, HTML sanitization, unencrypted warning opt-in, Enter se
     // Shift+Enter inserts newline, Enter sends
     await draft.focus();
     await draft.press("Shift+Enter");
-    await draft.type("Zweite Zeile");
+    await draft.type("Zweite Zeile ||Geheimnis||");
     await draft.press("Enter");
     await expect.poll(() => sentMessages.length).toBe(1);
-    expect(sentMessages[0]).toMatchObject({ msgtype: "m.text", body: "Gesperrter Klartext\nZweite Zeile" });
+    expect(sentMessages[0]).toMatchObject({ msgtype: "m.text", body: "Gesperrter Klartext\nZweite Zeile ||Geheimnis||" });
+    expect(String(sentMessages[0].formatted_body ?? "")).toContain('<span data-mx-spoiler="">Geheimnis</span>');
 
     // 6. Long message split sends multiple chunks cleanly
     const oversized = Array.from({ length: 1200 }, (_, i) => `Zeile ${i} langer Testtext für Splitting.`).join("\n");
