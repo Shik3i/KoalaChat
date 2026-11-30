@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { cpus, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { _electron } from "@playwright/test";
 
 const sizes = [100, 1000, 5000];
 const check = process.argv.includes("--check");
+const profileWorkloads = process.argv.includes("--profile");
+let offline = false;
 const user = "@benchmark:koalachat.test";
 const roomId = (size) => `!benchmark-${size}:koalachat.test`;
 const timestamp = Date.UTC(2026, 10, 29, 8);
@@ -44,6 +46,7 @@ const server = createServer(async (request, response) => {
     if (!response.destroyed) response.writeHead(status, cors).end(JSON.stringify(body));
   };
   if (request.method === "OPTIONS") return reply(null, 204);
+  if (offline) return reply({ errcode: "M_UNKNOWN", error: "Offline fixture" }, 503);
   if (url.pathname.endsWith("/login")) return reply({ user_id: user, device_id: "BENCHMARK", access_token: "lab-benchmark-token" });
   if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
   if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
@@ -128,6 +131,66 @@ try {
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
     await page.locator(`#rooms button[data-room-id="${roomId(5000)}"]`).click();
     await original.waitFor();
+  }
+  if (profileWorkloads) {
+    const samples = await page.evaluate(async () => {
+      const afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      document.querySelector('[data-view="search"]').click();
+      const query = document.getElementById("filter");
+      const change = (value) => {
+        query.value = value;
+        query.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      };
+      const search = [];
+      for (let run = 0; run < 9; run++) {
+        change("");
+        await afterPaint();
+        const start = performance.now();
+        change("Timeline message");
+        await afterPaint();
+        if (run) search.push(performance.now() - start);
+      }
+      if (!document.getElementById("history-search-results").textContent.includes("Timeline message")) {
+        throw new Error("Search fixture produced no visible results");
+      }
+      const session = JSON.parse(await window.koalaPlatform.load("session"));
+      const [server, user, device] = [session.baseUrl, session.userId, session.deviceId];
+      const bytes = new TextEncoder().encode(JSON.stringify([server, user, device]));
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const payload = new Uint8Array(5 * 1024 * 1024).fill(17);
+      const writes = [], reads = [], cacheReads = [];
+      for (let run = 0; run < 9; run++) {
+        const id = crypto.randomUUID();
+        let start = performance.now();
+        await window.koalaPlatform.storeAttachment("state-" + key, id, payload);
+        if (run) writes.push(performance.now() - start);
+        start = performance.now();
+        const read = await window.koalaPlatform.readAttachment("state-" + key, id);
+        if (run) reads.push(performance.now() - start);
+        if (read?.length !== payload.length || read.at(-1) !== 17) throw new Error("Attachment vault bytes differ");
+        await window.koalaPlatform.discardAttachment("state-" + key, id);
+        start = performance.now();
+        if (!await window.koalaPlatform.load("cache-" + key)) throw new Error("Timeline cache has not been persisted");
+        if (run) cacheReads.push(performance.now() - start);
+      }
+      return { search, writes, reads, cacheReads };
+    });
+    const vault = join(profile, "vault");
+    const cache = (await readdir(vault)).find((name) => /^cache-[a-f0-9]{64}$/.test(name));
+    const cacheBytes = (await stat(join(vault, cache))).size;
+    await desktop.close();
+    offline = true;
+    const start = performance.now();
+    desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+    const restored = await desktop.firstWindow();
+    await restored.getByText("Offline · gespeicherter Verlauf", { exact: true }).waitFor();
+    const offlineStartup = performance.now() - start;
+    const summaries = Object.fromEntries(Object.entries(samples).map(([name, values]) => {
+      const sorted = values.slice().sort((a, b) => a - b);
+      return [name, { median: (sorted[3] + sorted[4]) / 2, p95: sorted.at(-1), values }];
+    }));
+    console.log(JSON.stringify({ ...summaries, cacheBytes, offlineStartup }, null, 2));
   }
 } finally {
   await desktop?.close();

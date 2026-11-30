@@ -28,3 +28,18 @@ node scripts/benchmark-encrypted-timeline.mjs
 Im laufenden Synapse-Labor richtet ein separates SDK-Gerät eine Geräteidentität und ein Raumschlüsselbackup ein. Ein frisches Electron-Profil stellt die Identität wieder her und entschlüsselt zuerst eine über Synapse zugestellte Nachricht. Das SDK erzeugt danach 5.000 weitere Megolm-Events, die das Testrelay in eine Sync-Antwort einfügt. Für jeden gemessenen Raumwechsel prüft das Skript den Klartext des letzten Events.
 
 Nach dem Aufwärmlauf lagen acht Raumwechsel bei **11,1 ms Median** und **12,5 ms p95**. Die Reihe misst den Wechsel nach dem Laden und Entschlüsseln. Einrichtung, Schlüsseltransport und anfängliche Entschlüsselung liegen außerhalb der Messstrecke.
+
+## Suche, Anhangstresor und Offline-Start
+
+```powershell
+node scripts/benchmark-timeline.mjs --profile
+```
+
+| Strecke | Median | p95 |
+| --- | ---: | ---: |
+| Lokale Suche über 6.100 geladene Nachrichten bis zum zweiten Frame | 16,4 ms | 20,3 ms |
+| 5-MiB-Anhang über Electron-IPC in den verschlüsselten Tresor schreiben | 23,7 ms | 35,2 ms |
+| 5-MiB-Anhang aus dem Tresor lesen | 20,9 ms | 22,7 ms |
+| Gespeicherten Offline-Cache über Electron-IPC lesen | 0,45 ms | 0,70 ms |
+
+Der verschlüsselte Timeline-Cache belegte 54.729 Byte. Ein Offline-Neustart vom Prozessstart bis zur sichtbaren Cache-Anzeige dauerte 670,5 ms. Die nächste Startprofilierung sollte den Anteil von Electron-Start und Sitzungsinitialisierung messen. Die nächste Anhangsmessung kann Tresor-IPC, Verschlüsselung und Netzwerktransfer getrennt erfassen. Die gemessene lokale Suche bleibt für geladene Nachrichten flüssig. Ein Index wird für die Abdeckung älterer verschlüsselter Verläufe benötigt.
