@@ -120,6 +120,35 @@ async function open() {
   } catch (error) {
     sessionReadError = error;
   }
+  let closeId = 0;
+  let closeRequest: { id: number; timeout: NodeJS.Timeout } | undefined;
+  let closeApproved = false;
+  window.on("close", (event) => {
+    if (closeApproved || !active || window.webContents.isCrashed()) return;
+    event.preventDefault();
+    if (closeRequest) return;
+    const id = ++closeId;
+    const timeout = setTimeout(() => {
+      closeRequest = undefined;
+      if (window.isDestroyed()) return;
+      window.webContents.send("drafts:close-cancelled");
+      void dialog.showMessageBox(window, {
+        type: "warning", message: "Die App konnte das Speichern der Entwürfe nicht bestätigen.",
+      });
+    }, 5000);
+    closeRequest = { id, timeout };
+    window.webContents.send("drafts:close-request", id);
+  });
+  ipcMain.handle("drafts:close-result", (event, id: unknown, saved: unknown) => {
+    validateSender(event);
+    if (!closeRequest || closeRequest.id !== id) return;
+    clearTimeout(closeRequest.timeout);
+    closeRequest = undefined;
+    if (saved === true) {
+      closeApproved = true;
+      setImmediate(() => window.close());
+    }
+  });
   window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
     const target = new URL(details.url);
     const local = target.protocol === "koala:" && target.host === "app";

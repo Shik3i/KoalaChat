@@ -6,6 +6,7 @@ export interface Platform {
   login(server: string, user: string, password: string): Promise<Session>;
   forgetSession(): Promise<void>;
   removeProfile(): Promise<void>;
+  beforeClose(flush: () => Promise<boolean>, cancel: () => void): void;
   copy(value: string): Promise<void>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;

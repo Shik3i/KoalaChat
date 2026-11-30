@@ -2,7 +2,7 @@ import { _electron, expect, test, type ElectronApplication, type Page } from "@p
 import { AuthType, createClient, MatrixError } from "matrix-js-sdk";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -918,6 +918,61 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await waiting().getByRole("button", { name: "Datei senden", exact: true }).click();
       await expect(waiting()).toContainText("Vom Server angenommen");
       await expect(alice.page.getByRole("button", { name: "Öffnen: morgen.txt" })).toHaveCount(1);
+    });
+    await test.step("Coalesce draft writes and retain drafts after a failed write and window close", async () => {
+      const nav = (name: string) => bob.page.getByRole("navigation", { name: "Chatnavigation" })
+        .getByRole("button", { name, exact: true });
+      await nav("Zuletzt").click();
+      await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      const input = () => bob.page.locator("#draft");
+      const vault = join(directory, "bob", "vault");
+      const entries = await readdir(vault);
+      const state = entries.find((name) => /^state-[a-f0-9]{64}$/.test(name));
+      expect(Boolean(state)).toBe(true);
+      const temporary = join(vault, state! + ".tmp");
+      await bob.running.evaluate((_, path) => {
+        const fs = process.getBuiltinModule("node:fs")!;
+        const original = fs.writeFileSync;
+        const store = globalThis as typeof globalThis & { koalaDraftWrites: number };
+        store.koalaDraftWrites = 0;
+        fs.writeFileSync = (...args: Parameters<typeof original>) => {
+          if (args[0] === path) store.koalaDraftWrites++;
+          return original(...args);
+        };
+      }, temporary);
+      const directDraft = "Schnelle Eingabe voller Verlauf";
+      await input().evaluate((node: HTMLTextAreaElement, text) => {
+        for (let index = 1; index <= text.length; index++) {
+          node.value = text.slice(0, index);
+          node.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        }
+      }, directDraft);
+      await expect.poll(() => bob.running.evaluate(() =>
+        (globalThis as typeof globalThis & { koalaDraftWrites: number }).koalaDraftWrites)).toBe(1);
+      await expect(input()).toHaveValue(directDraft);
+
+      const unsaved = "Geänderter Text trotz Schreibfehler";
+      await mkdir(temporary);
+      try {
+        await input().fill(unsaved);
+        await expect(bob.page.locator("#send-status")).toHaveText("Entwurf konnte nicht gespeichert werden.");
+        await bob.running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+        await expect(bob.page.locator("#send-status")).toHaveText("Entwurf konnte nicht gespeichert werden. Das Fenster bleibt geöffnet.");
+        await expect(input()).toHaveValue(unsaved);
+      } finally {
+        await rmdir(temporary);
+      }
+      await nav("Gruppen").click();
+      await bob.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" }).click();
+      const groupDraft = "Unmittelbar vor dem Schließen eingegeben";
+      await input().fill(groupDraft);
+      await close(bob.running);
+      bob = await launch("bob");
+      await expect(input()).toHaveValue(groupDraft);
+      await nav("Zuletzt").click();
+      await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
+      await expect(input()).toHaveValue(unsaved);
+      await input().fill("");
     });
     await test.step("Reuse one direct chat per Matrix ID and keep older rooms accessible", async () => {
       const bobRows = (page: Page) => page.locator(`#rooms [data-direct-user="${bobId}"]`);

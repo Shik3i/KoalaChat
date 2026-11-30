@@ -1,11 +1,23 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+let flushDrafts: (() => Promise<boolean>) | undefined;
+let cancelClose: (() => void) | undefined;
+ipcRenderer.on("drafts:close-request", (_event, id: number) => {
+  void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
+    .then((saved) => ipcRenderer.invoke("drafts:close-result", id, saved)).catch(() => {});
+});
+ipcRenderer.on("drafts:close-cancelled", () => cancelClose?.());
+
 contextBridge.exposeInMainWorld("koalaPlatform", {
   load: (key: string) => ipcRenderer.invoke("vault:load", key),
   save: (key: string, value: string) => ipcRenderer.invoke("vault:save", key, value),
   login: (server: string, user: string, password: string) => ipcRenderer.invoke("session:login", server, user, password),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
   removeProfile: () => ipcRenderer.invoke("vault:remove-profile"),
+  beforeClose: (flush: () => Promise<boolean>, cancel: () => void) => {
+    flushDrafts = flush;
+    cancelClose = cancel;
+  },
   copy: (value: string) => ipcRenderer.invoke("platform:copy", value),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),

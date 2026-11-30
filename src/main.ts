@@ -32,6 +32,9 @@ let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
 let writeQueue: Promise<void> = Promise.resolve();
+let draftTimer: number | undefined;
+let draftRevision = 0;
+let persistedDraftRevision = 0;
 let visibleRoom: string | undefined;
 let timeline: VirtualTimeline;
 let allowFile = false;
@@ -66,9 +69,25 @@ function element<T extends HTMLElement>(id: string): T {
 function status(message: string) { element("send-status").textContent = message; }
 
 function persist(): Promise<void> {
+  if (draftTimer !== undefined) {
+    clearTimeout(draftTimer);
+    draftTimer = undefined;
+  }
+  const revision = ++draftRevision;
   const snapshot = JSON.stringify(state);
-  writeQueue = writeQueue.catch(() => {}).then(() => platform.save(stateKey, snapshot));
+  writeQueue = writeQueue.catch(() => {}).then(async () => {
+    await platform.save(stateKey, snapshot);
+    persistedDraftRevision = revision;
+  });
   return writeQueue;
+}
+
+function scheduleDraftWrite() {
+  draftRevision++;
+  if (draftTimer !== undefined) return;
+  draftTimer = window.setTimeout(() => {
+    void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
+  }, 180);
 }
 
 function showLogin() {
@@ -136,6 +155,18 @@ async function open(session: Session) {
   });
   connector = sessionConnector;
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
+  platform.beforeClose(async () => {
+    app.inert = true;
+    try {
+      await writeQueue.catch(() => {});
+      if (draftRevision !== persistedDraftRevision) await persist();
+      return true;
+    } catch {
+      app.inert = false;
+      status("Entwurf konnte nicht gespeichert werden. Das Fenster bleibt geöffnet.");
+      return false;
+    }
+  }, () => { app.inert = false; });
   timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
     if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
   });
@@ -375,7 +406,7 @@ async function open(session: Session) {
     const current = draft();
     if (!current || current.pending) return;
     current.fileCaption = element<HTMLInputElement>("file-caption").value;
-    void persist().catch(() => status("Begleittext konnte nicht gespeichert werden."));
+    scheduleDraftWrite();
   };
   element("file-caption").onkeydown = (event) => {
     if (event.key === "Enter" && !event.isComposing && allowFile) {
@@ -746,7 +777,7 @@ function edit() {
   updatePreview();
   updateControls();
   renderSidebar();
-  void persist().catch(() => status("Entwurf konnte nicht gespeichert werden."));
+  scheduleDraftWrite();
 }
 
 function updatePreview() {
