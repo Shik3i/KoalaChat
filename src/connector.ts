@@ -1,3 +1,10 @@
+export type ReactionSummary = {
+  key: string;
+  count: number;
+  ownEventId?: string;
+  senders: string[];
+};
+
 export type Message = {
   id: string;
   sender: string;
@@ -13,12 +20,16 @@ export type Message = {
   edited?: boolean;
   canRemove?: boolean;
   readBy?: string[];
-  attachment?: { name: string; text: boolean; imageType?: string; previewType?: string };
+  reactions?: ReactionSummary[];
+  attachment?: { name: string; text: boolean; imageType?: string; previewType?: string; width?: number; height?: number };
 };
 
 export type Conversation = {
   id: string;
   name: string;
+  accountId?: string;
+  avatarUrl?: string;
+  typingNames?: string[];
   invited: boolean;
   direct?: string;
   directName?: string;
@@ -41,7 +52,7 @@ export type Conversation = {
   messages: Message[];
 };
 
-export type Contact = { id: string; name: string };
+export type Contact = { id: string; name: string; avatarUrl?: string; accountId?: string };
 
 export const attachmentLimit = 25 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -93,6 +104,11 @@ export interface Connector {
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
   download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
+  toggleReaction?(room: string, eventId: string, key: string): Promise<void>;
+  sendTyping?(room: string, isTyping: boolean): Promise<void>;
+  fetchAvatar?(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>;
+  profile?(): Promise<{ displayName: string; avatarUrl?: string }>;
+  updateProfile?(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;
 }
 
 export class TooLarge extends Error {}

@@ -116,6 +116,9 @@ export const settingsTemplate = `
             </select>
           </label>
           <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> Nachrichtentext in System-Benachrichtigungen anzeigen</label>
+          <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> Vorschau-Bilder direkt im Chatverlauf laden</label>
+          <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> Große Bilder vor dem Versand automatisch auf max. 1920 px verkleinern</label>
+          <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> Tipp-Indikator („schreibt …“) senden</label>
         </div>
         <p class="setting-hint">Tastenkürzel im Textfeld: Strg+B (Fett), Strg+I (Kursiv), Strg+E (Code), Strg+V (Bilder einfügen), Drag &amp; Drop auf den Chat für Dateien bis 25 MiB.</p>
       </section>
@@ -149,6 +152,12 @@ export const settingsTemplate = `
           <dt>Geräte-ID</dt><dd id="settings-device"></dd>
         </dl>
         <button id="settings-copy-id" type="button">Matrix-ID kopieren</button>
+        <h3>Profil bearbeiten</h3>
+        <div class="dialog-form">
+          <label>Anzeigename<input id="profile-displayname" maxlength="128" placeholder="Dein Name"></label>
+          <label>Neues Profilbild (optional, max. 5 MiB)<input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+          <button id="profile-save" type="button">Profil speichern</button>
+        </div>
         <label><input id="keep-drafts" type="checkbox" checked> Textentwürfe für die nächste Anmeldung behalten</label>
         <button id="logout" type="button">Von diesem Gerät abmelden</button>
         <button id="remove-profile" type="button" class="danger">Lokale Profildaten entfernen</button>
@@ -195,10 +204,15 @@ const presets: Record<string, Appearance> = {
   native: { ...defaultAppearance, mode: "system", accent: "mint" },
 };
 
+export type ProfileHandler = {
+  load(): Promise<{ displayName: string }>;
+  save(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;
+};
+
 export function bindSettings(platform: Platform, current: () => Appearance,
   currentPrefs: () => Preferences,
   save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
-  showDevices: () => void, showRecovery: () => void) {
+  showDevices: () => void, showRecovery: () => void, profileHandler?: ProfileHandler) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -216,7 +230,13 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
   const notifications = $<HTMLSelectElement>("#pref-notifications");
   const notificationPreview = $<HTMLInputElement>("#pref-notification-preview");
+  const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
+  const compressImages = $<HTMLInputElement>("#pref-compress-images");
+  const sendTyping = $<HTMLInputElement>("#pref-send-typing");
   const allowUnverified = $<HTMLInputElement>("#pref-allow-unverified");
+  const profileName = $<HTMLInputElement>("#profile-displayname");
+  const profileAvatar = $<HTMLInputElement>("#profile-avatar-input");
+  const profileSave = $<HTMLButtonElement>("#profile-save");
 
   let draft = current();
   let prefDraft = currentPrefs();
@@ -231,6 +251,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
     if (page === "devices") showDevices();
     if (page === "recovery") showRecovery();
+    if (page === "account" && profileHandler) {
+      void profileHandler.load().then((info) => {
+        if (dialog.open) profileName.value = info.displayName;
+      }).catch(() => {});
+    }
   }
 
   function preview(value: Appearance, prefs = prefDraft) {
@@ -246,6 +271,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     longMode.value = prefs.longMessageMode;
     notifications.value = prefs.desktopNotifications;
     notificationPreview.checked = prefs.notificationPreview;
+    autoLoadImages.checked = prefs.autoLoadImages;
+    compressImages.checked = prefs.compressImages;
+    sendTyping.checked = prefs.sendTyping;
     allowUnverified.checked = prefs.allowUnverifiedDevices;
     applyAppearance(value);
     applyPreferences(prefs);
@@ -261,6 +289,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,
       notificationPreview: notificationPreview.checked,
+      autoLoadImages: autoLoadImages.checked,
+      compressImages: compressImages.checked,
+      sendTyping: sendTyping.checked,
       allowUnverifiedDevices: allowUnverified.checked,
     });
   }
@@ -282,9 +313,29 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
     if (value) preview(value, prefDraft);
   };
-  for (const input of [chatStyle, sidebarWidth, groupMessages, sendKey, longMode, notifications, notificationPreview, allowUnverified]) {
+  for (const input of [chatStyle, sidebarWidth, groupMessages, sendKey, longMode, notifications, notificationPreview,
+      autoLoadImages, compressImages, sendTyping, allowUnverified]) {
     input.onchange = () => preview(draft, readPrefs());
   }
+  profileSave.onclick = async () => {
+    if (!profileHandler) return;
+    profileSave.disabled = true;
+    try {
+      const selected = profileAvatar.files?.[0];
+      const avatar = selected ? {
+        bytes: new Uint8Array(await selected.arrayBuffer()),
+        mime: selected.type || "application/octet-stream",
+        name: selected.name,
+      } : undefined;
+      await profileHandler.save(profileName.value, avatar);
+      profileAvatar.value = "";
+      status.textContent = "Profil aktualisiert.";
+    } catch {
+      status.textContent = "Profil konnte nicht gespeichert werden.";
+    } finally {
+      profileSave.disabled = false;
+    }
+  };
   customAccent.oninput = () => preview(draft, { ...readPrefs(), customAccent: customAccent.value });
   clearAccent.onclick = () => preview(draft, { ...readPrefs(), customAccent: "" });
   $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance, { ...defaultPreferences });

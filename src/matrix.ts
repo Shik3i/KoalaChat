@@ -16,7 +16,8 @@ import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storag
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
-  type Connector, type Contact, type Conversation, type MediaUpload, type Message, type Operation } from "./connector";
+  type Connector, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ReactionSummary } from "./connector";
+import { checkImageDimensions } from "./qr-image-size";
 import { latestReplacement, replacementContent } from "./matrix-edits";
 import { makeThumbnail } from "./image-thumbnail";
 import { format } from "./format";
@@ -173,6 +174,7 @@ export class MatrixConnector implements Connector {
     client.on(RoomEvent.LocalEchoUpdated, eventChanged);
     client.on(RoomEvent.MyMembership, roomChanged);
     client.on(RoomMemberEvent.Name, (event) => event && eventChanged(event));
+    client.on(RoomMemberEvent.Typing, (_event, member) => roomChanged(client.getRoom(member.roomId) ?? undefined));
     client.on(RoomStateEvent.Members, (_event, state) => {
       connector.roomSnapshots.delete(state.roomId);
       update();
@@ -535,8 +537,8 @@ export class MatrixConnector implements Connector {
           readers.set(receipt.eventId, list);
         }
         const messages = events.flatMap((event): Message[] => {
-          if (event.status || event.isRelation(RelationType.Replace) || event.isRedacted() ||
-              (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
+          if (event.status || event.isRelation(RelationType.Replace) || event.getType() === EventType.Reaction ||
+              event.isRedacted() || (!event.isDecryptionFailure() && event.getType() !== EventType.RoomMessage)) return [];
           const id = event.getId();
           if (!id) return [];
           const related = room.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
@@ -551,8 +553,39 @@ export class MatrixConnector implements Connector {
           const canEdit = content.msgtype === MsgType.Text && this.canEdit(event);
           const canRemove = this.canRemove(event);
           const readBy = sender === this.account ? readers.get(id)?.sort() : undefined;
+          const reactionEvents = new Map<string, MatrixEvent>();
+          for (const candidate of events) {
+            if (candidate.getType() === EventType.Reaction && !candidate.isRedacted() && !candidate.status &&
+                candidate.relationEventId === id && candidate.isRelation(RelationType.Annotation)) {
+              const rxId = candidate.getId();
+              if (rxId) reactionEvents.set(rxId, candidate);
+            }
+          }
+          for (const candidate of room.relations.getChildEventsForEvent(id, RelationType.Annotation, EventType.Reaction)?.getRelations() ?? []) {
+            if (!candidate.isRedacted() && !candidate.status) {
+              const rxId = candidate.getId();
+              if (rxId) reactionEvents.set(rxId, candidate);
+            }
+          }
+          const reactionBuckets = new Map<string, { senders: Map<string, string>; ownEventId?: string }>();
+          for (const [rxId, candidate] of reactionEvents) {
+            const rel = candidate.getRelation() ?? candidate.getContent()?.["m.relates_to"];
+            const key = typeof rel?.key === "string" ? rel.key : "";
+            const reactor = candidate.getSender() ?? "";
+            if (rel?.rel_type !== RelationType.Annotation || !key || key.length > 64 || !reactor) continue;
+            const bucket: { senders: Map<string, string>; ownEventId?: string } = reactionBuckets.get(key) ?? { senders: new Map() };
+            bucket.senders.set(reactor, rxId);
+            if (reactor === this.account) bucket.ownEventId = rxId;
+            reactionBuckets.set(key, bucket);
+          }
+          const reactions: ReactionSummary[] | undefined = reactionBuckets.size
+            ? Array.from(reactionBuckets, ([key, bucket]) => ({
+              key, count: bucket.senders.size, ownEventId: bucket.ownEventId,
+              senders: Array.from(bucket.senders.keys()).sort(),
+            })) : undefined;
+          const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, missingKeys, failure, canReply, canEdit, canRemove,
-            Boolean(replacement), readBy?.join("\u0000")];
+            Boolean(replacement), readBy?.join("\u0000"), reactionSignature];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return [previous.message];
           const message: Message = {
@@ -563,7 +596,7 @@ export class MatrixConnector implements Connector {
               failure === DecryptionFailureCode.UNSIGNED_SENDER_DEVICE ? "sender" :
               failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
-            replyTo, canReply, canEdit, canRemove, edited: Boolean(replacement), readBy,
+            replyTo, canReply, canEdit, canRemove, edited: Boolean(replacement), readBy, reactions,
           };
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
@@ -577,6 +610,8 @@ export class MatrixConnector implements Connector {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
               imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
               previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
+              width: typeof info.w === "number" && info.w > 0 ? info.w : undefined,
+              height: typeof info.h === "number" && info.h > 0 ? info.h : undefined,
             };
           }
           this.messageSnapshots.set(event, { inputs, message });
@@ -596,8 +631,15 @@ export class MatrixConnector implements Connector {
         if (joined && memberCount <= 50 && room.currentState.getMembers().length < memberCount) {
           this.ensureRoomMembers(room.roomId);
         }
+        const typingNames = joined ? room.getMembers()
+          .filter((member) => member.typing && member.userId !== this.account)
+          .map((member) => member.name || member.userId) : [];
+        const avatarUrl = (directUser ? room.getMember(directUser)?.getMxcAvatarUrl() : undefined) ||
+          room.getMxcAvatarUrl() || undefined;
         const snapshot: Conversation = {
-          id: room.roomId, name: room.name, invited: !joined, canSend: this.canSend(room),
+          id: room.roomId, name: room.name, avatarUrl,
+          typingNames: typingNames.length ? typingNames : undefined,
+          invited: !joined, canSend: this.canSend(room),
           unencrypted: joined ? !encryption : false,
           unsupportedEncryption: Boolean(encryption && encryption.getContent().algorithm !== algorithm),
           direct: directUser, directName: directUser ? room.getMember(directUser)?.name : undefined,
@@ -623,7 +665,9 @@ export class MatrixConnector implements Connector {
   async searchContacts(term: string): Promise<Contact[]> {
     const { results } = await this.client.searchUserDirectory({ term, limit: 15 });
     return results.filter(({ user_id }) => user_id !== this.account)
-      .map(({ user_id, display_name }) => ({ id: user_id, name: display_name || user_id }));
+      .map(({ user_id, display_name, avatar_url }) => ({
+        id: user_id, name: display_name || user_id, avatarUrl: avatar_url || undefined,
+      }));
   }
 
   async openPrivate(rawInvitee: string): Promise<{ room: string; created: boolean }> {
@@ -977,6 +1021,73 @@ export class MatrixConnector implements Connector {
     }
   }
 
+  async toggleReaction(roomId: string, targetEventId: string, key: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!room || !this.canSend(room) || !targetEventId || !key || key.length > 64) {
+      throw new InvalidRelation();
+    }
+    const candidates = [
+      ...room.getLiveTimeline().getEvents(),
+      ...(room.relations.getChildEventsForEvent(targetEventId, RelationType.Annotation, EventType.Reaction)?.getRelations() ?? []),
+    ];
+    let ownEventId: string | undefined;
+    for (const candidate of candidates) {
+      if (candidate.getType() !== EventType.Reaction || candidate.isRedacted() || candidate.status) continue;
+      const rel = candidate.getRelation() ?? candidate.getContent()?.["m.relates_to"];
+      if (rel?.rel_type === RelationType.Annotation && rel.event_id === targetEventId && rel.key === key &&
+          candidate.getSender() === this.account) {
+        ownEventId = candidate.getId();
+      }
+    }
+    if (ownEventId) {
+      const path = `/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(ownEventId)}/${encodeURIComponent(crypto.randomUUID())}`;
+      await this.client.http.authedRequest<{ event_id?: string }>(Method.Put, path, undefined, {});
+    } else {
+      await this.client.sendEvent(roomId, EventType.Reaction, {
+        "m.relates_to": { rel_type: RelationType.Annotation, event_id: targetEventId, key },
+      });
+    }
+    this.roomSnapshots.delete(roomId);
+    this.onUpdate();
+  }
+
+  async sendTyping(roomId: string, isTyping: boolean): Promise<void> {
+    if (!this.ready) return;
+    await this.client.sendTyping(roomId, isTyping, isTyping ? 15_000 : 0).catch(silent);
+  }
+
+  async fetchAvatar(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+    if (!mxcUrl.startsWith("mxc://")) return undefined;
+    const url = this.client.mxcUrlToHttp(mxcUrl, 96, 96, "crop", false, true, true) ??
+      this.client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, false, true);
+    if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) return undefined;
+    const bytes = this.platform?.downloadMedia ? await this.platform.downloadMedia(url) : await this.fetchMedia(url);
+    checkImageDimensions(bytes);
+    const mime = detectImageMime(bytes);
+    return mime ? { bytes, mime } : undefined;
+  }
+
+  async profile(): Promise<{ displayName: string; avatarUrl?: string }> {
+    const info = await this.client.getProfileInfo(this.account);
+    return { displayName: info.displayname ?? "", avatarUrl: info.avatar_url || undefined };
+  }
+
+  async updateProfile(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void> {
+    const trimmed = displayName.trim();
+    if (!trimmed || trimmed.length > 128) throw new Error("Gültiger Anzeigename erforderlich.");
+    if (avatar) {
+      if (!avatar.bytes.byteLength || avatar.bytes.byteLength > 5 * 1024 * 1024 || !supportedImageType(avatar.mime)) {
+        throw new Error("Ungültiges Profilbild (max. 5 MiB, PNG/JPEG/WebP/GIF).");
+      }
+      checkImageDimensions(avatar.bytes);
+      const { content_uri } = await this.client.uploadContent(new Blob([new Uint8Array(avatar.bytes)], { type: avatar.mime }), {
+        includeFilename: false, type: avatar.mime,
+      });
+      await this.client.setAvatarUrl(content_uri);
+    }
+    await this.client.setDisplayName(trimmed);
+  }
+
   private async fetchMedia(url: string): Promise<Uint8Array> {
     const response = await fetch(url, {
       headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
@@ -1003,4 +1114,12 @@ export class MatrixConnector implements Connector {
     }
     return bytes;
   }
+}
+
+function detectImageMime(bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+  if (bytes.byteLength >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45) return "image/webp";
+  if (bytes.byteLength >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "image/gif";
+  return undefined;
 }

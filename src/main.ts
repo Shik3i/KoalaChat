@@ -1,7 +1,8 @@
 import "./style.css";
 import hljs from "highlight.js/lib/common";
-import { AttachmentAccessError, InvalidRelation, TooLarge, type Contact, type Conversation, type Message, type Operation } from "./connector";
-import { format, safeHtml } from "./format";
+import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { format } from "./format";
+import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
@@ -10,6 +11,7 @@ import { checkImageDimensions } from "./qr-image-size";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { TimelineCache } from "./timeline-cache";
+import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
@@ -56,6 +58,11 @@ let directory: Contact[] = [];
 let directoryRequest = 0;
 let sidebarRevision = "";
 let historiesRevision = "";
+let accountAvatarUrl: string | undefined;
+let profileSynced = false;
+let lastTypingRoom = "";
+let lastTypingAt = 0;
+let typingStopTimer: number | undefined;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -234,15 +241,17 @@ async function open(session: Session) {
     try {
       await sessionConnector.logout();
       await sessionConnector.clearProfileCrypto();
+      clearMediaCache();
       await platform.removeProfile();
     } catch {
       element("settings-status").textContent = "Profildaten konnten nicht entfernt werden. Verbindung und lokalen Speicher prüfen.";
       logout.disabled = removeProfile.disabled = false;
     }
   };
-  attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls);
+  attachmentQueue = new AttachmentQueue(platform, connector, stateKey, state.attachments ??= {}, persist, updateControls,
+    (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)));
   element("account").textContent = connector.account;
-  setAvatar(element("account-avatar"), connector.account);
+  setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, loadAvatar);
   const startVerification = bindDeviceVerification(sessionConnector);
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
@@ -261,7 +270,17 @@ async function open(session: Session) {
       }
       render();
     }, session.baseUrl, session.userId, session.deviceId,
-    bindDeviceSettings(sessionConnector, session.deviceId, startVerification), bindRecoverySettings(sessionConnector));
+    bindDeviceSettings(sessionConnector, session.deviceId, startVerification), bindRecoverySettings(sessionConnector), {
+      load: () => sessionConnector.profile(),
+      save: async (displayName, avatar) => {
+        await sessionConnector.updateProfile(displayName, avatar);
+        const info = await sessionConnector.profile().catch(() => undefined);
+        if (info) {
+          accountAvatarUrl = info.avatarUrl;
+          setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, loadAvatar);
+        }
+      },
+    });
   bindWorkspace();
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();
@@ -491,6 +510,24 @@ async function open(session: Session) {
     element("preview-button").setAttribute("aria-expanded", String(!preview.hidden));
     updatePreview();
   };
+  element("insert-emoji").onclick = () => {
+    const trigger = element("insert-emoji");
+    openEmojiPicker(trigger, (emoji) => {
+      const draftInput = element<HTMLTextAreaElement>("draft");
+      if (draftInput.readOnly) return;
+      const start = draftInput.selectionStart;
+      const end = draftInput.selectionEnd;
+      draftInput.setRangeText(emoji, start, end, "end");
+      draftInput.focus();
+      edit();
+    });
+  };
+  element("jump-bottom").onclick = () => {
+    const timelineEl = element("timeline");
+    timelineEl.scrollTop = timelineEl.scrollHeight;
+    updateJumpBottom();
+  };
+  element("timeline").addEventListener("scroll", updateJumpBottom, { passive: true });
   element<HTMLFormElement>("composer").onsubmit = (event) => {
     event.preventDefault();
     void submit(false);
@@ -566,9 +603,17 @@ function bindWorkspace() {
   document.addEventListener("pointerdown", (event) => {
     const menu = element<HTMLDetailsElement>("room-actions");
     if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    const picker = element("emoji-picker");
+    if (!picker.hidden && event.target instanceof Node && !picker.contains(event.target)) picker.hidden = true;
+    const ctx = element("message-context-menu");
+    if (!ctx.hidden && event.target instanceof Node && !ctx.contains(event.target)) ctx.hidden = true;
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") element<HTMLDetailsElement>("room-actions").open = false;
+    if (event.key === "Escape") {
+      element<HTMLDetailsElement>("room-actions").open = false;
+      element("emoji-picker").hidden = true;
+      element("message-context-menu").hidden = true;
+    }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey ||
         event.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (event.key === "k") {
@@ -734,7 +779,7 @@ function renderSidebar() {
   sidebarRevision = signature;
   if (contactsView) {
     people.replaceChildren(...matched.map((person) => {
-      const button = contactRow(person);
+      const button = contactRow(person, loadAvatar);
       button.onclick = () => {
         const existing = directChats(roomList).get(person.id)?.[0];
         if (existing) {
@@ -767,7 +812,7 @@ function renderSidebar() {
     heading.textContent = label;
     section.append(heading, ...rooms.map((room) => {
       const active = room.id === state.selected || Boolean(room.direct && room.direct === selected?.direct);
-      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text), showIdentity(room));
+      const button = roomRow(room, active, Boolean(state.drafts[room.id]?.text), showIdentity(room), loadAvatar);
       button.onclick = () => void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
       if (room.id === focused) restoreFocus = button;
       return button;
@@ -898,6 +943,32 @@ function edit() {
   updatePreview();
   updateControls();
   if (!saved?.editing && hadDraft !== Boolean(current.text)) renderSidebar();
+  if (!saved?.editing && connector.ready && selected?.canSend && state.preferences?.sendTyping !== false) {
+    const typingRoom = selected.id;
+    if (current.text.trim()) {
+      const now = Date.now();
+      if (lastTypingRoom !== typingRoom || now - lastTypingAt > 4000) {
+        lastTypingRoom = typingRoom;
+        lastTypingAt = now;
+        void connector.sendTyping?.(typingRoom, true);
+      }
+      if (typingStopTimer !== undefined) clearTimeout(typingStopTimer);
+      typingStopTimer = window.setTimeout(() => {
+        typingStopTimer = undefined;
+        if (lastTypingRoom) void connector.sendTyping?.(lastTypingRoom, false);
+        lastTypingRoom = "";
+        lastTypingAt = 0;
+      }, 4200);
+    } else if (lastTypingRoom === typingRoom) {
+      if (typingStopTimer !== undefined) {
+        clearTimeout(typingStopTimer);
+        typingStopTimer = undefined;
+      }
+      lastTypingRoom = "";
+      lastTypingAt = 0;
+      void connector.sendTyping?.(typingRoom, false);
+    }
+  }
   scheduleDraftWrite();
 }
 
@@ -938,8 +1009,94 @@ async function setUnread(room: Conversation, unread: boolean) {
   }
 }
 
+function loadAvatar(mxcUrl: string): Promise<string | undefined> {
+  return loadCachedImageUrl("avatar:" + mxcUrl, () => connector.fetchAvatar?.(mxcUrl) ?? Promise.resolve(undefined));
+}
+
+function updateJumpBottom() {
+  const button = element("jump-bottom");
+  const scroller = element("timeline");
+  if (!button || !scroller) return;
+  const scrolledUp = Boolean(selected) && (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160);
+  button.hidden = !scrolledUp;
+}
+
+function openEmojiPicker(anchor: HTMLElement, onSelect: (emoji: string) => void) {
+  const picker = element("emoji-picker");
+  element("message-context-menu").hidden = true;
+  picker.replaceChildren(...quickEmojis.map((emoji) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = emoji;
+    button.onclick = () => {
+      picker.hidden = true;
+      onSelect(emoji);
+    };
+    return button;
+  }));
+  picker.hidden = false;
+  const rect = anchor.getBoundingClientRect();
+  const top = Math.max(8, Math.min(window.innerHeight - 60, rect.top > 72 ? rect.top - 48 : rect.bottom + 6));
+  const left = Math.max(8, Math.min(window.innerWidth - 280, rect.left));
+  picker.style.top = `${top}px`;
+  picker.style.left = `${left}px`;
+}
+
+function openContextMenu(room: string, message: Message, event: MouseEvent) {
+  const menu = element("message-context-menu");
+  element("emoji-picker").hidden = true;
+  const items: Array<{ label: string; danger?: boolean; run: () => void }> = [];
+  if (message.canReply) items.push({ label: "Antworten", run: () => reply(room, message) });
+  if (message.canReply && (connector as Connector).toggleReaction) {
+    items.push({
+      label: "Reagieren",
+      run: () => openEmojiPicker(menu, (emoji) => void toggleReaction(room, message.id, emoji)),
+    });
+  }
+  if (!message.missingKeys && message.body) {
+    items.push({
+      label: "Kopieren",
+      run: () => void platform.copy(message.body).then(() => status("Nachricht kopiert."))
+        .catch(() => status("Kopieren fehlgeschlagen.")),
+    });
+  }
+  if (message.canEdit) items.push({ label: "Bearbeiten", run: () => beginEdit(room, message) });
+  if (message.canRemove) items.push({ label: "Entfernen", danger: true, run: () => void removeMessage(room, message) });
+  if (!items.length) return;
+  menu.replaceChildren(...items.map(({ label, danger, run }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    if (danger) button.className = "danger";
+    button.textContent = label;
+    button.onclick = () => {
+      menu.hidden = true;
+      run();
+    };
+    return button;
+  }));
+  menu.hidden = false;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 190, event.clientX))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 200, event.clientY))}px`;
+}
+
+async function toggleReaction(room: string, messageId: string, emoji: string) {
+  try {
+    await connector.toggleReaction?.(room, messageId, emoji);
+  } catch {
+    if (state.selected === room) status("Reaktion konnte nicht gesendet werden.");
+  }
+}
+
 function render() {
   const fresh = connector.ready;
+  if (fresh && !profileSynced) {
+    profileSynced = true;
+    void connector.profile?.().then((info) => {
+      accountAvatarUrl = info.avatarUrl;
+      setAvatar(element("account-avatar"), info.displayName || connector.account, connector.account, accountAvatarUrl, loadAvatar);
+    }).catch(() => {});
+  }
   roomList = (fresh ? connector.conversations() : timelineCache.rooms.slice()).sort((a, b) =>
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   if (fresh) timelineCache.remember(roomList, state.selected);
@@ -957,7 +1114,12 @@ function render() {
   element("chat-empty").hidden = Boolean(selected || (state.selected && !connector.ready));
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? "Unterhaltungen";
-  if (selected) setAvatar(element("room-avatar"), selected.name, selected.id);
+  if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, loadAvatar);
+  const typing = selected?.typingNames ?? [];
+  const typingNode = element("typing-indicator");
+  typingNode.hidden = !typing.length;
+  typingNode.textContent = typing.length === 1 ? `${typing[0]} schreibt …` :
+    typing.length > 1 ? `${typing.join(", ")} schreiben …` : "";
   element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
   element("direct-user").textContent = selected?.direct ?? "";
   renderDirectHistories();
@@ -1140,6 +1302,7 @@ function updateMessageActions() {
   for (const button of element("timeline").querySelectorAll<HTMLButtonElement>(".message-action")) {
     button.disabled = locked || Boolean(button.dataset.removal && removing.has(button.dataset.removal));
   }
+  updateJumpBottom();
 }
 
 async function submit(asFile?: boolean, split?: boolean) {
@@ -1267,123 +1430,23 @@ function decorateCode(parent: HTMLElement) {
 }
 
 function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
-  const item = document.createElement("article");
-  item.dataset.eventId = message.id;
-  item.tabIndex = -1;
-  const mine = message.sender === connector.account;
-  item.classList.toggle("outgoing", mine);
-  item.classList.toggle("grouped", Boolean(grouped));
-  const meta = document.createElement("div");
-  meta.className = "message-meta";
-  const sender = document.createElement("strong");
-  sender.textContent = senderName(message);
-  sender.title = message.sender;
-  meta.append(sender);
-  if (message.edited) {
-    const edited = document.createElement("span");
-    edited.className = "message-edited";
-    edited.textContent = "Bearbeitet";
-    meta.append(edited);
-  }
-  const date = new Date(message.timestamp);
-  if (Number.isFinite(date.getTime())) {
-    const time = document.createElement("time");
-    time.dateTime = date.toISOString();
-    time.textContent = clockLabel.format(date);
-    meta.append(time);
-  }
-  item.append(meta);
-  if (message.replyTo) {
-    const quote = document.createElement(quoted ? "button" : "div");
-    quote.className = "reply-quote";
-    if (quote instanceof HTMLButtonElement) {
-      quote.type = "button";
-      quote.onclick = () => jumpToMessage(message.replyTo!);
-    }
-    const name = document.createElement("b");
-    name.textContent = quoted ? senderName(quoted) : "Antwort";
-    const sample = document.createElement("span");
-    sample.textContent = excerpt(quoted);
-    quote.append(name, sample);
-    item.append(quote);
-  }
-  const body = document.createElement("div");
-  body.className = "message-body";
-  if (message.missingKeys) {
-    body.textContent = message.trustIssue === "recipient" ? "Dieses Gerät muss verifiziert werden." :
-      message.trustIssue === "sender" ? "Das sendende Gerät ist nicht vom Konto signiert." :
-      message.trustIssue === "unknown-sender" ? "Das sendende Gerät konnte nicht bestätigt werden." :
-      message.trustIssue === "identity" ? "Die Kontosignatur des Absenders hat sich geändert." :
-      "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
-  } else if (message.html) {
-    body.classList.add("formatted");
-    let clean = formattedCache.get(message);
-    if (clean === undefined) {
-      clean = safeHtml(message.html);
-      formattedCache.set(message, clean);
-    }
-    body.innerHTML = clean;
-    decorateCode(body);
-  } else {
-    body.textContent = message.body;
-  }
-  item.append(body);
-  if (message.attachment) {
-    if (message.attachment.previewType) {
-      const preview = document.createElement("button");
-      preview.type = "button";
-      preview.textContent = "Vorschau: " + message.attachment.name;
-      preview.disabled = !connector.ready;
-      preview.onclick = () => void showAttachment(room, message, "preview");
-      item.append(preview);
-    }
-    const open = document.createElement("button");
-    open.disabled = !connector.ready;
-    open.textContent = "Öffnen: " + message.attachment.name;
-    open.onclick = () => void showAttachment(room, message);
-    item.append(open);
-  }
-  if (message.readBy?.length) {
-    const seen = document.createElement("small");
-    seen.className = "read-receipt";
-    seen.title = "Gelesen von " + message.readBy.join(", ");
-    seen.setAttribute("aria-label", seen.title);
-    seen.textContent = message.readBy.length === 1 ? "Gelesen" : `Gelesen · ${message.readBy.length}`;
-    item.append(seen);
-  }
-  const actions: HTMLButtonElement[] = [];
-  if (message.canReply) {
-    const action = document.createElement("button");
-    action.type = "button";
-    action.className = "message-action";
-    action.textContent = "Antworten";
-    action.onclick = () => reply(room, message);
-    actions.push(action);
-  }
-  if (message.canEdit) {
-    const action = document.createElement("button");
-    action.type = "button";
-    action.className = "message-action";
-    action.textContent = "Bearbeiten";
-    action.onclick = () => beginEdit(room, message);
-    actions.push(action);
-  }
-  if (message.canRemove) {
-    const action = document.createElement("button");
-    action.type = "button";
-    action.className = "message-action danger";
-    action.dataset.removal = JSON.stringify([room, message.id]);
-    action.textContent = "Entfernen";
-    action.onclick = () => void removeMessage(room, message);
-    actions.push(action);
-  }
-  if (actions.length) {
-    const bar = document.createElement("div");
-    bar.className = "message-actions";
-    bar.append(...actions);
-    item.append(bar);
-  }
-  return item;
+  return createMessageArticle({
+    account: () => connector.account,
+    connectorFor: () => connector,
+    autoLoadImages: () => state.preferences?.autoLoadImages !== false,
+    formattedCache,
+    senderName,
+    excerpt,
+    decorateCode,
+    showAttachment,
+    jumpToMessage,
+    reply,
+    beginEdit,
+    removeMessage,
+    toggleReaction,
+    openEmojiPicker,
+    openContextMenu,
+  }, room, message, quoted, grouped);
 }
 
 function jumpToMessage(id: string) {
@@ -1464,6 +1527,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
 
 async function forgetSession() {
   await writeQueue.catch(() => {});
+  clearMediaCache();
   await platform.forgetSession();
 }
 

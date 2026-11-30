@@ -14,6 +14,9 @@ export type Preferences = {
   allowUnverifiedDevices: boolean;
   desktopNotifications: NotificationMode;
   notificationPreview: boolean;
+  autoLoadImages: boolean;
+  compressImages: boolean;
+  sendTyping: boolean;
 };
 
 export const defaultPreferences: Preferences = {
@@ -26,6 +29,9 @@ export const defaultPreferences: Preferences = {
   allowUnverifiedDevices: false,
   desktopNotifications: "all",
   notificationPreview: true,
+  autoLoadImages: true,
+  compressImages: false,
+  sendTyping: true,
 };
 
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
@@ -54,6 +60,12 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.desktopNotifications as NotificationMode : defaultPreferences.desktopNotifications,
     notificationPreview: typeof input.notificationPreview === "boolean"
       ? input.notificationPreview : defaultPreferences.notificationPreview,
+    autoLoadImages: typeof input.autoLoadImages === "boolean"
+      ? input.autoLoadImages : defaultPreferences.autoLoadImages,
+    compressImages: typeof input.compressImages === "boolean"
+      ? input.compressImages : defaultPreferences.compressImages,
+    sendTyping: typeof input.sendTyping === "boolean"
+      ? input.sendTyping : defaultPreferences.sendTyping,
   };
 }
 

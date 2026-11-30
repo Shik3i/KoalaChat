@@ -27,7 +27,8 @@ export class AttachmentQueue {
 
   constructor(private readonly platform: Platform, private readonly connector: Connector,
     private readonly scope: string, private readonly drafts: AttachmentDrafts,
-    private readonly persist: () => Promise<void>, private readonly changed: () => void) {
+    private readonly persist: () => Promise<void>, private readonly changed: () => void,
+    private readonly prepareFile?: (file: File) => Promise<File>) {
     this.pick.onclick = () => {
       this.pickingFor = this.room?.id;
       this.input.click();
@@ -116,7 +117,8 @@ export class AttachmentQueue {
     let full = false;
     let rejected = 0;
     try {
-      for (const file of files) {
+      for (const rawFile of files) {
+        const file = this.prepareFile ? await this.prepareFile(rawFile) : rawFile;
         if (!file.size || file.size > attachmentLimit || !file.name || file.name.length > 255) {
           rejected++;
           continue;

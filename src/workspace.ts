@@ -133,6 +133,8 @@ export const workspace = `
     </div>
     <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
     <div id="timeline" role="region" aria-label="Nachrichten" tabindex="0" hidden></div>
+    <button id="jump-bottom" class="jump-bottom" type="button" aria-label="Zum Ende springen" hidden>↓ Nach unten</button>
+    <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
       <div id="composer-relation" class="composer-relation" hidden>
         <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>
@@ -149,6 +151,7 @@ export const workspace = `
       <p id="attachment-queue-status" role="status"></p>
       <div class="actions">
         <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
+        <button type="button" id="insert-emoji" class="icon-button" aria-label="Emoji einfügen" title="Emoji einfügen">☺</button>
         <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
         <label><input type="checkbox" id="markdown"> Markdown</label>
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
@@ -160,6 +163,8 @@ export const workspace = `
       </div>
     </form>
     <div id="send-status" role="status"></div>
+    <div id="emoji-picker" class="emoji-picker" role="dialog" aria-label="Emoji auswählen" hidden></div>
+    <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
   </section>
   <dialog id="create-dialog" aria-labelledby="compose-title">
     <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
@@ -188,23 +193,53 @@ export const workspace = `
 export const clockLabel = new Intl.DateTimeFormat("de", { hour: "2-digit", minute: "2-digit" });
 const dayLabel = new Intl.DateTimeFormat("de", { day: "2-digit", month: "2-digit" });
 
-export function setAvatar(avatar: HTMLElement, name: string, key = name) {
+export type AvatarLoader = (mxcUrl: string) => Promise<string | undefined>;
+
+export function setAvatar(avatar: HTMLElement, name: string, key = name, avatarUrl?: string, loadAvatar?: AvatarLoader) {
   const words = name.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
   const letters = words.length > 1 ? words.map((word) => Array.from(word)[0]).slice(0, 2) : Array.from(words[0]).slice(0, 2);
-  avatar.textContent = letters.join("").toLocaleUpperCase("de") || "?";
+  let fallback = avatar.querySelector<HTMLElement>(".avatar-initials");
+  if (!fallback) {
+    avatar.textContent = "";
+    fallback = document.createElement("span");
+    fallback.className = "avatar-initials";
+    avatar.append(fallback);
+  }
+  fallback.textContent = letters.join("").toLocaleUpperCase("de") || "?";
   let color = 0;
   for (const character of key) color = (color + (character.codePointAt(0) ?? 0)) % 5;
   avatar.dataset.color = String(color);
+  avatar.dataset.avatarUrl = avatarUrl ?? "";
+  const existingImg = avatar.querySelector<HTMLImageElement>(".avatar-img");
+  if (!avatarUrl || !loadAvatar) {
+    existingImg?.remove();
+    return;
+  }
+  void loadAvatar(avatarUrl).then((objectUrl) => {
+    if (avatar.dataset.avatarUrl !== avatarUrl) return;
+    if (!objectUrl) {
+      avatar.querySelector(".avatar-img")?.remove();
+      return;
+    }
+    let img = avatar.querySelector<HTMLImageElement>(".avatar-img");
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "avatar-img";
+      img.alt = "";
+      avatar.append(img);
+    }
+    if (img.src !== objectUrl) img.src = objectUrl;
+  });
 }
 
-function row(name: string, key: string, caption: string, identity?: string): HTMLButtonElement {
+function row(name: string, key: string, caption: string, identity?: string, avatarUrl?: string, loadAvatar?: AvatarLoader): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "entry";
   const avatar = document.createElement("span");
   avatar.className = "avatar";
   avatar.setAttribute("aria-hidden", "true");
-  setAvatar(avatar, name, key);
+  setAvatar(avatar, name, key, avatarUrl, loadAvatar);
   const text = document.createElement("span");
   text.className = "entry-text";
   const title = document.createElement("strong");
@@ -231,8 +266,8 @@ export function roomCaption(room: Conversation, draft: boolean): string {
     latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
 }
 
-export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean): HTMLButtonElement {
-  const button = row(room.name, room.id, roomCaption(room, draft), showIdentity ? room.direct : undefined);
+export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean, loadAvatar?: AvatarLoader): HTMLButtonElement {
+  const button = row(room.name, room.id, roomCaption(room, draft), showIdentity ? room.direct : undefined, room.avatarUrl, loadAvatar);
   button.dataset.roomId = room.id;
   if (room.direct) {
     button.dataset.directUser = room.direct;
@@ -264,8 +299,8 @@ export function roomRow(room: Conversation, active: boolean, draft: boolean, sho
   return button;
 }
 
-export function contactRow(contact: Contact): HTMLButtonElement {
-  const button = row(contact.name, contact.id, contact.id);
+export function contactRow(contact: Contact, loadAvatar?: AvatarLoader): HTMLButtonElement {
+  const button = row(contact.name, contact.id, contact.id, undefined, contact.avatarUrl, loadAvatar);
   button.dataset.contactId = contact.id;
   return button;
 }

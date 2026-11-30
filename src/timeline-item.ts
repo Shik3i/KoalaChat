@@ -1,0 +1,226 @@
+import type { Connector, Message } from "./connector";
+import { safeHtml } from "./format";
+import { getCachedMediaUrl, loadCachedImageUrl } from "./media-cache";
+import { clockLabel } from "./workspace";
+
+export const quickEmojis = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀"];
+
+export type TimelineItemContext = {
+  account(): string;
+  connectorFor(room: string): Connector;
+  autoLoadImages(): boolean;
+  formattedCache: WeakMap<Message, string>;
+  senderName(message: Message): string;
+  excerpt(message?: Message): string;
+  decorateCode(parent: HTMLElement): void;
+  showAttachment(room: string, message: Message, kind?: "original" | "preview"): Promise<void>;
+  jumpToMessage(id: string): void;
+  reply(room: string, message: Message): void;
+  beginEdit(room: string, message: Message): void;
+  removeMessage(room: string, message: Message): Promise<void>;
+  toggleReaction(room: string, messageId: string, emoji: string): Promise<void>;
+  openEmojiPicker(anchor: HTMLElement, onSelect: (emoji: string) => void): void;
+  openContextMenu(room: string, message: Message, event: MouseEvent): void;
+};
+
+export function createMessageArticle(
+  context: TimelineItemContext,
+  room: string,
+  message: Message,
+  quoted?: Message,
+  grouped?: boolean,
+): HTMLElement {
+  const connector = context.connectorFor(room);
+  const item = document.createElement("article");
+  item.dataset.eventId = message.id;
+  item.tabIndex = -1;
+  const mine = message.sender === context.account();
+  item.classList.toggle("outgoing", mine);
+  item.classList.toggle("grouped", Boolean(grouped));
+  item.oncontextmenu = (event) => {
+    event.preventDefault();
+    context.openContextMenu(room, message, event);
+  };
+
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
+  const sender = document.createElement("strong");
+  sender.textContent = context.senderName(message);
+  sender.title = message.sender;
+  meta.append(sender);
+  if (message.edited) {
+    const edited = document.createElement("span");
+    edited.className = "message-edited";
+    edited.textContent = "Bearbeitet";
+    meta.append(edited);
+  }
+  const date = new Date(message.timestamp);
+  if (Number.isFinite(date.getTime())) {
+    const time = document.createElement("time");
+    time.dateTime = date.toISOString();
+    time.textContent = clockLabel.format(date);
+    meta.append(time);
+  }
+  item.append(meta);
+
+  if (message.replyTo) {
+    const quote = document.createElement(quoted ? "button" : "div");
+    quote.className = "reply-quote";
+    if (quote instanceof HTMLButtonElement) {
+      quote.type = "button";
+      quote.onclick = () => context.jumpToMessage(message.replyTo!);
+    }
+    const name = document.createElement("b");
+    name.textContent = quoted ? context.senderName(quoted) : "Antwort";
+    const sample = document.createElement("span");
+    sample.textContent = context.excerpt(quoted);
+    quote.append(name, sample);
+    item.append(quote);
+  }
+
+  const body = document.createElement("div");
+  body.className = "message-body";
+  if (message.missingKeys) {
+    body.textContent = message.trustIssue === "recipient" ? "Dieses Gerät muss verifiziert werden." :
+      message.trustIssue === "sender" ? "Das sendende Gerät ist nicht vom Konto signiert." :
+      message.trustIssue === "unknown-sender" ? "Das sendende Gerät konnte nicht bestätigt werden." :
+      message.trustIssue === "identity" ? "Die Kontosignatur des Absenders hat sich geändert." :
+      "Nicht entschlüsselt · Schlüssel fehlen oder werden noch geladen";
+  } else if (message.html) {
+    body.classList.add("formatted");
+    let clean = context.formattedCache.get(message);
+    if (clean === undefined) {
+      clean = safeHtml(message.html);
+      context.formattedCache.set(message, clean);
+    }
+    body.innerHTML = clean;
+    context.decorateCode(body);
+  } else {
+    body.textContent = message.body;
+  }
+  item.append(body);
+
+  if (message.attachment) {
+    const attachment = message.attachment;
+    const attachmentsRow = document.createElement("div");
+    attachmentsRow.className = "message-attachments";
+    if (attachment.previewType) {
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "inline-image-card";
+      preview.setAttribute("aria-label", "Vorschau: " + attachment.name);
+      preview.disabled = !connector.ready;
+      const img = document.createElement("img");
+      img.className = "inline-preview-image";
+      img.alt = "";
+      const label = document.createElement("span");
+      label.className = "inline-image-label";
+      label.textContent = "Vorschau: " + attachment.name;
+      const cacheKey = `preview:${room}:${message.id}`;
+      const cachedUrl = getCachedMediaUrl(cacheKey);
+      if (cachedUrl) {
+        img.src = cachedUrl;
+        img.hidden = false;
+      } else {
+        img.hidden = true;
+        if (connector.ready && context.autoLoadImages()) {
+          const mime = attachment.previewType;
+          void loadCachedImageUrl(cacheKey, async () => {
+            const bytes = await connector.download(room, message.id, "preview");
+            return { bytes, mime };
+          }).then((objectUrl) => {
+            if (!objectUrl || !img.isConnected) return;
+            img.src = objectUrl;
+            img.hidden = false;
+          });
+        }
+      }
+      preview.append(img, label);
+      preview.onclick = () => void context.showAttachment(room, message, "preview");
+      attachmentsRow.append(preview);
+    }
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "attachment-open";
+    open.disabled = !connector.ready;
+    open.textContent = "Öffnen: " + attachment.name;
+    open.onclick = () => void context.showAttachment(room, message);
+    attachmentsRow.append(open);
+    item.append(attachmentsRow);
+  }
+
+  if (message.reactions?.length) {
+    const bar = document.createElement("div");
+    bar.className = "reaction-bar";
+    for (const reaction of message.reactions) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "reaction-chip";
+      chip.setAttribute("aria-pressed", String(Boolean(reaction.ownEventId)));
+      chip.title = reaction.senders.join(", ");
+      chip.textContent = `${reaction.key} ${reaction.count}`;
+      chip.disabled = !connector.ready || !connector.toggleReaction;
+      chip.onclick = () => void context.toggleReaction(room, message.id, reaction.key);
+      bar.append(chip);
+    }
+    item.append(bar);
+  }
+
+  if (message.readBy?.length) {
+    const seen = document.createElement("small");
+    seen.className = "read-receipt";
+    seen.title = "Gelesen von " + message.readBy.join(", ");
+    seen.setAttribute("aria-label", seen.title);
+    seen.textContent = message.readBy.length === 1 ? "✓✓ Gelesen" : `✓✓ Gelesen · ${message.readBy.length}`;
+    item.append(seen);
+  } else if (mine && !message.missingKeys && connector.ready) {
+    const sent = document.createElement("small");
+    sent.className = "delivery-mark";
+    sent.setAttribute("aria-hidden", "true");
+    sent.textContent = "✓";
+    item.append(sent);
+  }
+
+  const actions: HTMLButtonElement[] = [];
+  if (message.canReply && connector.toggleReaction) {
+    const react = document.createElement("button");
+    react.type = "button";
+    react.className = "message-action";
+    react.setAttribute("aria-label", "Reagieren");
+    react.textContent = "☺";
+    react.onclick = () => context.openEmojiPicker(react, (emoji) => void context.toggleReaction(room, message.id, emoji));
+    actions.push(react);
+  }
+  if (message.canReply) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action";
+    action.textContent = "Antworten";
+    action.onclick = () => context.reply(room, message);
+    actions.push(action);
+  }
+  if (message.canEdit) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action";
+    action.textContent = "Bearbeiten";
+    action.onclick = () => context.beginEdit(room, message);
+    actions.push(action);
+  }
+  if (message.canRemove) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = "message-action danger";
+    action.dataset.removal = JSON.stringify([room, message.id]);
+    action.textContent = "Entfernen";
+    action.onclick = () => void context.removeMessage(room, message);
+    actions.push(action);
+  }
+  if (actions.length) {
+    const bar = document.createElement("div");
+    bar.className = "message-actions";
+    bar.append(...actions);
+    item.append(bar);
+  }
+  return item;
+}

@@ -24,4 +24,15 @@ test("Matrix transport rejects plaintext message fallback and oversized cipherte
     .toThrow("Unverschlüsseltes Nachrichten-Event blockiert.");
   expect(() => checkMatrixSend(url("m.room.message", "!plaintext:matrix.invalid"), plaintextPayload, allowPlaintext))
     .not.toThrow();
+
+  const validReaction = JSON.stringify({
+    "m.relates_to": { rel_type: "m.annotation", event_id: "$event123", key: "👍" },
+  });
+  expect(() => checkMatrixSend(url("m.reaction"), validReaction)).not.toThrow();
+  expect(() => checkMatrixSend(url("m.reaction"), JSON.stringify({
+    body: "spoof", "m.relates_to": { rel_type: "m.annotation", event_id: "$event123", key: "👍" },
+  }))).toThrow("Ungültiges Reaktions-Event blockiert.");
+  expect(() => checkMatrixSend(url("m.reaction"), JSON.stringify({
+    "m.relates_to": { rel_type: "m.annotation", event_id: "", key: "👍" },
+  }))).toThrow("Ungültiges Reaktions-Event blockiert.");
 });
