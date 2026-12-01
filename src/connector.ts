@@ -39,7 +39,10 @@ export type Message = {
   canRemove?: boolean;
   readBy?: string[];
   reactions?: ReactionSummary[];
-  attachment?: { name: string; text: boolean; imageType?: string; previewType?: string; width?: number; height?: number };
+  attachment?: {
+    name: string; text: boolean; imageType?: string; previewType?: string;
+    audioType?: string; durationMs?: number; width?: number; height?: number;
+  };
 };
 
 export type Conversation = {
@@ -96,9 +99,16 @@ export interface ChatProvider extends Connector {
 
 export const attachmentLimit = 25 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const audioTypes = new Set(["audio/ogg", "audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/aac"]);
 
 export function supportedImageType(mime: unknown): string | undefined {
   return typeof mime === "string" && imageTypes.has(mime) ? mime : undefined;
+}
+
+export function supportedAudioType(mime: unknown): string | undefined {
+  if (typeof mime !== "string") return undefined;
+  const base = mime.split(";")[0].trim().toLowerCase();
+  return audioTypes.has(base) ? base : undefined;
 }
 
 export type SelectedAttachment = { name: string; mime: string; size: number };
@@ -120,10 +130,28 @@ export type Operation = {
   editOf?: string;
   attachment?: SelectedAttachment;
   caption?: string;
+  durationMs?: number;
+  isVoice?: boolean;
   uploaded?: MediaUpload;
   thumbnail?: {
     uploaded: MediaUpload; width: number; height: number; originalWidth: number; originalHeight: number; size: number;
   };
+};
+
+export type AudioDeviceInfo = { deviceId: string; label: string };
+
+export type ActiveCallState = {
+  roomId: string;
+  callId: string;
+  direction: "incoming" | "outgoing";
+  kind: "audio" | "video";
+  phase: "ringing" | "connecting" | "connected" | "ended";
+  peerName?: string;
+  mutedAudio: boolean;
+  mutedVideo: boolean;
+  screenSharing: boolean;
+  participants: string[];
+  error?: string;
 };
 
 export interface Connector {
@@ -155,6 +183,17 @@ export interface Connector {
   setMemberPowerLevel?(roomId: string, userId: string, level: number): Promise<void>;
   sendThreadReply?(roomId: string, threadRootId: string, text: string, markdown: boolean): Promise<void>;
   threadMessages?(roomId: string, threadRootId: string): Message[];
+  activeCall?(): ActiveCallState | undefined;
+  startCall?(roomId: string, kind: "audio" | "video"): Promise<void>;
+  acceptCall?(): Promise<void>;
+  rejectCall?(): Promise<void>;
+  hangupCall?(): Promise<void>;
+  toggleCallAudio?(): Promise<boolean>;
+  toggleCallVideo?(): Promise<boolean>;
+  toggleScreenShare?(): Promise<boolean>;
+  listAudioInputs?(): Promise<AudioDeviceInfo[]>;
+  selectAudioInput?(deviceId: string): Promise<void>;
+  callStreams?(): { local?: MediaStream; remote?: MediaStream };
 }
 
 export class TooLarge extends Error {}

@@ -1,7 +1,10 @@
 import type { Connector, Message } from "./connector";
 import { safeHtml } from "./format";
-import { getCachedMediaUrl, loadCachedImageUrl } from "./media-cache";
+import { getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl } from "./media-cache";
+import { formatAudioDuration } from "./voice-recorder";
 import { clockLabel } from "./workspace";
+
+const audioPositions = new Map<string, number>();
 
 export const quickEmojis = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀"];
 
@@ -140,11 +143,70 @@ export function createMessageArticle(
       preview.onclick = () => void context.showAttachment(room, message, "preview");
       attachmentsRow.append(preview);
     }
+    if (attachment.audioType) {
+      const player = document.createElement("div");
+      player.className = "voice-player";
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "voice-play";
+      playBtn.disabled = !connector.ready;
+      playBtn.textContent = "Abspielen";
+      const audioEl = document.createElement("audio");
+      audioEl.controls = true;
+      audioEl.preload = "none";
+      const cachedAudio = getCachedMediaUrl(`audio:${room}:${message.id}`);
+      if (cachedAudio) {
+        audioEl.src = cachedAudio;
+        audioEl.hidden = false;
+      } else {
+        audioEl.hidden = true;
+      }
+      audioEl.ontimeupdate = () => {
+        if (audioEl.currentTime > 0) {
+          if (audioPositions.size >= 200 && !audioPositions.has(message.id)) {
+            audioPositions.delete(audioPositions.keys().next().value!);
+          }
+          audioPositions.set(message.id, audioEl.currentTime);
+        }
+      };
+      audioEl.onended = () => {
+        audioPositions.delete(message.id);
+        playBtn.textContent = "Abspielen";
+      };
+      audioEl.onpause = () => { if (!audioEl.ended) playBtn.textContent = "Abspielen"; };
+      audioEl.onplay = () => { playBtn.textContent = "Pausieren"; };
+      playBtn.onclick = async () => {
+        if (audioEl.src && !audioEl.paused) {
+          audioEl.pause();
+          return;
+        }
+        if (!audioEl.src) {
+          playBtn.disabled = true;
+          const mime = attachment.audioType!;
+          const url = await loadCachedAudioUrl(`audio:${room}:${message.id}`, async () => {
+            const bytes = await connector.download(room, message.id, "original");
+            return { bytes, mime };
+          });
+          playBtn.disabled = !connector.ready;
+          if (!url) return;
+          audioEl.src = url;
+          audioEl.hidden = false;
+          const savedTime = audioPositions.get(message.id);
+          if (savedTime && Number.isFinite(savedTime)) audioEl.currentTime = savedTime;
+        }
+        void audioEl.play().catch(() => {});
+      };
+      const durationBadge = document.createElement("span");
+      durationBadge.className = "voice-duration";
+      durationBadge.textContent = attachment.durationMs ? formatAudioDuration(attachment.durationMs) : "Audio";
+      player.append(playBtn, durationBadge, audioEl);
+      attachmentsRow.append(player);
+    }
     const open = document.createElement("button");
     open.type = "button";
     open.className = "attachment-open";
     open.disabled = !connector.ready;
-    open.textContent = "Öffnen: " + attachment.name;
+    open.textContent = attachment.audioType ? "Speichern: " + attachment.name : "Öffnen: " + attachment.name;
     open.onclick = () => void context.showAttachment(room, message);
     attachmentsRow.append(open);
     item.append(attachmentsRow);

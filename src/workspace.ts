@@ -13,6 +13,9 @@ const paths = {
   send: '<path d="m3 11 17-7-7 17-2.5-7.5L3 11Zm7.5 2.5L20 4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   paperclip: '<path d="m8 13 7-7a2.8 2.8 0 0 1 4 4l-9 9a4 4 0 1 1-6-6l8-8m-6 10 8-8"/>',
+  mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4m-4 0h8"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.5-1.3a2 2 0 0 1 2.1-.4c.8.3 1.7.6 2.6.7A2 2 0 0 1 22 16.9Z"/>',
+  video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3Z"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -92,6 +95,8 @@ export const workspace = `
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
+      <button id="start-audio-call" class="icon-button" type="button" aria-label="Sprachanruf starten" title="Sprachanruf starten" hidden>${icon("phone")}</button>
+      <button id="start-video-call" class="icon-button" type="button" aria-label="Videoanruf starten" title="Videoanruf starten" hidden>${icon("video")}</button>
       <button id="toggle-members" class="icon-button" type="button" aria-label="Mitglieder und Rauminfo" title="Mitglieder und Rauminfo" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" hidden>Beitreten</button>
       <details id="room-actions" class="room-actions">
@@ -137,6 +142,22 @@ export const workspace = `
       <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
       <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
     </div>
+    <section id="call-panel" class="call-panel" aria-label="Anruf" hidden>
+      <div class="call-header"><strong id="call-status-label"></strong><span id="call-participants"></span></div>
+      <div id="call-videos" class="call-videos" hidden>
+        <video id="call-remote-video" autoplay playsinline></video>
+        <video id="call-local-video" autoplay muted playsinline></video>
+      </div>
+      <div class="call-controls">
+        <button id="call-accept" type="button" class="primary" hidden>Annehmen</button>
+        <button id="call-reject" type="button" class="danger" hidden>Ablehnen</button>
+        <button id="call-toggle-mic" type="button" hidden>Mikrofon stumm</button>
+        <button id="call-toggle-cam" type="button" hidden>Kamera aus</button>
+        <button id="call-toggle-screen" type="button" hidden>Bildschirm teilen</button>
+        <select id="call-audio-input" aria-label="Mikrofonauswahl" hidden></select>
+        <button id="call-hangup" type="button" class="danger" hidden>Auflegen</button>
+      </div>
+    </section>
     <div id="pinned-bar" class="pinned-bar" hidden>
       <strong id="pinned-label">Angepinnt:</strong>
       <span id="pinned-text"></span>
@@ -185,8 +206,17 @@ export const workspace = `
       <input id="attachment-picker" type="file" multiple hidden aria-label="Anhänge auswählen">
       <ul id="attachment-queue" aria-label="Dateiübertragungen" hidden></ul>
       <p id="attachment-queue-status" role="status"></p>
+      <div id="voice-recorder-bar" class="voice-recorder-bar" hidden>
+        <span id="voice-timer" class="voice-timer">00:00</span>
+        <audio id="voice-preview" controls hidden></audio>
+        <button type="button" id="voice-pause">Pausieren</button>
+        <button type="button" id="voice-stop">Vorhören</button>
+        <button type="button" id="voice-send" class="primary" hidden>Sprachnachricht senden</button>
+        <button type="button" id="voice-cancel" class="danger">Verwerfen</button>
+      </div>
       <div class="actions">
         <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
+        <button type="button" id="record-voice" class="icon-button" aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht aufnehmen">${icon("mic")}</button>
         <button type="button" id="insert-emoji" class="icon-button" aria-label="Emoji einfügen" title="Emoji einfügen">☺</button>
         <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
         <label><input type="checkbox" id="markdown"> Markdown</label>

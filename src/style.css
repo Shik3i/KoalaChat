@@ -625,6 +625,19 @@ dialog::backdrop { background: #080915b0; }
 #attachment-queue li strong { flex: 1; min-width: 6rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attachment-state, #attachment-queue-status { color: var(--muted); font-size: .8rem; }
 #attachment-queue button { padding: .2rem .4rem; font-size: .75rem; }
+.voice-recorder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .4rem .55rem; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
+.voice-timer, .voice-duration { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted); }
+.voice-recorder-bar audio { max-width: 15rem; height: 2rem; }
+.voice-player { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; width: 100%; padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.voice-player audio { flex: 1 1 12rem; max-width: 100%; height: 2rem; }
+.call-panel { display: grid; gap: .5rem; padding: .6rem .85rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.call-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; font-size: .88rem; }
+.call-header span { color: var(--muted); font-size: .8rem; }
+.call-videos { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.call-videos video { max-height: 11rem; border-radius: 8px; background: #000; border: 1px solid var(--line); }
+#call-remote-video { flex: 1 1 14rem; }
+#call-local-video { width: 8rem; }
+.call-controls { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
 
 .settings { width: min(60rem, 94vw); padding: 0; }
 .settings > .dialog-head { margin: 0; padding: .8rem 1rem; border-bottom: 1px solid var(--line); }

@@ -15,8 +15,9 @@ import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js"
 import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storage.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedImageType, TooLarge, type AttachmentTransfer,
+import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
   type ChatProvider, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type ReactionSummary, type RoomMemberInfo, type SpaceInfo } from "./connector";
+import { MatrixCallManager } from "./calls";
 import { checkImageDimensions } from "./qr-image-size";
 import { latestReplacement, replacementContent } from "./matrix-edits";
 import { makeThumbnail } from "./image-thumbnail";
@@ -87,12 +88,15 @@ export class MatrixConnector implements ChatProvider {
   private currentDeviceSigned?: boolean;
   private readonly changedIdentities = new Set<string>();
   private readonly loadingMembers = new Set<string>();
+  private readonly calls: MatrixCallManager;
   private constructor(private readonly client: MatrixClient, private readonly session: Session,
     private readonly unlockedPlaintextRooms: Set<string>,
     private readonly onUpdate: () => void,
     private readonly platform?: Platform,
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
-    private readonly cryptoDatabasePrefix?: string) {}
+    private readonly cryptoDatabasePrefix?: string) {
+    this.calls = new MatrixCallManager(client, session.userId, onUpdate);
+  }
 
   static async open(session: Session, key: string, update: () => void, expired: () => void,
     platform?: Platform): Promise<MatrixConnector> {
@@ -140,6 +144,7 @@ export class MatrixConnector implements ChatProvider {
     });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
       connector.synced = false;
+      connector.calls.stop();
       client.stopClient();
       update();
       expired();
@@ -158,6 +163,7 @@ export class MatrixConnector implements ChatProvider {
     const eventChanged = (event: MatrixEvent, room?: Room) => {
       const id = room?.roomId ?? event.getRoomId();
       if (id) connector.roomSnapshots.delete(id);
+      connector.calls.handleEvent(event, room);
       update();
     };
     client.on(ClientEvent.Room, (room) => {
@@ -184,8 +190,9 @@ export class MatrixConnector implements ChatProvider {
       connector.roomSnapshots.delete(state.roomId);
       update();
     });
-    client.on(RoomStateEvent.Events, (_event, state) => {
+    client.on(RoomStateEvent.Events, (event, state) => {
       connector.roomSnapshots.delete(state.roomId);
+      connector.calls.handleEvent(event, client.getRoom(state.roomId) ?? undefined);
       update();
     });
     client.on(MatrixEventEvent.Decrypted, (event) => eventChanged(event));
@@ -199,6 +206,7 @@ export class MatrixConnector implements ChatProvider {
   get ready(): boolean { return this.synced; }
 
   stop() {
+    this.calls.stop();
     this.client.stopClient();
   }
 
@@ -633,10 +641,16 @@ export class MatrixConnector implements ChatProvider {
             const name = typeof content.filename === "string" ? content.filename : content.body;
             const thumbnail = info.thumbnail_info && typeof info.thumbnail_info === "object" &&
               "mimetype" in info.thumbnail_info ? info.thumbnail_info.mimetype : undefined;
+            const audioType = content.msgtype === MsgType.Audio
+              ? (supportedAudioType(info.mimetype) ?? "audio/webm")
+              : undefined;
+            const durationMs = typeof info.duration === "number" && info.duration >= 0 ? Math.round(info.duration) : undefined;
             message.attachment = {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
               imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
               previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
+              audioType,
+              durationMs,
               width: typeof info.w === "number" && info.w > 0 ? info.w : undefined,
               height: typeof info.h === "number" && info.h > 0 ? info.h : undefined,
             };
@@ -988,9 +1002,11 @@ export class MatrixConnector implements ChatProvider {
         await checkpoint();
       }
       transfer?.progress(undefined);
+      const audio = supportedAudioType(metadata.mime);
       const thumbnail = operation.thumbnail;
       const info = {
         size: metadata.size, mimetype: metadata.mime,
+        ...(typeof operation.durationMs === "number" && operation.durationMs > 0 ? { duration: Math.round(operation.durationMs) } : {}),
         ...(thumbnail ? {
           w: thumbnail.originalWidth, h: thumbnail.originalHeight,
           thumbnail_file: this.mediaFile(thumbnail.uploaded),
@@ -1001,7 +1017,17 @@ export class MatrixConnector implements ChatProvider {
         body: operation.caption?.trim() || metadata.name,
         filename: metadata.name, file: this.mediaFile(operation.uploaded), info,
       };
-      content = image ? { ...media, msgtype: MsgType.Image } : { ...media, msgtype: MsgType.File };
+      if (image) {
+        content = { ...media, msgtype: MsgType.Image };
+      } else if (audio) {
+        content = {
+          ...media,
+          msgtype: MsgType.Audio,
+          ...(operation.isVoice ? { "org.matrix.msc3245.voice": {} } : {}),
+        } as RoomMessageEventContent;
+      } else {
+        content = { ...media, msgtype: MsgType.File };
+      }
     } else {
       const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };
       if (operation.markdown) {
@@ -1272,6 +1298,18 @@ export class MatrixConnector implements ChatProvider {
       })
       .sort((a, b) => a.timestamp - b.timestamp);
   }
+
+  activeCall(): ActiveCallState | undefined { return this.calls.activeCall(); }
+  startCall(roomId: string, kind: "audio" | "video"): Promise<void> { return this.calls.startCall(roomId, kind); }
+  acceptCall(): Promise<void> { return this.calls.acceptCall(); }
+  rejectCall(): Promise<void> { return this.calls.rejectCall(); }
+  hangupCall(): Promise<void> { return this.calls.hangupCall(); }
+  toggleCallAudio(): Promise<boolean> { return this.calls.toggleAudio(); }
+  toggleCallVideo(): Promise<boolean> { return this.calls.toggleVideo(); }
+  toggleScreenShare(): Promise<boolean> { return this.calls.toggleScreenShare(); }
+  listAudioInputs(): Promise<AudioDeviceInfo[]> { return this.calls.listAudioInputs(); }
+  selectAudioInput(deviceId: string): Promise<void> { return this.calls.selectAudioInput(deviceId); }
+  callStreams(): { local?: MediaStream; remote?: MediaStream } { return this.calls.streams(); }
 
   private async fetchMedia(url: string): Promise<Uint8Array> {
     const response = await fetch(url, {

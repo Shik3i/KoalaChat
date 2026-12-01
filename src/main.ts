@@ -18,6 +18,7 @@ import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
 import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
+import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
@@ -77,6 +78,8 @@ let slashIndex = 0;
 let mentionIndex = 0;
 let activeSpaceId = "";
 let activeThread: { room: string; rootId: string } | undefined;
+const voiceRecorder = new VoiceRecorder();
+let voiceTimerId: number | undefined;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -582,6 +585,40 @@ async function open(session: Session) {
     }
     element("toggle-members").setAttribute("aria-expanded", String(open));
   };
+  element("start-audio-call").onclick = () => {
+    if (!selected) return;
+    void registry.connectorForRoom(selected.id).startCall(selected.id, "audio")
+      .catch((error) => status(error instanceof Error ? error.message : "Anruf fehlgeschlagen."));
+  };
+  element("start-video-call").onclick = () => {
+    if (!selected) return;
+    void registry.connectorForRoom(selected.id).startCall(selected.id, "video")
+      .catch((error) => status(error instanceof Error ? error.message : "Anruf fehlgeschlagen."));
+  };
+  element("call-accept").onclick = () => {
+    const callOwner = registry.activeCallConnector();
+    if (callOwner) void callOwner.acceptCall().catch((error) => status(error instanceof Error ? error.message : "Anruf fehlgeschlagen."));
+  };
+  element("call-reject").onclick = () => {
+    void registry.activeCallConnector()?.rejectCall();
+  };
+  element("call-hangup").onclick = () => {
+    void registry.activeCallConnector()?.hangupCall();
+  };
+  element("call-toggle-mic").onclick = () => {
+    void registry.activeCallConnector()?.toggleCallAudio();
+  };
+  element("call-toggle-cam").onclick = () => {
+    void registry.activeCallConnector()?.toggleCallVideo();
+  };
+  element("call-toggle-screen").onclick = () => {
+    void registry.activeCallConnector()?.toggleScreenShare()
+      .catch((error) => status(error instanceof Error ? error.message : "Bildschirmfreigabe fehlgeschlagen."));
+  };
+  element<HTMLSelectElement>("call-audio-input").onchange = (event) => {
+    const id = (event.target as HTMLSelectElement).value;
+    void registry.activeCallConnector()?.selectAudioInput(id).catch(() => {});
+  };
   element("close-members").onclick = () => {
     element("member-panel").hidden = true;
     element("toggle-members").setAttribute("aria-expanded", "false");
@@ -697,6 +734,58 @@ async function open(session: Session) {
       draftInput.focus();
       edit();
     });
+  };
+  element("record-voice").onclick = async () => {
+    if (!selected?.canSend || selected.unencrypted || busy || attachmentQueue.busy) return;
+    if (voiceRecorder.status !== "idle") {
+      resetVoiceRecorder();
+      return;
+    }
+    try {
+      await voiceRecorder.start();
+      syncVoiceRecorderUi();
+      voiceTimerId = window.setInterval(() => {
+        if (voiceRecorder.status === "recording") {
+          element("voice-timer").textContent = formatAudioDuration(voiceRecorder.currentDurationMs());
+        }
+      }, 250);
+    } catch (error) {
+      resetVoiceRecorder();
+      status(error instanceof Error ? error.message : "Mikrofonzugriff verweigert oder kein Mikrofon verfügbar.");
+    }
+  };
+  element("voice-pause").onclick = () => {
+    if (voiceRecorder.status === "recording") voiceRecorder.pause();
+    else if (voiceRecorder.status === "paused") voiceRecorder.resume();
+    syncVoiceRecorderUi();
+  };
+  element("voice-stop").onclick = async () => {
+    try {
+      await voiceRecorder.finishPreview();
+      syncVoiceRecorderUi();
+    } catch {
+      resetVoiceRecorder();
+      status("Aufnahme konnte nicht abgeschlossen werden.");
+    }
+  };
+  element("voice-send").onclick = async () => {
+    const room = selected?.id;
+    if (!room) return;
+    const sendBtn = element<HTMLButtonElement>("voice-send");
+    sendBtn.disabled = true;
+    try {
+      const result = voiceRecorder.status === "recorded" && voiceRecorder.recordingResult()
+        ? voiceRecorder.recordingResult()!
+        : await voiceRecorder.finishPreview();
+      await attachmentQueue.sendVoice(room, result.file, result.durationMs);
+      resetVoiceRecorder();
+    } catch (error) {
+      status(error instanceof Error ? error.message : "Sprachnachricht konnte nicht gesendet werden.");
+      sendBtn.disabled = false;
+    }
+  };
+  element("voice-cancel").onclick = () => {
+    resetVoiceRecorder();
   };
   element("jump-bottom").onclick = () => {
     const timelineEl = element("timeline");
@@ -1572,6 +1661,7 @@ function render() {
     allowFile = false;
     mentionIndex = 0;
     activeThread = undefined;
+    resetVoiceRecorder();
     element("member-panel").hidden = true;
     element("toggle-members").setAttribute("aria-expanded", "false");
     element("thread-panel").hidden = true;
@@ -1584,12 +1674,68 @@ function render() {
     loadComposer(current);
   }
   renderPinnedBar();
+  renderCallPanel(fresh);
   if (!element("member-panel").hidden) renderMemberPanel();
   if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
   updateNotifications(fresh);
   updateControls();
+}
+
+let lastAudioDevicesCallId = "";
+
+function renderCallPanel(fresh: boolean) {
+  const canStartCall = Boolean(fresh && selected && !selected.invited && !selected.unencrypted);
+  element("start-audio-call").hidden = !canStartCall;
+  element("start-video-call").hidden = !canStartCall;
+  const callOwner = registry.activeCallConnector();
+  const call = callOwner?.activeCall();
+  const panel = element("call-panel");
+  panel.hidden = !call;
+  if (!call || !callOwner) {
+    lastAudioDevicesCallId = "";
+    const remoteVid = element<HTMLVideoElement>("call-remote-video");
+    const localVid = element<HTMLVideoElement>("call-local-video");
+    remoteVid.srcObject = null;
+    localVid.srcObject = null;
+    return;
+  }
+  const roomName = roomList.find((r) => r.id === call.roomId)?.name || call.roomId;
+  const phaseLabel = call.phase === "ringing"
+    ? call.direction === "incoming" ? `Eingehender Anruf (${call.peerName || roomName})` : `Klingelt (${roomName}) …`
+    : call.phase === "connecting" ? `Verbinde (${roomName}) …`
+    : call.phase === "connected" ? `Verbunden · ${roomName}` : (call.error || "Anruf beendet");
+  element("call-status-label").textContent = phaseLabel;
+  element("call-participants").textContent = call.participants.length > 1
+    ? `${call.participants.length} Teilnehmende` : "";
+  const incomingRinging = call.direction === "incoming" && call.phase === "ringing";
+  element("call-accept").hidden = !incomingRinging;
+  element("call-reject").hidden = !incomingRinging;
+  element("call-hangup").hidden = incomingRinging || call.phase === "ended";
+  element("call-toggle-mic").hidden = incomingRinging || call.phase === "ended";
+  element("call-toggle-mic").textContent = call.mutedAudio ? "Mikrofon aktivieren" : "Mikrofon stumm";
+  element("call-toggle-cam").hidden = incomingRinging || call.phase === "ended" || (call.kind !== "video" && !call.screenSharing);
+  element("call-toggle-cam").textContent = call.mutedVideo ? "Kamera ein" : "Kamera aus";
+  element("call-toggle-screen").hidden = incomingRinging || call.phase === "ended";
+  element("call-toggle-screen").textContent = call.screenSharing ? "Freigabe beenden" : "Bildschirm teilen";
+  const streams = callOwner.callStreams();
+  const remoteVid = element<HTMLVideoElement>("call-remote-video");
+  const localVid = element<HTMLVideoElement>("call-local-video");
+  if (streams.remote && remoteVid.srcObject !== streams.remote) remoteVid.srcObject = streams.remote;
+  if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
+  const hasVideo = call.kind === "video" || call.screenSharing ||
+    Boolean(streams.remote?.getVideoTracks().length || streams.local?.getVideoTracks().length);
+  element("call-videos").hidden = !hasVideo;
+  const audioSelect = element<HTMLSelectElement>("call-audio-input");
+  audioSelect.hidden = incomingRinging || call.phase === "ended";
+  if (!audioSelect.hidden && lastAudioDevicesCallId !== call.callId) {
+    lastAudioDevicesCallId = call.callId;
+    void callOwner.listAudioInputs().then((devices) => {
+      audioSelect.replaceChildren(...devices.map((d) => new Option(d.label, d.deviceId)));
+      audioSelect.hidden = !devices.length;
+    }).catch(() => {});
+  }
 }
 
 function renderPinnedBar() {
@@ -1766,6 +1912,53 @@ function renderDirectHistories() {
   }));
 }
 
+function resetVoiceRecorder() {
+  if (voiceTimerId !== undefined) {
+    clearInterval(voiceTimerId);
+    voiceTimerId = undefined;
+  }
+  voiceRecorder.cancel();
+  const bar = document.getElementById("voice-recorder-bar");
+  const preview = document.getElementById("voice-preview") as HTMLAudioElement | null;
+  if (preview) {
+    preview.pause();
+    preview.removeAttribute("src");
+    preview.hidden = true;
+  }
+  if (bar) bar.hidden = true;
+}
+
+function syncVoiceRecorderUi() {
+  const bar = element("voice-recorder-bar");
+  const preview = element<HTMLAudioElement>("voice-preview");
+  const pauseBtn = element<HTMLButtonElement>("voice-pause");
+  const stopBtn = element<HTMLButtonElement>("voice-stop");
+  const sendBtn = element<HTMLButtonElement>("voice-send");
+  const timer = element("voice-timer");
+  const mode = voiceRecorder.status;
+  bar.hidden = mode === "idle";
+  if (mode === "idle") return;
+  timer.textContent = formatAudioDuration(voiceRecorder.currentDurationMs());
+  if (mode === "recording" || mode === "paused") {
+    preview.hidden = true;
+    pauseBtn.hidden = false;
+    pauseBtn.textContent = mode === "paused" ? "Fortsetzen" : "Pausieren";
+    stopBtn.hidden = false;
+    sendBtn.hidden = false;
+    sendBtn.disabled = false;
+  } else if (mode === "recorded") {
+    const result = voiceRecorder.recordingResult();
+    if (result) {
+      preview.src = result.previewUrl;
+      preview.hidden = false;
+    }
+    pauseBtn.hidden = true;
+    stopBtn.hidden = true;
+    sendBtn.hidden = false;
+    sendBtn.disabled = false;
+  }
+}
+
 function updateControls() {
   const room = selected;
   const ownerReady = room ? registry.connectorForRoom(room.id).ready : registry.anyReady();
@@ -1838,6 +2031,7 @@ function updateControls() {
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
+  element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
   element<HTMLButtonElement>("send").disabled = sending || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
   element("send-label").textContent = current?.editing ? "Änderung speichern" : room?.unencrypted ? "Klartext senden" : "Senden";
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
@@ -2104,6 +2298,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
 }
 
 async function forgetSession() {
+  resetVoiceRecorder();
   await writeQueue.catch(() => {});
   clearMediaCache();
   await platform.forgetSession();

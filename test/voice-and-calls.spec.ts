@@ -1,0 +1,276 @@
+import { _electron, expect, test } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { supportedAudioType } from "../src/connector";
+import { checkMatrixSend } from "../src/matrix-wire";
+import { formatAudioDuration } from "../src/voice-recorder";
+
+test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE constraints", () => {
+  expect(supportedAudioType("audio/ogg;codecs=opus")).toBe("audio/ogg");
+  expect(supportedAudioType("audio/webm; codecs=opus")).toBe("audio/webm");
+  expect(supportedAudioType("audio/mp4")).toBe("audio/mp4");
+  expect(supportedAudioType("image/png")).toBeUndefined();
+
+  expect(formatAudioDuration(0)).toBe("00:00");
+  expect(formatAudioDuration(65_400)).toBe("01:05");
+
+  expect(() => checkMatrixSend(
+    new URL("https://matrix.invalid/_matrix/client/v3/rooms/!r:test/send/m.call.invite/tx1"),
+    JSON.stringify({ call_id: "c1", version: 1, lifetime: 60000, offer: { type: "offer", sdp: "v=0" } }),
+    () => true,
+  )).toThrow("Unverschlüsseltes Nachrichten-Event blockiert.");
+
+  expect(() => checkMatrixSend(
+    new URL("https://matrix.invalid/_matrix/client/v3/rooms/!r:test/send/m.room.message/tx2"),
+    JSON.stringify({ msgtype: "m.audio", body: "voice.webm" }),
+    () => false,
+  )).toThrow("Unverschlüsseltes Nachrichten-Event blockiert.");
+});
+
+test("Voice recording, encrypted voice upload/playback, microphone denial, and encrypted calls work in Electron", async () => {
+  const user = "@caller:koalachat.test";
+  const deviceId = "VOICEDEV1";
+  const encRoom = "!enc-voice:koalachat.test";
+  const plainRoom = "!plain-room:koalachat.test";
+  let uploadedKeys: Record<string, unknown> = {};
+  const mediaStore = new Map<string, Buffer>();
+  const uploadedRawPayloads: Buffer[] = [];
+  const encryptedSends: Array<{ type: string; sender: string; content: Record<string, unknown> }> = [];
+  const pendingTimeline = new Map<string, unknown[]>();
+  let holdSync: (() => void) | undefined;
+  let syncBatch = 0;
+  let seq = 1;
+
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "content-type": "application/json",
+  };
+
+  const server = createServer((request, response) => {
+    const url = new URL(request.url!, "http://127.0.0.1");
+    const chunks: Buffer[] = [];
+    request.on("data", (c) => chunks.push(c));
+    request.on("end", () => {
+      const rawBuf = Buffer.concat(chunks);
+      const reply = (body: unknown, status = 200) => {
+        if (!response.destroyed) response.writeHead(status, cors).end(body === null ? "" : JSON.stringify(body));
+      };
+      if (request.method === "OPTIONS") return reply(null, 204);
+      if (url.pathname.endsWith("/login")) return reply({ user_id: user, device_id: deviceId, access_token: "tok" });
+      if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
+      if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
+      if (url.pathname.includes("/pushrules")) return reply({ global: {} });
+      if (url.pathname.endsWith("/voip/turnServer")) return reply({});
+      if (url.pathname.endsWith("/capabilities")) return reply({ capabilities: {} });
+      if (url.pathname.endsWith("/members")) {
+        return reply({
+          chunk: [
+            { event_id: "$em1", type: "m.room.member", state_key: user, sender: user, origin_server_ts: 3, content: { membership: "join", displayname: "Caller" } },
+          ],
+        });
+      }
+      if (url.pathname.includes("/keys/upload")) {
+        const body = rawBuf.length ? JSON.parse(rawBuf.toString("utf8")) as { device_keys?: Record<string, unknown> } : {};
+        if (body.device_keys) uploadedKeys = body.device_keys;
+        return reply({ one_time_key_counts: { signed_curve25519: 50 } });
+      }
+      if (url.pathname.includes("/keys/query")) {
+        return reply({
+          device_keys: uploadedKeys && Object.keys(uploadedKeys).length ? { [user]: { [deviceId]: uploadedKeys } } : {},
+          failures: {},
+        });
+      }
+      if (url.pathname.includes("/keys/claim")) return reply({ one_time_keys: {}, failures: {} });
+      if (url.pathname.includes("/keys/changes")) return reply({ changed: [], left: [] });
+      if (url.pathname.includes("/sendToDevice/")) return reply({});
+      if (url.pathname.includes("/joined_members")) return reply({ joined: { [user]: {} } });
+
+      if (request.method === "POST" && url.pathname.includes("/upload")) {
+        const id = "media-" + (++seq);
+        mediaStore.set(id, rawBuf);
+        uploadedRawPayloads.push(rawBuf);
+        return reply({ content_uri: `mxc://koalachat.test/${id}` });
+      }
+
+      const mediaDownload = url.pathname.match(/\/download\/koalachat\.test\/([^/]+)/);
+      if (request.method === "GET" && mediaDownload) {
+        const bytes = mediaStore.get(decodeURIComponent(mediaDownload[1]));
+        if (!bytes) return reply({ errcode: "M_NOT_FOUND", error: "missing media" }, 404);
+        response.writeHead(200, {
+          "access-control-allow-origin": "*",
+          "content-type": "application/octet-stream",
+        }).end(bytes);
+        return;
+      }
+
+      const sendMatch = url.pathname.match(/\/rooms\/([^/]+)\/send\/([^/]+)\//);
+      if (request.method === "PUT" && sendMatch) {
+        const roomId = decodeURIComponent(sendMatch[1]);
+        const evType = decodeURIComponent(sendMatch[2]);
+        const content = JSON.parse(rawBuf.toString("utf8")) as Record<string, unknown>;
+        const eventId = "$ev-" + (++seq);
+        encryptedSends.push({ type: evType, sender: user, content });
+        const list = pendingTimeline.get(roomId) ?? [];
+        list.push({ event_id: eventId, type: evType, sender: user, origin_server_ts: Date.now(), content });
+        pendingTimeline.set(roomId, list);
+        holdSync?.();
+        return reply({ event_id: eventId });
+      }
+
+      if (url.pathname.endsWith("/sync")) {
+        const since = url.searchParams.get("since");
+        if (!since) {
+          syncBatch = 1;
+          return reply({
+            next_batch: "b1",
+            rooms: {
+              join: {
+                [encRoom]: {
+                  state: {
+                    events: [
+                      { event_id: "$ec1", type: "m.room.create", state_key: "", sender: user, origin_server_ts: 1, content: { creator: user } },
+                      { event_id: "$ee1", type: "m.room.encryption", state_key: "", sender: user, origin_server_ts: 2, content: { algorithm: "m.megolm.v1.aes-sha2" } },
+                      { event_id: "$em1", type: "m.room.member", state_key: user, sender: user, origin_server_ts: 3, content: { membership: "join", displayname: "Caller" } },
+                      { event_id: "$en1", type: "m.room.name", state_key: "", sender: user, origin_server_ts: 4, content: { name: "E2EE Studio" } },
+                    ],
+                  },
+                  timeline: { events: [] },
+                },
+                [plainRoom]: {
+                  state: {
+                    events: [
+                      { event_id: "$pc1", type: "m.room.create", state_key: "", sender: user, origin_server_ts: 5, content: { creator: user } },
+                      { event_id: "$pm1", type: "m.room.member", state_key: user, sender: user, origin_server_ts: 6, content: { membership: "join", displayname: "Caller" } },
+                      { event_id: "$pn1", type: "m.room.name", state_key: "", sender: user, origin_server_ts: 7, content: { name: "Klartext-Raum" } },
+                    ],
+                  },
+                  timeline: { events: [] },
+                },
+              },
+            },
+          });
+        }
+
+        const flush = () => {
+          const join: Record<string, unknown> = {};
+          for (const [rid, events] of pendingTimeline.entries()) {
+            join[rid] = { state: { events: [] }, timeline: { events } };
+          }
+          pendingTimeline.clear();
+          reply({ next_batch: "b" + (++syncBatch), ...(Object.keys(join).length ? { rooms: { join } } : {}) });
+        };
+        if (pendingTimeline.size > 0) return flush();
+        let done = false;
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          holdSync = undefined;
+          flush();
+        }, 400);
+        holdSync = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          holdSync = undefined;
+          flush();
+        };
+        response.on("close", () => {
+          done = true;
+          clearTimeout(timer);
+          holdSync = undefined;
+        });
+        return;
+      }
+
+      reply({ errcode: "M_NOT_FOUND", error: "not found" }, 404);
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  const homeserver = `http://127.0.0.1:${port}`;
+  const profile = await mkdtemp(join(tmpdir(), "koalachat-voice-"));
+  const desktop = await _electron.launch({
+    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "."],
+    env: { ...process.env, KOALA_LAB_PROFILE: profile },
+  });
+
+  try {
+    const page = await desktop.firstWindow();
+    await page.getByLabel("Homeserver").fill(homeserver);
+    await page.getByLabel("Benutzername").fill("caller");
+    await page.getByLabel("Passwort").fill("secret");
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+
+    // The mock homeserver has no cross-signing, so use the app's documented opt-in for unverified devices.
+    await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.locator("#pref-allow-unverified").check();
+    await page.locator("#settings-save").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settings")).not.toBeVisible();
+    await page.locator(`#rooms [data-room-id="${plainRoom}"]`).click();
+    await expect(page.locator("#record-voice")).toBeDisabled();
+    await expect(page.locator("#start-audio-call")).toBeHidden();
+    await expect(page.locator("#start-video-call")).toBeHidden();
+
+    // 2. Encrypted room enables voice recorder & call buttons
+    await page.locator(`#rooms [data-room-id="${encRoom}"]`).click();
+    await expect(page.locator("#record-voice")).toBeEnabled();
+    await expect(page.locator("#start-audio-call")).toBeVisible();
+    await expect(page.locator("#start-video-call")).toBeVisible();
+
+    // 3. Record -> pause -> resume -> preview -> send encrypted voice note
+    await page.locator("#record-voice").click();
+    await expect(page.locator("#voice-recorder-bar")).toBeVisible();
+    await page.waitForTimeout(350);
+    await page.locator("#voice-pause").click();
+    await expect(page.locator("#voice-pause")).toHaveText("Fortsetzen");
+    await page.locator("#voice-pause").click();
+    await page.waitForTimeout(350);
+    await page.locator("#voice-stop").click();
+    await expect(page.locator("#voice-preview")).toBeVisible();
+    await page.locator("#voice-send").click();
+    await expect(page.locator("#voice-recorder-bar")).toBeHidden();
+
+    // Verify encrypted wire payload and inline audio player in timeline
+    await expect(page.locator("#timeline .voice-player")).toBeVisible({ timeout: 20_000 });
+    expect(encryptedSends.some((s) => s.type === "m.room.encrypted")).toBe(true);
+    expect(encryptedSends.some((s) => s.type !== "m.room.encrypted")).toBe(false);
+    expect(uploadedRawPayloads.length).toBe(1);
+    expect(uploadedRawPayloads[0].subarray(0, 4).toString("utf8")).not.toBe("OggS");
+    await page.locator("#timeline .voice-play").click();
+    await expect(page.locator("#timeline .voice-player audio")).toBeVisible();
+
+    // 4. Outgoing encrypted audio call -> mute -> hangup
+    await page.locator("#start-audio-call").click();
+    await expect(page.locator("#call-panel")).toBeVisible();
+    await expect(page.locator("#call-status-label")).toContainText("Klingelt");
+    await page.locator("#call-toggle-mic").click();
+    await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon aktivieren");
+    await expect.poll(() => encryptedSends.filter((s) => s.type === "m.room.encrypted").length).toBeGreaterThanOrEqual(2);
+    await page.locator("#call-hangup").click();
+    await expect(page.locator("#call-panel")).toBeHidden();
+
+    // 5. Microphone permission denied surfaces clear error state
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: async () => { throw new DOMException("Permission denied", "NotAllowedError"); },
+        },
+      });
+    });
+    await page.locator("#record-voice").click();
+    await expect(page.locator("#send-status")).toContainText("Mikrofonzugriff verweigert");
+  } finally {
+    await desktop.close().catch(() => {});
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(profile, { force: true, recursive: true });
+  }
+});

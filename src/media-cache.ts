@@ -40,6 +40,21 @@ export async function loadCachedImageUrl(
   key: string,
   loader: () => Promise<{ bytes: Uint8Array; mime: string } | undefined>,
 ): Promise<string | undefined> {
+  return loadCachedUrl(key, loader, true);
+}
+
+export async function loadCachedAudioUrl(
+  key: string,
+  loader: () => Promise<{ bytes: Uint8Array; mime: string } | undefined>,
+): Promise<string | undefined> {
+  return loadCachedUrl(key, loader, false);
+}
+
+async function loadCachedUrl(
+  key: string,
+  loader: () => Promise<{ bytes: Uint8Array; mime: string } | undefined>,
+  checkDimensions: boolean,
+): Promise<string | undefined> {
   const existing = getCachedMediaUrl(key);
   if (existing) return existing;
   if (failed.has(key)) return undefined;
@@ -49,7 +64,7 @@ export async function loadCachedImageUrl(
     try {
       const loaded = await loader();
       if (!loaded || !loaded.bytes.byteLength) return undefined;
-      checkImageDimensions(loaded.bytes);
+      if (checkDimensions) checkImageDimensions(loaded.bytes);
       const url = URL.createObjectURL(new Blob([new Uint8Array(loaded.bytes)], { type: loaded.mime }));
       cache.set(key, { url, size: loaded.bytes.byteLength });
       totalBytes += loaded.bytes.byteLength;

@@ -52,6 +52,44 @@ export class AttachmentQueue {
     await this.addFiles(room, files);
   }
 
+  async sendVoice(room: string, file: File, durationMs: number): Promise<void> {
+    if (this.busy || this.locked || this.room?.id !== room || !this.room.canSend) {
+      throw new Error("Sprachnachricht derzeit nicht sendebereit.");
+    }
+    if (!file.size || file.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
+    const queue = this.drafts[room] ??= [];
+    const pending = Object.values(this.drafts).flat().filter((item) => item.state !== "sent");
+    const reservedBytes = pending.reduce((total, item) => total + item.operation.attachment.size, 0);
+    if (pending.length >= queueFiles || reservedBytes + file.size > queueBytes) {
+      throw new Error("Die Warteschlange ist voll.");
+    }
+    const id = crypto.randomUUID();
+    const attachment = { name: file.name, mime: file.type || "audio/webm", size: file.size };
+    const item: Item = {
+      operation: {
+        id, room, text: "", asFile: true, markdown: false, attachment,
+        durationMs: Math.max(0, Math.round(durationMs)), isVoice: true,
+      },
+      state: "waiting",
+    };
+    this.storing = true;
+    this.changed();
+    try {
+      await this.platform.storeAttachment(this.scope, id, new Uint8Array(await file.arrayBuffer()));
+      queue.push(item);
+      await this.persist();
+    } catch (error) {
+      const index = queue.indexOf(item);
+      if (index >= 0) queue.splice(index, 1);
+      await this.platform.discardAttachment(this.scope, id).catch(() => {});
+      throw error;
+    } finally {
+      this.storing = false;
+      this.changed();
+    }
+    await this.transmit(room, [item]);
+  }
+
   update(room: Conversation | undefined, locked: boolean) {
     this.room = room;
     this.locked = locked;

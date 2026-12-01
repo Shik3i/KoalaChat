@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
@@ -20,6 +20,7 @@ const csp = [
   "style-src 'self'",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
   "img-src 'self' blob:",
+  "media-src 'self' blob:",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -139,8 +140,26 @@ async function open() {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const allowedOrigin = details?.requestingUrl?.startsWith(origin + "/") || contents.getURL() === entry;
+    callback(contents === window.webContents && allowedOrigin && (permission === "media" || permission === "display-capture"));
+  });
+  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
+    contents === window.webContents && requestingOrigin === origin &&
+    (permission === "media" || permission === "display-capture"),
+  );
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (request.frame?.url !== entry) {
+      callback({});
+      return;
+    }
+    try {
+      const sources = await desktopCapturer.getSources({ types: ["screen", "window"] });
+      callback(sources[0] ? { video: sources[0] } : {});
+    } catch {
+      callback({});
+    }
+  });
 
   const vault = join(app.getPath("userData"), "vault");
   mkdirSync(vault, { recursive: true, mode: 0o700 });

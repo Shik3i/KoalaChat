@@ -152,4 +152,11 @@ export class ProviderRegistry {
   stopAll() {
     for (const provider of this.providers.values()) provider.stop();
   }
+
+  activeCallConnector(): MatrixConnector | undefined {
+    for (const provider of this.providers.values()) {
+      if (provider.activeCall()) return provider;
+    }
+    return undefined;
+  }
 }
