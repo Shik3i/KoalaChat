@@ -51,6 +51,7 @@ export const workspace = `
         <button type="button" data-activity="invites" aria-pressed="false">Einladungen</button>
         <button type="button" data-activity="archived" aria-pressed="false">Archiv</button>
       </div>
+      <div id="space-filter" class="space-filter" role="group" aria-label="Spaces" hidden></div>
       <select id="folder-filter" class="folder-filter" aria-label="Ordnerfilter" hidden></select>
       <div id="search-filters" class="search-filters" hidden>
         <select id="search-room" aria-label="Raumfilter"><option value="">Alle Räume</option></select>
@@ -91,6 +92,7 @@ export const workspace = `
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
+      <button id="toggle-members" class="icon-button" type="button" aria-label="Mitglieder und Rauminfo" title="Mitglieder und Rauminfo" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" hidden>Beitreten</button>
       <details id="room-actions" class="room-actions">
         <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
@@ -135,6 +137,12 @@ export const workspace = `
       <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
       <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
     </div>
+    <div id="pinned-bar" class="pinned-bar" hidden>
+      <strong id="pinned-label">Angepinnt:</strong>
+      <span id="pinned-text"></span>
+      <button id="pinned-jump" type="button">Anzeigen</button>
+      <button id="pinned-unpin" type="button" hidden>Lösen</button>
+    </div>
     <div id="unverified-mode-warning" class="security-banner warn" role="alert" hidden>
       <div>
         <strong>WARNUNG: Unverifizierte Geräte zugelassen</strong>
@@ -167,6 +175,7 @@ export const workspace = `
         <button type="button" id="cancel-relation" class="icon-button" aria-label="Antwortbezug entfernen">${icon("close")}</button>
       </div>
       <div id="slash-menu" class="slash-menu" role="listbox" aria-label="Slash-Befehle" hidden></div>
+      <div id="mention-menu" class="slash-menu" role="listbox" aria-label="Person erwähnen" hidden></div>
       <label class="sr-only" for="draft">Nachricht</label>
       <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
@@ -190,9 +199,28 @@ export const workspace = `
       </div>
     </form>
     <div id="send-status" role="status"></div>
+    <aside id="member-panel" class="side-panel" aria-label="Mitglieder und Rauminfo" hidden>
+      <header class="dialog-head"><h3>Mitglieder</h3><button id="close-members" type="button" class="icon-button" aria-label="Mitgliederliste schließen">${icon("close")}</button></header>
+      <p id="member-topic" class="setting-hint" hidden></p>
+      <ul id="member-list" class="member-list"></ul>
+    </aside>
+    <aside id="thread-panel" class="side-panel" aria-label="Thread" hidden>
+      <header class="dialog-head"><h3>Thread</h3><button id="close-thread" type="button" class="icon-button" aria-label="Thread schließen">${icon("close")}</button></header>
+      <div id="thread-messages" class="thread-messages"></div>
+      <form id="thread-form" class="thread-form">
+        <label class="sr-only" for="thread-draft">Thread-Antwort</label>
+        <input id="thread-draft" placeholder="Im Thread antworten …" maxlength="16000" required>
+        <button class="primary">Senden</button>
+      </form>
+    </aside>
     <div id="emoji-picker" class="emoji-picker" role="dialog" aria-label="Emoji auswählen" hidden></div>
     <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
   </section>
+  <dialog id="forward-dialog" aria-labelledby="forward-title">
+    <header class="dialog-head"><h2 id="forward-title">Nachricht weiterleiten</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <p id="forward-preview" class="setting-hint"></p>
+    <div id="forward-targets" class="forward-targets"></div>
+  </dialog>
   <dialog id="create-dialog" aria-labelledby="compose-title">
     <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
     <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">

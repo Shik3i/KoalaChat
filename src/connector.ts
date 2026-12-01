@@ -5,6 +5,22 @@ export type ReactionSummary = {
   senders: string[];
 };
 
+export type RoomMemberInfo = {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string;
+  powerLevel: number;
+  role: "admin" | "mod" | "member";
+};
+
+export type SpaceInfo = {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  childIds: string[];
+  accountId?: string;
+};
+
 export type Message = {
   id: string;
   sender: string;
@@ -15,6 +31,8 @@ export type Message = {
   missingKeys?: boolean;
   trustIssue?: "recipient" | "sender" | "unknown-sender" | "identity";
   replyTo?: string;
+  threadRootId?: string;
+  threadCount?: number;
   canReply?: boolean;
   canEdit?: boolean;
   edited?: boolean;
@@ -27,9 +45,14 @@ export type Message = {
 export type Conversation = {
   id: string;
   name: string;
+  topic?: string;
   accountId?: string;
   avatarUrl?: string;
   typingNames?: string[];
+  pinnedEventIds?: string[];
+  canManageMembers?: boolean;
+  canPin?: boolean;
+  members?: RoomMemberInfo[];
   invited: boolean;
   direct?: string;
   directName?: string;
@@ -126,6 +149,12 @@ export interface Connector {
   fetchAvatar?(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>;
   profile?(): Promise<{ displayName: string; avatarUrl?: string }>;
   updateProfile?(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;
+  spaces?(): SpaceInfo[];
+  togglePin?(roomId: string, eventId: string): Promise<void>;
+  kickMember?(roomId: string, userId: string, reason?: string): Promise<void>;
+  setMemberPowerLevel?(roomId: string, userId: string, level: number): Promise<void>;
+  sendThreadReply?(roomId: string, threadRootId: string, text: string, markdown: boolean): Promise<void>;
+  threadMessages?(roomId: string, threadRootId: string): Message[];
 }
 
 export class TooLarge extends Error {}

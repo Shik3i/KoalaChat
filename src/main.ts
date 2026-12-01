@@ -2,6 +2,7 @@ import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { matchingMentions } from "./mentions";
 import { format } from "./format";
 import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
@@ -73,6 +74,9 @@ let lastTypingRoom = "";
 let lastTypingAt = 0;
 let typingStopTimer: number | undefined;
 let slashIndex = 0;
+let mentionIndex = 0;
+let activeSpaceId = "";
+let activeThread: { room: string; rootId: string } | undefined;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -566,6 +570,62 @@ async function open(session: Session) {
     await persist();
     render();
   };
+  element("toggle-members").onclick = () => {
+    if (!selected) return;
+    const panel = element("member-panel");
+    const open = panel.hidden;
+    panel.hidden = !open;
+    if (open) {
+      element("thread-panel").hidden = true;
+      activeThread = undefined;
+      renderMemberPanel();
+    }
+    element("toggle-members").setAttribute("aria-expanded", String(open));
+  };
+  element("close-members").onclick = () => {
+    element("member-panel").hidden = true;
+    element("toggle-members").setAttribute("aria-expanded", "false");
+  };
+  element("close-thread").onclick = () => {
+    activeThread = undefined;
+    element("thread-panel").hidden = true;
+  };
+  element<HTMLFormElement>("thread-form").onsubmit = async (event) => {
+    event.preventDefault();
+    if (!activeThread) return;
+    const input = element<HTMLInputElement>("thread-draft");
+    const text = input.value.trim();
+    if (!text) return;
+    const { room, rootId } = activeThread;
+    const owner = registry.connectorForRoom(room);
+    if (!owner.sendThreadReply) return;
+    input.disabled = true;
+    try {
+      await owner.sendThreadReply(room, rootId, text, true);
+      input.value = "";
+      renderThreadPanel();
+    } catch {
+      status("Thread-Antwort konnte nicht gesendet werden.");
+    } finally {
+      input.disabled = false;
+      input.focus();
+    }
+  };
+  element("pinned-jump").onclick = () => {
+    const pinnedId = selected?.pinnedEventIds?.[selected.pinnedEventIds.length - 1];
+    if (pinnedId) jumpToMessage(pinnedId);
+  };
+  element("pinned-unpin").onclick = async () => {
+    const room = selected;
+    const pinnedId = room?.pinnedEventIds?.[room.pinnedEventIds.length - 1];
+    if (!room || !pinnedId) return;
+    try {
+      await registry.connectorForRoom(room.id).togglePin?.(room.id, pinnedId);
+      status("Nachricht gelöst.");
+    } catch {
+      status("Anpinnung konnte nicht geändert werden.");
+    }
+  };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
   element("save-read-position").onclick = async () => {
@@ -781,6 +841,26 @@ function bindWorkspace() {
         return;
       }
     }
+    const mentionMenu = element("mention-menu");
+    if (!mentionMenu.hidden) {
+      const buttons = Array.from(mentionMenu.querySelectorAll<HTMLButtonElement>("button"));
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        mentionIndex = buttons.length ? (mentionIndex + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length : 0;
+        renderMentionMenu(draftInput.value, draftInput.selectionStart);
+        return;
+      }
+      if ((event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) && buttons[mentionIndex]) {
+        event.preventDefault();
+        buttons[mentionIndex].click();
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        mentionMenu.hidden = true;
+        return;
+      }
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const wrap = event.key === "b" ? "**" : event.key === "i" ? "*" : event.key === "e" ? "`" : "";
       if (wrap) {
@@ -881,6 +961,25 @@ function renderSidebar() {
     );
     folderFilterEl.value = currentFolder;
   }
+  const spaces = registry.spaces();
+  if (activeSpaceId && !spaces.some((space) => space.id === activeSpaceId)) activeSpaceId = "";
+  const spaceBar = element("space-filter");
+  spaceBar.hidden = contactsView || searchView || spaces.length === 0;
+  if (!spaceBar.hidden) {
+    const pills = [{ id: "", name: "Alle Spaces" }, ...spaces];
+    spaceBar.replaceChildren(...pills.map((space) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.spaceId = space.id;
+      button.setAttribute("aria-pressed", String(activeSpaceId === space.id));
+      button.textContent = space.name;
+      button.onclick = () => {
+        activeSpaceId = space.id;
+        renderSidebar();
+      };
+      return button;
+    }));
+  }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
@@ -898,9 +997,12 @@ function renderSidebar() {
   const pinnedSet = new Set(state.pinnedRooms ?? []);
   const activeFolderObj = state.activeFolder ? folders.find((f) => f.id === state.activeFolder) : undefined;
   const folderRoomSet = activeFolderObj ? new Set(activeFolderObj.rooms) : undefined;
+  const activeSpace = activeSpaceId ? spaces.find((space) => space.id === activeSpaceId) : undefined;
+  const spaceRoomSet = activeSpace ? new Set(activeSpace.childIds) : undefined;
   const matchingRooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
     if (view === "direct" && !room.direct) return false;
+    if (spaceRoomSet && !spaceRoomSet.has(room.id)) return false;
     if (folderRoomSet && !folderRoomSet.has(room.id)) return false;
     const isArchived = !room.invited && archivedSet.has(room.id);
     if (view === "recent" && activityFilter === "archived") {
@@ -953,7 +1055,7 @@ function renderSidebar() {
           activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
 
   const signature = contactsView ? JSON.stringify([view, registry.accountFilter, matched]) : JSON.stringify([
-    view, activityFilter, state.activeFolder ?? "", registry.accountFilter, state.selected,
+    view, activityFilter, activeSpaceId, state.activeFolder ?? "", registry.accountFilter, state.selected,
     rooms.map((room) => [
       room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite,
       pinnedSet.has(room.id), archivedSet.has(room.id), room.updatedAt, room.unread, room.markedUnread,
@@ -1149,12 +1251,50 @@ function renderSlashMenu(text: string) {
   }));
 }
 
+function renderMentionMenu(text: string, cursor: number) {
+  const menu = element("mention-menu");
+  const room = selected;
+  const selfId = room ? registry.connectorForRoom(room.id).account : connector.account;
+  const match = room?.members?.length && element("slash-menu").hidden
+    ? matchingMentions(text, cursor, room.members, selfId)
+    : undefined;
+  menu.hidden = !match;
+  if (!match) {
+    mentionIndex = 0;
+    return;
+  }
+  if (mentionIndex >= match.items.length) mentionIndex = 0;
+  menu.replaceChildren(...match.items.map((member, idx) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(idx === mentionIndex));
+    const name = document.createElement("strong");
+    name.textContent = member.displayName || member.userId;
+    const id = document.createElement("span");
+    id.textContent = member.userId;
+    button.append(name, id);
+    button.onclick = () => {
+      const draftEl = element<HTMLTextAreaElement>("draft");
+      const label = `@${member.displayName || member.userId} `;
+      const currentCursor = draftEl.selectionStart;
+      draftEl.setRangeText(label, match.start, currentCursor, "end");
+      draftEl.focus();
+      menu.hidden = true;
+      edit();
+    };
+    return button;
+  }));
+}
+
 function loadComposer(current?: RoomDraft) {
   const active = current?.editing ?? current;
-  element<HTMLTextAreaElement>("draft").value = active?.text ?? "";
+  const draftEl = element<HTMLTextAreaElement>("draft");
+  draftEl.value = active?.text ?? "";
   element<HTMLInputElement>("markdown").checked = active?.markdown ?? true;
   element<HTMLInputElement>("file-caption").value = current?.pending?.caption ?? current?.fileCaption ?? "";
   renderSlashMenu(active?.text ?? "");
+  renderMentionMenu("", 0);
   updatePreview();
 }
 
@@ -1163,13 +1303,15 @@ function edit() {
   const current = saved?.editing ?? saved;
   if (!current) return;
   const hadDraft = Boolean(current.text);
-  current.text = element<HTMLTextAreaElement>("draft").value;
+  const draftEl = element<HTMLTextAreaElement>("draft");
+  current.text = draftEl.value;
   current.markdown = element<HTMLInputElement>("markdown").checked;
   if (allowFile) {
     allowFile = false;
     status("");
   }
   renderSlashMenu(current.text);
+  renderMentionMenu(current.text, draftEl.selectionStart);
   updatePreview();
   updateControls();
   if (!saved?.editing && hadDraft !== Boolean(current.text)) renderSidebar();
@@ -1281,14 +1423,32 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
   const menu = element("message-context-menu");
   element("emoji-picker").hidden = true;
   const items: Array<{ label: string; danger?: boolean; run: () => void }> = [];
+  const owner: Connector = registry.connectorForRoom(room);
+  const conv = roomList.find((r) => r.id === room);
   if (message.canReply) items.push({ label: "Antworten", run: () => reply(room, message) });
+  if (message.canReply && owner.sendThreadReply) {
+    items.push({ label: "Im Thread antworten", run: () => openThread(room, message) });
+  }
   if (message.canReply && (connector as Connector).toggleReaction) {
     items.push({
       label: "Reagieren",
       run: () => openEmojiPicker(menu, (emoji) => void toggleReaction(room, message.id, emoji)),
     });
   }
+  if (conv?.canPin && owner.togglePin) {
+    const pinned = Boolean(conv.pinnedEventIds?.includes(message.id));
+    items.push({
+      label: pinned ? "Anpinnung lösen" : "Anpinnen",
+      run: () => void owner.togglePin?.(room, message.id)
+        .then(() => status(pinned ? "Nachricht gelöst." : "Nachricht angepinnt."))
+        .catch(() => status("Anpinnung konnte nicht geändert werden.")),
+    });
+  }
   if (!message.missingKeys && message.body) {
+    items.push({
+      label: "Weiterleiten",
+      run: () => openForwardDialog(room, message),
+    });
     items.push({
       label: "Kopieren",
       run: () => void platform.copy(message.body).then(() => status("Nachricht kopiert."))
@@ -1410,6 +1570,11 @@ function render() {
     visibleRoom = state.selected;
     const current = draft();
     allowFile = false;
+    mentionIndex = 0;
+    activeThread = undefined;
+    element("member-panel").hidden = true;
+    element("toggle-members").setAttribute("aria-expanded", "false");
+    element("thread-panel").hidden = true;
     element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("folder-assign").open = false;
     element<HTMLDetailsElement>("invite-member").open = false;
@@ -1418,10 +1583,153 @@ function render() {
     status(current?.pending ? "Wartend · Wiederholung verfügbar" : "");
     loadComposer(current);
   }
+  renderPinnedBar();
+  if (!element("member-panel").hidden) renderMemberPanel();
+  if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
   updateNotifications(fresh);
   updateControls();
+}
+
+function renderPinnedBar() {
+  const bar = element("pinned-bar");
+  const pinnedIds = selected?.pinnedEventIds ?? [];
+  const latestId = pinnedIds[pinnedIds.length - 1];
+  bar.hidden = !selected || !latestId;
+  if (bar.hidden || !selected || !latestId) return;
+  const pinnedMsg = selected.messages.find((m) => m.id === latestId);
+  const countPrefix = pinnedIds.length > 1 ? `(${pinnedIds.length}) ` : "";
+  element("pinned-text").textContent = pinnedMsg
+    ? `${countPrefix}${senderName(pinnedMsg)}: ${excerpt(pinnedMsg)}`
+    : `${countPrefix}Nachricht angepinnt`;
+  element("pinned-unpin").hidden = !selected.canPin;
+}
+
+function renderMemberPanel() {
+  const panel = element("member-panel");
+  const room = selected;
+  if (!room) {
+    panel.hidden = true;
+    element("toggle-members").setAttribute("aria-expanded", "false");
+    return;
+  }
+  const topic = element("member-topic");
+  topic.hidden = !room.topic;
+  topic.textContent = room.topic ?? "";
+  const owner = registry.connectorForRoom(room.id);
+  const list = element("member-list");
+  const roleLabel = { admin: "Admin", mod: "Mod", member: "Mitglied" } as const;
+  list.replaceChildren(...(room.members ?? []).map((member) => {
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = member.displayName;
+    const idSpan = document.createElement("span");
+    idSpan.textContent = member.userId;
+    info.append(strong, idSpan);
+    const badge = document.createElement("span");
+    badge.className = "member-role";
+    badge.textContent = roleLabel[member.role];
+    li.append(info, badge);
+    if (room.canManageMembers && member.userId !== owner.account && member.role !== "admin") {
+      const actions = document.createElement("div");
+      actions.className = "member-actions";
+      if (owner.setMemberPowerLevel) {
+        const modBtn = document.createElement("button");
+        modBtn.type = "button";
+        const isMod = member.powerLevel >= 50;
+        modBtn.textContent = isMod ? "Mod entziehen" : "Zum Mod";
+        modBtn.onclick = () => void owner.setMemberPowerLevel?.(room.id, member.userId, isMod ? 0 : 50)
+          .catch(() => status("Berechtigung konnte nicht geändert werden."));
+        actions.append(modBtn);
+      }
+      if (owner.kickMember) {
+        const kickBtn = document.createElement("button");
+        kickBtn.type = "button";
+        kickBtn.className = "danger";
+        kickBtn.textContent = "Entfernen";
+        kickBtn.onclick = () => void owner.kickMember?.(room.id, member.userId)
+          .catch(() => status("Mitglied konnte nicht entfernt werden."));
+        actions.append(kickBtn);
+      }
+      if (actions.childElementCount) li.append(actions);
+    }
+    return li;
+  }));
+}
+
+function openThread(room: string, message: Message) {
+  const rootId = message.threadRootId ?? message.id;
+  activeThread = { room, rootId };
+  element("member-panel").hidden = true;
+  element("toggle-members").setAttribute("aria-expanded", "false");
+  element("thread-panel").hidden = false;
+  renderThreadPanel();
+  element<HTMLInputElement>("thread-draft").focus();
+}
+
+function renderThreadPanel() {
+  const panel = element("thread-panel");
+  if (!activeThread || activeThread.room !== selected?.id) {
+    panel.hidden = true;
+    return;
+  }
+  const { room, rootId } = activeThread;
+  const rootMsg = selected.messages.find((m) => m.id === rootId);
+  const owner: Connector = registry.connectorForRoom(room);
+  const replies = owner.threadMessages?.(room, rootId) ?? [];
+  const entries = rootMsg ? [rootMsg, ...replies.filter((r) => r.id !== rootId)] : replies;
+  element("thread-messages").replaceChildren(...entries.map((entry) => {
+    const item = document.createElement("div");
+    item.className = "thread-entry";
+    const meta = document.createElement("header");
+    const author = document.createElement("strong");
+    author.textContent = senderName(entry);
+    const time = document.createElement("time");
+    time.textContent = clockLabel.format(entry.timestamp);
+    meta.append(author, time);
+    const body = document.createElement("div");
+    body.className = "message-body";
+    body.textContent = entry.missingKeys ? "Entschlüsselung nicht möglich." : entry.body;
+    item.append(meta, body);
+    return item;
+  }));
+  element("thread-form").hidden = !selected.canSend || !owner.sendThreadReply;
+}
+
+function openForwardDialog(sourceRoom: string, message: Message) {
+  const dialog = element<HTMLDialogElement>("forward-dialog");
+  element("forward-preview").textContent = `${senderName(message)}: ${excerpt(message)}`;
+  const targets = roomList.filter((room) => !room.invited && room.canSend && room.id !== sourceRoom);
+  const container = element("forward-targets");
+  if (!targets.length) {
+    const empty = document.createElement("p");
+    empty.className = "setting-hint";
+    empty.textContent = "Keine weiteren beschreibbaren Räume verfügbar.";
+    container.replaceChildren(empty);
+  } else {
+    container.replaceChildren(...targets.map((target) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = target.name;
+      btn.onclick = () => {
+        dialog.close();
+        const op: Operation = {
+          id: crypto.randomUUID(),
+          room: target.id,
+          text: message.body,
+          markdown: Boolean(message.html),
+          asFile: false,
+        };
+        void registry.connectorForRoom(target.id).send(op, persist)
+          .then(() => status(`An „${target.name}“ weitergeleitet.`))
+          .catch(() => status("Weiterleiten fehlgeschlagen."));
+      };
+      return btn;
+    }));
+  }
+  dialog.showModal();
 }
 
 function updateNotifications(fresh: boolean) {
@@ -1715,6 +2023,7 @@ function renderMessage(room: string, message: Message, quoted?: Message, grouped
     toggleReaction,
     openEmojiPicker,
     openContextMenu,
+    openThread,
   }, room, message, quoted, grouped);
 }
 

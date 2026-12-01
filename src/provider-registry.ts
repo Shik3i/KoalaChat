@@ -1,4 +1,4 @@
-import type { ChatProvider, Contact, Conversation } from "./connector";
+import type { ChatProvider, Contact, Conversation, SpaceInfo } from "./connector";
 import { MatrixConnector, sessionKey, type Session } from "./matrix";
 import type { Platform } from "./platform";
 
@@ -120,6 +120,16 @@ export class ProviderRegistry {
     }
     if (this.accountFilter === "all") return all;
     return all.filter((room) => room.accountId === this.accountFilter);
+  }
+
+  spaces(): SpaceInfo[] {
+    const result: SpaceInfo[] = [];
+    for (const provider of this.providers.values()) {
+      if (!provider.ready) continue;
+      if (this.accountFilter !== "all" && provider.account !== this.accountFilter) continue;
+      result.push(...provider.spaces());
+    }
+    return result;
   }
 
   async searchContacts(term: string): Promise<Contact[]> {

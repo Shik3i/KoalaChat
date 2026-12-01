@@ -19,6 +19,7 @@ export type TimelineItemContext = {
   beginEdit(room: string, message: Message): void;
   removeMessage(room: string, message: Message): Promise<void>;
   toggleReaction(room: string, messageId: string, emoji: string): Promise<void>;
+  openThread(room: string, message: Message): void;
   openEmojiPicker(anchor: HTMLElement, onSelect: (emoji: string) => void): void;
   openContextMenu(room: string, message: Message, event: MouseEvent): void;
 };
@@ -164,6 +165,15 @@ export function createMessageArticle(
       bar.append(chip);
     }
     item.append(bar);
+  }
+
+  if (message.threadCount && message.threadCount > 0) {
+    const threadBtn = document.createElement("button");
+    threadBtn.type = "button";
+    threadBtn.className = "thread-chip";
+    threadBtn.textContent = `Thread (${message.threadCount})`;
+    threadBtn.onclick = () => context.openThread(room, message);
+    item.append(threadBtn);
   }
 
   if (message.readBy?.length) {
