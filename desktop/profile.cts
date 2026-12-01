@@ -69,7 +69,12 @@ export function parseSession(text: string): Session {
 export function profileKeys({ baseUrl, userId, deviceId }: Session) {
   const digest = (parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
   const device = digest([baseUrl, userId, deviceId]);
-  return { state: "state-" + device, cache: "cache-" + device, drafts: "drafts-" + digest([baseUrl, userId]) };
+  return {
+    state: "state-" + device,
+    cache: "cache-" + device,
+    index: "index-" + device,
+    drafts: "drafts-" + digest([baseUrl, userId]),
+  };
 }
 
 async function resolveHomeserver(entered: URL): Promise<string> {

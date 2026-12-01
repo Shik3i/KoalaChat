@@ -49,6 +49,17 @@ export const workspace = `
         <button type="button" data-activity="all" aria-pressed="true">Alle</button>
         <button type="button" data-activity="unread" aria-pressed="false">Ungelesen</button>
         <button type="button" data-activity="invites" aria-pressed="false">Einladungen</button>
+        <button type="button" data-activity="archived" aria-pressed="false">Archiv</button>
+      </div>
+      <select id="folder-filter" class="folder-filter" aria-label="Ordnerfilter" hidden></select>
+      <div id="search-filters" class="search-filters" hidden>
+        <select id="search-room" aria-label="Raumfilter"><option value="">Alle Räume</option></select>
+        <input id="search-sender" type="search" placeholder="Absender filtern" aria-label="Absenderfilter" maxlength="128" autocomplete="off">
+        <div class="search-filter-row">
+          <label class="setting-checkbox"><input id="search-media-only" type="checkbox"> Nur Dateien</label>
+          <button id="search-reindex" type="button">Neu aufbauen</button>
+        </div>
+        <span id="search-stats" class="search-stats" role="status"></span>
       </div>
     </div>
     <div id="sidebar-scroll" class="sidebar-scroll">
@@ -85,6 +96,17 @@ export const workspace = `
         <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
         <div class="room-action-list">
           <button id="favorite" hidden>Zu Favoriten hinzufügen</button>
+          <button id="pin-room" hidden>Chat anpinnen</button>
+          <button id="archive-room" hidden>Archivieren</button>
+          <details id="folder-assign" hidden>
+            <summary>Ordner</summary>
+            <div id="folder-assign-list"></div>
+            <form id="folder-create-form">
+              <label class="sr-only" for="new-folder-name">Ordnername</label>
+              <input id="new-folder-name" placeholder="Neuer Ordner" maxlength="40" required>
+              <button>Anlegen</button>
+            </form>
+          </details>
           <details id="direct-histories" hidden>
             <summary>Direktchat-Verläufe</summary>
             <div id="direct-history-list"></div>

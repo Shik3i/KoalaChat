@@ -13,6 +13,7 @@ import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
+import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
 import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
@@ -24,6 +25,7 @@ import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, wor
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
+type RoomFolder = { id: string; name: string; rooms: string[] };
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; preferences?: Preferences; view?: View;
   drafts: Record<string, RoomDraft>;
@@ -31,6 +33,10 @@ type State = {
   attachments?: AttachmentDrafts;
   unlockedPlaintextRooms?: string[];
   mutedRooms?: string[];
+  pinnedRooms?: string[];
+  archivedRooms?: string[];
+  folders?: RoomFolder[];
+  activeFolder?: string;
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -41,6 +47,7 @@ let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
+let searchIndex: SearchIndex;
 let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
@@ -54,7 +61,7 @@ let allowFile = false;
 let selected: Conversation | undefined;
 let roomList: Conversation[] = [];
 let view: View = "recent";
-type ActivityFilter = "all" | "unread" | "invites";
+type ActivityFilter = "all" | "unread" | "invites" | "archived";
 let activityFilter: ActivityFilter = "all";
 let directory: Contact[] = [];
 let directoryRequest = 0;
@@ -153,7 +160,13 @@ async function open(session: Session) {
   stateKey = "state-" + deviceKey;
   const draftsKey = "drafts-" + accountKey;
   timelineCache = new TimelineCache(platform, "cache-" + deviceKey);
-  const [saved, restored] = await Promise.all([platform.load(stateKey), platform.load(draftsKey), timelineCache.load()]);
+  searchIndex = new SearchIndex(platform, "index-" + deviceKey);
+  const [saved, restored] = await Promise.all([
+    platform.load(stateKey),
+    platform.load(draftsKey),
+    timelineCache.load(),
+    searchIndex.load(),
+  ]);
   if (saved) state = JSON.parse(saved);
   if (restored) {
     const recovered: Pick<State, "drafts" | "selected"> | null = JSON.parse(restored);
@@ -212,6 +225,7 @@ async function open(session: Session) {
     try {
       await writeQueue.catch(() => {});
       if (draftRevision !== persistedDraftRevision) await persist();
+      await searchIndex.flush().catch(() => {});
       return true;
     } catch {
       app.inert = false;
@@ -399,10 +413,20 @@ async function open(session: Session) {
     updateControls();
     try {
       await registry.connectorForRoom(room.id).leave(room.id);
+      if (!room.invited) {
+        state.pinnedRooms = (state.pinnedRooms ?? []).filter((id) => id !== room.id);
+        state.archivedRooms = (state.archivedRooms ?? []).filter((id) => id !== room.id);
+        for (const folder of state.folders ?? []) {
+          folder.rooms = folder.rooms.filter((id) => id !== room.id);
+        }
+        searchIndex.removeRoom(room.id);
+      }
       if (state.selected === room.id) {
         delete state.selected;
         render();
         status(room.invited ? "Einladung abgelehnt." : "Raum verlassen.");
+        await persist();
+      } else {
         await persist();
       }
     } catch {
@@ -502,6 +526,45 @@ async function open(session: Session) {
     state.mutedRooms = Array.from(muted);
     await persist();
     updateControls();
+  };
+  element("pin-room").onclick = async () => {
+    const room = selected;
+    if (!room || room.invited) return;
+    const pinned = new Set(state.pinnedRooms ?? []);
+    if (pinned.has(room.id)) pinned.delete(room.id);
+    else pinned.add(room.id);
+    state.pinnedRooms = Array.from(pinned);
+    element<HTMLDetailsElement>("room-actions").open = false;
+    await persist();
+    render();
+  };
+  element("archive-room").onclick = async () => {
+    const room = selected;
+    if (!room || room.invited) return;
+    const archived = new Set(state.archivedRooms ?? []);
+    if (archived.has(room.id)) {
+      archived.delete(room.id);
+      status("Unterhaltung aus dem Archiv geholt.");
+    } else {
+      archived.add(room.id);
+      status("Unterhaltung archiviert.");
+    }
+    state.archivedRooms = Array.from(archived);
+    element<HTMLDetailsElement>("room-actions").open = false;
+    await persist();
+    render();
+  };
+  element<HTMLFormElement>("folder-create-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected;
+    const input = element<HTMLInputElement>("new-folder-name");
+    const name = input.value.trim().slice(0, 40);
+    if (!name) return;
+    const folders = state.folders ??= [];
+    folders.push({ id: crypto.randomUUID(), name, rooms: room && !room.invited ? [room.id] : [] });
+    input.value = "";
+    await persist();
+    render();
   };
   element("mark-read").onclick = () => void markRead("public");
   element("mark-read-private").onclick = () => void markRead("private");
@@ -620,6 +683,20 @@ function bindWorkspace() {
     clearDirectory();
     renderSidebar();
   };
+  element<HTMLSelectElement>("folder-filter").onchange = () => {
+    state.activeFolder = element<HTMLSelectElement>("folder-filter").value || undefined;
+    renderSidebar();
+    void persist().catch(() => {});
+  };
+  for (const filterControl of [element("search-room"), element("search-sender"), element("search-media-only")]) {
+    filterControl.oninput = () => renderSidebar();
+  }
+  element("search-reindex").onclick = async () => {
+    searchIndex.rebuild(roomList);
+    await searchIndex.flush().catch(() => {});
+    renderSidebar();
+    status(`Suchindex aktualisiert (${searchIndex.size} Nachrichten).`);
+  };
   element<HTMLFormElement>("sidebar-search").onsubmit = async (event) => {
     event.preventDefault();
     const term = search.value.trim();
@@ -660,6 +737,10 @@ function bindWorkspace() {
     if (!picker.hidden && event.target instanceof Node && !picker.contains(event.target)) picker.hidden = true;
     const ctx = element("message-context-menu");
     if (!ctx.hidden && event.target instanceof Node && !ctx.contains(event.target)) ctx.hidden = true;
+    if (event.target instanceof Node) {
+      const folderAssign = element<HTMLDetailsElement>("folder-assign");
+      if (!menu.contains(event.target) && folderAssign) folderAssign.open = false;
+    }
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -787,6 +868,19 @@ function renderSidebar() {
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
   element("activity-filters").hidden = view !== "recent";
+  element("search-filters").hidden = !searchView;
+  const folders = state.folders ?? [];
+  const folderFilterEl = element<HTMLSelectElement>("folder-filter");
+  folderFilterEl.hidden = contactsView || searchView || folders.length === 0;
+  if (!folderFilterEl.hidden) {
+    const currentFolder = state.activeFolder && folders.some((f) => f.id === state.activeFolder) ? state.activeFolder : "";
+    if (state.activeFolder && !currentFolder) delete state.activeFolder;
+    folderFilterEl.replaceChildren(
+      new Option("Alle Ordner", ""),
+      ...folders.map((folder) => new Option(`${folder.name} (${folder.rooms.length})`, folder.id)),
+    );
+    folderFilterEl.value = currentFolder;
+  }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
@@ -800,9 +894,20 @@ function renderSidebar() {
     return;
   }
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
+  const archivedSet = new Set(state.archivedRooms ?? []);
+  const pinnedSet = new Set(state.pinnedRooms ?? []);
+  const activeFolderObj = state.activeFolder ? folders.find((f) => f.id === state.activeFolder) : undefined;
+  const folderRoomSet = activeFolderObj ? new Set(activeFolderObj.rooms) : undefined;
   const matchingRooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
     if (view === "direct" && !room.direct) return false;
+    if (folderRoomSet && !folderRoomSet.has(room.id)) return false;
+    const isArchived = !room.invited && archivedSet.has(room.id);
+    if (view === "recent" && activityFilter === "archived") {
+      if (!isArchived) return false;
+    } else if (isArchived) {
+      return false;
+    }
     if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
     if (view === "recent" && activityFilter === "unread" && (room.invited || (!room.markedUnread && room.unread < 1))) return false;
     return contains(room.name) || Boolean(room.direct && (contains(room.direct) || contains(room.directName ?? "")));
@@ -844,12 +949,17 @@ function renderSidebar() {
   empty.textContent = term ? "Keine passenden Einträge." : contactsView ?
     "Suche auf deinem Homeserver oder starte einen Direktchat." : view === "group" ?
       "Hier erscheinen deine Gruppenräume." : activityFilter === "invites" ? "Keine offenen Einladungen." :
-        activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
+        activityFilter === "archived" ? "Keine archivierten Unterhaltungen." :
+          activityFilter === "unread" ? "Keine ungelesenen Unterhaltungen." : "Hier erscheinen deine Unterhaltungen.";
 
-  const signature = contactsView ? JSON.stringify([view, registry.accountFilter, matched]) : JSON.stringify([view, registry.accountFilter, state.selected, rooms.map((room) => [
-    room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite, room.updatedAt, room.unread, room.markedUnread,
-    roomCaption(room, Boolean(state.drafts[room.id]?.text)),
-  ])]);
+  const signature = contactsView ? JSON.stringify([view, registry.accountFilter, matched]) : JSON.stringify([
+    view, activityFilter, state.activeFolder ?? "", registry.accountFilter, state.selected,
+    rooms.map((room) => [
+      room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite,
+      pinnedSet.has(room.id), archivedSet.has(room.id), room.updatedAt, room.unread, room.markedUnread,
+      roomCaption(room, Boolean(state.drafts[room.id]?.text)),
+    ]),
+  ]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
   if (contactsView) {
@@ -872,9 +982,11 @@ function renderSidebar() {
   }
   const focused = (document.activeElement as HTMLElement)?.dataset.roomId;
   const sections = [
+    { label: "Angepinnt", rooms: rooms.filter((room) => !room.invited && pinnedSet.has(room.id)) },
     { label: "Einladungen", rooms: rooms.filter((room) => room.invited) },
-    { label: "Favoriten", rooms: rooms.filter((room) => !room.invited && room.favorite) },
-    { label: view === "group" ? "Gruppenräume" : "Unterhaltungen", rooms: rooms.filter((room) => !room.invited && !room.favorite) },
+    { label: "Favoriten", rooms: rooms.filter((room) => !room.invited && !pinnedSet.has(room.id) && room.favorite) },
+    { label: view === "group" ? "Gruppenräume" : activityFilter === "archived" ? "Archiv" : "Unterhaltungen",
+      rooms: rooms.filter((room) => !room.invited && !pinnedSet.has(room.id) && !room.favorite) },
   ];
   let restoreFocus: HTMLButtonElement | undefined;
   nav.replaceChildren(...sections.flatMap(({ label, rooms }) => {
@@ -900,38 +1012,48 @@ function renderSidebar() {
 }
 
 function renderHistorySearch(term: string) {
-  const results = term ? roomList.flatMap((room) => room.messages.flatMap((message) => {
-    if (!message.id || message.missingKeys) return [];
-    const body = message.attachment?.name ? `${message.body} ${message.attachment.name}` : message.body;
-    const text = body.replace(/\s+/gu, " ").trim();
-    const index = text.toLocaleLowerCase("de").indexOf(term);
-    if (index < 0) return [];
-    const start = Math.max(0, index - 28);
-    const end = Math.min(text.length, index + term.length + 72);
-    const snippet = (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
-    return [{ room, message, snippet }];
-  })).sort((a, b) => b.message.timestamp - a.message.timestamp).slice(0, 60) : [];
+  const roomSelect = element<HTMLSelectElement>("search-room");
+  const prevRoom = roomSelect.value;
+  roomSelect.replaceChildren(
+    new Option("Alle Räume", ""),
+    ...roomList.map((r) => new Option(r.name, r.id)),
+  );
+  roomSelect.value = roomList.some((r) => r.id === prevRoom) ? prevRoom : "";
+  const senderFilter = element<HTMLInputElement>("search-sender").value;
+  const mediaOnly = element<HTMLInputElement>("search-media-only").checked;
+  element("search-stats").textContent = `${searchIndex.size} Nachrichten verschlüsselt indexiert`;
+  const results = searchIndex.query(term, {
+    roomId: roomSelect.value || undefined,
+    sender: senderFilter || undefined,
+    mediaOnly,
+  }, 80);
   element("rooms").hidden = element("contact-list").hidden = true;
   element("rooms-label").hidden = false;
-  element("rooms-label").textContent = "Geladener Verlauf";
+  element("rooms-label").textContent = "Verschlüsselter Suchindex";
   const empty = element("sidebar-empty");
   empty.hidden = results.length > 0;
-  empty.textContent = term ? "Keine passenden Nachrichten." : "Suche in geladenen und gespeicherten Nachrichten.";
-  const signature = JSON.stringify([view, term, results.map(({ room, message, snippet }) => [room.id, room.name, message.id, snippet])]);
+  empty.textContent = (term || senderFilter || roomSelect.value || mediaOnly)
+    ? "Keine passenden Nachrichten."
+    : "Suche in geladenen und lokal indexierten Nachrichten.";
+  const signature = JSON.stringify([view, term, roomSelect.value, senderFilter, mediaOnly, searchIndex.size,
+    results.map((m) => [m.roomId, m.eventId, m.snippet])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
-  element("history-search-results").replaceChildren(...results.map(({ room, message, snippet }) => {
+  element("history-search-results").replaceChildren(...results.map((match) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "entry search-result";
     const label = document.createElement("strong");
-    label.textContent = room.name;
+    label.textContent = `${match.roomName} · ${match.senderName}`;
     const sample = document.createElement("span");
-    sample.textContent = snippet;
+    sample.textContent = match.snippet;
     button.append(label, sample);
     button.onclick = () => {
-      void select(room.id).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
-      jumpToMessage(message.id);
+      void select(match.roomId).then(() => {
+        if (!timeline.focusMessage(match.eventId)) {
+          status(`Treffer aus dem lokalen Index (${new Date(match.timestamp).toLocaleString("de")}).`);
+        }
+      }).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
     };
     return button;
   }));
@@ -1235,6 +1357,7 @@ function render() {
   roomList = (fresh ? registry.conversations() : timelineCache.rooms.slice()).sort((a, b) =>
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name, "de"));
   if (fresh) timelineCache.remember(roomList, state.selected);
+  searchIndex.ingest(roomList, fresh);
   selected = roomList.find((room) => room.id === state.selected);
   const roomOwner = selected ? registry.connectorForRoom(selected.id) : connector;
   const trustNotice = element("device-trust-notice");
@@ -1288,6 +1411,7 @@ function render() {
     const current = draft();
     allowFile = false;
     element<HTMLDetailsElement>("room-actions").open = false;
+    element<HTMLDetailsElement>("folder-assign").open = false;
     element<HTMLDetailsElement>("invite-member").open = false;
     element<HTMLDetailsElement>("direct-histories").open = false;
     element<HTMLFormElement>("invite-member-form").reset();
@@ -1341,6 +1465,34 @@ function updateControls() {
   favorite.hidden = !ownerReady || !room || room.invited;
   favorite.disabled = Boolean(room && changingFavorite.has(room.id));
   favorite.textContent = room?.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen";
+  const pin = element<HTMLButtonElement>("pin-room");
+  pin.hidden = !room || room.invited;
+  pin.textContent = room && (state.pinnedRooms ?? []).includes(room.id) ? "Aus Angepinnt lösen" : "Chat anpinnen";
+  const archive = element<HTMLButtonElement>("archive-room");
+  archive.hidden = !room || room.invited;
+  archive.textContent = room && (state.archivedRooms ?? []).includes(room.id) ? "Aus Archiv holen" : "Archivieren";
+  const folderAssign = element("folder-assign");
+  folderAssign.hidden = !room || room.invited;
+  if (!folderAssign.hidden && room) {
+    const folders = state.folders ?? [];
+    element("folder-assign-list").replaceChildren(...folders.map((folder) => {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = folder.rooms.includes(room.id);
+      box.onchange = async () => {
+        if (box.checked) {
+          if (!folder.rooms.includes(room.id)) folder.rooms.push(room.id);
+        } else {
+          folder.rooms = folder.rooms.filter((id) => id !== room.id);
+        }
+        await persist();
+        renderSidebar();
+      };
+      label.append(box, document.createTextNode(folder.name));
+      return label;
+    }));
+  }
   const current = draft();
   const active = current?.editing ?? current;
   attachmentQueue.update(room, busy || Boolean(current?.pending || current?.editing || room?.unencrypted));
