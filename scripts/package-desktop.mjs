@@ -1,5 +1,6 @@
+import { createHash, createPrivateKey, sign } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, resolve } from "node:path";
 
@@ -55,6 +56,45 @@ const newBinary = join(releaseDir, binaryName);
 if (existsSync(oldBinary)) renameSync(oldBinary, newBinary);
 
 writeFileSync(join(releaseDir, "KoalaChat.ico"), createAppIconIco());
+
+const binaryBytes = readFileSync(newBinary);
+const sha256 = createHash("sha256").update(binaryBytes).digest("hex");
+const sha512 = createHash("sha512").update(binaryBytes).digest("hex");
+writeFileSync(join(releaseDir, "SHA256SUMS.txt"), `${sha256}  ${binaryName}\n`, "utf8");
+const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
+if (process.env.KOALA_UPDATE_PRIVATE_KEY_PEM && process.env.KOALA_UPDATE_URL) {
+  const manifest = {
+    releasedAt: new Date().toISOString(), sha512, url: process.env.KOALA_UPDATE_URL, version: packageVersion,
+  };
+  const canonical = JSON.stringify({
+    releasedAt: manifest.releasedAt, sha512: manifest.sha512, url: manifest.url, version: manifest.version,
+  });
+  const signature = sign(null, Buffer.from(canonical, "utf8"),
+    createPrivateKey(process.env.KOALA_UPDATE_PRIVATE_KEY_PEM)).toString("base64");
+  writeFileSync(join(releaseDir, "latest-manifest.json"), JSON.stringify({ ...manifest, signature }, null, 2), "utf8");
+  console.log("Signed update manifest written.");
+} else {
+  console.log("Update manifest not signed: set KOALA_UPDATE_PRIVATE_KEY_PEM and KOALA_UPDATE_URL to sign.");
+}
+
+if (process.platform === "win32") {
+  writeFileSync(join(releaseDir, "Uninstall-KoalaChat.ps1"), [
+    "param([switch]$PurgeUserData)",
+    "$ErrorActionPreference = 'Stop'",
+    "$target = Join-Path $env:LOCALAPPDATA 'Programs\\KoalaChat'",
+    "$shortcut = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\KoalaChat.lnk'",
+    "if (Test-Path $shortcut) { Remove-Item -LiteralPath $shortcut -Force }",
+    "if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }",
+    "if ($PurgeUserData) {",
+    "  $data = Join-Path $env:APPDATA 'koalachat'",
+    "  if (Test-Path $data) { Remove-Item -LiteralPath $data -Recurse -Force }",
+    "  Write-Host 'Lokale Profildaten wurden entfernt.'",
+    "} else {",
+    "  Write-Host 'Lokale Profildaten, Schluessel und Entwuerfe bleiben erhalten. Mit -PurgeUserData werden sie geloescht.'",
+    "}",
+    "Write-Host 'KoalaChat wurde entfernt.'",
+  ].join("\r\n"), "utf8");
+}
 
 if (process.platform === "win32") {
   writeFileSync(join(releaseDir, "Install-KoalaChat.ps1"), [

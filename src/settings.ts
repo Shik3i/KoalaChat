@@ -204,6 +204,8 @@ export const settingsTemplate = `
           </div>
         </div>
         <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> Raumschlüssel auch an unverifizierte Geräte senden (reduzierte Sicherheit, zeigt große Warnung im Chat)</label>
+        <p class="setting-hint">Der Diagnosebericht enthält nur Versions- und Zählerangaben, keine Konten, Tokens, Server oder Nachrichten.</p>
+        <button id="copy-diagnostics" type="button" hidden>Diagnosebericht kopieren</button>
       </section>
       <section id="settings-account" class="settings-content" aria-label="Konto" hidden>
         <dl class="account-details">
@@ -335,6 +337,17 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const extraUser = $<HTMLInputElement>("#extra-user");
   const extraPassword = $<HTMLInputElement>("#extra-password");
   const extraConnect = $<HTMLButtonElement>("#extra-connect");
+  const copyDiagnostics = $<HTMLButtonElement>("#copy-diagnostics");
+  copyDiagnostics.hidden = !platform.exportDiagnostics;
+  copyDiagnostics.onclick = async () => {
+    try {
+      const report = await platform.exportDiagnostics!();
+      await platform.copy(report);
+      status.textContent = "Diagnosebericht kopiert.";
+    } catch {
+      status.textContent = "Diagnosebericht konnte nicht erstellt werden.";
+    }
+  };
 
   let draft = current();
   let prefDraft = currentPrefs();

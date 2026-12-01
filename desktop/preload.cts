@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
   configureDesktop: (config: { closeToTray: boolean }) => ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
+  exportDiagnostics: () => ipcRenderer.invoke("platform:diagnostics"),
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
   readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),
   discardAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:discard", scope, id),

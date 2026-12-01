@@ -19,6 +19,7 @@ import { TimelineCache } from "./timeline-cache";
 import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
+import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-platform";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
@@ -42,7 +43,11 @@ type State = {
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
-const platform: Platform = window.koalaPlatform;
+function resolvePlatform(): Platform | undefined {
+  if (window.koalaPlatform) return window.koalaPlatform;
+  try { return createWebPlatform(); } catch { return undefined; }
+}
+const platform = resolvePlatform() as Platform;
 const formattedCache = new WeakMap<Message, string>();
 const notificationTracker = new NotificationTracker();
 let connector: MatrixConnector;
@@ -2304,7 +2309,12 @@ async function forgetSession() {
   await platform.forgetSession();
 }
 
-try {
+if (!platform) {
+  app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
+    <p>Unsicherer Browserkontext: KoalaChat benötigt HTTPS oder localhost.</p></section>`;
+} else if (!window.koalaPlatform && !(await acquireWebTabLock())) {
+  showMultiTabGuard(app);
+} else try {
   const saved = await platform.load("session");
   if (saved) await open(JSON.parse(saved));
   else showLogin();

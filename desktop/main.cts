@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import { createAppIconPng, createBadgePng } from "./icon.cjs";
+import { collectRedactedDiagnostics } from "./updater.cjs";
 import { assertSafeExternalUrl, login, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
@@ -460,6 +461,15 @@ async function open() {
         clean > 0 ? `${clean} ungelesene Nachrichten` : "",
       );
     }
+  });
+  ipcMain.handle("platform:diagnostics", (event) => {
+    validateSender(event);
+    return collectRedactedDiagnostics({
+      appVersion: app.getVersion(), platform: process.platform, arch: process.arch,
+      electron: process.versions.electron, node: process.versions.node,
+      activeAccounts: active ? 1 + extraSessions.length : 0,
+      vaultFileCount: readdirSync(vault).length,
+    });
   });
   for (const action of ["load", "save"]) {
     ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {

@@ -18,6 +18,7 @@ export interface Platform {
   onOpenRoom?(handler: (roomId: string) => void): void;
   configureDesktop?(config: { closeToTray: boolean }): Promise<void>;
   setBadge?(count: number): Promise<void>;
+  exportDiagnostics?(): Promise<string>;
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;
   readAttachment(scope: string, id: string): Promise<Uint8Array>;
   discardAttachment(scope: string, id: string): Promise<void>;
