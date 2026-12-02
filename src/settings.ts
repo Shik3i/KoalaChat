@@ -1,4 +1,5 @@
 import { builtinSlashCommands, parseSlashSnippets, type SlashSnippet } from "./extensions";
+import { clearMediaCache, mediaCacheStats } from "./media-cache";
 import { playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
@@ -157,11 +158,26 @@ export const settingsTemplate = `
             <label class="setting-field"><span>Ruhezeit Ende</span><input id="pref-quiet-end" type="time" value="07:00"></label>
           </div>
           <label class="setting-checkbox"><input id="pref-close-tray" type="checkbox" checked> Beim Schließen in das System-Tray minimieren</label>
+          <label class="setting-checkbox"><input id="pref-launch-at-login" type="checkbox"> KoalaChat automatisch bei Systemanmeldung starten</label>
+          <label class="setting-checkbox"><input id="pref-start-minimized" type="checkbox"> Beim Start im Tray minimiert bleiben</label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> Vorschau-Bilder direkt im Chatverlauf laden</label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> Große Bilder vor dem Versand automatisch auf max. 1920 px verkleinern</label>
           <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> Tipp-Indikator („schreibt …“) senden</label>
+          <div class="accent-picker-row">
+            <span id="media-cache-stats" class="setting-hint"></span>
+            <button id="clear-media-cache" type="button">Medien-Cache leeren</button>
+          </div>
         </div>
-        <p class="setting-hint">Tastenkürzel im Textfeld: Strg+B (Fett), Strg+I (Kursiv), Strg+E (Code), Strg+V (Bilder einfügen), Drag &amp; Drop auf den Chat für Dateien bis 25 MiB.</p>
+        <h3>Tastenkürzel-Übersicht</h3>
+        <ul class="builtin-commands">
+          <li><code>Strg+K</code> · Suche / Filter fokussieren</li>
+          <li><code>Strg+,</code> · Einstellungen öffnen</li>
+          <li><code>Strg+B / I / E</code> · Fett / Kursiv / Inline-Code</li>
+          <li><code>Strg+V</code> · Bilder aus Zwischenablage anhängen</li>
+          <li><code>Enter / Strg+Enter</code> · Nachricht senden</li>
+          <li><code>Pfeil hoch / runter</code> · Durch Nachrichten navigieren</li>
+          <li><code>Esc</code> · Geöffnete Menüs und Auswahl schließen</li>
+        </ul>
       </section>
       <section id="settings-extensions" class="settings-content" aria-label="Extensions" hidden>
         <h3>Eingebaute Slash-Befehle</h3>
@@ -321,6 +337,19 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const quietHoursStart = $<HTMLInputElement>("#pref-quiet-start");
   const quietHoursEnd = $<HTMLInputElement>("#pref-quiet-end");
   const closeToTray = $<HTMLInputElement>("#pref-close-tray");
+  const launchAtLogin = $<HTMLInputElement>("#pref-launch-at-login");
+  const startMinimized = $<HTMLInputElement>("#pref-start-minimized");
+  const mediaCacheStatsEl = $<HTMLElement>("#media-cache-stats");
+  const clearMediaCacheBtn = $<HTMLButtonElement>("#clear-media-cache");
+  const refreshMediaCacheStats = () => {
+    const stats = mediaCacheStats();
+    mediaCacheStatsEl.textContent = `Medien-Cache: ${stats.count} Dateien (${(stats.bytes / (1024 * 1024)).toFixed(1)} MiB)`;
+  };
+  clearMediaCacheBtn.onclick = () => {
+    clearMediaCache();
+    refreshMediaCacheStats();
+    status.textContent = "Medien-Cache geleert.";
+  };
   const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
   const compressImages = $<HTMLInputElement>("#pref-compress-images");
   const sendTyping = $<HTMLInputElement>("#pref-send-typing");
@@ -443,6 +472,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     quietHoursStart.value = prefs.quietHoursStart;
     quietHoursEnd.value = prefs.quietHoursEnd;
     closeToTray.checked = prefs.closeToTray;
+    launchAtLogin.checked = prefs.launchAtLogin;
+    startMinimized.checked = prefs.startMinimized;
+    refreshMediaCacheStats();
     autoLoadImages.checked = prefs.autoLoadImages;
     compressImages.checked = prefs.compressImages;
     sendTyping.checked = prefs.sendTyping;
@@ -474,6 +506,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       quietHoursStart: quietHoursStart.value,
       quietHoursEnd: quietHoursEnd.value,
       closeToTray: closeToTray.checked,
+      launchAtLogin: launchAtLogin.checked,
+      startMinimized: startMinimized.checked,
       autoLoadImages: autoLoadImages.checked,
       compressImages: compressImages.checked,
       sendTyping: sendTyping.checked,
@@ -500,7 +534,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   for (const input of [chatStyle, sidebarWidth, wallpaper, fontFamily, groupMessages, sendKey, longMode, notifications,
       notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart, quietHoursEnd, closeToTray,
-      autoLoadImages, compressImages, sendTyping, allowUnverified]) {
+      launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping, allowUnverified]) {
     input.onchange = () => preview(draft, readPrefs());
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());

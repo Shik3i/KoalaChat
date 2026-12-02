@@ -638,6 +638,15 @@ dialog::backdrop { background: #080915b0; }
 #call-remote-video { flex: 1 1 14rem; }
 #call-local-video { width: 8rem; }
 .call-controls { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+article.selected { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+#search-filters input[type="date"] { flex: 1 1 6rem; min-width: 0; font-size: .78rem; padding: .24rem .35rem; }
+.ephemeral-select { padding: .25rem .4rem; font-size: .78rem; max-width: 6.8rem; }
+.ephemeral-badge { font-size: .75rem; color: var(--muted); margin-left: .2rem; }
+.poll-card { display: grid; gap: .32rem; margin-top: .35rem; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); min-width: min(17rem, 70vw); }
+.poll-option { display: flex; justify-content: space-between; align-items: center; gap: .6rem; text-align: left; }
+.poll-option[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+.poll-footer { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: .78rem; color: var(--muted); }
+.location-card { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .35rem; padding: .42rem .55rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: .84rem; }
 
 .settings { width: min(60rem, 94vw); padding: 0; }
 .settings > .dialog-head { margin: 0; padding: .8rem 1rem; border-bottom: 1px solid var(--line); }

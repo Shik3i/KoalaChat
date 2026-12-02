@@ -25,6 +25,9 @@ export type TimelineItemContext = {
   openThread(room: string, message: Message): void;
   openEmojiPicker(anchor: HTMLElement, onSelect: (emoji: string) => void): void;
   openContextMenu(room: string, message: Message, event: MouseEvent): void;
+  votePoll(room: string, pollId: string, optionId: string): Promise<void>;
+  endPoll(room: string, pollId: string): Promise<void>;
+  openExternalLink(url: string): void;
 };
 
 export function createMessageArticle(
@@ -57,6 +60,13 @@ export function createMessageArticle(
     edited.className = "message-edited";
     edited.textContent = "Bearbeitet";
     meta.append(edited);
+  }
+  if (message.expiresAt) {
+    const exp = document.createElement("span");
+    exp.className = "ephemeral-badge";
+    exp.title = "Selbstlöschend bis " + new Date(message.expiresAt).toLocaleString("de");
+    exp.textContent = "⏱";
+    meta.append(exp);
   }
   const date = new Date(message.timestamp);
   if (Number.isFinite(date.getTime())) {
@@ -103,6 +113,62 @@ export function createMessageArticle(
     body.textContent = message.body;
   }
   item.append(body);
+
+  if (message.poll) {
+    const poll = message.poll;
+    const card = document.createElement("div");
+    card.className = "poll-card";
+    const heading = document.createElement("strong");
+    heading.textContent = poll.question;
+    card.append(heading);
+    for (const opt of poll.options) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "poll-option";
+      btn.setAttribute("aria-pressed", String(opt.votedByMe));
+      btn.disabled = poll.closed || !connector.ready;
+      const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
+      const text = document.createElement("span");
+      text.textContent = opt.text;
+      const count = document.createElement("small");
+      count.textContent = `${opt.votes} (${pct}%)`;
+      btn.append(text, count);
+      btn.onclick = () => void context.votePoll(room, message.id, opt.id);
+      card.append(btn);
+    }
+    const footer = document.createElement("div");
+    footer.className = "poll-footer";
+    const summary = document.createElement("span");
+    summary.textContent = poll.closed ? `Beendet · ${poll.totalVotes} Stimmen` : `${poll.totalVotes} Stimmen`;
+    footer.append(summary);
+    if (poll.canClose && !poll.closed) {
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.textContent = "Umfrage beenden";
+      closeBtn.onclick = () => void context.endPoll(room, message.id);
+      footer.append(closeBtn);
+    }
+    card.append(footer);
+    item.append(card);
+  }
+
+  if (message.geoUri) {
+    const match = /^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/u.exec(message.geoUri);
+    if (match) {
+      const card = document.createElement("div");
+      card.className = "location-card";
+      const label = document.createElement("span");
+      label.textContent = `📍 ${match[1]}, ${match[2]}`;
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.textContent = "Auf OpenStreetMap öffnen";
+      openBtn.onclick = () => context.openExternalLink(
+        `https://www.openstreetmap.org/?mlat=${match[1]}&mlon=${match[2]}#map=15/${match[1]}/${match[2]}`,
+      );
+      card.append(label, openBtn);
+      item.append(card);
+    }
+  }
 
   if (message.attachment) {
     const attachment = message.attachment;

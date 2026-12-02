@@ -16,8 +16,10 @@ export interface Platform {
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
   onOpenRoom?(handler: (roomId: string) => void): void;
-  configureDesktop?(config: { closeToTray: boolean }): Promise<void>;
+  configureDesktop?(config: { closeToTray: boolean; launchAtLogin?: boolean; startMinimized?: boolean }): Promise<void>;
   setBadge?(count: number): Promise<void>;
+  loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean }>;
+  loginSso?(server: string): Promise<Session>;
   exportDiagnostics?(): Promise<string>;
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;
   readAttachment(scope: string, id: string): Promise<Uint8Array>;

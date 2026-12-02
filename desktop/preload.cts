@@ -31,8 +31,11 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   downloadMedia: (url: string) => ipcRenderer.invoke("session:download-media", url),
   notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
-  configureDesktop: (config: { closeToTray: boolean }) => ipcRenderer.invoke("platform:configure-desktop", config),
+  configureDesktop: (config: { closeToTray: boolean; launchAtLogin?: boolean; startMinimized?: boolean }) =>
+    ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
+  loginFlows: (server: string) => ipcRenderer.invoke("session:login-flows", server),
+  loginSso: (server: string) => ipcRenderer.invoke("session:login-sso", server),
   exportDiagnostics: () => ipcRenderer.invoke("platform:diagnostics"),
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
   readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),

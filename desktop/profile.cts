@@ -127,3 +127,33 @@ export async function login(server: unknown, user: unknown, password: unknown): 
     storagePassword: randomUUID() + randomUUID(),
   }));
 }
+
+export async function discoverLoginFlows(server: unknown): Promise<{ baseUrl: string; password: boolean; sso: boolean }> {
+  const baseUrl = await resolveHomeserver(homeserver(server));
+  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
+    redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Failed to query login flows");
+  const data = await response.json() as { flows?: Array<{ type?: unknown }> };
+  const types = new Set((data.flows ?? []).map((f) => String(f?.type ?? "")));
+  return { baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso") };
+}
+
+export async function loginWithToken(baseUrl: string, loginToken: string): Promise<Session> {
+  if (!loginToken || loginToken.length > 2048) throw new Error("Invalid SSO login token");
+  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "m.login.token",
+      token: loginToken,
+      initial_device_display_name: "KoalaChat Desktop",
+    }),
+  });
+  if (!response.ok) throw new Error("SSO token exchange failed");
+  const { user_id, device_id, access_token } = await response.json();
+  return parseSession(JSON.stringify({
+    baseUrl, userId: user_id, deviceId: device_id, accessToken: access_token,
+    storagePassword: randomUUID() + randomUUID(),
+  }));
+}

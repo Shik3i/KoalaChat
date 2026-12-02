@@ -1,11 +1,12 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import { createAppIconPng, createBadgePng } from "./icon.cjs";
 import { collectRedactedDiagnostics } from "./updater.cjs";
-import { assertSafeExternalUrl, login, parseSession, profileKeys, type Session } from "./profile.cjs";
+import { assertSafeExternalUrl, discoverLoginFlows, login, loginWithToken, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
 const entry = origin + "/index.html";
@@ -292,6 +293,62 @@ async function open() {
       loggingIn = false;
     }
   });
+  ipcMain.handle("session:login-flows", (event, server: unknown) => {
+    validateSender(event);
+    return discoverLoginFlows(server);
+  });
+  ipcMain.handle("session:login-sso", async (event, server: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (active || sessionReadError || loggingIn) throw new Error("A Matrix session is already active");
+    loggingIn = true;
+    let callbackServer: ReturnType<typeof createServer> | undefined;
+    try {
+      const { baseUrl } = await discoverLoginFlows(server);
+      const token = await new Promise<string>((resolveToken, rejectToken) => {
+        const timeout = setTimeout(() => rejectToken(new Error("SSO login timed out")), 120_000);
+        callbackServer = createServer((req, res) => {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          if (url.pathname !== "/sso-callback") {
+            res.writeHead(404).end();
+            return;
+          }
+          const loginToken = url.searchParams.get("loginToken");
+          if (!loginToken) {
+            res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end("<h1>Anmeldung abgebrochen</h1>");
+            clearTimeout(timeout);
+            rejectToken(new Error("Missing SSO token"));
+            return;
+          }
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+            .end("<h1>Anmeldung erfolgreich</h1><p>Du kannst dieses Fenster schließen und zu KoalaChat zurückkehren.</p>");
+          clearTimeout(timeout);
+          resolveToken(loginToken);
+        });
+        callbackServer.listen(0, "127.0.0.1", () => {
+          const port = (callbackServer!.address() as { port: number }).port;
+          const redirectUrl = `http://127.0.0.1:${port}/sso-callback`;
+          const ssoUrl = `${baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUrl)}`;
+          if (process.env.KOALA_TEST_SSO_AUTO === "1") {
+            void fetch(ssoUrl, { redirect: "follow" }).catch((err) => {
+              clearTimeout(timeout);
+              rejectToken(err);
+            });
+          } else {
+            void shell.openExternal(ssoUrl);
+          }
+        });
+      });
+      const session = await loginWithToken(baseUrl, token);
+      validateSender(event);
+      writeSecure(sessionFile, safeStorage.encryptString(JSON.stringify(session)));
+      activateSession(session);
+      return session;
+    } finally {
+      loggingIn = false;
+      await new Promise<void>((done) => callbackServer ? callbackServer.close(() => done()) : done());
+    }
+  });
   ipcMain.handle("session:list-extra", (event) => {
     validateSender(event);
     return active ? extraSessions.slice() : [];
@@ -442,12 +499,23 @@ async function open() {
     });
     note.show();
   });
+  let startupMinApplied = false;
   ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
     validateSender(event);
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
-    const raw = (cfg as { closeToTray?: unknown }).closeToTray;
-    if (typeof raw === "boolean") {
-      closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && raw;
+    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown };
+    if (typeof obj.closeToTray === "boolean") {
+      closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && obj.closeToTray;
+    }
+    if (!process.env.KOALA_LAB_PROFILE && typeof obj.launchAtLogin === "boolean") {
+      try { app.setLoginItemSettings({ openAtLogin: obj.launchAtLogin }); } catch {}
+    }
+    if (!startupMinApplied) {
+      startupMinApplied = true;
+      if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed()) {
+        if (tray && closeToTray) window.hide();
+        else window.minimize();
+      }
     }
   });
   ipcMain.handle("platform:badge", (event, count: unknown) => {

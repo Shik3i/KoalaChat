@@ -28,6 +28,10 @@ export function clearMediaCache() {
   totalBytes = 0;
 }
 
+export function mediaCacheStats(): { count: number; bytes: number } {
+  return { count: cache.size, bytes: totalBytes };
+}
+
 export function getCachedMediaUrl(key: string): string | undefined {
   const hit = cache.get(key);
   if (!hit) return undefined;

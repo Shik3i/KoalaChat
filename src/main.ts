@@ -19,6 +19,7 @@ import { TimelineCache } from "./timeline-cache";
 import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
+import { dueOutboxItems, enqueueOutbox, type OutboxItem } from "./outbox";
 import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-platform";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
@@ -29,6 +30,7 @@ import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, wor
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
 type RoomFolder = { id: string; name: string; rooms: string[] };
+type BookmarkEntry = { roomId: string; eventId: string; sender: string; body: string; timestamp: number };
 type State = {
   selected?: string; theme?: "dark" | "light"; appearance?: Appearance; preferences?: Preferences; view?: View;
   drafts: Record<string, RoomDraft>;
@@ -40,6 +42,8 @@ type State = {
   archivedRooms?: string[];
   folders?: RoomFolder[];
   activeFolder?: string;
+  bookmarks?: BookmarkEntry[];
+  outbox?: OutboxItem[];
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -68,7 +72,7 @@ let allowFile = false;
 let selected: Conversation | undefined;
 let roomList: Conversation[] = [];
 let view: View = "recent";
-type ActivityFilter = "all" | "unread" | "invites" | "archived";
+type ActivityFilter = "all" | "unread" | "invites" | "archived" | "bookmarks";
 let activityFilter: ActivityFilter = "all";
 let directory: Contact[] = [];
 let directoryRequest = 0;
@@ -83,14 +87,19 @@ let slashIndex = 0;
 let mentionIndex = 0;
 let activeSpaceId = "";
 let activeThread: { room: string; rootId: string } | undefined;
+let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
+let imageZoom = 1;
 const voiceRecorder = new VoiceRecorder();
 let voiceTimerId: number | undefined;
+let outboxBusy = false;
+let outboxTimerId: number | undefined;
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
 const changingFavorite = new Set<string>();
 const changingUnread = new Set<string>();
 const removing = new Set<string>();
+const selectedMessageIds = new Set<string>();
 
 app.addEventListener("click", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -100,9 +109,30 @@ app.addEventListener("click", (event) => {
     return;
   }
   const link = event.target.closest<HTMLAnchorElement>(".message-body a[href]");
-  if (!link) return;
-  event.preventDefault();
-  if (event.isTrusted) void platform.openLink(link.href).catch(() => status("Link konnte nicht geöffnet werden."));
+  if (link) {
+    event.preventDefault();
+    if (!event.isTrusted) return;
+    if (link.href.startsWith("https://matrix.to/#/")) {
+      const parts = link.href.slice("https://matrix.to/#/".length).split("/");
+      const targetRoom = parts[0] ? decodeURIComponent(parts[0]) : "";
+      const targetEvent = parts[1] ? decodeURIComponent(parts[1]) : "";
+      if (targetRoom && roomList.some((r) => r.id === targetRoom)) {
+        void select(targetRoom).then(() => { if (targetEvent) void jumpToMessage(targetEvent); });
+        return;
+      }
+    }
+    void platform.openLink(link.href).catch(() => status("Link konnte nicht geöffnet werden."));
+    return;
+  }
+  if (selectedMessageIds.size > 0 && selected) {
+    const article = event.target.closest<HTMLElement>("#timeline article[data-event-id]");
+    const id = article?.dataset.eventId;
+    if (article && id && !event.target.closest("button, a, input")) {
+      if (selectedMessageIds.has(id)) selectedMessageIds.delete(id);
+      else selectedMessageIds.add(id);
+      syncMultiSelectBar();
+    }
+  }
 });
 
 function element<T extends HTMLElement>(id: string): T {
@@ -143,9 +173,29 @@ function showLogin() {
         <label>Benutzername<input id="user" autocomplete="username" required></label>
         <label>Passwort<input id="password" type="password" autocomplete="current-password" required></label>
         <button>Anmelden</button>
+        ${platform.loginSso ? '<button id="sso-login" type="button">Single Sign-On (SSO)</button>' : ""}
       </form>
       <p id="login-status" class="login-status" role="status"></p>
     </section>`;
+  const ssoBtn = document.getElementById("sso-login") as HTMLButtonElement | null;
+  if (ssoBtn && platform.loginSso) {
+    ssoBtn.onclick = async () => {
+      const serverUrl = element<HTMLInputElement>("server").value.trim();
+      if (!serverUrl) {
+        element("login-status").textContent = "Bitte zuerst den Homeserver angeben.";
+        return;
+      }
+      ssoBtn.disabled = true;
+      element("login-status").textContent = "SSO-Anmeldung im Browser gestartet …";
+      try {
+        await open(await platform.loginSso!(serverUrl));
+      } catch {
+        element("login-status").textContent = "SSO-/OIDC-Anmeldung fehlgeschlagen oder abgebrochen.";
+      } finally {
+        ssoBtn.disabled = false;
+      }
+    };
+  }
   element<HTMLFormElement>("login-form").onsubmit = async (event) => {
     event.preventDefault();
     const submit = app.querySelector<HTMLButtonElement>("button")!;
@@ -195,7 +245,11 @@ async function open(session: Session) {
   delete state.theme;
   applyAppearance(state.appearance);
   applyPreferences(state.preferences);
-  void platform.configureDesktop?.({ closeToTray: state.preferences.closeToTray });
+  void platform.configureDesktop?.({
+    closeToTray: state.preferences.closeToTray,
+    launchAtLogin: state.preferences.launchAtLogin,
+    startMinimized: state.preferences.startMinimized,
+  });
   platform.onOpenRoom?.((roomId) => {
     if (roomList.some((room) => room.id === roomId)) void select(roomId);
   });
@@ -317,7 +371,7 @@ async function open(session: Session) {
       state.appearance = appearance;
       state.preferences = prefs;
       registry.setAllowUnverifiedDevices(prefs.allowUnverifiedDevices);
-      void platform.configureDesktop?.({ closeToTray: prefs.closeToTray });
+      void platform.configureDesktop?.({ closeToTray: prefs.closeToTray, launchAtLogin: prefs.launchAtLogin });
       try {
         await persist();
       } catch (error) {
@@ -361,6 +415,11 @@ async function open(session: Session) {
       },
     });
   bindWorkspace();
+  if (outboxTimerId !== undefined) clearInterval(outboxTimerId);
+  outboxTimerId = window.setInterval(() => {
+    void flushOutbox();
+    void sweepExpiredMessages();
+  }, 2000);
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();
     const form = element<HTMLFormElement>("create");
@@ -585,10 +644,65 @@ async function open(session: Session) {
     panel.hidden = !open;
     if (open) {
       element("thread-panel").hidden = true;
+      element("media-panel").hidden = true;
+      element("toggle-media").setAttribute("aria-expanded", "false");
       activeThread = undefined;
       renderMemberPanel();
     }
     element("toggle-members").setAttribute("aria-expanded", String(open));
+  };
+  element("toggle-media").onclick = () => {
+    if (!selected) return;
+    const panel = element("media-panel");
+    const open = panel.hidden;
+    panel.hidden = !open;
+    if (open) {
+      element("member-panel").hidden = true;
+      element("thread-panel").hidden = true;
+      element("toggle-members").setAttribute("aria-expanded", "false");
+      activeThread = undefined;
+      renderMediaPanel();
+    }
+    element("toggle-media").setAttribute("aria-expanded", String(open));
+  };
+  element("close-media").onclick = () => {
+    element("media-panel").hidden = true;
+    element("toggle-media").setAttribute("aria-expanded", "false");
+  };
+  for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-media-tab]")) {
+    tab.onclick = () => {
+      activeMediaTab = (tab.dataset.mediaTab as typeof activeMediaTab) || "images";
+      for (const b of document.querySelectorAll<HTMLButtonElement>("[data-media-tab]")) {
+        b.setAttribute("aria-pressed", String(b.dataset.mediaTab === activeMediaTab));
+      }
+      renderMediaPanel();
+    };
+  }
+  element("thread-load-older").onclick = async () => {
+    if (!activeThread) return;
+    const btn = element<HTMLButtonElement>("thread-load-older");
+    btn.disabled = true;
+    try {
+      await registry.connectorForRoom(activeThread.room).loadThreadHistory?.(activeThread.room, activeThread.rootId);
+      renderThreadPanel();
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  element<HTMLFormElement>("room-edit-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected;
+    if (!room?.canEditRoom) return;
+    const name = element<HTMLInputElement>("edit-room-name").value;
+    const topic = element<HTMLInputElement>("edit-room-topic").value;
+    const joinRule = element<HTMLSelectElement>("edit-join-rule").value as "invite" | "public";
+    const historyVisibility = element<HTMLSelectElement>("edit-history-vis").value as "shared" | "joined" | "invited";
+    try {
+      await registry.connectorForRoom(room.id).updateRoomProfile?.(room.id, name, topic, joinRule, historyVisibility);
+      status("Raumeinstellungen gespeichert.");
+    } catch {
+      status("Raumeinstellungen konnten nicht gespeichert werden.");
+    }
   };
   element("start-audio-call").onclick = () => {
     if (!selected) return;
@@ -792,6 +906,34 @@ async function open(session: Session) {
   element("voice-cancel").onclick = () => {
     resetVoiceRecorder();
   };
+  element("open-poll").onclick = () => {
+    if (!selected?.canSend || selected.unencrypted) return;
+    element<HTMLFormElement>("poll-form").reset();
+    element<HTMLDialogElement>("poll-dialog").showModal();
+  };
+  element<HTMLFormElement>("poll-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected?.id;
+    if (!room) return;
+    const question = element<HTMLInputElement>("poll-question").value.trim();
+    const options = Array.from(document.querySelectorAll<HTMLInputElement>("#poll-form .poll-opt-input"))
+      .map((i) => i.value.trim()).filter(Boolean);
+    if (!question || options.length < 2) return;
+    try {
+      await registry.connectorForRoom(room).startPoll?.(room, question, options);
+      element<HTMLDialogElement>("poll-dialog").close();
+      status("Umfrage gesendet.");
+    } catch (error) {
+      status(error instanceof Error ? error.message : "Umfrage konnte nicht gesendet werden.");
+    }
+  };
+  element("toggle-schedule").onclick = () => {
+    const input = element<HTMLInputElement>("schedule-at");
+    input.hidden = !input.hidden;
+    if (!input.hidden) input.focus();
+    updateControls();
+  };
+  element("schedule-at").addEventListener("input", updateControls);
   element("jump-bottom").onclick = () => {
     const timelineEl = element("timeline");
     timelineEl.scrollTop = timelineEl.scrollHeight;
@@ -842,9 +984,42 @@ function bindWorkspace() {
     renderSidebar();
     void persist().catch(() => {});
   };
-  for (const filterControl of [element("search-room"), element("search-sender"), element("search-media-only")]) {
+  for (const filterControl of [element("search-room"), element("search-sender"), element("search-media-only"),
+    element("search-date-from"), element("search-date-to")]) {
     filterControl.oninput = () => renderSidebar();
+    filterControl.onchange = () => renderSidebar();
   }
+  element("multiselect-cancel").onclick = () => {
+    selectedMessageIds.clear();
+    syncMultiSelectBar();
+  };
+  element("multiselect-copy").onclick = () => {
+    const msgs = selected?.messages.filter((m) => selectedMessageIds.has(m.id) && !m.missingKeys && m.body) ?? [];
+    if (!msgs.length) return;
+    const text = msgs.map((m) => `${senderName(m)}: ${m.body}`).join("\n\n");
+    void platform.copy(text).then(() => {
+      selectedMessageIds.clear();
+      syncMultiSelectBar();
+      status(`${msgs.length} Nachricht(en) kopiert.`);
+    }).catch(() => status("Kopieren fehlgeschlagen."));
+  };
+  element("multiselect-forward").onclick = () => {
+    const msgs = selected?.messages.filter((m) => selectedMessageIds.has(m.id) && !m.missingKeys && m.body) ?? [];
+    if (selected && msgs.length) openForwardMessagesDialog(selected.id, msgs);
+  };
+  element("multiselect-delete").onclick = async () => {
+    const room = selected;
+    if (!room?.canSend) return;
+    const msgs = room.messages.filter((m) => selectedMessageIds.has(m.id) && m.canRemove);
+    if (!msgs.length || !window.confirm(`${msgs.length} ausgewählte Nachricht(en) entfernen?`)) return;
+    const owner = registry.connectorForRoom(room.id);
+    for (const msg of msgs) {
+      await owner.removeMessage(room.id, msg.id, crypto.randomUUID()).catch(() => {});
+    }
+    selectedMessageIds.clear();
+    syncMultiSelectBar();
+    status(`${msgs.length} Nachricht(en) entfernt.`);
+  };
   element("search-reindex").onclick = async () => {
     searchIndex.rebuild(roomList);
     await searchIndex.flush().catch(() => {});
@@ -880,10 +1055,61 @@ function bindWorkspace() {
   element("empty-compose").onclick = open;
   for (const button of create.querySelectorAll<HTMLButtonElement>("[data-compose]")) {
     button.onclick = () => {
-      setComposeMode(button.dataset.compose === "group" ? "group" : "direct");
+      const m = button.dataset.compose;
+      setComposeMode(m === "group" ? "group" : m === "directory" ? "directory" : "direct");
       focusCompose();
     };
   }
+  element("open-self-chat").onclick = async () => {
+    try {
+      const selfRoom = await registry.providerForCreate().openSelfChat();
+      await select(selfRoom);
+      create.close();
+    } catch {
+      element("create-status").textContent = "Selbstchat konnte nicht geöffnet werden.";
+    }
+  };
+  element<HTMLFormElement>("join-room-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const target = element<HTMLInputElement>("join-target").value.trim();
+    if (!target) return;
+    try {
+      const roomId = await registry.providerForCreate().joinByAliasOrId(target);
+      await select(roomId);
+      create.close();
+    } catch {
+      element("create-status").textContent = "Beitritt fehlgeschlagen. Adresse und Berechtigung prüfen.";
+    }
+  };
+  element<HTMLFormElement>("public-search-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const list = element("public-room-results");
+    list.textContent = "Suche …";
+    try {
+      const found = await registry.providerForCreate().searchPublicRooms(element<HTMLInputElement>("public-room-search").value);
+      if (!found.length) {
+        list.textContent = "Keine öffentlichen Räume gefunden.";
+        return;
+      }
+      list.replaceChildren(...found.map((r) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = `${r.name} (${r.numJoinedMembers})`;
+        btn.onclick = async () => {
+          try {
+            const joinedId = await registry.providerForCreate().joinByAliasOrId(r.alias || r.roomId);
+            await select(joinedId);
+            create.close();
+          } catch {
+            element("create-status").textContent = "Beitritt fehlgeschlagen.";
+          }
+        };
+        return btn;
+      }));
+    } catch {
+      list.textContent = "Raumverzeichnis konnte nicht geladen werden.";
+    }
+  };
   document.addEventListener("pointerdown", (event) => {
     const menu = element<HTMLDetailsElement>("room-actions");
     if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
@@ -901,6 +1127,10 @@ function bindWorkspace() {
       element<HTMLDetailsElement>("room-actions").open = false;
       element("emoji-picker").hidden = true;
       element("message-context-menu").hidden = true;
+      if (selectedMessageIds.size > 0) {
+        selectedMessageIds.clear();
+        syncMultiSelectBar();
+      }
     }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey ||
         event.defaultPrevented || document.querySelector("dialog[open]")) return;
@@ -1002,17 +1232,20 @@ function bindWorkspace() {
   };
 }
 
-function setComposeMode(mode: "direct" | "group") {
+function setComposeMode(mode: "direct" | "group" | "directory") {
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-compose]")) {
     button.setAttribute("aria-pressed", String(button.dataset.compose === mode));
   }
   element("create").hidden = mode !== "direct";
   element("create-group").hidden = mode !== "group";
+  element("join-directory-pane").hidden = mode !== "directory";
   element("create-status").textContent = "";
 }
 
 function focusCompose() {
-  element(element("create").hidden ? "group-name" : "invitee").focus();
+  if (!element("create").hidden) element("invitee").focus();
+  else if (!element("create-group").hidden) element("group-name").focus();
+  else element("join-target").focus();
 }
 
 function clearDirectory() {
@@ -1035,6 +1268,7 @@ function renderSidebar() {
   const term = search.value.trim().toLocaleLowerCase("de");
   const contactsView = view === "contacts";
   const searchView = view === "search";
+  const bookmarksView = view === "recent" && activityFilter === "bookmarks";
   element("section-title").textContent = viewNames[view];
   const placeholder = searchView ? "Nachrichten durchsuchen" : contactsView ? "Name oder Matrix-ID" :
     view === "group" ? "Gruppen filtern" : "Unterhaltungen filtern";
@@ -1081,9 +1315,13 @@ function renderSidebar() {
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
     button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
   }
-  element("history-search-results").hidden = !searchView;
+  element("history-search-results").hidden = !searchView && !bookmarksView;
   if (searchView) {
     renderHistorySearch(term);
+    return;
+  }
+  if (bookmarksView) {
+    renderBookmarksList(term);
     return;
   }
   const contains = (value: string) => value.toLocaleLowerCase("de").includes(term);
@@ -1217,22 +1455,28 @@ function renderHistorySearch(term: string) {
   roomSelect.value = roomList.some((r) => r.id === prevRoom) ? prevRoom : "";
   const senderFilter = element<HTMLInputElement>("search-sender").value;
   const mediaOnly = element<HTMLInputElement>("search-media-only").checked;
+  const dateFromVal = element<HTMLInputElement>("search-date-from").value;
+  const dateToVal = element<HTMLInputElement>("search-date-to").value;
+  const dateFrom = dateFromVal ? new Date(dateFromVal + "T00:00:00").getTime() : undefined;
+  const dateTo = dateToVal ? new Date(dateToVal + "T23:59:59.999").getTime() : undefined;
   element("search-stats").textContent = `${searchIndex.size} Nachrichten verschlüsselt indexiert`;
   const results = searchIndex.query(term, {
     roomId: roomSelect.value || undefined,
     sender: senderFilter || undefined,
     mediaOnly,
+    dateFrom: dateFrom && Number.isFinite(dateFrom) ? dateFrom : undefined,
+    dateTo: dateTo && Number.isFinite(dateTo) ? dateTo : undefined,
   }, 80);
   element("rooms").hidden = element("contact-list").hidden = true;
   element("rooms-label").hidden = false;
   element("rooms-label").textContent = "Verschlüsselter Suchindex";
   const empty = element("sidebar-empty");
   empty.hidden = results.length > 0;
-  empty.textContent = (term || senderFilter || roomSelect.value || mediaOnly)
+  empty.textContent = (term || senderFilter || roomSelect.value || mediaOnly || dateFromVal || dateToVal)
     ? "Keine passenden Nachrichten."
     : "Suche in geladenen und lokal indexierten Nachrichten.";
-  const signature = JSON.stringify([view, term, roomSelect.value, senderFilter, mediaOnly, searchIndex.size,
-    results.map((m) => [m.roomId, m.eventId, m.snippet])]);
+  const signature = JSON.stringify([view, term, roomSelect.value, senderFilter, mediaOnly, dateFromVal, dateToVal,
+    searchIndex.size, results.map((m) => [m.roomId, m.eventId, m.snippet])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
   element("history-search-results").replaceChildren(...results.map((match) => {
@@ -1245,11 +1489,36 @@ function renderHistorySearch(term: string) {
     sample.textContent = match.snippet;
     button.append(label, sample);
     button.onclick = () => {
-      void select(match.roomId).then(() => {
-        if (!timeline.focusMessage(match.eventId)) {
-          status(`Treffer aus dem lokalen Index (${new Date(match.timestamp).toLocaleString("de")}).`);
-        }
-      }).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+      void select(match.roomId).then(() => jumpToMessage(match.eventId)).catch(() => status("Raumauswahl konnte nicht gespeichert werden."));
+    };
+    return button;
+  }));
+}
+
+function renderBookmarksList(term: string) {
+  const list = (state.bookmarks ?? []).filter((b) =>
+    !term || b.body.toLocaleLowerCase("de").includes(term) || b.sender.toLocaleLowerCase("de").includes(term));
+  element("rooms").hidden = element("contact-list").hidden = true;
+  element("rooms-label").hidden = false;
+  element("rooms-label").textContent = "Gespeicherte Lesezeichen";
+  const empty = element("sidebar-empty");
+  empty.hidden = list.length > 0;
+  empty.textContent = "Noch keine Nachrichten als Lesezeichen gespeichert.";
+  const signature = JSON.stringify(["bookmarks", term, list]);
+  if (sidebarRevision === signature) return;
+  sidebarRevision = signature;
+  element("history-search-results").replaceChildren(...list.map((b) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "entry search-result";
+    const roomTitle = roomList.find((r) => r.id === b.roomId)?.name ?? b.roomId;
+    const label = document.createElement("strong");
+    label.textContent = `${roomTitle} · ${b.sender}`;
+    const sample = document.createElement("span");
+    sample.textContent = b.body.slice(0, 120);
+    button.append(label, sample);
+    button.onclick = () => {
+      void select(b.roomId).then(() => void jumpToMessage(b.eventId));
     };
     return button;
   }));
@@ -1539,9 +1808,26 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     });
   }
   if (!message.missingKeys && message.body) {
+    const bookmarked = (state.bookmarks ?? []).some((b) => b.roomId === room && b.eventId === message.id);
+    items.push({
+      label: bookmarked ? "Lesezeichen entfernen" : "Lesezeichen setzen",
+      run: () => {
+        const list = state.bookmarks ??= [];
+        const idx = list.findIndex((b) => b.roomId === room && b.eventId === message.id);
+        if (idx >= 0) list.splice(idx, 1);
+        else list.unshift({
+          roomId: room, eventId: message.id, sender: senderName(message),
+          body: message.body, timestamp: message.timestamp,
+        });
+        void persist().then(() => {
+          renderSidebar();
+          status(idx >= 0 ? "Lesezeichen entfernt." : "Lesezeichen gespeichert.");
+        });
+      },
+    });
     items.push({
       label: "Weiterleiten",
-      run: () => openForwardDialog(room, message),
+      run: () => openForwardMessagesDialog(room, [message]),
     });
     items.push({
       label: "Kopieren",
@@ -1549,6 +1835,32 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
         .catch(() => status("Kopieren fehlgeschlagen.")),
     });
   }
+  items.push({
+    label: "Link kopieren",
+    run: () => void platform.copy(`https://matrix.to/#/${encodeURIComponent(room)}/${encodeURIComponent(message.id)}`)
+      .then(() => status("Nachrichtenlink kopiert."))
+      .catch(() => status("Kopieren fehlgeschlagen.")),
+  });
+  if (owner.reportMessage && message.sender !== owner.account) {
+    items.push({
+      label: "Nachricht melden",
+      danger: true,
+      run: () => {
+        if (!window.confirm("Diese Nachricht an die Administration des Homeservers melden?")) return;
+        void owner.reportMessage?.(room, message.id, "Gemeldet über KoalaChat")
+          .then(() => status("Nachricht gemeldet."))
+          .catch(() => status("Meldung fehlgeschlagen."));
+      },
+    });
+  }
+  items.push({
+    label: selectedMessageIds.has(message.id) ? "Auswahl aufheben" : "Auswählen",
+    run: () => {
+      if (selectedMessageIds.has(message.id)) selectedMessageIds.delete(message.id);
+      else selectedMessageIds.add(message.id);
+      syncMultiSelectBar();
+    },
+  });
   if (message.canEdit) items.push({ label: "Bearbeiten", run: () => beginEdit(room, message) });
   if (message.canRemove) items.push({ label: "Entfernen", danger: true, run: () => void removeMessage(room, message) });
   if (!items.length) return;
@@ -1565,8 +1877,9 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     return button;
   }));
   menu.hidden = false;
-  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - 190, event.clientX))}px`;
-  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - 200, event.clientY))}px`;
+  const menuRect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, event.clientX))}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - menuRect.height - 8, event.clientY))}px`;
 }
 
 async function toggleReaction(room: string, messageId: string, emoji: string) {
@@ -1666,9 +1979,12 @@ function render() {
     allowFile = false;
     mentionIndex = 0;
     activeThread = undefined;
+    selectedMessageIds.clear();
     resetVoiceRecorder();
     element("member-panel").hidden = true;
     element("toggle-members").setAttribute("aria-expanded", "false");
+    element("media-panel").hidden = true;
+    element("toggle-media").setAttribute("aria-expanded", "false");
     element("thread-panel").hidden = true;
     element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("folder-assign").open = false;
@@ -1680,7 +1996,11 @@ function render() {
   }
   renderPinnedBar();
   renderCallPanel(fresh);
+  renderOutboxBar();
+  syncMultiSelectBar();
+  if (fresh) void flushOutbox();
   if (!element("member-panel").hidden) renderMemberPanel();
+  if (!element("media-panel").hidden) renderMediaPanel();
   if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
@@ -1769,6 +2089,36 @@ function renderMemberPanel() {
   topic.hidden = !room.topic;
   topic.textContent = room.topic ?? "";
   const owner = registry.connectorForRoom(room.id);
+  const editForm = element<HTMLFormElement>("room-edit-form");
+  editForm.hidden = !room.canEditRoom;
+  if (!editForm.hidden) {
+    element<HTMLInputElement>("edit-room-name").value = room.name;
+    element<HTMLInputElement>("edit-room-topic").value = room.topic ?? "";
+    element<HTMLSelectElement>("edit-join-rule").value = room.joinRule === "public" ? "public" : "invite";
+    element<HTMLSelectElement>("edit-history-vis").value =
+      room.historyVisibility === "joined" || room.historyVisibility === "invited" ? room.historyVisibility : "shared";
+  }
+  const directTools = element("direct-contact-tools");
+  directTools.hidden = !room.direct || !owner.ready;
+  if (!directTools.hidden && room.direct) {
+    const peerId = room.direct;
+    const isIgnored = owner.ignoredUsers().includes(peerId);
+    const ignoreBtn = element<HTMLButtonElement>("toggle-ignore-user");
+    ignoreBtn.textContent = isIgnored ? "Kontakt nicht mehr ignorieren" : "Kontakt ignorieren";
+    ignoreBtn.onclick = () => void owner.setUserIgnored(peerId, !isIgnored)
+      .then(() => status(isIgnored ? "Kontakt wird wieder angezeigt." : "Kontakt wird ignoriert."))
+      .catch(() => status("Ignorier-Status konnte nicht geändert werden."));
+    const mutual = roomList.filter((r) => !r.invited && r.members?.some((m) => m.userId === peerId));
+    element("mutual-rooms-list").replaceChildren(...mutual.map((r) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = r.name;
+      btn.onclick = () => void select(r.id);
+      li.append(btn);
+      return li;
+    }));
+  }
   const list = element("member-list");
   const roleLabel = { admin: "Admin", mod: "Mod", member: "Mitglied" } as const;
   list.replaceChildren(...(room.members ?? []).map((member) => {
@@ -1786,28 +2136,101 @@ function renderMemberPanel() {
     if (room.canManageMembers && member.userId !== owner.account && member.role !== "admin") {
       const actions = document.createElement("div");
       actions.className = "member-actions";
-      if (owner.setMemberPowerLevel) {
-        const modBtn = document.createElement("button");
-        modBtn.type = "button";
-        const isMod = member.powerLevel >= 50;
-        modBtn.textContent = isMod ? "Mod entziehen" : "Zum Mod";
-        modBtn.onclick = () => void owner.setMemberPowerLevel?.(room.id, member.userId, isMod ? 0 : 50)
-          .catch(() => status("Berechtigung konnte nicht geändert werden."));
-        actions.append(modBtn);
-      }
-      if (owner.kickMember) {
-        const kickBtn = document.createElement("button");
-        kickBtn.type = "button";
-        kickBtn.className = "danger";
-        kickBtn.textContent = "Entfernen";
-        kickBtn.onclick = () => void owner.kickMember?.(room.id, member.userId)
-          .catch(() => status("Mitglied konnte nicht entfernt werden."));
-        actions.append(kickBtn);
-      }
-      if (actions.childElementCount) li.append(actions);
+      const modBtn = document.createElement("button");
+      modBtn.type = "button";
+      const isMod = member.powerLevel >= 50;
+      modBtn.textContent = isMod ? "Mod entziehen" : "Zum Mod";
+      modBtn.onclick = () => void owner.setMemberPowerLevel(room.id, member.userId, isMod ? 0 : 50)
+        .catch(() => status("Berechtigung konnte nicht geändert werden."));
+      const kickBtn = document.createElement("button");
+      kickBtn.type = "button";
+      kickBtn.className = "danger";
+      kickBtn.textContent = "Entfernen";
+      kickBtn.onclick = () => void owner.kickMember(room.id, member.userId)
+        .catch(() => status("Mitglied konnte nicht entfernt werden."));
+      const banBtn = document.createElement("button");
+      banBtn.type = "button";
+      banBtn.className = "danger";
+      banBtn.textContent = "Sperren";
+      banBtn.onclick = () => void owner.banMember(room.id, member.userId)
+        .catch(() => status("Mitglied konnte nicht gesperrt werden."));
+      actions.append(modBtn, kickBtn, banBtn);
+      li.append(actions);
     }
     return li;
   }));
+  const bannedSection = element("banned-section");
+  const banned = room.bannedMembers ?? [];
+  bannedSection.hidden = !room.canManageMembers || !banned.length;
+  if (!bannedSection.hidden) {
+    element("banned-list").replaceChildren(...banned.map((member) => {
+      const li = document.createElement("li");
+      const info = document.createElement("div");
+      const strong = document.createElement("strong");
+      strong.textContent = member.displayName;
+      const idSpan = document.createElement("span");
+      idSpan.textContent = member.userId;
+      info.append(strong, idSpan);
+      const unbanBtn = document.createElement("button");
+      unbanBtn.type = "button";
+      unbanBtn.textContent = "Entsperren";
+      unbanBtn.onclick = () => void owner.unbanMember(room.id, member.userId)
+        .catch(() => status("Sperre konnte nicht aufgehoben werden."));
+      li.append(info, unbanBtn);
+      return li;
+    }));
+  }
+}
+
+function renderMediaPanel() {
+  const panel = element("media-panel");
+  const room = selected;
+  if (!room) {
+    panel.hidden = true;
+    element("toggle-media").setAttribute("aria-expanded", "false");
+    return;
+  }
+  const container = element("media-list");
+  if (activeMediaTab === "links") {
+    const links: Array<{ id: string; url: string; sender: string }> = [];
+    for (const msg of room.messages) {
+      if (msg.missingKeys || !msg.body) continue;
+      for (const match of msg.body.matchAll(/https?:\/\/[^\s<>()]+/giu)) {
+        links.push({ id: msg.id, url: match[0], sender: senderName(msg) });
+      }
+    }
+    container.replaceChildren(...(links.length ? links.map((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "entry";
+      const s = document.createElement("strong");
+      s.textContent = item.url;
+      const d = document.createElement("span");
+      d.textContent = item.sender;
+      btn.append(s, d);
+      btn.onclick = () => void platform.openLink(item.url).catch(() => {});
+      return btn;
+    }) : [(() => { const p = document.createElement("p"); p.className = "setting-hint"; p.textContent = "Keine Links im geladenen Verlauf."; return p; })()]));
+    return;
+  }
+  const items = room.messages.filter((m) => {
+    if (!m.attachment) return false;
+    if (activeMediaTab === "images") return Boolean(m.attachment.imageType || m.attachment.previewType);
+    if (activeMediaTab === "audio") return Boolean(m.attachment.audioType);
+    return !m.attachment.imageType && !m.attachment.previewType && !m.attachment.audioType;
+  });
+  container.replaceChildren(...(items.length ? items.map((msg) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "entry";
+    const s = document.createElement("strong");
+    s.textContent = msg.attachment!.name;
+    const d = document.createElement("span");
+    d.textContent = `${senderName(msg)} · ${clockLabel.format(msg.timestamp)}`;
+    btn.append(s, d);
+    btn.onclick = () => void showAttachment(room.id, msg, "original");
+    return btn;
+  }) : [(() => { const p = document.createElement("p"); p.className = "setting-hint"; p.textContent = "Keine Einträge in dieser Kategorie."; return p; })()]));
 }
 
 function openThread(room: string, message: Message) {
@@ -1815,6 +2238,8 @@ function openThread(room: string, message: Message) {
   activeThread = { room, rootId };
   element("member-panel").hidden = true;
   element("toggle-members").setAttribute("aria-expanded", "false");
+  element("media-panel").hidden = true;
+  element("toggle-media").setAttribute("aria-expanded", "false");
   element("thread-panel").hidden = false;
   renderThreadPanel();
   element<HTMLInputElement>("thread-draft").focus();
@@ -1849,9 +2274,23 @@ function renderThreadPanel() {
   element("thread-form").hidden = !selected.canSend || !owner.sendThreadReply;
 }
 
-function openForwardDialog(sourceRoom: string, message: Message) {
+function syncMultiSelectBar() {
+  const bar = element("multiselect-bar");
+  const count = selectedMessageIds.size;
+  bar.hidden = !selected || count === 0;
+  for (const article of element("timeline").querySelectorAll<HTMLElement>("article[data-event-id]")) {
+    article.classList.toggle("selected", Boolean(article.dataset.eventId && selectedMessageIds.has(article.dataset.eventId)));
+  }
+  if (bar.hidden || !selected) return;
+  element("multiselect-count").textContent = `${count} ausgewählt`;
+  element("multiselect-delete").hidden = !selected.messages.some((m) => selectedMessageIds.has(m.id) && m.canRemove);
+}
+
+function openForwardMessagesDialog(sourceRoom: string, messages: Message[]) {
   const dialog = element<HTMLDialogElement>("forward-dialog");
-  element("forward-preview").textContent = `${senderName(message)}: ${excerpt(message)}`;
+  element("forward-preview").textContent = messages.length === 1
+    ? `${senderName(messages[0])}: ${excerpt(messages[0])}`
+    : `${messages.length} ausgewählte Nachrichten`;
   const targets = roomList.filter((room) => !room.invited && room.canSend && room.id !== sourceRoom);
   const container = element("forward-targets");
   if (!targets.length) {
@@ -1864,18 +2303,25 @@ function openForwardDialog(sourceRoom: string, message: Message) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = target.name;
-      btn.onclick = () => {
+      btn.onclick = async () => {
         dialog.close();
-        const op: Operation = {
-          id: crypto.randomUUID(),
-          room: target.id,
-          text: message.body,
-          markdown: Boolean(message.html),
-          asFile: false,
-        };
-        void registry.connectorForRoom(target.id).send(op, persist)
-          .then(() => status(`An „${target.name}“ weitergeleitet.`))
-          .catch(() => status("Weiterleiten fehlgeschlagen."));
+        try {
+          for (const msg of messages) {
+            const op: Operation = {
+              id: crypto.randomUUID(),
+              room: target.id,
+              text: msg.body,
+              markdown: Boolean(msg.html),
+              asFile: false,
+            };
+            await registry.connectorForRoom(target.id).send(op, persist);
+          }
+          selectedMessageIds.clear();
+          syncMultiSelectBar();
+          status(`An „${target.name}“ weitergeleitet.`);
+        } catch {
+          status("Weiterleiten fehlgeschlagen.");
+        }
       };
       return btn;
     }));
@@ -2036,9 +2482,12 @@ function updateControls() {
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
+  const scheduleActive = !element<HTMLInputElement>("schedule-at").hidden;
+  const offlineQueueable = scheduleActive && !ownerReady && Boolean(room && !room.invited && !room.unencrypted);
+  element<HTMLButtonElement>("open-poll").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
   element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
-  element<HTMLButtonElement>("send").disabled = sending || !room?.canSend || !active?.text.trim() || Boolean(current?.pending);
-  element("send-label").textContent = current?.editing ? "Änderung speichern" : room?.unencrypted ? "Klartext senden" : "Senden";
+  element<HTMLButtonElement>("send").disabled = sending || (!room?.canSend && !offlineQueueable) || !active?.text.trim() || Boolean(current?.pending);
+  element("send-label").textContent = current?.editing ? "Änderung speichern" : offlineQueueable ? "Einreihen" : room?.unencrypted ? "Klartext senden" : "Senden";
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
   element<HTMLButtonElement>("send-split").disabled = sending || !room?.canSend || Boolean(current?.pending);
@@ -2080,12 +2529,64 @@ async function submit(asFile?: boolean, split?: boolean) {
   const room = state.selected;
   const active = current?.editing ?? current;
   if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
+  const owner = registry.connectorForRoom(room);
   if (!current.pending && !asFile && !current.editing) {
+    const trimmed = active.text.trim();
+    const locMatch = /^\/location\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+([\s\S]+))?$/iu.exec(trimmed);
+    if (locMatch && owner.sendLocation && owner.ready) {
+      try {
+        await owner.sendLocation(room, Number(locMatch[1]), Number(locMatch[2]), locMatch[3]?.trim());
+        current.text = "";
+        await persist();
+        loadComposer(current);
+        renderSidebar();
+      } catch {
+        status("Standort konnte nicht gesendet werden.");
+      }
+      return;
+    }
+    const pollMatch = /^\/poll\s+(.+)$/iu.exec(trimmed);
+    if (pollMatch && owner.startPoll && owner.ready) {
+      const parts = pollMatch[1].split("|").map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 3) {
+        try {
+          await owner.startPoll(room, parts[0], parts.slice(1));
+          current.text = "";
+          await persist();
+          loadComposer(current);
+          renderSidebar();
+        } catch (error) {
+          status(error instanceof Error ? error.message : "Umfrage konnte nicht gesendet werden.");
+        }
+        return;
+      }
+    }
     const expanded = expandSlashCommand(active.text, state.preferences?.slashSnippets ?? []);
     active.text = expanded.text;
     if (expanded.markdown !== undefined) active.markdown = expanded.markdown;
   }
-  const owner = registry.connectorForRoom(room);
+  const ttlMs = Number(element<HTMLSelectElement>("ephemeral-ttl").value) || 0;
+  const expiresAt = ttlMs > 0 && !current.editing ? Date.now() + ttlMs : undefined;
+  const scheduleInput = element<HTMLInputElement>("schedule-at");
+  const scheduleMs = !scheduleInput.hidden && scheduleInput.value ? new Date(scheduleInput.value).getTime() : 0;
+  const deliverAt = scheduleMs > Date.now() + 1000 ? scheduleMs : undefined;
+  if (!current.pending && !asFile && !current.editing && (deliverAt || !owner.ready)) {
+    const queuedOp: Operation = {
+      id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown,
+      asFile: false, replyTo: current.replyTo, expiresAt,
+    };
+    state.outbox = enqueueOutbox(state.outbox ?? [], queuedOp, deliverAt);
+    current.text = "";
+    delete current.replyTo;
+    scheduleInput.value = "";
+    scheduleInput.hidden = true;
+    await persist();
+    loadComposer(current);
+    renderOutboxBar();
+    renderSidebar();
+    status(deliverAt ? `Geplant für ${new Date(deliverAt).toLocaleString("de")}.` : "Offline eingereiht · wird nach Verbindung gesendet.");
+    return;
+  }
   const splitLimit = active.markdown ? 14_000 : 32_000;
   const shouldAutoSplit = !current.pending && !asFile && !current.editing &&
     (split || (state.preferences?.longMessageMode === "split" &&
@@ -2136,7 +2637,7 @@ async function submit(asFile?: boolean, split?: boolean) {
   const operation = current.pending ?? {
     id: crypto.randomUUID(), room, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
     replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
-    caption: asFile ? current.fileCaption : undefined,
+    caption: asFile ? current.fileCaption : undefined, expiresAt,
   };
   busy = true;
   current.pending = operation;
@@ -2223,11 +2724,28 @@ function renderMessage(room: string, message: Message, quoted?: Message, grouped
     openEmojiPicker,
     openContextMenu,
     openThread,
+    votePoll: async (targetRoom, pollId, optionId) => {
+      await registry.connectorForRoom(targetRoom).votePoll?.(targetRoom, pollId, optionId);
+    },
+    endPoll: async (targetRoom, pollId) => {
+      await registry.connectorForRoom(targetRoom).endPoll?.(targetRoom, pollId);
+    },
+    openExternalLink: (url) => {
+      void platform.openLink(url).catch(() => status("Link konnte nicht geöffnet werden."));
+    },
   }, room, message, quoted, grouped);
 }
 
-function jumpToMessage(id: string) {
-  if (!timeline.focusMessage(id)) status("Die Bezugsnachricht ist noch nicht geladen.");
+async function jumpToMessage(id: string) {
+  if (timeline.focusMessage(id)) return;
+  const room = selected;
+  if (room) {
+    const owner: Connector = registry.connectorForRoom(room.id);
+    if (await owner.loadEventContext?.(room.id, id)) {
+      if (timeline.focusMessage(id)) return;
+    }
+  }
+  status("Die Bezugsnachricht konnte nicht geladen werden.");
 }
 
 let mediaRequest = 0;
@@ -2240,12 +2758,30 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   const copy = element("attachment-copy");
   const original = element("attachment-original");
   const image = element<HTMLImageElement>("attachment-image");
+  const zoomBar = element("attachment-zoom-bar");
+  const zoomReset = element("attachment-zoom-reset");
+  const applyZoom = (next: number) => {
+    imageZoom = Math.max(0.5, Math.min(4, Number(next.toFixed(2))));
+    image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
+    image.style.transformOrigin = "center top";
+    zoomReset.textContent = `${Math.round(imageZoom * 100)}%`;
+  };
+  element("attachment-zoom-in").onclick = () => applyZoom(imageZoom + 0.25);
+  element("attachment-zoom-out").onclick = () => applyZoom(imageZoom - 0.25);
+  zoomReset.onclick = () => applyZoom(1);
+  image.onwheel = (ev) => {
+    if (!ev.ctrlKey) return;
+    ev.preventDefault();
+    applyZoom(imageZoom + (ev.deltaY < 0 ? 0.2 : -0.2));
+  };
   const request = ++mediaRequest;
   const clear = () => {
     download.onclick = null;
     copy.onclick = null;
     image.onload = image.onerror = null;
     image.removeAttribute("src");
+    applyZoom(1);
+    zoomBar.hidden = true;
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl = undefined;
     image.hidden = download.hidden = copy.hidden = true;
@@ -2277,7 +2813,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
       }
       mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
       image.alt = kind === "preview" ? attachment.name + " – Vorschau" : attachment.name;
-      image.onload = () => { image.hidden = false; status.textContent = ""; };
+      image.onload = () => { image.hidden = false; zoomBar.hidden = false; status.textContent = ""; };
       image.onerror = () => {
         status.textContent = kind === "preview" ? "Die Vorschau kann nicht angezeigt werden." :
           "Dieses Bild kann hier nicht angezeigt werden.";
@@ -2302,8 +2838,85 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   }
 }
 
+function renderOutboxBar() {
+  const bar = document.getElementById("outbox-bar");
+  if (!bar) return;
+  const items = (state.outbox ?? []).filter((item) => !selected || item.operation.room === selected.id);
+  bar.hidden = !selected || !items.length;
+  if (bar.hidden) return;
+  const first = items[0];
+  const label = document.createElement("strong");
+  label.textContent = first.deliverAt && first.deliverAt > Date.now()
+    ? `Geplant (${items.length}): ${new Date(first.deliverAt).toLocaleString("de")}`
+    : `Warteschlange (${items.length}): wartet auf Verbindung`;
+  const sendNow = document.createElement("button");
+  sendNow.type = "button";
+  sendNow.textContent = "Jetzt senden";
+  sendNow.disabled = !registry.connectorForRoom(first.operation.room).ready;
+  sendNow.onclick = () => {
+    delete first.deliverAt;
+    void flushOutbox();
+  };
+  const discard = document.createElement("button");
+  discard.type = "button";
+  discard.className = "danger";
+  discard.textContent = "Verwerfen";
+  discard.onclick = () => {
+    state.outbox = (state.outbox ?? []).filter((i) => i.operation.id !== first.operation.id);
+    void persist().then(() => renderOutboxBar());
+  };
+  bar.replaceChildren(label, sendNow, discard);
+}
+
+async function flushOutbox() {
+  if (outboxBusy || !(state.outbox ?? []).length) return;
+  const due = dueOutboxItems(state.outbox ?? []);
+  if (!due.length) return;
+  outboxBusy = true;
+  try {
+    for (const item of due) {
+      const owner = registry.connectorForRoom(item.operation.room);
+      if (!owner.ready) continue;
+      try {
+        await owner.send(item.operation, persist);
+        state.outbox = (state.outbox ?? []).filter((i) => i.operation.id !== item.operation.id);
+        await persist();
+      } catch {
+        // Keep failed item in outbox with original transaction ID for safe retry.
+      }
+    }
+  } finally {
+    outboxBusy = false;
+    renderOutboxBar();
+  }
+}
+
+async function sweepExpiredMessages() {
+  const now = Date.now();
+  for (const room of roomList) {
+    const owner = registry.connectorForRoom(room.id);
+    if (!owner.ready || !room.canSend) continue;
+    for (const msg of room.messages) {
+      if (msg.expiresAt && msg.expiresAt <= now && msg.canRemove && !removing.has(msg.id)) {
+        removing.add(msg.id);
+        try {
+          await owner.removeMessage(room.id, msg.id, crypto.randomUUID());
+        } catch {
+          // Will retry on next sweep if still present.
+        } finally {
+          removing.delete(msg.id);
+        }
+      }
+    }
+  }
+}
+
 async function forgetSession() {
   resetVoiceRecorder();
+  if (outboxTimerId !== undefined) {
+    clearInterval(outboxTimerId);
+    outboxTimerId = undefined;
+  }
   await writeQueue.catch(() => {});
   clearMediaCache();
   await platform.forgetSession();

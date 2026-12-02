@@ -1,3 +1,7 @@
+import type { PollInfo } from "./polls";
+
+export type { PollInfo };
+
 export type ReactionSummary = {
   key: string;
   count: number;
@@ -21,6 +25,20 @@ export type SpaceInfo = {
   accountId?: string;
 };
 
+export type BannedMemberInfo = {
+  userId: string;
+  displayName: string;
+  reason?: string;
+};
+
+export type PublicRoomSummary = {
+  roomId: string;
+  name: string;
+  topic?: string;
+  numJoinedMembers: number;
+  alias?: string;
+};
+
 export type Message = {
   id: string;
   sender: string;
@@ -39,6 +57,9 @@ export type Message = {
   canRemove?: boolean;
   readBy?: string[];
   reactions?: ReactionSummary[];
+  poll?: PollInfo;
+  geoUri?: string;
+  expiresAt?: number;
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
     audioType?: string; durationMs?: number; width?: number; height?: number;
@@ -54,8 +75,12 @@ export type Conversation = {
   typingNames?: string[];
   pinnedEventIds?: string[];
   canManageMembers?: boolean;
+  canEditRoom?: boolean;
+  joinRule?: string;
+  historyVisibility?: string;
   canPin?: boolean;
   members?: RoomMemberInfo[];
+  bannedMembers?: BannedMemberInfo[];
   invited: boolean;
   direct?: string;
   directName?: string;
@@ -132,6 +157,7 @@ export type Operation = {
   caption?: string;
   durationMs?: number;
   isVoice?: boolean;
+  expiresAt?: number;
   uploaded?: MediaUpload;
   thumbnail?: {
     uploaded: MediaUpload; width: number; height: number; originalWidth: number; originalHeight: number; size: number;
@@ -194,6 +220,21 @@ export interface Connector {
   listAudioInputs?(): Promise<AudioDeviceInfo[]>;
   selectAudioInput?(deviceId: string): Promise<void>;
   callStreams?(): { local?: MediaStream; remote?: MediaStream };
+  loadEventContext?(roomId: string, eventId: string): Promise<boolean>;
+  startPoll?(roomId: string, question: string, options: string[]): Promise<void>;
+  votePoll?(roomId: string, pollEventId: string, optionId: string): Promise<void>;
+  endPoll?(roomId: string, pollEventId: string): Promise<void>;
+  sendLocation?(roomId: string, lat: number, lon: number, label?: string): Promise<void>;
+  updateRoomProfile?(roomId: string, name: string, topic: string, joinRule?: "invite" | "public", historyVisibility?: "shared" | "joined" | "invited"): Promise<void>;
+  banMember?(roomId: string, userId: string, reason?: string): Promise<void>;
+  unbanMember?(roomId: string, userId: string): Promise<void>;
+  ignoredUsers?(): string[];
+  setUserIgnored?(userId: string, ignored: boolean): Promise<void>;
+  reportMessage?(roomId: string, eventId: string, reason: string): Promise<void>;
+  joinByAliasOrId?(target: string): Promise<string>;
+  searchPublicRooms?(term: string): Promise<PublicRoomSummary[]>;
+  openSelfChat?(): Promise<string>;
+  loadThreadHistory?(roomId: string, threadRootId: string): Promise<void>;
 }
 
 export class TooLarge extends Error {}

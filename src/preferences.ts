@@ -23,6 +23,8 @@ export type Preferences = {
   compressImages: boolean;
   sendTyping: boolean;
   closeToTray: boolean;
+  launchAtLogin: boolean;
+  startMinimized: boolean;
   notificationSound: boolean;
   quietHoursEnabled: boolean;
   quietHoursStart: string;
@@ -51,6 +53,8 @@ export const defaultPreferences: Preferences = {
   compressImages: false,
   sendTyping: true,
   closeToTray: true,
+  launchAtLogin: false,
+  startMinimized: false,
   notificationSound: true,
   quietHoursEnabled: false,
   quietHoursStart: "22:00",
@@ -104,6 +108,10 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.sendTyping : defaultPreferences.sendTyping,
     closeToTray: typeof input.closeToTray === "boolean"
       ? input.closeToTray : defaultPreferences.closeToTray,
+    launchAtLogin: typeof input.launchAtLogin === "boolean"
+      ? input.launchAtLogin : defaultPreferences.launchAtLogin,
+    startMinimized: typeof input.startMinimized === "boolean"
+      ? input.startMinimized : defaultPreferences.startMinimized,
     notificationSound: typeof input.notificationSound === "boolean"
       ? input.notificationSound : defaultPreferences.notificationSound,
     quietHoursEnabled: typeof input.quietHoursEnabled === "boolean"

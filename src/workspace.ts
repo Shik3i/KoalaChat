@@ -16,6 +16,7 @@ const paths = {
   mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4m-4 0h8"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.5-1.3a2 2 0 0 1 2.1-.4c.8.3 1.7.6 2.6.7A2 2 0 0 1 22 16.9Z"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3Z"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-3-3-4 4"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -53,12 +54,17 @@ export const workspace = `
         <button type="button" data-activity="unread" aria-pressed="false">Ungelesen</button>
         <button type="button" data-activity="invites" aria-pressed="false">Einladungen</button>
         <button type="button" data-activity="archived" aria-pressed="false">Archiv</button>
+        <button type="button" data-activity="bookmarks" aria-pressed="false">Lesezeichen</button>
       </div>
       <div id="space-filter" class="space-filter" role="group" aria-label="Spaces" hidden></div>
       <select id="folder-filter" class="folder-filter" aria-label="Ordnerfilter" hidden></select>
       <div id="search-filters" class="search-filters" hidden>
         <select id="search-room" aria-label="Raumfilter"><option value="">Alle Räume</option></select>
         <input id="search-sender" type="search" placeholder="Absender filtern" aria-label="Absenderfilter" maxlength="128" autocomplete="off">
+        <div class="search-filter-row">
+          <input id="search-date-from" type="date" aria-label="Von Datum">
+          <input id="search-date-to" type="date" aria-label="Bis Datum">
+        </div>
         <div class="search-filter-row">
           <label class="setting-checkbox"><input id="search-media-only" type="checkbox"> Nur Dateien</label>
           <button id="search-reindex" type="button">Neu aufbauen</button>
@@ -97,6 +103,7 @@ export const workspace = `
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
       <button id="start-audio-call" class="icon-button" type="button" aria-label="Sprachanruf starten" title="Sprachanruf starten" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" aria-label="Videoanruf starten" title="Videoanruf starten" hidden>${icon("video")}</button>
+      <button id="toggle-media" class="icon-button" type="button" aria-label="Geteilte Medien und Links" title="Geteilte Medien und Links" aria-expanded="false">${icon("image")}</button>
       <button id="toggle-members" class="icon-button" type="button" aria-label="Mitglieder und Rauminfo" title="Mitglieder und Rauminfo" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" hidden>Beitreten</button>
       <details id="room-actions" class="room-actions">
@@ -158,6 +165,13 @@ export const workspace = `
         <button id="call-hangup" type="button" class="danger" hidden>Auflegen</button>
       </div>
     </section>
+    <div id="multiselect-bar" class="pinned-bar" hidden>
+      <strong id="multiselect-count"></strong>
+      <button id="multiselect-copy" type="button">Kopieren</button>
+      <button id="multiselect-forward" type="button">Weiterleiten</button>
+      <button id="multiselect-delete" type="button" class="danger">Entfernen</button>
+      <button id="multiselect-cancel" type="button">Abbrechen</button>
+    </div>
     <div id="pinned-bar" class="pinned-bar" hidden>
       <strong id="pinned-label">Angepinnt:</strong>
       <span id="pinned-text"></span>
@@ -214,10 +228,20 @@ export const workspace = `
         <button type="button" id="voice-send" class="primary" hidden>Sprachnachricht senden</button>
         <button type="button" id="voice-cancel" class="danger">Verwerfen</button>
       </div>
+      <div id="outbox-bar" class="pinned-bar" hidden></div>
+      <input id="schedule-at" type="datetime-local" aria-label="Geplanter Sendezeitpunkt" hidden>
       <div class="actions">
         <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
         <button type="button" id="record-voice" class="icon-button" aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht aufnehmen">${icon("mic")}</button>
+        <button type="button" id="open-poll" class="icon-button" aria-label="Umfrage erstellen" title="Umfrage erstellen">📊</button>
         <button type="button" id="insert-emoji" class="icon-button" aria-label="Emoji einfügen" title="Emoji einfügen">☺</button>
+        <select id="ephemeral-ttl" class="ephemeral-select" aria-label="Selbstlösch-Timer" title="Selbstlösch-Timer">
+          <option value="0">Kein Timer</option>
+          <option value="60000">1 Min.</option>
+          <option value="3600000">1 Std.</option>
+          <option value="86400000">24 Std.</option>
+        </select>
+        <button type="button" id="toggle-schedule" class="icon-button" aria-label="Nachricht planen" title="Später senden">🕒</button>
         <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
         <label><input type="checkbox" id="markdown"> Markdown</label>
         <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
@@ -230,12 +254,39 @@ export const workspace = `
     </form>
     <div id="send-status" role="status"></div>
     <aside id="member-panel" class="side-panel" aria-label="Mitglieder und Rauminfo" hidden>
-      <header class="dialog-head"><h3>Mitglieder</h3><button id="close-members" type="button" class="icon-button" aria-label="Mitgliederliste schließen">${icon("close")}</button></header>
+      <header class="dialog-head"><h3>Mitglieder &amp; Raum</h3><button id="close-members" type="button" class="icon-button" aria-label="Mitgliederliste schließen">${icon("close")}</button></header>
       <p id="member-topic" class="setting-hint" hidden></p>
+      <form id="room-edit-form" class="dialog-form" hidden>
+        <label>Raumname<input id="edit-room-name" maxlength="128" required></label>
+        <label>Thema<input id="edit-room-topic" maxlength="500"></label>
+        <label>Beitritt<select id="edit-join-rule"><option value="invite">Nur mit Einladung</option><option value="public">Öffentlich</option></select></label>
+        <label>Verlaufssichtbarkeit<select id="edit-history-vis"><option value="shared">Seit Erstellung (shared)</option><option value="joined">Ab Beitritt (joined)</option><option value="invited">Ab Einladung (invited)</option></select></label>
+        <button class="primary">Raum speichern</button>
+      </form>
+      <div id="direct-contact-tools" hidden>
+        <button id="toggle-ignore-user" type="button"></button>
+        <h4 class="list-label">Gemeinsame Räume</h4>
+        <ul id="mutual-rooms-list" class="member-list"></ul>
+      </div>
       <ul id="member-list" class="member-list"></ul>
+      <div id="banned-section" hidden>
+        <h4 class="list-label">Gesperrte Konten</h4>
+        <ul id="banned-list" class="member-list"></ul>
+      </div>
+    </aside>
+    <aside id="media-panel" class="side-panel" aria-label="Geteilte Medien" hidden>
+      <header class="dialog-head"><h3>Geteilte Medien</h3><button id="close-media" type="button" class="icon-button" aria-label="Medienbibliothek schließen">${icon("close")}</button></header>
+      <div id="media-tabs" class="segmented" aria-label="Medienfilter">
+        <button type="button" data-media-tab="images" aria-pressed="true">Bilder</button>
+        <button type="button" data-media-tab="files" aria-pressed="false">Dateien</button>
+        <button type="button" data-media-tab="audio" aria-pressed="false">Audio</button>
+        <button type="button" data-media-tab="links" aria-pressed="false">Links</button>
+      </div>
+      <div id="media-list" class="member-list"></div>
     </aside>
     <aside id="thread-panel" class="side-panel" aria-label="Thread" hidden>
       <header class="dialog-head"><h3>Thread</h3><button id="close-thread" type="button" class="icon-button" aria-label="Thread schließen">${icon("close")}</button></header>
+      <button id="thread-load-older" type="button">Ältere Thread-Antworten laden</button>
       <div id="thread-messages" class="thread-messages"></div>
       <form id="thread-form" class="thread-form">
         <label class="sr-only" for="thread-draft">Thread-Antwort</label>
@@ -251,11 +302,23 @@ export const workspace = `
     <p id="forward-preview" class="setting-hint"></p>
     <div id="forward-targets" class="forward-targets"></div>
   </dialog>
+  <dialog id="poll-dialog" aria-labelledby="poll-dialog-title">
+    <header class="dialog-head"><h2 id="poll-dialog-title">Verschlüsselte Umfrage</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <form id="poll-form" class="dialog-form">
+      <label>Frage<input id="poll-question" maxlength="300" required></label>
+      <label>Antwort 1<input class="poll-opt-input" maxlength="140" required></label>
+      <label>Antwort 2<input class="poll-opt-input" maxlength="140" required></label>
+      <label>Antwort 3 (optional)<input class="poll-opt-input" maxlength="140"></label>
+      <label>Antwort 4 (optional)<input class="poll-opt-input" maxlength="140"></label>
+      <button class="primary">Umfrage senden</button>
+    </form>
+  </dialog>
   <dialog id="create-dialog" aria-labelledby="compose-title">
-    <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><button id="open-self-chat" type="button">Notizen an mich</button><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
     <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">
       <button type="button" data-compose="direct" aria-pressed="true">Direktchat</button>
       <button type="button" data-compose="group" aria-pressed="false">Neue Gruppe</button>
+      <button type="button" data-compose="directory" aria-pressed="false">Beitreten / Verzeichnis</button>
     </div>
     <form id="create" class="dialog-form">
       <label>Matrix-ID<input id="invitee" placeholder="@name:server" required></label>
@@ -266,10 +329,26 @@ export const workspace = `
       <label>Matrix-IDs, durch Komma getrennt<input id="group-invitees" placeholder="@name:server, @name:server" required></label>
       <button class="primary">Gruppe erstellen</button>
     </form>
+    <div id="join-directory-pane" class="dialog-form" hidden>
+      <form id="join-room-form" class="dialog-form">
+        <label>Raum-Alias oder ID<input id="join-target" placeholder="#raum:server oder !id:server" required></label>
+        <button class="primary">Beitreten</button>
+      </form>
+      <form id="public-search-form" class="dialog-form">
+        <label>Öffentliches Raumverzeichnis<input id="public-room-search" placeholder="Suchbegriff …"></label>
+        <button type="submit">Räume suchen</button>
+      </form>
+      <div id="public-room-results" class="forward-targets"></div>
+    </div>
     <p id="create-status" role="status"></p>
   </dialog>
   <dialog id="attachment" aria-labelledby="attachment-name">
     <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <div id="attachment-zoom-bar" class="accent-picker-row" hidden>
+      <button id="attachment-zoom-out" type="button" aria-label="Verkleinern">−</button>
+      <button id="attachment-zoom-reset" type="button">100%</button>
+      <button id="attachment-zoom-in" type="button" aria-label="Vergrößern">+</button>
+    </div>
     <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><pre id="attachment-text"></pre>
     <button id="attachment-original" class="primary" hidden>Original öffnen</button>
     <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" class="primary" hidden>Herunterladen</button>

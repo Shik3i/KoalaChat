@@ -12,6 +12,8 @@ export const builtinSlashCommands: readonly SlashCommand[] = [
   { trigger: "me", description: "Formatiert als *Aktion*", builtin: true },
   { trigger: "code", description: "Fügt einen Markdown-Codeblock ein", builtin: true },
   { trigger: "table", description: "Fügt eine Markdown-Tabelle ein", builtin: true },
+  { trigger: "location", description: "Standort senden: /location 52.52,13.40 Berlin", builtin: true },
+  { trigger: "poll", description: "Umfrage starten: /poll Frage | A | B", builtin: true },
 ];
 
 export function parseSlashSnippets(value: unknown): SlashSnippet[] {
