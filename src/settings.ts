@@ -36,6 +36,12 @@ const labels: { [K in Choice]: { title: string; values: readonly string[] } } = 
 
 const keys = Object.keys(choices) as Choice[];
 
+export async function hashPin(pin: string): Promise<string> {
+  const bytes = new TextEncoder().encode("koala-lock:" + pin);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function parseAppearance(value: unknown): Appearance | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return;
   const input = value as Record<string, unknown>;
@@ -79,6 +85,7 @@ export const settingsTemplate = `
               <option value="bubbles">Sprechblasen (Eigene rechts)</option>
               <option value="bubbles-left">Sprechblasen (Alle links)</option>
               <option value="flat">Kompakt / Flach (Discord-Stil)</option>
+              <option value="irc">IRC / Entwickler (Einzeilig)</option>
             </select>
           </label>
           <label class="setting-field"><span>Seitenleiste</span>
@@ -102,17 +109,31 @@ export const settingsTemplate = `
               <option value="mono">Monospace</option>
             </select>
           </label>
+          <label class="setting-field"><span>Code-Schrift</span>
+            <select id="pref-code-font">
+              <option value="mono-system">System-Monospace</option>
+              <option value="cascadia">Cascadia Mono</option>
+              <option value="fira">Fira Code</option>
+              <option value="jetbrains">JetBrains Mono</option>
+            </select>
+          </label>
           <label class="setting-field"><span>Chat-Hintergrund</span>
             <select id="pref-wallpaper">
               <option value="none">Keiner</option>
               <option value="aurora">Aurora-Schimmer</option>
               <option value="dots">Dezentes Punktraster</option>
+              <option value="grid">Feines Gitter</option>
+              <option value="mesh">Tiefen-Mesh</option>
               <option value="warm">Warmer Verlauf</option>
             </select>
           </label>
           <label class="setting-field"><span>Hintergrund-Abdunkelung (%)</span>
             <input id="pref-wallpaper-dim" type="range" min="0" max="80" step="5" value="0">
           </label>
+          <label class="setting-field"><span>Blasen-Rundung (px, 0 = Standard)</span>
+            <input id="pref-bubble-radius" type="range" min="0" max="22" step="1" value="0">
+          </label>
+          <label class="setting-checkbox"><input id="pref-reduce-motion" type="checkbox"> Animationen reduzieren (Sanfter Modus)</label>
           <div class="accent-picker-row">
             <label class="setting-field"><span>Hintergrundfarbe</span><input id="pref-custom-bg" type="color" value="#14151e"></label>
             <label class="setting-field"><span>Eigene Blase</span><input id="pref-custom-own-bubble" type="color" value="#2c284a"></label>
@@ -163,6 +184,9 @@ export const settingsTemplate = `
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> Vorschau-Bilder direkt im Chatverlauf laden</label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> Große Bilder vor dem Versand automatisch auf max. 1920 px verkleinern</label>
           <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> Tipp-Indikator („schreibt …“) senden</label>
+          <label class="setting-field"><span>Schlüsselwort-Highlights (kommagetrennt, löst Markierung &amp; Hinweis aus)</span>
+            <input id="pref-keywords" type="text" maxlength="500" placeholder="z. B. dringend, server, release">
+          </label>
           <div class="accent-picker-row">
             <span id="media-cache-stats" class="setting-hint"></span>
             <button id="clear-media-cache" type="button">Medien-Cache leeren</button>
@@ -170,8 +194,10 @@ export const settingsTemplate = `
         </div>
         <h3>Tastenkürzel-Übersicht</h3>
         <ul class="builtin-commands">
+          <li><code>Strg+P</code> · Schnellbefehle / Command Palette</li>
           <li><code>Strg+K</code> · Suche / Filter fokussieren</li>
           <li><code>Strg+,</code> · Einstellungen öffnen</li>
+          <li><code>Strg+L</code> · App sofort per PIN sperren</li>
           <li><code>Strg+B / I / E</code> · Fett / Kursiv / Inline-Code</li>
           <li><code>Strg+V</code> · Bilder aus Zwischenablage anhängen</li>
           <li><code>Enter / Strg+Enter</code> · Nachricht senden</li>
@@ -220,6 +246,23 @@ export const settingsTemplate = `
           </div>
         </div>
         <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> Raumschlüssel auch an unverifizierte Geräte senden (reduzierte Sicherheit, zeigt große Warnung im Chat)</label>
+        <h3>Lokale App-Sperre (PIN)</h3>
+        <div class="dialog-form">
+          <div class="accent-picker-row">
+            <input id="lock-pin-input" type="password" inputmode="numeric" maxlength="32" placeholder="Neue PIN (mind. 4 Zeichen)">
+            <button id="save-lock-pin" type="button">PIN setzen</button>
+            <button id="clear-lock-pin" type="button">PIN entfernen</button>
+          </div>
+          <label class="setting-field"><span>Automatisch sperren nach Inaktivität</span>
+            <select id="pref-autolock-minutes">
+              <option value="0">Aus</option>
+              <option value="5">5 Minuten</option>
+              <option value="15">15 Minuten</option>
+              <option value="30">30 Minuten</option>
+            </select>
+          </label>
+          <span id="lock-pin-status" class="setting-hint"></span>
+        </div>
         <p class="setting-hint">Der Diagnosebericht enthält nur Versions- und Zählerangaben, keine Konten, Tokens, Server oder Nachrichten.</p>
         <button id="copy-diagnostics" type="button" hidden>Diagnosebericht kopieren</button>
       </section>
@@ -325,7 +368,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const clearThemeColors = $<HTMLButtonElement>("#pref-clear-theme-colors");
   const wallpaper = $<HTMLSelectElement>("#pref-wallpaper");
   const wallpaperDim = $<HTMLInputElement>("#pref-wallpaper-dim");
+  const bubbleRadius = $<HTMLInputElement>("#pref-bubble-radius");
+  const reduceMotion = $<HTMLInputElement>("#pref-reduce-motion");
   const fontFamily = $<HTMLSelectElement>("#pref-font-family");
+  const codeFont = $<HTMLSelectElement>("#pref-code-font");
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
   const groupMessages = $<HTMLInputElement>("#pref-group-messages");
   const sendKey = $<HTMLSelectElement>("#pref-send-key");
@@ -339,6 +385,12 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const closeToTray = $<HTMLInputElement>("#pref-close-tray");
   const launchAtLogin = $<HTMLInputElement>("#pref-launch-at-login");
   const startMinimized = $<HTMLInputElement>("#pref-start-minimized");
+  const keywordHighlights = $<HTMLInputElement>("#pref-keywords");
+  const lockPinInput = $<HTMLInputElement>("#lock-pin-input");
+  const saveLockPinBtn = $<HTMLButtonElement>("#save-lock-pin");
+  const clearLockPinBtn = $<HTMLButtonElement>("#clear-lock-pin");
+  const autoLockMinutes = $<HTMLSelectElement>("#pref-autolock-minutes");
+  const lockPinStatus = $<HTMLElement>("#lock-pin-status");
   const mediaCacheStatsEl = $<HTMLElement>("#media-cache-stats");
   const clearMediaCacheBtn = $<HTMLButtonElement>("#clear-media-cache");
   const refreshMediaCacheStats = () => {
@@ -460,7 +512,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     clearThemeColors.disabled = !prefs.customBg && !prefs.customOwnBubble && !prefs.customOtherBubble;
     wallpaper.value = prefs.chatWallpaper;
     wallpaperDim.value = String(prefs.wallpaperDim);
+    bubbleRadius.value = String(prefs.bubbleRadius);
+    reduceMotion.checked = prefs.reduceMotion;
     fontFamily.value = prefs.fontFamily;
+    codeFont.value = prefs.codeFont;
     customCssVars.value = prefs.customCssVars;
     groupMessages.checked = prefs.groupMessages;
     sendKey.value = prefs.sendKey;
@@ -474,6 +529,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     closeToTray.checked = prefs.closeToTray;
     launchAtLogin.checked = prefs.launchAtLogin;
     startMinimized.checked = prefs.startMinimized;
+    keywordHighlights.value = prefs.keywordHighlights;
+    autoLockMinutes.value = String(prefs.autoLockMinutes);
+    clearLockPinBtn.disabled = !prefs.lockPinHash;
+    lockPinStatus.textContent = prefs.lockPinHash ? "PIN aktiv (Strg+L zum Sofortsperren)." : "Keine PIN gesetzt.";
     refreshMediaCacheStats();
     autoLoadImages.checked = prefs.autoLoadImages;
     compressImages.checked = prefs.compressImages;
@@ -494,7 +553,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       customOtherBubble: prefDraft.customOtherBubble,
       chatWallpaper: wallpaper.value,
       wallpaperDim: Number(wallpaperDim.value),
+      bubbleRadius: Number(bubbleRadius.value),
+      reduceMotion: reduceMotion.checked,
       fontFamily: fontFamily.value,
+      codeFont: codeFont.value,
       customCssVars: customCssVars.value,
       slashSnippets: prefDraft.slashSnippets,
       sendKey: sendKey.value,
@@ -508,6 +570,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       closeToTray: closeToTray.checked,
       launchAtLogin: launchAtLogin.checked,
       startMinimized: startMinimized.checked,
+      keywordHighlights: keywordHighlights.value,
+      lockPinHash: prefDraft.lockPinHash,
+      autoLockMinutes: Number(autoLockMinutes.value),
       autoLoadImages: autoLoadImages.checked,
       compressImages: compressImages.checked,
       sendTyping: sendTyping.checked,
@@ -532,12 +597,29 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
     if (value) preview(value, prefDraft);
   };
-  for (const input of [chatStyle, sidebarWidth, wallpaper, fontFamily, groupMessages, sendKey, longMode, notifications,
+  for (const input of [chatStyle, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, sendKey, longMode, notifications,
       notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart, quietHoursEnd, closeToTray,
-      launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping, allowUnverified]) {
+      launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping, allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => preview(draft, readPrefs());
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
+  bubbleRadius.oninput = () => preview(draft, readPrefs());
+  saveLockPinBtn.onclick = async () => {
+    const raw = lockPinInput.value.trim();
+    if (raw.length < 4) {
+      status.textContent = "PIN muss mindestens 4 Zeichen lang sein.";
+      return;
+    }
+    const lockPinHash = await hashPin(raw);
+    lockPinInput.value = "";
+    preview(draft, { ...readPrefs(), lockPinHash });
+    status.textContent = "PIN vorbereitet. Mit Übernehmen speichern.";
+  };
+  clearLockPinBtn.onclick = () => {
+    lockPinInput.value = "";
+    preview(draft, { ...readPrefs(), lockPinHash: "", autoLockMinutes: 0 });
+    status.textContent = "PIN entfernt. Mit Übernehmen speichern.";
+  };
   customCssVars.onchange = () => preview(draft, readPrefs());
   customBg.oninput = () => preview(draft, { ...readPrefs(), customBg: customBg.value });
   customOwnBubble.oninput = () => preview(draft, { ...readPrefs(), customOwnBubble: customOwnBubble.value });

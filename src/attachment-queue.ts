@@ -28,7 +28,11 @@ export class AttachmentQueue {
   constructor(private readonly platform: Platform, private readonly connector: Connector,
     private readonly scope: string, private readonly drafts: AttachmentDrafts,
     private readonly persist: () => Promise<void>, private readonly changed: () => void,
-    private readonly prepareFile?: (file: File) => Promise<File>) {
+    private readonly prepareFile?: (file: File) => Promise<File>,
+    private readonly onEditImage?: (
+      item: { name: string; mime: string; bytes: Uint8Array },
+      saveEdited: (bytes: Uint8Array, mime: string) => Promise<void>,
+    ) => Promise<void>) {
     this.pick.onclick = () => {
       this.pickingFor = this.room?.id;
       this.input.click();
@@ -126,6 +130,37 @@ export class AttachmentQueue {
         row.append(cancel);
       }
       if (item.state !== "sent") {
+        if (!active && this.onEditImage && /^image\/(png|jpeg|webp)$/i.test(item.operation.attachment.mime)) {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.disabled = this.busy;
+          editBtn.textContent = "Bild bearbeiten";
+          editBtn.onclick = async () => {
+            try {
+              const bytes = await this.platform.readAttachment(this.scope, id);
+              await this.onEditImage!(
+                { name: item.operation.attachment.name, mime: item.operation.attachment.mime, bytes },
+                async (nextBytes, nextMime) => {
+                  await this.platform.storeAttachment(this.scope, id, nextBytes);
+                  item.operation.attachment = {
+                    name: item.operation.attachment.name.replace(/\.[^.]+$/u, "") + ".png",
+                    mime: nextMime,
+                    size: nextBytes.byteLength,
+                  };
+                  item.operation.uploaded = undefined;
+                  item.operation.thumbnail = undefined;
+                  item.state = "waiting";
+                  await this.persist();
+                  this.render();
+                },
+              );
+            } catch {
+              this.notices.set(item.operation.room, "Bild konnte nicht zur Bearbeitung geöffnet werden.");
+              this.render();
+            }
+          };
+          row.append(editBtn);
+        }
         const send = document.createElement("button");
         send.type = "button";
         send.disabled = !canSend;

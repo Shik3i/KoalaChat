@@ -16,7 +16,7 @@ declare global {
 }
 
 const dbName = "koalachat-web-vault";
-const vaultKeyPattern = /^(?:session|extra-sessions|(?:state|cache|index)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
+const vaultKeyPattern = /^(?:session|extra-sessions|llm-profiles|(?:state|cache|index|llm)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const maxEntry = 8 * 1024 * 1024;
 const maxAttachment = 25 * 1024 * 1024;

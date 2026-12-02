@@ -1,10 +1,21 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import { createAppIconPng, createBadgePng } from "./icon.cjs";
+import {
+  fetchLlmModels,
+  normalizeLlmBaseUrl,
+  parseStoredLlmProfiles,
+  streamLlmCompletion,
+  toPublicLlmProfile,
+  transcribeLlmAudio,
+  type LlmChatMessage,
+  type StoredLlmProfile,
+} from "./llm.cjs";
 import { collectRedactedDiagnostics } from "./updater.cjs";
 import { assertSafeExternalUrl, discoverLoginFlows, login, loginWithToken, parseSession, profileKeys, type Session } from "./profile.cjs";
 
@@ -196,11 +207,16 @@ async function open() {
   }
   let active: { origin: string; keys: ReturnType<typeof profileKeys>; session: Session } | undefined;
   let extraSessions: Session[] = [];
+  let llmProfiles: StoredLlmProfile[] = [];
+  const llmStreams = new Map<string, AbortController>();
   let sessionReadError: unknown;
   let loggingIn = false;
   const sessionFile = join(vault, "session");
   function extraSessionsPath() {
     return active ? join(vault, active.keys.state + "-extra-sessions") : undefined;
+  }
+  function llmProfilesPath() {
+    return active ? join(vault, active.keys.state + "-llm-profiles") : undefined;
   }
   function loadExtraSessions(): Session[] {
     const file = extraSessionsPath();
@@ -214,15 +230,31 @@ async function open() {
       return [];
     }
   }
+  function loadLlmProfiles(): StoredLlmProfile[] {
+    const file = llmProfilesPath();
+    if (!file) return [];
+    try {
+      return parseStoredLlmProfiles(readSecure(file));
+    } catch {
+      return [];
+    }
+  }
   function saveExtraSessions() {
     const file = extraSessionsPath();
     if (!file) throw new Error("No active Matrix session");
     requireSecureStorage();
     writeSecure(file, safeStorage.encryptString(JSON.stringify(extraSessions)));
   }
+  function saveLlmProfiles() {
+    const file = llmProfilesPath();
+    if (!file) throw new Error("No active Matrix session");
+    requireSecureStorage();
+    writeSecure(file, safeStorage.encryptString(JSON.stringify(llmProfiles)));
+  }
   function activateSession(session: Session) {
     active = { session, keys: profileKeys(session), origin: new URL(session.baseUrl).origin };
     extraSessions = loadExtraSessions();
+    llmProfiles = loadLlmProfiles();
   }
   try {
     const stored = readSecure(sessionFile);
@@ -558,12 +590,150 @@ async function open() {
       writeSecure(target, safeStorage.encryptString(value));
     });
   }
+  ipcMain.handle("llm:list-profiles", (event) => {
+    validateSender(event);
+    return active ? llmProfiles.map(toPublicLlmProfile) : [];
+  });
+  ipcMain.handle("llm:save-profile", (event, rawInput: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (!active || !rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
+      throw new Error("Ungültige KI-Profil-Anfrage");
+    }
+    const input = rawInput as Record<string, unknown>;
+    const id = typeof input.id === "string" && input.id.trim() ? input.id.trim().slice(0, 80) : randomUUID();
+    const existing = llmProfiles.find((p) => p.id === id);
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : "KI-Profil";
+    const baseUrl = normalizeLlmBaseUrl(input.baseUrl);
+    const apiKey = input.clearApiKey === true
+      ? ""
+      : typeof input.apiKey === "string" && input.apiKey.trim().length > 0
+        ? input.apiKey.trim().slice(0, 4096)
+        : existing?.apiKey ?? "";
+    const model = typeof input.model === "string" ? input.model.trim().slice(0, 200) : "";
+    const transcriptionModel = typeof input.transcriptionModel === "string" ? input.transcriptionModel.trim().slice(0, 200) : "";
+    const systemPrompt = typeof input.systemPrompt === "string" ? input.systemPrompt.slice(0, 8000) : "";
+    const temperature = typeof input.temperature === "number" && Number.isFinite(input.temperature)
+      ? Math.max(0, Math.min(2, input.temperature)) : 0.7;
+    const maxTokens = typeof input.maxTokens === "number" && Number.isFinite(input.maxTokens)
+      ? Math.max(64, Math.min(32768, Math.round(input.maxTokens))) : 2048;
+    const updated: StoredLlmProfile = {
+      id, name, baseUrl, apiKey, model, transcriptionModel, systemPrompt, temperature, maxTokens,
+    };
+    const next = existing ? llmProfiles.map((p) => (p.id === id ? updated : p)) : [...llmProfiles, updated];
+    if (next.length > 16) throw new Error("Maximal 16 KI-Profile möglich");
+    llmProfiles = next;
+    saveLlmProfiles();
+    return llmProfiles.map(toPublicLlmProfile);
+  });
+  ipcMain.handle("llm:delete-profile", (event, id: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (!active || typeof id !== "string" || !id) throw new Error("Ungültiges KI-Profil");
+    llmProfiles = llmProfiles.filter((p) => p.id !== id);
+    saveLlmProfiles();
+    return llmProfiles.map(toPublicLlmProfile);
+  });
+  ipcMain.handle("llm:models", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error("Ungültige Modellanfrage");
+    }
+    const opts = rawOpts as { profileId?: unknown; baseUrl?: unknown; apiKey?: unknown };
+    const existing = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    const baseUrl = typeof opts.baseUrl === "string" && opts.baseUrl.trim() ? opts.baseUrl : existing?.baseUrl;
+    const apiKey = typeof opts.apiKey === "string" && opts.apiKey.trim() ? opts.apiKey.trim() : existing?.apiKey ?? "";
+    return fetchLlmModels(baseUrl, apiKey);
+  });
+  ipcMain.handle("llm:stream", (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error("Ungültige KI-Stream-Anfrage");
+    }
+    const opts = rawOpts as {
+      requestId?: unknown; profileId?: unknown; messages?: unknown; temperature?: unknown; maxTokens?: unknown;
+    };
+    const requestId = typeof opts.requestId === "string" && opts.requestId ? opts.requestId.slice(0, 80) : "";
+    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    if (!requestId || !profile || !profile.model || !Array.isArray(opts.messages)) {
+      throw new Error("KI-Profil oder Modell unvollständig");
+    }
+    const messages: LlmChatMessage[] = [];
+    for (const msg of opts.messages.slice(-100)) {
+      if (!msg || typeof msg !== "object") continue;
+      const role = (msg as { role?: unknown }).role;
+      const content = (msg as { content?: unknown }).content;
+      if ((role === "system" || role === "user" || role === "assistant") && typeof content === "string") {
+        messages.push({ role, content: content.slice(0, 128_000) });
+      }
+    }
+    const controller = new AbortController();
+    llmStreams.get(requestId)?.abort();
+    llmStreams.set(requestId, controller);
+    const temperature = typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
+      ? Math.max(0, Math.min(2, opts.temperature)) : profile.temperature;
+    const maxTokens = typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens)
+      ? Math.max(64, Math.min(32768, Math.round(opts.maxTokens))) : profile.maxTokens;
+    void streamLlmCompletion({
+      baseUrl: profile.baseUrl,
+      apiKey: profile.apiKey,
+      model: profile.model,
+      messages,
+      temperature,
+      maxTokens,
+      signal: controller.signal,
+      onDelta: (text) => {
+        if (!window.isDestroyed()) window.webContents.send("llm:stream-event", { requestId, type: "delta", text });
+      },
+    }).then((stats) => {
+      if (!window.isDestroyed()) {
+        window.webContents.send("llm:stream-event", {
+          requestId, type: "done", durationMs: stats.durationMs, totalChars: stats.totalChars,
+        });
+      }
+    }).catch((err) => {
+      if (!window.isDestroyed()) {
+        window.webContents.send("llm:stream-event", {
+          requestId, type: "error", error: err instanceof Error ? err.message : "KI-Anfrage fehlgeschlagen",
+        });
+      }
+    }).finally(() => {
+      llmStreams.delete(requestId);
+    });
+  });
+  ipcMain.handle("llm:abort", (event, requestId: unknown) => {
+    validateSender(event);
+    if (typeof requestId === "string") llmStreams.get(requestId)?.abort();
+  });
+  ipcMain.handle("llm:transcribe", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error("Ungültige Transkriptions-Anfrage");
+    }
+    const opts = rawOpts as { profileId?: unknown; audioBytes?: unknown; mimeType?: unknown; fileName?: unknown };
+    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    if (!profile || !types.isUint8Array(opts.audioBytes)) {
+      throw new Error("Ungültiges KI-Profil oder Audiodaten");
+    }
+    const text = await transcribeLlmAudio({
+      baseUrl: profile.baseUrl,
+      apiKey: profile.apiKey,
+      model: profile.transcriptionModel || "whisper-1",
+      audioBytes: opts.audioBytes,
+      mimeType: typeof opts.mimeType === "string" ? opts.mimeType : "audio/webm",
+      fileName: typeof opts.fileName === "string" ? opts.fileName : "voice.webm",
+    });
+    return { text };
+  });
   function forgetSession() {
     if (loggingIn) throw new Error("A Matrix login is in progress");
+    for (const ctrl of llmStreams.values()) ctrl.abort();
+    llmStreams.clear();
     unlinkIfPresent(sessionFile);
     unlinkIfPresent(sessionFile + ".tmp");
     active = undefined;
     extraSessions = [];
+    llmProfiles = [];
     sessionReadError = undefined;
     setImmediate(() => { void window.loadURL(entry); });
   }
@@ -583,6 +753,11 @@ async function open() {
     if (extraFile) {
       unlinkIfPresent(extraFile);
       unlinkIfPresent(extraFile + ".tmp");
+    }
+    const llmFile = llmProfilesPath();
+    if (llmFile) {
+      unlinkIfPresent(llmFile);
+      unlinkIfPresent(llmFile + ".tmp");
     }
     for (const name of readdirSync(attachmentVault)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(attachmentVault, name));

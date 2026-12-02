@@ -1,0 +1,262 @@
+export type StoredLlmProfile = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  transcriptionModel: string;
+  systemPrompt: string;
+  temperature: number;
+  maxTokens: number;
+};
+
+export type PublicLlmProfile = Omit<StoredLlmProfile, "apiKey"> & {
+  hasApiKey: boolean;
+};
+
+export type LlmChatMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
+const apiSuffixes = ["/chat/completions", "/models", "/audio/transcriptions"] as const;
+
+export function normalizeLlmBaseUrl(raw: unknown): string {
+  if (typeof raw !== "string") throw new Error("Ungültige KI-Endpunkt-URL");
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) throw new Error("Ungültige KI-Endpunkt-URL");
+  const parsed = new URL(trimmed);
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Ungültige KI-Endpunkt-URL");
+  }
+  let href = parsed.href.replace(/\/+$/u, "");
+  for (const suffix of apiSuffixes) {
+    if (href.toLowerCase().endsWith(suffix)) {
+      href = href.slice(0, -suffix.length);
+      break;
+    }
+  }
+  return href.replace(/\/+$/u, "");
+}
+
+export function toPublicLlmProfile(profile: StoredLlmProfile): PublicLlmProfile {
+  return {
+    id: profile.id,
+    name: profile.name,
+    baseUrl: profile.baseUrl,
+    model: profile.model,
+    transcriptionModel: profile.transcriptionModel,
+    systemPrompt: profile.systemPrompt,
+    temperature: profile.temperature,
+    maxTokens: profile.maxTokens,
+    hasApiKey: Boolean(profile.apiKey),
+  };
+}
+
+export function parseStoredLlmProfiles(raw: string | null): StoredLlmProfile[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const result: StoredLlmProfile[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      if (typeof obj.id !== "string" || !obj.id || typeof obj.name !== "string") continue;
+      let baseUrl: string;
+      try { baseUrl = normalizeLlmBaseUrl(obj.baseUrl); } catch { continue; }
+      const temp = typeof obj.temperature === "number" && Number.isFinite(obj.temperature)
+        ? Math.max(0, Math.min(2, obj.temperature)) : 0.7;
+      const maxTokens = typeof obj.maxTokens === "number" && Number.isFinite(obj.maxTokens)
+        ? Math.max(64, Math.min(32768, Math.round(obj.maxTokens))) : 2048;
+      result.push({
+        id: obj.id.slice(0, 80),
+        name: (obj.name || "KI-Profil").trim().slice(0, 80),
+        baseUrl,
+        apiKey: typeof obj.apiKey === "string" ? obj.apiKey.slice(0, 4096) : "",
+        model: typeof obj.model === "string" ? obj.model.trim().slice(0, 200) : "",
+        transcriptionModel: typeof obj.transcriptionModel === "string" ? obj.transcriptionModel.trim().slice(0, 200) : "",
+        systemPrompt: typeof obj.systemPrompt === "string" ? obj.systemPrompt.slice(0, 8000) : "",
+        temperature: temp,
+        maxTokens,
+      });
+      if (result.length >= 16) break;
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchLlmModels(rawBaseUrl: unknown, apiKey: string): Promise<string[]> {
+  const baseUrl = normalizeLlmBaseUrl(rawBaseUrl);
+  const headers: Record<string, string> = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const response = await fetch(`${baseUrl}/models`, {
+    method: "GET",
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    throw new Error(`Modelle konnten nicht geladen werden (HTTP ${response.status}).`);
+  }
+  const data = await response.json() as {
+    data?: Array<{ id?: unknown }>;
+    models?: Array<{ id?: unknown; name?: unknown }>;
+  };
+  const ids = new Set<string>();
+  for (const item of data.data ?? []) {
+    if (typeof item?.id === "string" && item.id.trim()) ids.add(item.id.trim());
+  }
+  for (const item of data.models ?? []) {
+    const candidate = typeof item?.id === "string" ? item.id : typeof item?.name === "string" ? item.name : "";
+    if (candidate.trim()) ids.add(candidate.trim());
+  }
+  return Array.from(ids).slice(0, 200);
+}
+
+export async function streamLlmCompletion(opts: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: LlmChatMessage[];
+  temperature: number;
+  maxTokens: number;
+  signal: AbortSignal;
+  onDelta: (chunk: string) => void;
+}): Promise<{ totalChars: number; durationMs: number }> {
+  const started = Date.now();
+  const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers,
+    signal: opts.signal,
+    body: JSON.stringify({
+      model: opts.model,
+      messages: opts.messages,
+      temperature: opts.temperature,
+      max_tokens: opts.maxTokens,
+      stream: true,
+    }),
+  });
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    throw new Error(`KI-Endpunkt Fehler (HTTP ${response.status})${errText ? ": " + errText.slice(0, 180) : ""}`);
+  }
+  let totalChars = 0;
+  let thinkingOpen = false;
+  const emit = (text: string) => {
+    if (!text) return;
+    totalChars += text.length;
+    opts.onDelta(text);
+  };
+  const handleDelta = (reasoning?: string, content?: string) => {
+    if (reasoning) {
+      if (!thinkingOpen) {
+        thinkingOpen = true;
+        emit("<think>");
+      }
+      emit(reasoning);
+    }
+    if (content) {
+      if (thinkingOpen) {
+        thinkingOpen = false;
+        emit("</think>\n\n");
+      }
+      emit(content);
+    }
+  };
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("application/json") || !response.body) {
+    const payload = await response.json() as {
+      choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }>;
+    };
+    const msg = payload.choices?.[0]?.message;
+    const reasoning = typeof msg?.reasoning_content === "string"
+      ? msg.reasoning_content : typeof msg?.reasoning === "string" ? msg.reasoning : "";
+    const content = typeof msg?.content === "string" ? msg.content : "";
+    handleDelta(reasoning, content);
+    if (thinkingOpen) emit("</think>");
+    return { totalChars, durationMs: Date.now() - started };
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const processLine = (line: string): boolean => {
+    const trimmed = line.trim();
+    if (!trimmed || !trimmed.startsWith("data:")) return false;
+    const raw = trimmed.slice(5).trim();
+    if (raw === "[DONE]") return true;
+    try {
+      const parsed = JSON.parse(raw) as {
+        choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }>;
+      };
+      const delta = parsed.choices?.[0]?.delta;
+      if (!delta) return false;
+      const reasoning = typeof delta.reasoning_content === "string"
+        ? delta.reasoning_content : typeof delta.reasoning === "string" ? delta.reasoning : "";
+      const content = typeof delta.content === "string" ? delta.content : "";
+      handleDelta(reasoning, content);
+    } catch {
+      // Ignore malformed SSE comment/heartbeat chunks
+    }
+    return false;
+  };
+  let done = false;
+  while (!done) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let newlineIndex = buffer.indexOf("\n");
+    while (newlineIndex >= 0) {
+      const line = buffer.slice(0, newlineIndex);
+      buffer = buffer.slice(newlineIndex + 1);
+      if (processLine(line)) {
+        done = true;
+        break;
+      }
+      newlineIndex = buffer.indexOf("\n");
+    }
+  }
+  if (!done && buffer.trim()) processLine(buffer);
+  if (thinkingOpen) emit("</think>");
+  return { totalChars, durationMs: Date.now() - started };
+}
+
+export async function transcribeLlmAudio(opts: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  audioBytes: Uint8Array;
+  mimeType: string;
+  fileName: string;
+}): Promise<string> {
+  if (!opts.audioBytes.byteLength || opts.audioBytes.byteLength > 25 * 1024 * 1024) {
+    throw new Error("Ungültige Audio-Dateigröße für Transkription.");
+  }
+  const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
+  const form = new FormData();
+  const cleanMime = (opts.mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+  const blob = new Blob([Buffer.from(opts.audioBytes)], { type: cleanMime });
+  form.set("file", blob, opts.fileName || "voice.webm");
+  form.set("model", opts.model || "whisper-1");
+  const headers: Record<string, string> = {};
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const response = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: "POST",
+    headers,
+    body: form,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) {
+    throw new Error(`Transkription fehlgeschlagen (HTTP ${response.status}).`);
+  }
+  const ct = (response.headers.get("content-type") ?? "").toLowerCase();
+  if (ct.includes("application/json")) {
+    const data = await response.json() as { text?: unknown };
+    return typeof data.text === "string" ? data.text.trim() : "";
+  }
+  return (await response.text()).trim();
+}

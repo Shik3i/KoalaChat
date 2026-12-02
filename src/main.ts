@@ -3,13 +3,16 @@ import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
 import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { matchingMentions } from "./mentions";
-import { format } from "./format";
+import { format, safeHtml } from "./format";
+import { bindCommandPalette, type CommandItem } from "./command-palette";
+import { openImageEditor } from "./image-editor";
+import { createLlmController, type LlmController } from "./llm-ui";
 import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { NotificationTracker } from "./notifications";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
-import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
+import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
@@ -24,7 +27,7 @@ import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-p
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, verificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, defaultAppearance, parseAppearance, settingsTemplate, type Appearance } from "./settings";
+import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, settingsTemplate, type Appearance } from "./settings";
 import { clockLabel, contactRow, roomCaption, roomRow, setAvatar, viewNames, workspace, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
@@ -88,6 +91,12 @@ let mentionIndex = 0;
 let activeSpaceId = "";
 let activeThread: { room: string; rootId: string } | undefined;
 let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
+let llmUi: LlmController;
+let commandPalette: { open: () => void };
+let appLocked = false;
+let lastActivityAt = Date.now();
+const knownHostMessageIds = new Set<string>();
+const hostSeededRooms = new Set<string>();
 let imageZoom = 1;
 const voiceRecorder = new VoiceRecorder();
 let voiceTimerId: number | undefined;
@@ -286,6 +295,31 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = workspace + settingsTemplate + verificationTemplate;
+  llmUi = createLlmController({
+    platform,
+    decorateCode,
+    switchToAiView: () => {
+      changeView("ai");
+      render();
+    },
+    shareToRoom: async (text) => {
+      if (!selected?.canSend) {
+        status("Öffne zuerst einen beschreibbaren Matrix-Chat zum Teilen.");
+        return;
+      }
+      const d = draft();
+      if (d && !d.pending && !d.editing) {
+        d.text = text;
+        changeView("recent");
+        loadComposer(d);
+        updateControls();
+        element("draft").focus();
+        status("KI-Antwort in den Entwurf übernommen.");
+      }
+    },
+    status,
+  });
+  await llmUi.load("llm-" + deviceKey);
   platform.beforeClose(async () => {
     app.inert = true;
     try {
@@ -360,7 +394,8 @@ async function open(session: Session) {
       registry.connectorForRoom(op.room).send(op, cp, t),
   } as unknown as Connector;
   attachmentQueue = new AttachmentQueue(platform, routeConnector, stateKey, state.attachments ??= {}, persist, updateControls,
-    (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)));
+    (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)),
+    (item, saveEdited) => openImageEditor({ ...item, onSave: saveEdited, onError: status }));
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector);
@@ -415,10 +450,45 @@ async function open(session: Session) {
       },
     });
   bindWorkspace();
+  commandPalette = bindCommandPalette(() => {
+    const items: CommandItem[] = [
+      { id: "cmd:ai", label: "KI-Workspace öffnen", hint: "Tab", keywords: "llm hermes", run: () => { changeView("ai"); render(); } },
+      { id: "cmd:llm-cfg", label: "KI-Endpunkte verwalten", hint: "Hermes / Ollama", keywords: "api key", run: () => llmUi.openSettingsDialog() },
+      { id: "cmd:self", label: "Notizen an mich (Selbstchat)", hint: "E2EE", run: () => { void element("open-self-chat").click(); } },
+      { id: "cmd:settings", label: "Einstellungen öffnen", hint: "Strg+,", run: () => element("open-settings").click() },
+      ...(state.preferences?.lockPinHash
+        ? [{ id: "cmd:lock", label: "Oberfläche per PIN sperren", hint: "Strg+L", run: () => lockApp() }]
+        : []),
+    ];
+    for (const r of roomList) {
+      if (!r.invited) {
+        items.push({ id: `room:${r.id}`, label: r.name, hint: r.direct || "Raum", run: () => void select(r.id) });
+      }
+    }
+    for (const t of llmUi.threads()) {
+      items.push({
+        id: `ai:${t.id}`,
+        label: `KI: ${t.title}`,
+        hint: "KI-Thread",
+        run: () => {
+          changeView("ai");
+          llmUi.selectThread(t.id);
+          render();
+        },
+      });
+    }
+    return items;
+  }, status);
+  element("open-command-palette").onclick = () => commandPalette.open();
   if (outboxTimerId !== undefined) clearInterval(outboxTimerId);
   outboxTimerId = window.setInterval(() => {
     void flushOutbox();
     void sweepExpiredMessages();
+    const lockMin = state.preferences?.autoLockMinutes ?? 0;
+    if (lockMin > 0 && state.preferences?.lockPinHash && !appLocked &&
+        Date.now() - lastActivityAt > lockMin * 60_000) {
+      lockApp();
+    }
   }, 2000);
   element<HTMLFormElement>("create").onsubmit = async (event) => {
     event.preventDefault();
@@ -645,7 +715,9 @@ async function open(session: Session) {
     if (open) {
       element("thread-panel").hidden = true;
       element("media-panel").hidden = true;
+      element("scratchpad-panel").hidden = true;
       element("toggle-media").setAttribute("aria-expanded", "false");
+      element("toggle-scratchpad").setAttribute("aria-expanded", "false");
       activeThread = undefined;
       renderMemberPanel();
     }
@@ -659,11 +731,75 @@ async function open(session: Session) {
     if (open) {
       element("member-panel").hidden = true;
       element("thread-panel").hidden = true;
+      element("scratchpad-panel").hidden = true;
       element("toggle-members").setAttribute("aria-expanded", "false");
+      element("toggle-scratchpad").setAttribute("aria-expanded", "false");
       activeThread = undefined;
       renderMediaPanel();
     }
     element("toggle-media").setAttribute("aria-expanded", String(open));
+  };
+  element("toggle-scratchpad").onclick = () => {
+    if (!selected) return;
+    const panel = element("scratchpad-panel");
+    const open = panel.hidden;
+    panel.hidden = !open;
+    if (open) {
+      element("member-panel").hidden = true;
+      element("media-panel").hidden = true;
+      element("thread-panel").hidden = true;
+      element("toggle-members").setAttribute("aria-expanded", "false");
+      element("toggle-media").setAttribute("aria-expanded", "false");
+      activeThread = undefined;
+      renderScratchpadPanel();
+    }
+    element("toggle-scratchpad").setAttribute("aria-expanded", String(open));
+  };
+  element("close-scratchpad").onclick = () => {
+    element("scratchpad-panel").hidden = true;
+    element("toggle-scratchpad").setAttribute("aria-expanded", "false");
+  };
+  const scratchpadForm = element<HTMLFormElement>("scratchpad-form");
+  scratchpadForm.oninput = () => { element("scratchpad-panel").dataset.dirty = "true"; };
+  scratchpadForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected;
+    if (!room) return;
+    const title = element<HTMLInputElement>("scratchpad-title").value.trim() || "Raum-Notizen";
+    const body = element<HTMLTextAreaElement>("scratchpad-body").value;
+    delete element("scratchpad-panel").dataset.dirty;
+    try {
+      await registry.connectorForRoom(room.id).saveScratchpad?.(room.id, title, body);
+      status("Raum-Notizen verschlüsselt gespeichert.");
+    } catch (err) {
+      status(err instanceof Error ? err.message : "Notizen konnten nicht gespeichert werden.");
+    }
+  };
+  element("summarize-room").onclick = () => {
+    const room = selected;
+    if (!room || !room.messages.length) return;
+    const sample = room.messages
+      .filter((m) => !m.missingKeys && m.body.trim())
+      .slice(-25)
+      .map((m) => `${senderName(m)}: ${m.body.trim().slice(0, 400)}`)
+      .join("\n");
+    if (!sample) return;
+    showAiAssist(`Zusammenfassung · ${room.name}`, sample,
+      "Fasse den folgenden Chatverlauf kompakt in Stichpunkten (Themen, Entscheidungen, offene Punkte) auf Deutsch zusammen:\n\n" + sample);
+  };
+  element("export-chat").onclick = () => {
+    const room = selected;
+    if (!room || !room.messages.length) return;
+    const lines = [`# ${room.name}\n`];
+    for (const msg of room.messages) {
+      if (msg.missingKeys) continue;
+      const time = new Date(msg.timestamp).toLocaleString("de");
+      lines.push(`**${senderName(msg)}** (${time}):\n${msg.body}\n`);
+    }
+    const safeName = (room.name.replace(/[^\w.-]+/gu, "_") || "chat") + ".md";
+    void platform.download(safeName, new TextEncoder().encode(lines.join("\n")))
+      .then(() => status("Verlauf exportiert."))
+      .catch(() => status("Export fehlgeschlagen."));
   };
   element("close-media").onclick = () => {
     element("media-panel").hidden = true;
@@ -689,7 +825,9 @@ async function open(session: Session) {
       btn.disabled = false;
     }
   };
-  element<HTMLFormElement>("room-edit-form").onsubmit = async (event) => {
+  const roomEditForm = element<HTMLFormElement>("room-edit-form");
+  roomEditForm.oninput = () => { roomEditForm.dataset.dirty = "true"; };
+  roomEditForm.onsubmit = async (event) => {
     event.preventDefault();
     const room = selected;
     if (!room?.canEditRoom) return;
@@ -697,6 +835,7 @@ async function open(session: Session) {
     const topic = element<HTMLInputElement>("edit-room-topic").value;
     const joinRule = element<HTMLSelectElement>("edit-join-rule").value as "invite" | "public";
     const historyVisibility = element<HTMLSelectElement>("edit-history-vis").value as "shared" | "joined" | "invited";
+    delete roomEditForm.dataset.dirty;
     try {
       await registry.connectorForRoom(room.id).updateRoomProfile?.(room.id, name, topic, joinRule, historyVisibility);
       status("Raumeinstellungen gespeichert.");
@@ -911,6 +1050,70 @@ async function open(session: Session) {
     element<HTMLFormElement>("poll-form").reset();
     element<HTMLDialogElement>("poll-dialog").showModal();
   };
+  element("open-checklist").onclick = () => {
+    if (!selected?.canSend || selected.unencrypted) return;
+    element<HTMLFormElement>("checklist-form").reset();
+    element<HTMLDialogElement>("checklist-dialog").showModal();
+  };
+  element<HTMLFormElement>("checklist-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const room = selected?.id;
+    if (!room) return;
+    const title = element<HTMLInputElement>("checklist-title").value.trim();
+    const items = element<HTMLTextAreaElement>("checklist-items").value.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
+    if (!title || !items.length) return;
+    try {
+      await registry.connectorForRoom(room).startChecklist?.(room, title, items);
+      element<HTMLDialogElement>("checklist-dialog").close();
+      status("Checkliste gesendet.");
+    } catch (error) {
+      status(error instanceof Error ? error.message : "Checkliste konnte nicht gesendet werden.");
+    }
+  };
+  element("ai-polish-draft").onclick = () => {
+    const current = draft();
+    const active = current?.editing ?? current;
+    if (!current || !active || !active.text.trim()) return;
+    const source = active.text.trim();
+    const btn = element<HTMLButtonElement>("ai-polish-draft");
+    btn.disabled = true;
+    status("KI überarbeitet Entwurf …");
+    void llmUi.runQuickAssist(
+      "Verbessere Rechtschreibung, Klarheit und Tonfall des folgenden Chat-Entwurfs (auf Deutsch, gib nur den überarbeiteten Text ohne Einleitung zurück):\n\n" + source,
+      (text, done, err) => {
+        if (err) {
+          btn.disabled = false;
+          status(err);
+          return;
+        }
+        if (text && !current.pending) {
+          active.text = text.trim();
+          loadComposer(current);
+          updateControls();
+        }
+        if (done) {
+          btn.disabled = false;
+          status("Entwurf überarbeitet.");
+        }
+      },
+    );
+  };
+  element<HTMLFormElement>("app-lock-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const expected = state.preferences?.lockPinHash;
+    const input = element<HTMLInputElement>("app-lock-pin");
+    const err = element("app-lock-error");
+    if (!expected || await hashPin(input.value.trim()) === expected) {
+      appLocked = false;
+      lastActivityAt = Date.now();
+      input.value = "";
+      err.textContent = "";
+      element("app-lock-overlay").hidden = true;
+      return;
+    }
+    err.textContent = "Falsche PIN.";
+    input.select();
+  };
   element<HTMLFormElement>("poll-form").onsubmit = async (event) => {
     event.preventDefault();
     const room = selected?.id;
@@ -1111,6 +1314,7 @@ function bindWorkspace() {
     }
   };
   document.addEventListener("pointerdown", (event) => {
+    lastActivityAt = Date.now();
     const menu = element<HTMLDetailsElement>("room-actions");
     if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
     const picker = element("emoji-picker");
@@ -1123,6 +1327,7 @@ function bindWorkspace() {
     }
   });
   document.addEventListener("keydown", (event) => {
+    lastActivityAt = Date.now();
     if (event.key === "Escape") {
       element<HTMLDetailsElement>("room-actions").open = false;
       element("emoji-picker").hidden = true;
@@ -1133,8 +1338,14 @@ function bindWorkspace() {
       }
     }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey ||
-        event.defaultPrevented || document.querySelector("dialog[open]")) return;
-    if (event.key === "k") {
+        event.defaultPrevented || appLocked || document.querySelector("dialog[open]")) return;
+    if (event.key === "p") {
+      event.preventDefault();
+      commandPalette.open();
+    } else if (event.key === "l" && state.preferences?.lockPinHash) {
+      event.preventDefault();
+      lockApp();
+    } else if (event.key === "k") {
       event.preventDefault();
       search.focus();
       search.select();
@@ -1259,24 +1470,119 @@ function changeView(next: View) {
   state.view = next;
   element<HTMLInputElement>("filter").value = "";
   clearDirectory();
-  renderSidebar();
+  render();
   void persist().catch(() => status("Ansicht konnte nicht gespeichert werden."));
+}
+
+function lockApp() {
+  if (!state.preferences?.lockPinHash) return;
+  appLocked = true;
+  element("app-lock-error").textContent = "";
+  element<HTMLInputElement>("app-lock-pin").value = "";
+  element("app-lock-overlay").hidden = false;
+  element("app-lock-pin").focus();
+}
+
+function showAiAssist(title: string, _rawSource: string, prompt: string) {
+  const card = element("ai-room-assist");
+  const titleEl = element("ai-room-assist-title");
+  const bodyEl = element("ai-room-assist-body");
+  const postBtn = element<HTMLButtonElement>("ai-room-assist-post");
+  const closeBtn = element("ai-room-assist-close");
+  titleEl.textContent = title;
+  bodyEl.textContent = "Analysiere lokal über KI-Endpunkt …";
+  postBtn.hidden = true;
+  card.hidden = false;
+  closeBtn.onclick = () => { card.hidden = true; };
+  let latestText = "";
+  void llmUi.runQuickAssist(prompt, (text, done, err) => {
+    if (card.hidden) return;
+    if (err) {
+      bodyEl.textContent = err;
+      return;
+    }
+    latestText = text;
+    bodyEl.innerHTML = text ? safeHtml(format(text)) : "…";
+    decorateCode(bodyEl);
+    if (done && latestText.trim() && selected?.canSend) {
+      postBtn.hidden = false;
+      postBtn.onclick = () => {
+        const d = draft();
+        if (d && !d.pending && !d.editing) {
+          d.text = latestText.trim();
+          card.hidden = true;
+          loadComposer(d);
+          updateControls();
+          element("draft").focus();
+        }
+      };
+    }
+  });
+}
+
+function renderScratchpadPanel() {
+  const panel = element("scratchpad-panel");
+  const room = selected;
+  if (!room) {
+    panel.hidden = true;
+    element("toggle-scratchpad").setAttribute("aria-expanded", "false");
+    return;
+  }
+  const pad = room.scratchpad;
+  const sig = `${room.id}:${pad?.updatedAt ?? 0}:${pad?.updatedBy ?? ""}`;
+  if (panel.dataset.sig === sig) return;
+  panel.dataset.sig = sig;
+  const titleEl = element<HTMLInputElement>("scratchpad-title");
+  const bodyEl = element<HTMLTextAreaElement>("scratchpad-body");
+  const editingField = document.activeElement === titleEl || document.activeElement === bodyEl;
+  if (pad) {
+    element("scratchpad-meta").textContent =
+      `Zuletzt bearbeitet von ${pad.updatedBy} · ${new Date(pad.updatedAt).toLocaleString("de")}`;
+    if (panel.dataset.dirty !== "true" && !editingField) {
+      titleEl.value = pad.title;
+      bodyEl.value = pad.content;
+    }
+  } else {
+    element("scratchpad-meta").textContent = "Noch keine gemeinsamen Notizen in diesem Raum.";
+    if (panel.dataset.dirty !== "true" && !editingField) {
+      titleEl.value = `${room.name} · Notizen`;
+      bodyEl.value = "";
+    }
+  }
 }
 
 function renderSidebar() {
   const search = element<HTMLInputElement>("filter");
   const term = search.value.trim().toLocaleLowerCase("de");
+  const aiView = view === "ai";
   const contactsView = view === "contacts";
   const searchView = view === "search";
   const bookmarksView = view === "recent" && activityFilter === "bookmarks";
   element("section-title").textContent = viewNames[view];
-  const placeholder = searchView ? "Nachrichten durchsuchen" : contactsView ? "Name oder Matrix-ID" :
+  const placeholder = aiView ? "KI-Chats" : searchView ? "Nachrichten durchsuchen" : contactsView ? "Name oder Matrix-ID" :
     view === "group" ? "Gruppen filtern" : "Unterhaltungen filtern";
   search.placeholder = placeholder;
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
   element("activity-filters").hidden = view !== "recent";
   element("search-filters").hidden = !searchView;
+  const aiPane = element("ai-threads-pane");
+  aiPane.hidden = !aiView;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+  if (aiView) {
+    element("folder-filter").hidden = true;
+    element("space-filter").hidden = true;
+    element("rooms").hidden = true;
+    element("contact-list").hidden = true;
+    element("history-search-results").hidden = true;
+    element("rooms-label").hidden = true;
+    element("sidebar-empty").hidden = true;
+    sidebarRevision = "";
+    llmUi.renderSidebar(aiPane);
+    return;
+  }
   const folders = state.folders ?? [];
   const folderFilterEl = element<HTMLSelectElement>("folder-filter");
   folderFilterEl.hidden = contactsView || searchView || folders.length === 0;
@@ -1309,9 +1615,6 @@ function renderSidebar() {
     }));
   }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.view === view));
-  }
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
     button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
   }
@@ -1834,6 +2137,18 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
       run: () => void platform.copy(message.body).then(() => status("Nachricht kopiert."))
         .catch(() => status("Kopieren fehlgeschlagen.")),
     });
+    if (llmUi?.hasProfiles()) {
+      items.push({
+        label: "Mit KI erklären",
+        run: () => showAiAssist("KI-Erklärung", message.body,
+          `Erkläre bzw. analysiere diese Nachricht verständlich auf Deutsch:\n\n${message.body}`),
+      });
+      items.push({
+        label: "Im KI-Tab weiterführen",
+        run: () => void llmUi.openWithContext(`Kontext: ${senderName(message)}`,
+          `Bezugsnachricht von ${senderName(message)}:\n${message.body}`),
+      });
+    }
   }
   items.push({
     label: "Link kopieren",
@@ -1934,18 +2249,59 @@ function render() {
   if (trustNotice.firstElementChild!.textContent !== trustMessage) trustNotice.firstElementChild!.textContent = trustMessage;
   trustNotice.hidden = !trustMessage;
   renderSidebar();
+  const aiView = view === "ai";
+  element("ai-workspace").hidden = !aiView;
   element("sync").textContent = fresh ? "Verbunden" : roomList.length ? "Offline · gespeicherter Verlauf" : "Synchronisiere …";
   element("sync").dataset.connected = String(fresh);
+  if (fresh) {
+    for (const room of roomList) {
+      if (room.invited || room.unencrypted) continue;
+      if (!hostSeededRooms.has(room.id)) {
+        hostSeededRooms.add(room.id);
+        for (const msg of room.messages) knownHostMessageIds.add(msg.id);
+        continue;
+      }
+      const cfg = llmUi.getRoomHostConfig(room.id);
+      for (const msg of room.messages) {
+        if (knownHostMessageIds.has(msg.id)) continue;
+        knownHostMessageIds.add(msg.id);
+        if (cfg?.enabled) {
+          void llmUi.handleRoomHostTrigger(room, msg, registry.connectorForRoom(room.id));
+        }
+      }
+    }
+  }
+  if (aiView) {
+    element("chat-head").hidden = true;
+    element("chat-empty").hidden = true;
+    element("timeline").hidden = true;
+    element("composer").hidden = true;
+    element("pinned-bar").hidden = true;
+    element("typing-indicator").hidden = true;
+    element("history-bar").hidden = true;
+    element("missing-room-keys").hidden = true;
+    element("unencrypted-room-warning").hidden = true;
+    element("ai-room-assist").hidden = true;
+    llmUi.renderWorkspace();
+    return;
+  }
   element("chat-head").hidden = !selected;
   element("chat-empty").hidden = Boolean(selected || (state.selected && !fresh));
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? "Unterhaltungen";
+  element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
+  element("toggle-scratchpad").hidden = !selected || selected.invited || Boolean(selected.unencrypted);
   if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, (u) => loadAvatar(u, selected?.accountId));
   const typing = selected?.typingNames ?? [];
   const typingNode = element("typing-indicator");
   typingNode.hidden = !typing.length;
-  typingNode.textContent = typing.length === 1 ? `${typing[0]} schreibt …` :
-    typing.length > 1 ? `${typing.join(", ")} schreiben …` : "";
+  if (typing.length) {
+    const label = typing.length === 1 ? `${typing[0]} schreibt …` : `${typing.join(", ")} schreiben …`;
+    typingNode.innerHTML = `<span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>`;
+    typingNode.append(document.createTextNode(label));
+  } else {
+    typingNode.textContent = "";
+  }
   element("room-members").textContent = selected ? selected.direct ? "Direktchat" : `${selected.memberCount} Personen` : "";
   element("direct-user").textContent = selected?.direct ?? "";
   renderDirectHistories();
@@ -1985,6 +2341,9 @@ function render() {
     element("toggle-members").setAttribute("aria-expanded", "false");
     element("media-panel").hidden = true;
     element("toggle-media").setAttribute("aria-expanded", "false");
+    element("scratchpad-panel").hidden = true;
+    element("toggle-scratchpad").setAttribute("aria-expanded", "false");
+    element("ai-room-assist").hidden = true;
     element("thread-panel").hidden = true;
     element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("folder-assign").open = false;
@@ -2001,6 +2360,7 @@ function render() {
   if (fresh) void flushOutbox();
   if (!element("member-panel").hidden) renderMemberPanel();
   if (!element("media-panel").hidden) renderMediaPanel();
+  if (!element("scratchpad-panel").hidden) renderScratchpadPanel();
   if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
@@ -2091,7 +2451,9 @@ function renderMemberPanel() {
   const owner = registry.connectorForRoom(room.id);
   const editForm = element<HTMLFormElement>("room-edit-form");
   editForm.hidden = !room.canEditRoom;
-  if (!editForm.hidden) {
+  if (!editForm.hidden && (editForm.dataset.roomId !== room.id || (editForm.dataset.dirty !== "true" && !editForm.contains(document.activeElement)))) {
+    editForm.dataset.roomId = room.id;
+    delete editForm.dataset.dirty;
     element<HTMLInputElement>("edit-room-name").value = room.name;
     element<HTMLInputElement>("edit-room-topic").value = room.topic ?? "";
     element<HTMLSelectElement>("edit-join-rule").value = room.joinRule === "public" ? "public" : "invite";
@@ -2179,6 +2541,30 @@ function renderMemberPanel() {
       li.append(info, unbanBtn);
       return li;
     }));
+  }
+  const hostSection = element("room-ai-host-section");
+  const allProfiles = llmUi.profiles();
+  hostSection.hidden = room.invited || Boolean(room.unencrypted) || !allProfiles.length;
+  if (!hostSection.hidden) {
+    const toggle = element<HTMLInputElement>("room-ai-host-toggle");
+    const selectProfile = element<HTMLSelectElement>("room-ai-host-profile");
+    selectProfile.replaceChildren(...allProfiles.map((p) => new Option(`${p.name} (${p.model || "?"})`, p.id)));
+    const cfg = llmUi.getRoomHostConfig(room.id);
+    toggle.checked = Boolean(cfg?.enabled);
+    if (cfg?.profileId && allProfiles.some((p) => p.id === cfg.profileId)) selectProfile.value = cfg.profileId;
+    const saveHost = () => {
+      if (toggle.checked) {
+        hostSeededRooms.add(room.id);
+        for (const m of room.messages) knownHostMessageIds.add(m.id);
+      }
+      void llmUi.setRoomHostConfig(room.id, {
+        enabled: toggle.checked,
+        profileId: selectProfile.value || allProfiles[0].id,
+        cooldownSec: cfg?.cooldownSec ?? 5,
+      });
+    };
+    toggle.onchange = saveHost;
+    selectProfile.onchange = saveHost;
   }
 }
 
@@ -2478,13 +2864,18 @@ function updateControls() {
   unread.hidden = !ownerReady || !room || room.invited;
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
   unread.textContent = room?.markedUnread ? "Ungelesen-Markierung entfernen" : "Als ungelesen markieren";
-  element("composer").hidden = !state.selected || Boolean(room?.invited || (!room && ownerReady));
+  element("composer").hidden = view === "ai" || !state.selected || Boolean(room?.invited || (!room && ownerReady));
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
   const scheduleActive = !element<HTMLInputElement>("schedule-at").hidden;
   const offlineQueueable = scheduleActive && !ownerReady && Boolean(room && !room.invited && !room.unencrypted);
   element<HTMLButtonElement>("open-poll").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
+  element<HTMLButtonElement>("open-checklist").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
+  const polishBtn = element<HTMLButtonElement>("ai-polish-draft");
+  polishBtn.hidden = !llmUi?.hasProfiles() || Boolean(current?.pending);
+  polishBtn.disabled = sending || !active?.text.trim() || !room?.canSend;
+  element("export-chat").hidden = !room?.messages.length;
   element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
   element<HTMLButtonElement>("send").disabled = sending || (!room?.canSend && !offlineQueueable) || !active?.text.trim() || Boolean(current?.pending);
   element("send-label").textContent = current?.editing ? "Änderung speichern" : offlineQueueable ? "Einreihen" : room?.unencrypted ? "Klartext senden" : "Senden";
@@ -2557,6 +2948,22 @@ async function submit(asFile?: boolean, split?: boolean) {
           renderSidebar();
         } catch (error) {
           status(error instanceof Error ? error.message : "Umfrage konnte nicht gesendet werden.");
+        }
+        return;
+      }
+    }
+    const todoMatch = /^\/todo\s+(.+)$/iu.exec(trimmed);
+    if (todoMatch && owner.startChecklist && owner.ready) {
+      const parts = todoMatch[1].split("|").map((p) => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        try {
+          await owner.startChecklist(room, parts[0], parts.slice(1));
+          current.text = "";
+          await persist();
+          loadComposer(current);
+          renderSidebar();
+        } catch (error) {
+          status(error instanceof Error ? error.message : "Checkliste konnte nicht gesendet werden.");
         }
         return;
       }
@@ -2693,20 +3100,57 @@ async function submit(asFile?: boolean, split?: boolean) {
 
 function decorateCode(parent: HTMLElement) {
   for (const code of parent.querySelectorAll<HTMLElement>("pre > code")) {
+    const pre = code.parentElement;
+    if (!pre || pre.parentElement?.classList.contains("code-block")) continue;
     const source = code.textContent ?? "";
     const language = Array.from(code.classList).find((name) => name.startsWith("language-"))?.slice(9);
     if (language && hljs.getLanguage(language)) {
       code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
     }
+    if (language?.toLowerCase() === "diff" && source) {
+      const linesHtml = source.split("\n").map((line) => {
+        const cls = line.startsWith("+") ? ' class="code-line-add"' : line.startsWith("-") ? ' class="code-line-del"' : "";
+        const escaped = line.replace(/[&<>]/gu, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
+        return cls ? `<span${cls}>${escaped}</span>` : escaped;
+      });
+      code.innerHTML = linesHtml.join("\n");
+    }
+    const lineCount = source ? source.split("\n").length : 0;
+    const wrapper = document.createElement("div");
+    wrapper.className = "code-block";
+    const head = document.createElement("div");
+    head.className = "code-block-head";
+    const title = document.createElement("span");
+    title.textContent = `${language || "code"} · ${lineCount} Zeilen`;
+    const actions = document.createElement("div");
+    actions.className = "code-block-actions";
+    if (lineCount > 28) {
+      wrapper.classList.add("collapsed");
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.textContent = "Ausklappen";
+      toggle.onclick = () => {
+        const nextCollapsed = wrapper.classList.toggle("collapsed");
+        toggle.textContent = nextCollapsed ? "Ausklappen" : "Einklappen";
+      };
+      actions.append(toggle);
+    }
     const copy = document.createElement("button");
     copy.type = "button";
     copy.textContent = "Code kopieren";
-    copy.onclick = () => void platform.copy(source).catch(() => status("Kopieren fehlgeschlagen."));
-    code.parentElement?.before(copy);
+    copy.onclick = () => void platform.copy(source).then(() => {
+      copy.textContent = "✓ Kopiert";
+      setTimeout(() => { if (copy.isConnected) copy.textContent = "Code kopieren"; }, 1400);
+    }).catch(() => status("Kopieren fehlgeschlagen."));
+    actions.append(copy);
+    head.append(title, actions);
+    pre.replaceWith(wrapper);
+    wrapper.append(head, pre);
   }
 }
 
 function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
+  const kwTerms = parseKeywordTerms(state.preferences?.keywordHighlights ?? "");
   return createMessageArticle({
     account: () => registry.connectorForRoom(room).account,
     connectorFor: (targetRoom) => registry.connectorForRoom(targetRoom),
@@ -2729,6 +3173,30 @@ function renderMessage(room: string, message: Message, quoted?: Message, grouped
     },
     endPoll: async (targetRoom, pollId) => {
       await registry.connectorForRoom(targetRoom).endPoll?.(targetRoom, pollId);
+    },
+    toggleChecklistItem: async (targetRoom, checklistId, itemId, checked) => {
+      await registry.connectorForRoom(targetRoom).toggleChecklistItem?.(targetRoom, checklistId, itemId, checked);
+    },
+    canTranscribe: () => Boolean(llmUi?.hasProfiles()),
+    transcribeVoice: async (targetRoom, msg, container) => {
+      container.hidden = false;
+      container.textContent = "Transkribiere lokal …";
+      try {
+        const bytes = await registry.connectorForRoom(targetRoom).download(targetRoom, msg.id, "original");
+        const transcript = await llmUi.transcribeAudio(
+          bytes,
+          msg.attachment?.audioType || "audio/webm",
+          msg.attachment?.name || "voice.webm",
+        );
+        container.textContent = transcript || "Keine Sprache erkannt.";
+      } catch (err) {
+        container.textContent = err instanceof Error ? err.message : "Transkription fehlgeschlagen.";
+      }
+    },
+    matchesKeyword: (msg) => {
+      if (!kwTerms.length || msg.missingKeys || !msg.body) return false;
+      const lower = msg.body.toLocaleLowerCase("de");
+      return kwTerms.some((kw) => lower.includes(kw));
     },
     openExternalLink: (url) => {
       void platform.openLink(url).catch(() => status("Link konnte nicht geöffnet werden."));
@@ -2913,6 +3381,8 @@ async function sweepExpiredMessages() {
 
 async function forgetSession() {
   resetVoiceRecorder();
+  llmUi?.reset();
+  appLocked = false;
   if (outboxTimerId !== undefined) {
     clearInterval(outboxTimerId);
     outboxTimerId = undefined;

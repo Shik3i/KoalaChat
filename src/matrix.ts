@@ -15,9 +15,13 @@ import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js"
 import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storage.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
+import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
   type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo } from "./connector";
 import { MatrixCallManager } from "./calls";
+import {
+  aggregateChecklist, buildChecklistContent, buildChecklistToggleContent, buildScratchpadContent,
+  checklistStartType, checklistToggleType, latestScratchpad, scratchpadEventType, type RawCollabEvent,
+} from "./collab";
 import { aggregatePoll, buildPollEndContent, buildPollResponseContent, buildPollStartContent, pollEndType, pollResponseType, pollStartType, type RawPollRelationEvent } from "./polls";
 import { checkImageDimensions } from "./qr-image-size";
 import { latestReplacement, replacementContent } from "./matrix-edits";
@@ -579,6 +583,8 @@ export class MatrixConnector implements ChatProvider {
         }
         const threadCounts = new Map<string, number>();
         const pollRelations = new Map<string, RawPollRelationEvent[]>();
+        const checklistRelations = new Map<string, RawCollabEvent[]>();
+        const scratchpadEvents: RawCollabEvent[] = [];
         for (const event of events) {
           if (event.status || event.isRedacted()) continue;
           const evType = event.getType();
@@ -601,6 +607,30 @@ export class MatrixConnector implements ChatProvider {
               });
               pollRelations.set(pollId, list);
             }
+          } else if (evType === checklistToggleType) {
+            const rel = event.getRelation() ?? event.getContent()?.["m.relates_to"];
+            const targetId = typeof rel?.event_id === "string" ? rel.event_id : undefined;
+            const evId = event.getId();
+            if (targetId && evId) {
+              const list = checklistRelations.get(targetId) ?? [];
+              list.push({
+                id: evId,
+                sender: event.getSender() ?? "",
+                timestamp: event.getTs(),
+                content: (event.getOriginalContent() ?? {}) as Record<string, unknown>,
+              });
+              checklistRelations.set(targetId, list);
+            }
+          } else if (evType === scratchpadEventType) {
+            const evId = event.getId();
+            if (evId) {
+              scratchpadEvents.push({
+                id: evId,
+                sender: event.getSender() ?? "",
+                timestamp: event.getTs(),
+                content: (event.getOriginalContent() ?? {}) as Record<string, unknown>,
+              });
+            }
           }
         }
         const plForPoll = (room.currentState.getStateEvents(EventType.RoomPowerLevels, "")?.getContent() ?? {}) as {
@@ -612,8 +642,9 @@ export class MatrixConnector implements ChatProvider {
         const mapRoomEvent = (event: MatrixEvent, includeThreadReplies: boolean): Message | undefined => {
           const evType = event.getType();
           if (event.status || event.isRelation(RelationType.Replace) || evType === EventType.Reaction ||
-              evType === pollResponseType || evType === pollEndType ||
-              event.isRedacted() || (!event.isDecryptionFailure() && evType !== EventType.RoomMessage && evType !== pollStartType)) {
+              evType === pollResponseType || evType === pollEndType || evType === checklistToggleType ||
+              evType === scratchpadEventType || event.isRedacted() ||
+              (!event.isDecryptionFailure() && evType !== EventType.RoomMessage && evType !== pollStartType && evType !== checklistStartType)) {
             return undefined;
           }
           const id = event.getId();
@@ -637,6 +668,10 @@ export class MatrixConnector implements ChatProvider {
             ? aggregatePoll(content as Record<string, unknown>, sender, pollRelations.get(id) ?? [], this.account, canModPolls)
             : undefined;
           const pollSig = poll ? `${poll.closed}:${poll.options.map((o) => `${o.votes}:${o.votedByMe}`).join(",")}` : "";
+          const checklist = evType === checklistStartType
+            ? aggregateChecklist(content as Record<string, unknown>, checklistRelations.get(id) ?? [])
+            : undefined;
+          const checklistSig = checklist ? checklist.items.map((i) => `${i.id}:${i.checked}`).join(",") : "";
           const geoRaw = content.msgtype === MsgType.Location && typeof content.geo_uri === "string" ? content.geo_uri : undefined;
           const geoUri = geoRaw && /^geo:-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/u.test(geoRaw) ? geoRaw : undefined;
           const expiresAt = typeof (content as Record<string, unknown>)["im.koalachat.expires_at"] === "number"
@@ -673,7 +708,7 @@ export class MatrixConnector implements ChatProvider {
             })) : undefined;
           const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, missingKeys, failure, canReply, canEdit, canRemove,
-            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, geoUri, expiresAt];
+            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
           const message: Message = {
@@ -685,7 +720,7 @@ export class MatrixConnector implements ChatProvider {
               failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
             replyTo, threadRootId: event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
-            edited: Boolean(replacement), readBy, reactions, poll, geoUri, expiresAt,
+            edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
           };
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
@@ -698,12 +733,16 @@ export class MatrixConnector implements ChatProvider {
             const audioType = content.msgtype === MsgType.Audio
               ? (supportedAudioType(info.mimetype) ?? "audio/webm")
               : undefined;
+            const videoType = content.msgtype === MsgType.Video
+              ? (supportedVideoType(info.mimetype) ?? "video/mp4")
+              : undefined;
             const durationMs = typeof info.duration === "number" && info.duration >= 0 ? Math.round(info.duration) : undefined;
             message.attachment = {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
               imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
               previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
               audioType,
+              videoType,
               durationMs,
               width: typeof info.w === "number" && info.w > 0 ? info.w : undefined,
               height: typeof info.h === "number" && info.h > 0 ? info.h : undefined,
@@ -796,6 +835,7 @@ export class MatrixConnector implements ChatProvider {
             ? latest : undefined,
           readPosition,
           readPositionTarget: latestMessage !== readPosition ? latestMessage : undefined,
+          scratchpad: latestScratchpad(scratchpadEvents),
           messages,
         };
         this.roomSnapshots.set(room.roomId, snapshot);
@@ -1078,6 +1118,7 @@ export class MatrixConnector implements ChatProvider {
       }
       transfer?.progress(undefined);
       const audio = supportedAudioType(metadata.mime);
+      const video = supportedVideoType(metadata.mime);
       const thumbnail = operation.thumbnail;
       const info = {
         size: metadata.size, mimetype: metadata.mime,
@@ -1100,6 +1141,8 @@ export class MatrixConnector implements ChatProvider {
           msgtype: MsgType.Audio,
           ...(operation.isVoice ? { "org.matrix.msc3245.voice": {} } : {}),
         } as RoomMessageEventContent;
+      } else if (video) {
+        content = { ...media, msgtype: MsgType.Video };
       } else {
         content = { ...media, msgtype: MsgType.File };
       }
@@ -1418,6 +1461,33 @@ export class MatrixConnector implements ChatProvider {
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, pollEndType as never, buildPollEndContent(pollEventId) as never);
+  }
+
+  async startChecklist(roomId: string, title: string, items: string[]): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
+      throw new Error("Checklisten sind nur in verschlüsselten Räumen verfügbar.");
+    }
+    this.client.getCrypto()?.prepareToEncrypt(room);
+    await this.client.sendEvent(roomId, checklistStartType as never, buildChecklistContent(title, items) as never);
+  }
+
+  async toggleChecklistItem(roomId: string, checklistEventId: string, itemId: string, checked: boolean): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
+      throw new Error("Checklisten sind nur in verschlüsselten Räumen verfügbar.");
+    }
+    this.client.getCrypto()?.prepareToEncrypt(room);
+    await this.client.sendEvent(roomId, checklistToggleType as never, buildChecklistToggleContent(checklistEventId, itemId, checked) as never);
+  }
+
+  async saveScratchpad(roomId: string, title: string, content: string): Promise<void> {
+    const room = this.client.getRoom(roomId);
+    if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
+      throw new Error("Gemeinsame Notizen sind nur in verschlüsselten Räumen verfügbar.");
+    }
+    this.client.getCrypto()?.prepareToEncrypt(room);
+    await this.client.sendEvent(roomId, scratchpadEventType as never, buildScratchpadContent(title, content) as never);
   }
 
   async sendLocation(roomId: string, lat: number, lon: number, label?: string): Promise<void> {

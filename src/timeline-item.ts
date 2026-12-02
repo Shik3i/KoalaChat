@@ -27,6 +27,10 @@ export type TimelineItemContext = {
   openContextMenu(room: string, message: Message, event: MouseEvent): void;
   votePoll(room: string, pollId: string, optionId: string): Promise<void>;
   endPoll(room: string, pollId: string): Promise<void>;
+  toggleChecklistItem(room: string, checklistId: string, itemId: string, checked: boolean): Promise<void>;
+  canTranscribe?: () => boolean;
+  transcribeVoice?: (room: string, message: Message, container: HTMLElement) => Promise<void>;
+  matchesKeyword?: (message: Message) => boolean;
   openExternalLink(url: string): void;
 };
 
@@ -44,6 +48,7 @@ export function createMessageArticle(
   const mine = message.sender === connector.account;
   item.classList.toggle("outgoing", mine);
   item.classList.toggle("grouped", Boolean(grouped));
+  if (context.matchesKeyword?.(message)) item.classList.add("keyword-match");
   item.oncontextmenu = (event) => {
     event.preventDefault();
     context.openContextMenu(room, message, event);
@@ -148,6 +153,40 @@ export function createMessageArticle(
       closeBtn.onclick = () => void context.endPoll(room, message.id);
       footer.append(closeBtn);
     }
+    card.append(footer);
+    item.append(card);
+  }
+
+  if (message.checklist) {
+    const checklist = message.checklist;
+    const card = document.createElement("div");
+    card.className = "checklist-card";
+    const heading = document.createElement("strong");
+    heading.textContent = checklist.title;
+    const progress = document.createElement("div");
+    progress.className = "checklist-progress";
+    const bar = document.createElement("i");
+    const pct = checklist.items.length ? Math.round((checklist.completedCount / checklist.items.length) * 100) : 0;
+    bar.style.width = `${pct}%`;
+    progress.append(bar);
+    card.append(heading, progress);
+    for (const entry of checklist.items) {
+      const row = document.createElement("label");
+      row.className = "checklist-item";
+      row.dataset.checked = String(entry.checked);
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = entry.checked;
+      box.disabled = !connector.ready;
+      box.onchange = () => void context.toggleChecklistItem(room, message.id, entry.id, box.checked);
+      const text = document.createElement("span");
+      text.textContent = entry.text;
+      row.append(box, text);
+      card.append(row);
+    }
+    const footer = document.createElement("div");
+    footer.className = "checklist-footer";
+    footer.textContent = `${checklist.completedCount} / ${checklist.items.length} erledigt`;
     card.append(footer);
     item.append(card);
   }
@@ -265,8 +304,68 @@ export function createMessageArticle(
       const durationBadge = document.createElement("span");
       durationBadge.className = "voice-duration";
       durationBadge.textContent = attachment.durationMs ? formatAudioDuration(attachment.durationMs) : "Audio";
-      player.append(playBtn, durationBadge, audioEl);
+      const speeds = [1, 1.5, 2];
+      let speedIdx = 0;
+      const speedBtn = document.createElement("button");
+      speedBtn.type = "button";
+      speedBtn.className = "voice-speed";
+      speedBtn.textContent = "1×";
+      speedBtn.title = "Abspielgeschwindigkeit";
+      speedBtn.onclick = () => {
+        speedIdx = (speedIdx + 1) % speeds.length;
+        const rate = speeds[speedIdx];
+        audioEl.playbackRate = rate;
+        speedBtn.textContent = `${rate}×`;
+      };
+      player.append(playBtn, durationBadge, speedBtn, audioEl);
+      if (context.canTranscribe?.() && context.transcribeVoice) {
+        const transcript = document.createElement("div");
+        transcript.className = "voice-transcript";
+        transcript.hidden = true;
+        const transBtn = document.createElement("button");
+        transBtn.type = "button";
+        transBtn.className = "voice-transcribe";
+        transBtn.disabled = !connector.ready;
+        transBtn.textContent = "Transkribieren";
+        transBtn.onclick = () => void context.transcribeVoice!(room, message, transcript);
+        player.append(transBtn, transcript);
+      }
       attachmentsRow.append(player);
+    }
+    if (attachment.videoType) {
+      const card = document.createElement("div");
+      card.className = "video-player-card";
+      const playVidBtn = document.createElement("button");
+      playVidBtn.type = "button";
+      playVidBtn.disabled = !connector.ready;
+      playVidBtn.textContent = "Video abspielen";
+      const videoEl = document.createElement("video");
+      videoEl.controls = true;
+      videoEl.playsInline = true;
+      const cachedVideo = getCachedMediaUrl(`video:${room}:${message.id}`);
+      if (cachedVideo) {
+        videoEl.src = cachedVideo;
+        videoEl.hidden = false;
+        playVidBtn.hidden = true;
+      } else {
+        videoEl.hidden = true;
+      }
+      playVidBtn.onclick = async () => {
+        playVidBtn.disabled = true;
+        const mime = attachment.videoType!;
+        const url = await loadCachedAudioUrl(`video:${room}:${message.id}`, async () => {
+          const bytes = await connector.download(room, message.id, "original");
+          return { bytes, mime };
+        });
+        playVidBtn.disabled = !connector.ready;
+        if (!url) return;
+        videoEl.src = url;
+        videoEl.hidden = false;
+        playVidBtn.hidden = true;
+        void videoEl.play().catch(() => {});
+      };
+      card.append(playVidBtn, videoEl);
+      attachmentsRow.append(card);
     }
     const open = document.createElement("button");
     open.type = "button";

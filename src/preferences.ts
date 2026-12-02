@@ -3,11 +3,12 @@ import { applyThemeV2 } from "./theme-engine";
 
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
-export type ChatStyle = "bubbles" | "bubbles-left" | "flat";
+export type ChatStyle = "bubbles" | "bubbles-left" | "flat" | "irc";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
-export type ChatWallpaper = "none" | "aurora" | "dots" | "warm";
+export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
 export type FontFamilyChoice = "default" | "mono" | "rounded";
+export type CodeFontChoice = "mono-system" | "cascadia" | "fira" | "jetbrains";
 
 export type Preferences = {
   sendKey: SendKey;
@@ -35,6 +36,12 @@ export type Preferences = {
   chatWallpaper: ChatWallpaper;
   wallpaperDim: number;
   fontFamily: FontFamilyChoice;
+  codeFont: CodeFontChoice;
+  bubbleRadius: number;
+  reduceMotion: boolean;
+  keywordHighlights: string;
+  lockPinHash: string;
+  autoLockMinutes: number;
   customCssVars: string;
   slashSnippets: SlashSnippet[];
 };
@@ -65,17 +72,25 @@ export const defaultPreferences: Preferences = {
   chatWallpaper: "none",
   wallpaperDim: 0,
   fontFamily: "default",
+  codeFont: "mono-system",
+  bubbleRadius: 0,
+  reduceMotion: false,
+  keywordHighlights: "",
+  lockPinHash: "",
+  autoLockMinutes: 0,
   customCssVars: "",
   slashSnippets: [],
 };
 
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
 const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
-const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat"]);
+const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat", "irc"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
-const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm"]);
+const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh"]);
 const fontFamilies = new Set<FontFamilyChoice>(["default", "mono", "rounded"]);
+const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "fira", "jetbrains"]);
+const autoLockChoices = new Set([0, 5, 15, 30]);
 
 function parseHexColor(value: unknown): string {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "";
@@ -129,9 +144,23 @@ export function parsePreferences(value: unknown): Preferences {
       ? Math.max(0, Math.min(80, Math.round(input.wallpaperDim))) : defaultPreferences.wallpaperDim,
     fontFamily: fontFamilies.has(input.fontFamily as FontFamilyChoice)
       ? input.fontFamily as FontFamilyChoice : defaultPreferences.fontFamily,
+    codeFont: codeFonts.has(input.codeFont as CodeFontChoice)
+      ? input.codeFont as CodeFontChoice : defaultPreferences.codeFont,
+    bubbleRadius: typeof input.bubbleRadius === "number" && Number.isFinite(input.bubbleRadius) && input.bubbleRadius >= 4
+      ? Math.max(4, Math.min(22, Math.round(input.bubbleRadius))) : 0,
+    reduceMotion: typeof input.reduceMotion === "boolean" ? input.reduceMotion : defaultPreferences.reduceMotion,
+    keywordHighlights: typeof input.keywordHighlights === "string" ? input.keywordHighlights.slice(0, 500) : "",
+    lockPinHash: typeof input.lockPinHash === "string" && /^[0-9a-f]{64}$/i.test(input.lockPinHash)
+      ? input.lockPinHash.toLowerCase() : "",
+    autoLockMinutes: typeof input.autoLockMinutes === "number" && autoLockChoices.has(input.autoLockMinutes)
+      ? input.autoLockMinutes : 0,
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
     slashSnippets: parseSlashSnippets(input.slashSnippets),
   };
+}
+
+export function parseKeywordTerms(raw: string): string[] {
+  return raw.split(",").map((s) => s.trim().toLocaleLowerCase("de")).filter((s) => s.length >= 2).slice(0, 24);
 }
 
 function contrastInk(hex: string): string {

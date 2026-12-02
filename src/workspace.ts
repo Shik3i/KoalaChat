@@ -17,14 +17,17 @@ const paths = {
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.5-1.3a2 2 0 0 1 2.1-.4c.8.3 1.7.6 2.6.7A2 2 0 0 1 22 16.9Z"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3Z"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-3-3-4 4"/>',
+  ai: '<path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3Z"/><path d="M5 18.5 6 21l2.5-1L6 19l-1-.5ZM18.5 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/>',
+  note: '<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8m-8 4h5"/>',
+  command: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9 3 3-3 3m5 0h3"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
-export type View = "recent" | "direct" | "group" | "contacts" | "search";
+export type View = "recent" | "direct" | "group" | "contacts" | "search" | "ai";
 export const viewNames: Record<View, string> = {
-  recent: "Zuletzt", direct: "Unterhaltungen", group: "Gruppen", contacts: "Kontakte", search: "Suche",
+  recent: "Zuletzt", direct: "Unterhaltungen", group: "Gruppen", contacts: "Kontakte", search: "Suche", ai: "KI",
 };
 
 export const workspace = `
@@ -35,6 +38,7 @@ export const workspace = `
         <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
       </div>
       <div class="sidebar-actions">
+        <button id="open-command-palette" class="icon-button" type="button" aria-label="Schnellbefehle (Strg+P)" title="Schnellbefehle (Strg+P)" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
         <button id="open-settings" class="icon-button" type="button" aria-label="Einstellungen" title="Einstellungen" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
         <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
       </div>
@@ -75,6 +79,7 @@ export const workspace = `
     <div id="sidebar-scroll" class="sidebar-scroll">
       <div id="rooms-label" class="list-label" hidden></div>
       <nav aria-label="Räume" id="rooms"></nav>
+      <div id="ai-threads-pane" hidden></div>
       <div id="contact-list" hidden></div>
       <div id="history-search-results" aria-label="Nachrichtentreffer" hidden></div>
       <p id="directory-status" class="list-feedback" role="status" hidden></p>
@@ -103,6 +108,8 @@ export const workspace = `
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
       <button id="start-audio-call" class="icon-button" type="button" aria-label="Sprachanruf starten" title="Sprachanruf starten" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" aria-label="Videoanruf starten" title="Videoanruf starten" hidden>${icon("video")}</button>
+      <button id="summarize-room" class="icon-button" type="button" aria-label="Verlauf lokal zusammenfassen (TL;DR)" title="Verlauf zusammenfassen (TL;DR)" hidden>${icon("ai")}</button>
+      <button id="toggle-scratchpad" class="icon-button" type="button" aria-label="Gemeinsame Raum-Notizen" title="Gemeinsame Raum-Notizen" aria-expanded="false" hidden>${icon("note")}</button>
       <button id="toggle-media" class="icon-button" type="button" aria-label="Geteilte Medien und Links" title="Geteilte Medien und Links" aria-expanded="false">${icon("image")}</button>
       <button id="toggle-members" class="icon-button" type="button" aria-label="Mitglieder und Rauminfo" title="Mitglieder und Rauminfo" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" hidden>Beitreten</button>
@@ -138,6 +145,7 @@ export const workspace = `
           <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
           <button id="mark-unread" hidden>Als ungelesen markieren</button>
           <button id="save-read-position" hidden>Leseposition am Verlaufsende speichern</button>
+          <button id="export-chat" type="button" hidden>Verlauf als Markdown exportieren</button>
           <button id="mute-room" hidden>Stummschalten</button>
           <button id="leave" class="danger" hidden>Raum verlassen</button>
         </div>
@@ -202,6 +210,36 @@ export const workspace = `
     </div>
     <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
     <div id="timeline" role="region" aria-label="Nachrichten" tabindex="0" hidden></div>
+    <section id="ai-workspace" class="ai-workspace" aria-label="KI-Workspace" hidden>
+      <header class="ai-head">
+        <strong>KI-Assistent</strong>
+        <select id="ai-profile-select" aria-label="KI-Profil auswählen"></select>
+        <button id="ai-manage-endpoints" type="button">Endpunkte</button>
+        <span class="ai-head-spacer"></span>
+        <button id="ai-export-md" type="button">Export (.md)</button>
+        <button id="ai-delete-thread" type="button" class="danger">Chat löschen</button>
+      </header>
+      <div id="ai-messages" class="ai-messages"></div>
+      <form id="ai-form" class="ai-composer">
+        <label class="sr-only" for="ai-draft">KI-Nachricht</label>
+        <textarea id="ai-draft" placeholder="Frage an dein Modell (Enter zum Senden, Shift+Enter Zeilenumbruch)" rows="2" maxlength="100000"></textarea>
+        <div class="actions">
+          <span class="setting-hint">Läuft direkt über deinen eingetragenen Endpunkt (SSE-Streaming).</span>
+          <button id="ai-stop" type="button" class="danger" hidden>Stopp</button>
+          <button id="ai-send" class="primary">Senden</button>
+        </div>
+      </form>
+    </section>
+    <div id="ai-room-assist" class="ai-summary-card" hidden>
+      <div class="ai-summary-head">
+        <strong id="ai-room-assist-title">KI-Zusammenfassung</strong>
+        <div>
+          <button id="ai-room-assist-post" type="button" hidden>In Raum posten</button>
+          <button id="ai-room-assist-close" type="button" aria-label="Schließen">${icon("close")}</button>
+        </div>
+      </div>
+      <div id="ai-room-assist-body" class="ai-summary-body message-body formatted"></div>
+    </div>
     <button id="jump-bottom" class="jump-bottom" type="button" aria-label="Zum Ende springen" hidden>↓ Nach unten</button>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
@@ -234,7 +272,9 @@ export const workspace = `
         <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
         <button type="button" id="record-voice" class="icon-button" aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht aufnehmen">${icon("mic")}</button>
         <button type="button" id="open-poll" class="icon-button" aria-label="Umfrage erstellen" title="Umfrage erstellen">📊</button>
+        <button type="button" id="open-checklist" class="icon-button" aria-label="Checkliste erstellen" title="Gemeinsame Checkliste">☑</button>
         <button type="button" id="insert-emoji" class="icon-button" aria-label="Emoji einfügen" title="Emoji einfügen">☺</button>
+        <button type="button" id="ai-polish-draft" class="icon-button" aria-label="Entwurf mit KI verbessern" title="Entwurf mit KI verbessern" hidden>${icon("ai")}</button>
         <select id="ephemeral-ttl" class="ephemeral-select" aria-label="Selbstlösch-Timer" title="Selbstlösch-Timer">
           <option value="0">Kein Timer</option>
           <option value="60000">1 Min.</option>
@@ -273,6 +313,20 @@ export const workspace = `
         <h4 class="list-label">Gesperrte Konten</h4>
         <ul id="banned-list" class="member-list"></ul>
       </div>
+      <div id="room-ai-host-section" class="dialog-form" hidden>
+        <h4 class="list-label">Geteilter Raum-KI-Host (@ki)</h4>
+        <label class="setting-checkbox"><input id="room-ai-host-toggle" type="checkbox"> Auf <code>@ki</code> / <code>/ki</code> verschlüsselt über meinen Endpunkt antworten</label>
+        <select id="room-ai-host-profile" aria-label="KI-Profil für diesen Raum"></select>
+      </div>
+    </aside>
+    <aside id="scratchpad-panel" class="side-panel" aria-label="Gemeinsame Raum-Notizen" hidden>
+      <header class="dialog-head"><h3>Raum-Notizen (E2EE)</h3><button id="close-scratchpad" type="button" class="icon-button" aria-label="Notizen schließen">${icon("close")}</button></header>
+      <p id="scratchpad-meta" class="setting-hint">Geteilt &amp; Ende-zu-Ende-verschlüsselt im Raum synchronisiert.</p>
+      <form id="scratchpad-form" class="dialog-form" style="flex:1">
+        <label>Titel<input id="scratchpad-title" maxlength="120" value="Raum-Notizen"></label>
+        <textarea id="scratchpad-body" class="scratchpad-textarea" placeholder="Gemeinsame Notizen, Links, Snippets …" maxlength="28000"></textarea>
+        <button class="primary">Verschlüsselt speichern</button>
+      </form>
     </aside>
     <aside id="media-panel" class="side-panel" aria-label="Geteilte Medien" hidden>
       <header class="dialog-head"><h3>Geteilte Medien</h3><button id="close-media" type="button" class="icon-button" aria-label="Medienbibliothek schließen">${icon("close")}</button></header>
@@ -313,6 +367,73 @@ export const workspace = `
       <button class="primary">Umfrage senden</button>
     </form>
   </dialog>
+  <dialog id="checklist-dialog" aria-labelledby="checklist-dialog-title">
+    <header class="dialog-head"><h2 id="checklist-dialog-title">Gemeinsame Checkliste (E2EE)</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <form id="checklist-form" class="dialog-form">
+      <label>Titel<input id="checklist-title" maxlength="180" required placeholder="z. B. Release-Check"></label>
+      <label>Punkte (einer pro Zeile)<textarea id="checklist-items" class="checklist-items-input" required placeholder="Build prüfen&#10;Tests starten&#10;Tag setzen"></textarea></label>
+      <button class="primary">Checkliste senden</button>
+    </form>
+  </dialog>
+  <dialog id="llm-settings-dialog" aria-labelledby="llm-settings-title">
+    <header class="dialog-head"><h2 id="llm-settings-title">KI-Endpunkte (Hermes / Ollama / OpenAI)</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <div class="preset-list" style="margin-bottom:.75rem">
+      <button type="button" data-llm-preset="hermes">Hermes / OpenRouter</button>
+      <button type="button" data-llm-preset="ollama">Ollama Lokal</button>
+      <button type="button" data-llm-preset="lmstudio">LM Studio</button>
+      <button type="button" data-llm-preset="custom">Eigener Endpunkt</button>
+    </div>
+    <ul id="llm-profile-list" class="snippet-list"></ul>
+    <form id="llm-profile-form" class="dialog-form">
+      <input id="llm-id" type="hidden">
+      <label>Profilname<input id="llm-name" required maxlength="80" placeholder="Mein Hermes"></label>
+      <label>Endpunkt-URL (OpenAI-kompatibel /v1)<input id="llm-url" type="url" required placeholder="http://127.0.0.1:11434/v1"></label>
+      <div class="accent-picker-row">
+        <label style="flex:1">API-Key (optional, sicher im Tresor)<input id="llm-key" type="password" placeholder="Optionaler Bearer Key"></label>
+        <button id="llm-clear-key" type="button" hidden>Key löschen</button>
+      </div>
+      <div class="accent-picker-row">
+        <label style="flex:1">Modell-ID<input id="llm-model" required maxlength="200" placeholder="hermes-3-llama-3.1-70b"></label>
+        <button id="llm-fetch-models" type="button">Modelle laden</button>
+      </div>
+      <select id="llm-model-select" aria-label="Geladene Modelle" hidden></select>
+      <div class="custom-appearance-grid">
+        <label>Whisper-Modell (optional)<input id="llm-whisper-model" maxlength="120" placeholder="whisper-1"></label>
+        <label>Temperatur<input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+      </div>
+      <label>Max. Tokens<input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
+      <label>System-Prompt<textarea id="llm-system-prompt" rows="2" maxlength="8000" placeholder="Optionaler Standard-Prompt …"></textarea></label>
+      <button class="primary">Endpunkt speichern</button>
+    </form>
+    <p id="llm-settings-status" class="setting-hint" role="status"></p>
+  </dialog>
+  <dialog id="command-palette" aria-label="Schnellbefehle">
+    <input id="command-palette-input" type="text" placeholder="Raum, Kontakt, KI-Chat oder Befehl suchen …" autocomplete="off">
+    <div id="command-palette-list"></div>
+  </dialog>
+  <dialog id="image-editor-dialog" aria-labelledby="image-editor-title">
+    <header class="dialog-head"><h2 id="image-editor-title">Bild bearbeiten</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <div class="segmented" aria-label="Werkzeuge">
+      <button type="button" data-editor-tool="pixelate" aria-pressed="true">Verpixeln</button>
+      <button type="button" data-editor-tool="draw" aria-pressed="false">Markieren</button>
+      <button type="button" data-editor-tool="crop" aria-pressed="false">Zuschneiden</button>
+    </div>
+    <div class="image-editor-stage"><canvas id="image-editor-canvas"></canvas></div>
+    <div class="actions">
+      <button id="image-editor-undo" type="button">Rückgängig</button>
+      <span class="ai-head-spacer"></span>
+      <button id="image-editor-save" type="button" class="primary">Änderung übernehmen</button>
+    </div>
+  </dialog>
+  <div id="app-lock-overlay" class="app-lock-overlay" hidden>
+    <form id="app-lock-form" class="app-lock-card">
+      <h2>KoalaChat gesperrt</h2>
+      <p class="setting-hint">Gib deine lokale PIN ein, um die Oberfläche zu entsperren.</p>
+      <label>PIN<input id="app-lock-pin" type="password" inputmode="numeric" required placeholder="PIN eingeben"></label>
+      <button class="primary">Entsperren</button>
+      <p id="app-lock-error" class="login-status" role="status"></p>
+    </form>
+  </div>
   <dialog id="create-dialog" aria-labelledby="compose-title">
     <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><button id="open-self-chat" type="button">Notizen an mich</button><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
     <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">

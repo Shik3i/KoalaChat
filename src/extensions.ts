@@ -14,6 +14,7 @@ export const builtinSlashCommands: readonly SlashCommand[] = [
   { trigger: "table", description: "Fügt eine Markdown-Tabelle ein", builtin: true },
   { trigger: "location", description: "Standort senden: /location 52.52,13.40 Berlin", builtin: true },
   { trigger: "poll", description: "Umfrage starten: /poll Frage | A | B", builtin: true },
+  { trigger: "todo", description: "Checkliste senden: /todo Titel | Punkt 1 | Punkt 2", builtin: true },
 ];
 
 export function parseSlashSnippets(value: unknown): SlashSnippet[] {

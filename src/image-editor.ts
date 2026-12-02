@@ -1,0 +1,179 @@
+export type ImageEditorOptions = {
+  name: string;
+  bytes: Uint8Array;
+  mime: string;
+  onSave: (editedBytes: Uint8Array, mime: string) => Promise<void>;
+  onError: (message: string) => void;
+};
+
+type Tool = "pixelate" | "draw" | "crop";
+
+function pixelateRegion(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) {
+  const block = 14;
+  const startX = Math.max(0, Math.floor((x - radius) / block) * block);
+  const startY = Math.max(0, Math.floor((y - radius) / block) * block);
+  const endX = Math.min(ctx.canvas.width, Math.ceil((x + radius) / block) * block);
+  const endY = Math.min(ctx.canvas.height, Math.ceil((y + radius) / block) * block);
+  for (let bx = startX; bx < endX; bx += block) {
+    for (let by = startY; by < endY; by += block) {
+      const w = Math.min(block, ctx.canvas.width - bx);
+      const h = Math.min(block, ctx.canvas.height - by);
+      const sample = ctx.getImageData(bx + Math.floor(w / 2), by + Math.floor(h / 2), 1, 1).data;
+      ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`;
+      ctx.fillRect(bx, by, w, h);
+    }
+  }
+}
+
+export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
+  const dialog = document.getElementById("image-editor-dialog") as HTMLDialogElement | null;
+  const canvas = document.getElementById("image-editor-canvas") as HTMLCanvasElement | null;
+  if (!dialog || !canvas) return;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+
+  const blob = new Blob([new Uint8Array(opts.bytes)], { type: opts.mime });
+  const objectUrl = URL.createObjectURL(blob);
+  const img = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("Bild konnte nicht geladen werden."));
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  canvas.width = img.naturalWidth || 640;
+  canvas.height = img.naturalHeight || 480;
+  ctx.drawImage(img, 0, 0);
+
+  let tool: Tool = "pixelate";
+  const history: ImageData[] = [];
+  const pushHistory = () => {
+    history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    if (history.length > 12) history.shift();
+  };
+
+  const titleEl = document.getElementById("image-editor-title");
+  if (titleEl) titleEl.textContent = `Bild bearbeiten · ${opts.name}`;
+
+  const toolButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-editor-tool]"));
+  const syncTools = () => {
+    for (const btn of toolButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.editorTool === tool));
+    }
+  };
+  for (const btn of toolButtons) {
+    btn.onclick = () => {
+      tool = (btn.dataset.editorTool as Tool) || "pixelate";
+      syncTools();
+    };
+  }
+  syncTools();
+
+  const undoBtn = document.getElementById("image-editor-undo") as HTMLButtonElement | null;
+  if (undoBtn) {
+    undoBtn.onclick = () => {
+      const prev = history.pop();
+      if (!prev) return;
+      canvas.width = prev.width;
+      canvas.height = prev.height;
+      ctx.putImageData(prev, 0, 0);
+    };
+  }
+
+  const coords = (event: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width ? canvas.width / rect.width : 1;
+    const scaleY = rect.height ? canvas.height / rect.height : 1;
+    return { x: (event.clientX - rect.left) * scaleX, y: (event.clientY - rect.top) * scaleY };
+  };
+
+  let active = false;
+  let cropStart: { x: number; y: number } | undefined;
+  let preCropSnapshot: ImageData | undefined;
+
+  canvas.onpointerdown = (event) => {
+    active = true;
+    pushHistory();
+    const pt = coords(event);
+    if (tool === "pixelate") {
+      pixelateRegion(ctx, pt.x, pt.y, Math.max(18, Math.round(canvas.width * 0.03)));
+    } else if (tool === "draw") {
+      ctx.strokeStyle = "#ff5b7f";
+      ctx.lineWidth = Math.max(4, Math.round(canvas.width * 0.008));
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y);
+    } else if (tool === "crop") {
+      cropStart = pt;
+      preCropSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    }
+  };
+
+  canvas.onpointermove = (event) => {
+    if (!active) return;
+    const pt = coords(event);
+    if (tool === "pixelate") {
+      pixelateRegion(ctx, pt.x, pt.y, Math.max(18, Math.round(canvas.width * 0.03)));
+    } else if (tool === "draw") {
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+    } else if (tool === "crop" && cropStart && preCropSnapshot) {
+      ctx.putImageData(preCropSnapshot, 0, 0);
+      ctx.save();
+      ctx.strokeStyle = "#bbacf9";
+      ctx.lineWidth = Math.max(2, Math.round(canvas.width * 0.004));
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(
+        Math.min(cropStart.x, pt.x), Math.min(cropStart.y, pt.y),
+        Math.abs(pt.x - cropStart.x), Math.abs(pt.y - cropStart.y),
+      );
+      ctx.restore();
+    }
+  };
+
+  const finishStroke = (event: PointerEvent) => {
+    if (!active) return;
+    active = false;
+    if (tool === "crop" && cropStart && preCropSnapshot) {
+      const pt = coords(event);
+      ctx.putImageData(preCropSnapshot, 0, 0);
+      const sx = Math.max(0, Math.round(Math.min(cropStart.x, pt.x)));
+      const sy = Math.max(0, Math.round(Math.min(cropStart.y, pt.y)));
+      const sw = Math.min(canvas.width - sx, Math.round(Math.abs(pt.x - cropStart.x)));
+      const sh = Math.min(canvas.height - sy, Math.round(Math.abs(pt.y - cropStart.y)));
+      cropStart = undefined;
+      preCropSnapshot = undefined;
+      if (sw >= 24 && sh >= 24) {
+        const region = ctx.getImageData(sx, sy, sw, sh);
+        canvas.width = sw;
+        canvas.height = sh;
+        ctx.putImageData(region, 0, 0);
+      }
+    }
+  };
+  canvas.onpointerup = finishStroke;
+  canvas.onpointercancel = () => { active = false; cropStart = undefined; preCropSnapshot = undefined; };
+
+  const saveBtn = document.getElementById("image-editor-save") as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      saveBtn.disabled = true;
+      try {
+        const outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (!outBlob) throw new Error("Bildexport fehlgeschlagen.");
+        await opts.onSave(new Uint8Array(await outBlob.arrayBuffer()), "image/png");
+        dialog.close();
+      } catch (err) {
+        opts.onError(err instanceof Error ? err.message : "Bild konnte nicht gespeichert werden.");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+  }
+
+  dialog.showModal();
+}

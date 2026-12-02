@@ -35,6 +35,8 @@ const wallpaperGradients: Record<Preferences["chatWallpaper"], string> = {
   aurora: "radial-gradient(circle at 18% 20%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 52%), radial-gradient(circle at 82% 78%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 48%)",
   dots: "radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 1px, transparent 1px)",
   warm: "linear-gradient(140deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, #e08d4f 10%, transparent))",
+  grid: "linear-gradient(to right, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px)",
+  mesh: "radial-gradient(at 15% 15%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 50%), radial-gradient(at 88% 25%, color-mix(in srgb, #52b7ff 14%, transparent), transparent 48%), radial-gradient(at 55% 88%, color-mix(in srgb, #e06ca8 12%, transparent), transparent 55%)",
 };
 
 export function applyThemeV2(prefs: Preferences) {
@@ -42,11 +44,15 @@ export function applyThemeV2(prefs: Preferences) {
   const style = root.style;
   root.dataset.wallpaper = prefs.chatWallpaper;
   root.dataset.fontFamily = prefs.fontFamily;
+  root.dataset.codeFont = prefs.codeFont;
+  root.dataset.reduceMotion = String(prefs.reduceMotion);
   setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
   setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
   setOrRemove(style, "--custom-page", prefs.customBg);
   setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
   style.setProperty("--wallpaper-dim", String(Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100));
+  if (prefs.bubbleRadius >= 4) style.setProperty("--round", `${prefs.bubbleRadius}px`);
+  else style.removeProperty("--round");
 
   for (const oldKey of appliedCustomVarKeys) style.removeProperty(oldKey);
   appliedCustomVarKeys.clear();

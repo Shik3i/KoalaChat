@@ -73,6 +73,7 @@ export function profileKeys({ baseUrl, userId, deviceId }: Session) {
     state: "state-" + device,
     cache: "cache-" + device,
     index: "index-" + device,
+    llm: "llm-" + device,
     drafts: "drafts-" + digest([baseUrl, userId]),
   };
 }

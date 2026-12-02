@@ -1,6 +1,7 @@
+import type { ChecklistSummary, ScratchpadState } from "./collab";
 import type { PollInfo } from "./polls";
 
-export type { PollInfo };
+export type { ChecklistSummary, PollInfo, ScratchpadState };
 
 export type ReactionSummary = {
   key: string;
@@ -58,11 +59,12 @@ export type Message = {
   readBy?: string[];
   reactions?: ReactionSummary[];
   poll?: PollInfo;
+  checklist?: ChecklistSummary;
   geoUri?: string;
   expiresAt?: number;
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
-    audioType?: string; durationMs?: number; width?: number; height?: number;
+    audioType?: string; videoType?: string; durationMs?: number; width?: number; height?: number;
   };
 };
 
@@ -100,6 +102,7 @@ export type Conversation = {
   privateReadTarget?: string;
   readPosition?: string;
   readPositionTarget?: string;
+  scratchpad?: ScratchpadState;
   messages: Message[];
 };
 
@@ -125,6 +128,7 @@ export interface ChatProvider extends Connector {
 export const attachmentLimit = 25 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const audioTypes = new Set(["audio/ogg", "audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/aac"]);
+const videoTypes = new Set(["video/mp4", "video/webm", "video/ogg"]);
 
 export function supportedImageType(mime: unknown): string | undefined {
   return typeof mime === "string" && imageTypes.has(mime) ? mime : undefined;
@@ -134,6 +138,12 @@ export function supportedAudioType(mime: unknown): string | undefined {
   if (typeof mime !== "string") return undefined;
   const base = mime.split(";")[0].trim().toLowerCase();
   return audioTypes.has(base) ? base : undefined;
+}
+
+export function supportedVideoType(mime: unknown): string | undefined {
+  if (typeof mime !== "string") return undefined;
+  const base = mime.split(";")[0].trim().toLowerCase();
+  return videoTypes.has(base) ? base : undefined;
 }
 
 export type SelectedAttachment = { name: string; mime: string; size: number };
@@ -235,6 +245,9 @@ export interface Connector {
   searchPublicRooms?(term: string): Promise<PublicRoomSummary[]>;
   openSelfChat?(): Promise<string>;
   loadThreadHistory?(roomId: string, threadRootId: string): Promise<void>;
+  startChecklist?(roomId: string, title: string, items: string[]): Promise<void>;
+  toggleChecklistItem?(roomId: string, checklistEventId: string, itemId: string, checked: boolean): Promise<void>;
+  saveScratchpad?(roomId: string, title: string, content: string): Promise<void>;
 }
 
 export class TooLarge extends Error {}
