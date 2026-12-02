@@ -42,4 +42,18 @@ node scripts/benchmark-timeline.mjs --profile
 | 5-MiB-Anhang aus dem Tresor lesen | 20,9 ms | 22,7 ms |
 | Gespeicherten Offline-Cache über Electron-IPC lesen | 0,45 ms | 0,70 ms |
 
-Der verschlüsselte Timeline-Cache belegte 54.729 Byte. Ein Offline-Neustart vom Prozessstart bis zur sichtbaren Cache-Anzeige dauerte 670,5 ms. Die nächste Startprofilierung sollte den Anteil von Electron-Start und Sitzungsinitialisierung messen. Die nächste Anhangsmessung kann Tresor-IPC, Verschlüsselung und Netzwerktransfer getrennt erfassen. Die gemessene lokale Suche bleibt für geladene Nachrichten flüssig. Ein Index wird für die Abdeckung älterer verschlüsselter Verläufe benötigt.
+Der verschlüsselte Timeline-Cache belegte 54.729 Byte. Ein Offline-Neustart vom Prozessstart bis zur sichtbaren Cache-Anzeige dauerte 670,5 ms.
+
+## Aktuelle Audit-Messung (2. Dezember 2026, mit Code-Splitting, LLM-Workspace & Motion-System)
+
+Gemessen nach Einführung von `vite.config.ts` Vendor-Code-Splitting (`index` Main-Bundle **299,56 kB / 88,26 kB gzip**, `image-editor` lazy `3,38 kB`), memoisiertem Keyword-Matching und dem 2026-`@starting-style`-Motion-System:
+
+| Messstrecke | Median | p95 | Gerenderte Zeilen / Größe |
+| --- | ---: | ---: | --- |
+| Raumwechsel 100 Nachrichten (`--check` / `--profile`) | 41,15 ms / 45,00 ms | 57,80 ms / 49,50 ms | 100 |
+| Raumwechsel 1.000 Nachrichten (`--check` / `--profile`) | 22,55 ms / 24,85 ms | 31,00 ms / 30,60 ms | 6 |
+| Raumwechsel 5.000 Nachrichten (`--check` / `--profile`) | **23,20 ms / 22,15 ms** | 24,70 ms / 29,50 ms | 7 |
+| Synapse-Labor 5.000 E2EE Megolm-Events (`benchmark-encrypted-timeline.mjs`) | **33,55 ms** | 59,80 ms | — |
+| Lokale Suche über 6.100 Nachrichten (`--profile`) | 17,20 ms | 20,60 ms | — |
+| 5-MiB-Anhang in Tresor schreiben / lesen (`--profile`) | 45,10 ms / 23,05 ms | 53,50 ms / 26,40 ms | — |
+| Gespeicherter Offline-Cache lesen (`--profile`) | **0,50 ms** | 8,40 ms | 58.261 Byte (Start: 837,8 ms) |

@@ -95,7 +95,12 @@ export function createLlmController(opts: {
       profiles[0];
   };
 
-  const streamProfile = (profile: PublicLlmProfile, messages: LlmChatMessage[], callbacks: Omit<StreamTarget, "buffer">): string => {
+  const streamProfile = (
+    profile: PublicLlmProfile,
+    messages: LlmChatMessage[],
+    callbacks: Omit<StreamTarget, "buffer">,
+    overrides?: { maxTokens?: number },
+  ): string => {
     if (!opts.platform.llmStream) {
       callbacks.onError("KI-Streaming ist nur in der Desktop-App verfügbar.");
       return "";
@@ -107,7 +112,7 @@ export function createLlmController(opts: {
       profileId: profile.id,
       messages,
       temperature: profile.temperature,
-      maxTokens: profile.maxTokens,
+      maxTokens: overrides?.maxTokens ?? profile.maxTokens,
     }).catch((err) => {
       if (activeStreams.delete(requestId)) {
         callbacks.onError(err instanceof Error ? err.message : "KI-Anfrage fehlgeschlagen.");
@@ -659,7 +664,8 @@ export function createLlmController(opts: {
     async handleRoomHostTrigger(room: Conversation, triggerMsg: Message, owner: Connector) {
       const cfg = vaultData.hostRooms[room.id];
       if (!cfg?.enabled || !room.canSend || room.unencrypted) return;
-      if (triggerMsg.sender === owner.account || triggerMsg.missingKeys) return;
+      if (triggerMsg.sender === owner.account || triggerMsg.missingKeys || triggerMsg.encrypted === false) return;
+      if (owner.ignoredUsers?.().includes(triggerMsg.sender)) return;
       if (processedHostEvents.has(triggerMsg.id)) return;
       const body = triggerMsg.body.trim();
       const match = /^(?:@ki\b:?|\/ki\b)\s*([\s\S]+)$/iu.exec(body);
@@ -694,7 +700,7 @@ export function createLlmController(opts: {
         streamProfile(profile, messages, {
           onDelta: () => {},
           onDone: (full) => {
-            const answer = (parseThinkBlocks(full).answer || full).trim();
+            const answer = (parseThinkBlocks(full).answer || full).trim().slice(0, 12_000);
             const payload = `**🤖 ${profile.name} (${profile.model}):**\n\n${answer}`;
             void owner.send({
               id: crypto.randomUUID(),
@@ -706,7 +712,7 @@ export function createLlmController(opts: {
             }, async () => {}).finally(resolve);
           },
           onError: () => resolve(),
-        });
+        }, { maxTokens: Math.min(profile.maxTokens, 1536) });
       });
     },
     reset() {

@@ -5,7 +5,6 @@ import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type 
 import { matchingMentions } from "./mentions";
 import { format, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
-import { openImageEditor } from "./image-editor";
 import { createLlmController, type LlmController } from "./llm-ui";
 import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
@@ -94,6 +93,8 @@ let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
 let llmUi: LlmController;
 let commandPalette: { open: () => void };
 let appLocked = false;
+let failedPinAttempts = 0;
+let pinLockoutUntil = 0;
 let lastActivityAt = Date.now();
 const knownHostMessageIds = new Set<string>();
 const hostSeededRooms = new Set<string>();
@@ -395,7 +396,10 @@ async function open(session: Session) {
   } as unknown as Connector;
   attachmentQueue = new AttachmentQueue(platform, routeConnector, stateKey, state.attachments ??= {}, persist, updateControls,
     (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)),
-    (item, saveEdited) => openImageEditor({ ...item, onSave: saveEdited, onError: status }));
+    async (item, saveEdited) => {
+      const { openImageEditor } = await import("./image-editor");
+      await openImageEditor({ ...item, onSave: saveEdited, onError: status });
+    });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector);
@@ -1100,18 +1104,32 @@ async function open(session: Session) {
   };
   element<HTMLFormElement>("app-lock-form").onsubmit = async (event) => {
     event.preventDefault();
+    const err = element("app-lock-error");
+    if (Date.now() < pinLockoutUntil) {
+      err.textContent = "Zu viele Fehlversuche. Bitte kurz warten.";
+      return;
+    }
     const expected = state.preferences?.lockPinHash;
     const input = element<HTMLInputElement>("app-lock-pin");
-    const err = element("app-lock-error");
     if (!expected || await hashPin(input.value.trim()) === expected) {
       appLocked = false;
+      failedPinAttempts = 0;
+      pinLockoutUntil = 0;
       lastActivityAt = Date.now();
       input.value = "";
       err.textContent = "";
+      setWorkspaceInert(false);
       element("app-lock-overlay").hidden = true;
       return;
     }
-    err.textContent = "Falsche PIN.";
+    failedPinAttempts++;
+    if (failedPinAttempts >= 5) {
+      pinLockoutUntil = Date.now() + 3000;
+      failedPinAttempts = 0;
+      err.textContent = "Falsche PIN · 3 Sek. Sperre.";
+    } else {
+      err.textContent = "Falsche PIN.";
+    }
     input.select();
   };
   element<HTMLFormElement>("poll-form").onsubmit = async (event) => {
@@ -1474,9 +1492,19 @@ function changeView(next: View) {
   void persist().catch(() => status("Ansicht konnte nicht gespeichert werden."));
 }
 
+function setWorkspaceInert(inert: boolean) {
+  for (const node of document.querySelectorAll<HTMLElement>(".sidebar, .conversation")) {
+    node.inert = inert;
+  }
+}
+
 function lockApp() {
   if (!state.preferences?.lockPinHash) return;
+  for (const openDialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
+    openDialog.close();
+  }
   appLocked = true;
+  setWorkspaceInert(true);
   element("app-lock-error").textContent = "";
   element<HTMLInputElement>("app-lock-pin").value = "";
   element("app-lock-overlay").hidden = false;
@@ -2262,7 +2290,7 @@ function render() {
         continue;
       }
       const cfg = llmUi.getRoomHostConfig(room.id);
-      for (const msg of room.messages) {
+      for (const msg of room.messages.slice(-5)) {
         if (knownHostMessageIds.has(msg.id)) continue;
         knownHostMessageIds.add(msg.id);
         if (cfg?.enabled) {
@@ -3198,6 +3226,7 @@ function renderMessage(room: string, message: Message, quoted?: Message, grouped
       const lower = msg.body.toLocaleLowerCase("de");
       return kwTerms.some((kw) => lower.includes(kw));
     },
+    isRoomEncrypted: (targetRoom) => !roomList.find((r) => r.id === targetRoom)?.unencrypted,
     openExternalLink: (url) => {
       void platform.openLink(url).catch(() => status("Link konnte nicht geöffnet werden."));
     },
@@ -3383,6 +3412,9 @@ async function forgetSession() {
   resetVoiceRecorder();
   llmUi?.reset();
   appLocked = false;
+  failedPinAttempts = 0;
+  pinLockoutUntil = 0;
+  setWorkspaceInert(false);
   if (outboxTimerId !== undefined) {
     clearInterval(outboxTimerId);
     outboxTimerId = undefined;

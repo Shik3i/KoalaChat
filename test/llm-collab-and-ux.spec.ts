@@ -10,7 +10,7 @@ import { parseThinkBlocks } from "../src/llm";
 import { parsePreferences } from "../src/preferences";
 
 const require = createRequire(import.meta.url);
-const { normalizeLlmBaseUrl } = require("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
+const { fetchLlmModels, normalizeLlmBaseUrl } = require("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
 
 test("LLM URL normalization, <think> parser, collab LWW reducers, command palette scoring, and customization preferences work reliably", () => {
   expect(normalizeLlmBaseUrl("https://api.example.org/v1/chat/completions/")).toBe("https://api.example.org/v1");
@@ -75,9 +75,19 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname.endsWith("/redirect_test/models")) {
+        res.writeHead(302, { Location: `http://127.0.0.1:${llmPort}/v1/models` }).end();
+        return;
+      }
       if (req.method === "GET" && url.pathname.endsWith("/models")) {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
           data: [{ id: "hermes-3-llama-3.1-70b" }, { id: "whisper-large-v3" }],
+        }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/audio/transcriptions")) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          text: "Transkribierter Sprachtest",
         }));
         return;
       }
@@ -184,6 +194,13 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
         mediaStore.set(id, raw);
         return reply({ content_uri: `mxc://koalachat.test/${id}` });
       }
+      const mediaDownload = url.pathname.match(/\/download\/koalachat\.test\/([^/]+)/);
+      if (req.method === "GET" && mediaDownload) {
+        const bytes = mediaStore.get(decodeURIComponent(mediaDownload[1]));
+        if (!bytes) return reply({ errcode: "M_NOT_FOUND", error: "missing" }, 404);
+        res.writeHead(200, { "access-control-allow-origin": "*", "content-type": "application/octet-stream" }).end(bytes);
+        return;
+      }
       if (req.method === "POST" && url.pathname === "/_koala_test/trigger_ki") {
         queue(encRoom, {
           event_id: "$bob-ki-" + (++seq),
@@ -258,9 +275,14 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
   const matrixPort = (matrixServer.address() as { port: number }).port;
 
   const profile = await mkdtemp(join(tmpdir(), "koalachat-llm-"));
-  const desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+  const desktop = await _electron.launch({
+    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "."],
+    env: { ...process.env, KOALA_LAB_PROFILE: profile },
+  });
 
   try {
+    // Security check: LLM endpoint fetch rejects HTTP redirects (SEC-NEW-01)
+    await expect(fetchLlmModels(`http://127.0.0.1:${llmPort}/redirect_test`, "sk-local-test-secret")).rejects.toThrow();
     const page = await desktop.firstWindow();
     await page.getByLabel("Homeserver").fill(`http://127.0.0.1:${matrixPort}`);
     await page.getByLabel("Benutzername").fill("alice");
@@ -310,9 +332,30 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#room-ai-host-toggle").check();
     await page.locator("#close-members").click();
 
+    // SEC-NEW-03: Unencrypted message injected into an encrypted room shows warning badge and MUST NOT trigger @ki host
     await fetch(`http://127.0.0.1:${matrixPort}/_koala_test/trigger_ki`, { method: "POST" });
-    await expect(page.locator("#timeline")).toContainText("Mein Hermes", { timeout: 20_000 });
-    expect(chatPrompts.some((p) => p.includes("Hallo Hermes"))).toBe(true);
+    await expect(page.locator("#timeline article", { hasText: "Hallo Hermes" }).locator(".unencrypted-event-badge"))
+      .toContainText("Unverschlüsselt", { timeout: 15_000 });
+    await page.waitForTimeout(300);
+    expect(chatPrompts.some((p) => p.includes("Hallo Hermes"))).toBe(false);
+
+    // Voice note speed + local Whisper transcription + encrypted inline video
+    await page.locator("#record-voice").click();
+    await expect(page.locator("#voice-recorder-bar")).toBeVisible();
+    await page.waitForTimeout(350);
+    await page.locator("#voice-stop").click();
+    await page.locator("#voice-send").click();
+    await expect(page.locator("#timeline .voice-player")).toBeVisible({ timeout: 20_000 });
+    await page.locator("#timeline .voice-speed").click();
+    await expect(page.locator("#timeline .voice-speed")).toHaveText("1.5×");
+    await page.locator("#timeline .voice-transcribe").click();
+    await expect(page.locator("#timeline .voice-transcript")).toContainText("Transkribierter Sprachtest", { timeout: 15_000 });
+
+    const videoChooser = page.waitForEvent("filechooser");
+    await page.locator("#add-attachments").click();
+    await (await videoChooser).setFiles({ name: "clip.webm", mimeType: "video/webm", buffer: Buffer.from("WEBM-TEST-DATA") });
+    await page.locator('#attachment-queue li:has-text("clip.webm") button:has-text("Datei senden")').click();
+    await expect(page.locator("#timeline .video-player-card")).toBeVisible({ timeout: 15_000 });
 
     // Checklist creation + toggle
     await page.locator("#open-checklist").click();
@@ -334,7 +377,19 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     expect(encryptedSends.length).toBeGreaterThan(0);
     expect(encryptedSends.every((s) => s.type === "m.room.encrypted")).toBe(true);
 
-    // Image editor pre-upload
+    // Image editor pre-upload + SEC-NEW-02 decompression bomb guard
+    const bombPng = Buffer.alloc(64);
+    Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(bombPng, 0);
+    bombPng.writeUInt32BE(20000, 16);
+    bombPng.writeUInt32BE(20000, 20);
+    const bombChooser = page.waitForEvent("filechooser");
+    await page.locator("#add-attachments").click();
+    await (await bombChooser).setFiles({ name: "bomb.png", mimeType: "image/png", buffer: bombPng });
+    await page.locator('#attachment-queue li:has-text("bomb.png") button:has-text("Bild bearbeiten")').click();
+    await expect(page.locator("#send-status")).toContainText("Sicherheitslimit");
+    await expect(page.locator("#image-editor-dialog")).toBeHidden();
+    await page.locator('#attachment-queue li:has-text("bomb.png") button:has-text("Eintrag entfernen")').click();
+
     const tinyPng = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADklEQVQI12NgQAX/GRgAAwAA//8DAPsAAgD5l2R5AAAAAElFTkSuQmCC",
       "base64",
@@ -350,7 +405,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#image-editor-dialog")).toBeHidden();
     await expect(page.locator("#attachment-queue")).toContainText("Wartet");
 
-    // 4. Command Palette + PIN Lock overlay
+    // 4. Command Palette + PIN Lock overlay (with top-layer dialog close + 5-try brute-force backoff)
     await page.keyboard.press("Control+p");
     await expect(page.locator("#command-palette")).toBeVisible();
     await page.locator("#command-palette-input").fill("KI-Workspace");
@@ -359,9 +414,13 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
 
     await page.keyboard.press("Control+l");
     await expect(page.locator("#app-lock-overlay")).toBeVisible();
-    await page.locator("#app-lock-pin").fill("9999");
-    await page.locator("#app-lock-form button.primary").click();
-    await expect(page.locator("#app-lock-error")).toContainText("Falsche PIN");
+    await expect(page.locator(".sidebar")).toHaveAttribute("inert", "");
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await page.locator("#app-lock-pin").fill("9999");
+      await page.locator("#app-lock-form button.primary").click();
+    }
+    await expect(page.locator("#app-lock-error")).toContainText("3 Sek. Sperre");
+    await page.waitForTimeout(3100);
     await page.locator("#app-lock-pin").fill("1234");
     await page.locator("#app-lock-form button.primary").click();
     await expect(page.locator("#app-lock-overlay")).toBeHidden();

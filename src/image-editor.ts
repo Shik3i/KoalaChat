@@ -1,3 +1,5 @@
+import { checkImageDimensions } from "./qr-image-size";
+
 export type ImageEditorOptions = {
   name: string;
   bytes: Uint8Array;
@@ -26,6 +28,12 @@ function pixelateRegion(ctx: CanvasRenderingContext2D, x: number, y: number, rad
 }
 
 export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
+  try {
+    checkImageDimensions(opts.bytes);
+  } catch {
+    opts.onError("Bildabmessungen überschreiten das Sicherheitslimit.");
+    return;
+  }
   const dialog = document.getElementById("image-editor-dialog") as HTMLDialogElement | null;
   const canvas = document.getElementById("image-editor-canvas") as HTMLCanvasElement | null;
   if (!dialog || !canvas) return;

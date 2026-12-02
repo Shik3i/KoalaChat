@@ -47,6 +47,7 @@ export type Message = {
   timestamp: number;
   body: string;
   html?: string;
+  encrypted?: boolean;
   missingKeys?: boolean;
   trustIssue?: "recipient" | "sender" | "unknown-sender" | "identity";
   replyTo?: string;
@@ -64,7 +65,8 @@ export type Message = {
   expiresAt?: number;
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
-    audioType?: string; videoType?: string; durationMs?: number; width?: number; height?: number;
+    audioType?: string; videoType?: string; durationMs?: number;
+    width?: number; height?: number; previewWidth?: number; previewHeight?: number;
   };
 };
 

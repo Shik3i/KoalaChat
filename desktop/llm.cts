@@ -20,6 +20,30 @@ export type LlmChatMessage = {
 };
 
 const apiSuffixes = ["/chat/completions", "/models", "/audio/transcriptions"] as const;
+const maxJsonResponseBytes = 1_048_576;
+const maxNonStreamCompletionBytes = 2 * 1024 * 1024;
+const maxSseLineBufferChars = 256_000;
+const maxStreamTotalChars = 512_000;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let result = "";
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    totalBytes += chunk.value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error("Antwort des KI-Endpunkts überschreitet das Größenlimit.");
+    }
+    result += decoder.decode(chunk.value, { stream: true });
+  }
+  result += decoder.decode();
+  return result;
+}
 
 export function normalizeLlmBaseUrl(raw: unknown): string {
   if (typeof raw !== "string") throw new Error("Ungültige KI-Endpunkt-URL");
@@ -94,13 +118,14 @@ export async function fetchLlmModels(rawBaseUrl: unknown, apiKey: string): Promi
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const response = await fetch(`${baseUrl}/models`, {
     method: "GET",
+    redirect: "error",
     headers,
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
     throw new Error(`Modelle konnten nicht geladen werden (HTTP ${response.status}).`);
   }
-  const data = await response.json() as {
+  const data = JSON.parse(await readBoundedText(response, maxJsonResponseBytes)) as {
     data?: Array<{ id?: unknown }>;
     models?: Array<{ id?: unknown; name?: unknown }>;
   };
@@ -129,10 +154,12 @@ export async function streamLlmCompletion(opts: {
   const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(180_000)]);
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
+    redirect: "error",
     headers,
-    signal: opts.signal,
+    signal,
     body: JSON.stringify({
       model: opts.model,
       messages: opts.messages,
@@ -142,7 +169,7 @@ export async function streamLlmCompletion(opts: {
     }),
   });
   if (!response.ok) {
-    const errText = await response.text().catch(() => "");
+    const errText = await readBoundedText(response, 8192).catch(() => "");
     throw new Error(`KI-Endpunkt Fehler (HTTP ${response.status})${errText ? ": " + errText.slice(0, 180) : ""}`);
   }
   let totalChars = 0;
@@ -170,7 +197,7 @@ export async function streamLlmCompletion(opts: {
   };
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
   if (contentType.includes("application/json") || !response.body) {
-    const payload = await response.json() as {
+    const payload = JSON.parse(await readBoundedText(response, maxNonStreamCompletionBytes)) as {
       choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown } }>;
     };
     const msg = payload.choices?.[0]?.message;
@@ -209,6 +236,10 @@ export async function streamLlmCompletion(opts: {
     const chunk = await reader.read();
     if (chunk.done) break;
     buffer += decoder.decode(chunk.value, { stream: true });
+    if (buffer.length > maxSseLineBufferChars) {
+      await reader.cancel().catch(() => {});
+      throw new Error("KI-Stream-Zeile überschreitet Sicherheitslimit.");
+    }
     let newlineIndex = buffer.indexOf("\n");
     while (newlineIndex >= 0) {
       const line = buffer.slice(0, newlineIndex);
@@ -216,6 +247,10 @@ export async function streamLlmCompletion(opts: {
       if (processLine(line)) {
         done = true;
         break;
+      }
+      if (totalChars > maxStreamTotalChars) {
+        await reader.cancel().catch(() => {});
+        throw new Error("KI-Antwort überschreitet Größenlimit.");
       }
       newlineIndex = buffer.indexOf("\n");
     }
@@ -246,6 +281,7 @@ export async function transcribeLlmAudio(opts: {
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
   const response = await fetch(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
+    redirect: "error",
     headers,
     body: form,
     signal: AbortSignal.timeout(30_000),
@@ -254,9 +290,10 @@ export async function transcribeLlmAudio(opts: {
     throw new Error(`Transkription fehlgeschlagen (HTTP ${response.status}).`);
   }
   const ct = (response.headers.get("content-type") ?? "").toLowerCase();
+  const bodyText = await readBoundedText(response, maxJsonResponseBytes);
   if (ct.includes("application/json")) {
-    const data = await response.json() as { text?: unknown };
+    const data = JSON.parse(bodyText) as { text?: unknown };
     return typeof data.text === "string" ? data.text.trim() : "";
   }
-  return (await response.text()).trim();
+  return bodyText.trim();
 }

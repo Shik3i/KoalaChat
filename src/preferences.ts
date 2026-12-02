@@ -159,8 +159,14 @@ export function parsePreferences(value: unknown): Preferences {
   };
 }
 
+let lastKeywordRaw: string | undefined;
+let lastKeywordList: string[] = [];
+
 export function parseKeywordTerms(raw: string): string[] {
-  return raw.split(",").map((s) => s.trim().toLocaleLowerCase("de")).filter((s) => s.length >= 2).slice(0, 24);
+  if (raw === lastKeywordRaw) return lastKeywordList;
+  lastKeywordRaw = raw;
+  lastKeywordList = raw.split(",").map((s) => s.trim().toLocaleLowerCase("de")).filter((s) => s.length >= 2).slice(0, 24);
+  return lastKeywordList;
 }
 
 function contrastInk(hex: string): string {

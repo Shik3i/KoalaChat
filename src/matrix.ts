@@ -707,13 +707,14 @@ export class MatrixConnector implements ChatProvider {
               senders: Array.from(bucket.senders.keys()).sort(),
             })) : undefined;
           const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
-          const inputs = [id, content, sender, senderName, replyTo, missingKeys, failure, canReply, canEdit, canRemove,
+          const inputs = [id, content, sender, senderName, replyTo, event.isEncrypted(), missingKeys, failure, canReply, canEdit, canRemove,
             Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
           const message: Message = {
             id, sender, senderName, timestamp: event.getTs(),
             body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
+            encrypted: event.isEncrypted(),
             missingKeys,
             trustIssue: failure === DecryptionFailureCode.MEGOLM_KEY_WITHHELD_FOR_UNVERIFIED_DEVICE ? "recipient" :
               failure === DecryptionFailureCode.UNSIGNED_SENDER_DEVICE ? "sender" :
@@ -728,8 +729,9 @@ export class MatrixConnector implements ChatProvider {
           if (event.isEncrypted() && content.file && typeof content.body === "string") {
             const info = content.info && typeof content.info === "object" ? content.info as Record<string, unknown> : {};
             const name = typeof content.filename === "string" ? content.filename : content.body;
-            const thumbnail = info.thumbnail_info && typeof info.thumbnail_info === "object" &&
-              "mimetype" in info.thumbnail_info ? info.thumbnail_info.mimetype : undefined;
+            const thumbInfo = info.thumbnail_info && typeof info.thumbnail_info === "object"
+              ? info.thumbnail_info as Record<string, unknown> : undefined;
+            const thumbnail = thumbInfo && "mimetype" in thumbInfo ? thumbInfo.mimetype : undefined;
             const audioType = content.msgtype === MsgType.Audio
               ? (supportedAudioType(info.mimetype) ?? "audio/webm")
               : undefined;
@@ -746,6 +748,10 @@ export class MatrixConnector implements ChatProvider {
               durationMs,
               width: typeof info.w === "number" && info.w > 0 ? info.w : undefined,
               height: typeof info.h === "number" && info.h > 0 ? info.h : undefined,
+              previewWidth: typeof thumbInfo?.w === "number" && thumbInfo.w > 0 ? thumbInfo.w :
+                (typeof info.w === "number" && info.w > 0 ? info.w : undefined),
+              previewHeight: typeof thumbInfo?.h === "number" && thumbInfo.h > 0 ? thumbInfo.h :
+                (typeof info.h === "number" && info.h > 0 ? info.h : undefined),
             };
           }
           this.messageSnapshots.set(event, { inputs, message });

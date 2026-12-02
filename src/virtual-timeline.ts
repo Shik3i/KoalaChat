@@ -204,11 +204,45 @@ export class VirtualTimeline {
       const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
       const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
       const marked = message.id === this.readPosition;
+      const nextDayKey = showDay ? dayKey : "";
       let row = this.nodes.get(message.id);
-      const same = Boolean(row && row.message === message && row.quoted === quoted &&
-        row.marked === marked && row.ready === this.ready &&
-        row.dayKey === (showDay ? dayKey : "") && row.grouped === grouped);
-      if (!same || !row) {
+      const sameContent = Boolean(row && row.message === message && row.quoted === quoted && row.ready === this.ready);
+      if (sameContent && row) {
+        if (row.dayKey !== nextDayKey) {
+          const sep = row.node.querySelector<HTMLElement>(":scope > .date-separator");
+          if (nextDayKey) {
+            const label = formatDayLabel(message.timestamp);
+            if (sep) sep.textContent = label;
+            else {
+              const separator = document.createElement("div");
+              separator.className = "date-separator";
+              separator.textContent = label;
+              row.node.prepend(separator);
+            }
+          } else {
+            sep?.remove();
+          }
+          row.dayKey = nextDayKey;
+        }
+        if (row.grouped !== grouped) {
+          row.node.querySelector<HTMLElement>(":scope > article")?.classList.toggle("grouped", grouped);
+          row.grouped = grouped;
+        }
+        if (row.marked !== marked) {
+          const marker = row.node.querySelector<HTMLElement>(":scope > .read-position");
+          if (marked && !marker) {
+            const nextMarker = document.createElement("div");
+            nextMarker.className = "read-position";
+            nextMarker.textContent = "Gespeicherte Leseposition";
+            row.node.append(nextMarker);
+          } else if (!marked && marker) {
+            marker.remove();
+          }
+          row.marked = marked;
+        }
+        if (row.node !== insertBefore) this.scroller.insertBefore(row.node, insertBefore);
+        insertBefore = row.node.nextElementSibling;
+      } else {
         const node = document.createElement("div");
         node.className = "timeline-row";
         node.dataset.timelineEvent = message.id;
@@ -236,13 +270,10 @@ export class VirtualTimeline {
             replacement.focus({ preventScroll: true });
           }
         }
-        row = { node, message, quoted, marked, ready: this.ready, dayKey: showDay ? dayKey : "", grouped };
+        row = { node, message, quoted, marked, ready: this.ready, dayKey: nextDayKey, grouped };
         this.nodes.set(message.id, row);
         this.observer.observe(node);
         insertBefore = node.nextElementSibling;
-      } else {
-        if (row.node !== insertBefore) this.scroller.insertBefore(row.node, insertBefore);
-        insertBefore = row.node.nextElementSibling;
       }
     }
     this.updated();

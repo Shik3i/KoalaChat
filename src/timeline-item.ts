@@ -31,6 +31,7 @@ export type TimelineItemContext = {
   canTranscribe?: () => boolean;
   transcribeVoice?: (room: string, message: Message, container: HTMLElement) => Promise<void>;
   matchesKeyword?: (message: Message) => boolean;
+  isRoomEncrypted?: (room: string) => boolean;
   openExternalLink(url: string): void;
 };
 
@@ -72,6 +73,13 @@ export function createMessageArticle(
     exp.title = "Selbstlöschend bis " + new Date(message.expiresAt).toLocaleString("de");
     exp.textContent = "⏱";
     meta.append(exp);
+  }
+  if (context.isRoomEncrypted?.(room) && message.encrypted === false && !message.missingKeys) {
+    const warn = document.createElement("span");
+    warn.className = "unencrypted-event-badge";
+    warn.title = "Unverschlüsseltes Event in einem verschlüsselten Raum";
+    warn.textContent = "⚠ Unverschlüsselt";
+    meta.append(warn);
   }
   const date = new Date(message.timestamp);
   if (Number.isFinite(date.getTime())) {
@@ -219,6 +227,8 @@ export function createMessageArticle(
       preview.className = "inline-image-card";
       preview.setAttribute("aria-label", "Vorschau: " + attachment.name);
       preview.disabled = !connector.ready;
+      const box = document.createElement("span");
+      box.className = "inline-preview-box";
       const img = document.createElement("img");
       img.className = "inline-preview-image";
       img.alt = "";
@@ -227,24 +237,44 @@ export function createMessageArticle(
       label.textContent = "Vorschau: " + attachment.name;
       const cacheKey = `preview:${room}:${message.id}`;
       const cachedUrl = getCachedMediaUrl(cacheKey);
+      const pw = attachment.previewWidth ?? attachment.width;
+      const ph = attachment.previewHeight ?? attachment.height;
+      const shouldAutoLoad = connector.ready && context.autoLoadImages();
+      if ((cachedUrl || shouldAutoLoad) && pw && ph) {
+        const scale = Math.min(1, 310 / pw, 256 / ph);
+        box.style.width = `${Math.max(1, Math.round(pw * scale))}px`;
+        box.style.aspectRatio = `${pw} / ${ph}`;
+      }
       if (cachedUrl) {
         img.src = cachedUrl;
         img.hidden = false;
+        box.hidden = false;
       } else {
         img.hidden = true;
-        if (connector.ready && context.autoLoadImages()) {
+        box.hidden = !(shouldAutoLoad && pw && ph);
+        if (shouldAutoLoad) {
           const mime = attachment.previewType;
           void loadCachedImageUrl(cacheKey, async () => {
             const bytes = await connector.download(room, message.id, "preview");
             return { bytes, mime };
           }).then((objectUrl) => {
-            if (!objectUrl || !img.isConnected) return;
+            if (!objectUrl || !img.isConnected) {
+              if (box.isConnected) box.hidden = true;
+              return;
+            }
+            img.onload = () => {
+              img.hidden = false;
+              box.hidden = false;
+            };
+            img.onerror = () => {
+              box.hidden = true;
+            };
             img.src = objectUrl;
-            img.hidden = false;
           });
         }
       }
-      preview.append(img, label);
+      box.append(img);
+      preview.append(box, label);
       preview.onclick = () => void context.showAttachment(room, message, "preview");
       attachmentsRow.append(preview);
     }

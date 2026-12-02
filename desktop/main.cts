@@ -668,6 +668,9 @@ async function open() {
       }
     }
     const controller = new AbortController();
+    if (!llmStreams.has(requestId) && llmStreams.size >= 4) {
+      throw new Error("Zu viele parallele KI-Anfragen (max. 4).");
+    }
     llmStreams.get(requestId)?.abort();
     llmStreams.set(requestId, controller);
     const temperature = typeof opts.temperature === "number" && Number.isFinite(opts.temperature)

@@ -228,6 +228,27 @@ try {
   await expect(primary.page.locator("#send-status")).toContainText("Teilnachrichten gesendet", { timeout: 45_000 });
   await expect(peer.page.locator("#timeline article").filter({ hasText: splitEnd })).toBeVisible({ timeout: 30_000 });
 
+  console.log("6b. Testing E2EE checklist & shared scratchpad across real accounts...");
+  await primary.page.locator("#open-checklist").click();
+  await primary.page.locator("#checklist-title").fill(`Audit-${runId}`);
+  await primary.page.locator("#checklist-items").fill("Punkt Eins\nPunkt Zwei");
+  await primary.page.locator("#checklist-form button.primary").click();
+  const peerChecklist = peer.page.locator("#timeline .checklist-card").filter({ hasText: `Audit-${runId}` });
+  await expect(peerChecklist).toBeVisible({ timeout: 30_000 });
+  await expect(peerChecklist).toContainText("0 / 2 erledigt");
+  await peerChecklist.locator('input[type="checkbox"]').first().click();
+  await expect(primary.page.locator("#timeline .checklist-card").filter({ hasText: `Audit-${runId}` }))
+    .toContainText("1 / 2 erledigt", { timeout: 30_000 });
+
+  await primary.page.locator("#toggle-scratchpad").click();
+  await primary.page.locator("#scratchpad-body").fill(`Live-Notiz-${runId}`);
+  await primary.page.locator("#scratchpad-form button.primary").click();
+  await expect(primary.page.locator("#scratchpad-meta")).toContainText(primary.userId, { timeout: 30_000 });
+  await primary.page.locator("#close-scratchpad").click();
+  await peer.page.locator("#toggle-scratchpad").click();
+  await expect(peer.page.locator("#scratchpad-body")).toHaveValue(`Live-Notiz-${runId}`, { timeout: 30_000 });
+  await peer.page.locator("#close-scratchpad").click();
+
   if (allAccounts && accounts.length >= 4) {
     console.log("7. Testing 4-account encrypted group chat...");
     const groupOne = await launchClient(accounts[2]);
