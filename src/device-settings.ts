@@ -1,7 +1,6 @@
-import type { MatrixConnector } from "./matrix";
 import { bindDeviceIdentity } from "./device-identity";
-
-const lastSeenFormat = new Intl.DateTimeFormat("de", { dateStyle: "medium", timeStyle: "short" });
+import { compareText, formatDateTime, t } from "./i18n";
+import type { MatrixConnector } from "./matrix";
 
 export function bindDeviceSettings(connector: MatrixConnector, currentDevice: string, startVerification: (id: string) => void) {
   const list = document.querySelector<HTMLUListElement>("#device-list")!;
@@ -13,16 +12,16 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
   async function refresh() {
     const currentRequest = ++request;
     refreshButton.disabled = true;
-    status.textContent = "Geräte werden geladen …";
+    status.textContent = t("devices.loading");
     try {
       const devices = await connector.devices();
       if (request !== currentRequest) return;
       devices.sort((a, b) => Number(b.id === currentDevice) - Number(a.id === currentDevice) ||
-        (b.seen ?? 0) - (a.seen ?? 0) || a.id.localeCompare(b.id));
+        (b.seen ?? 0) - (a.seen ?? 0) || compareText(a.id, b.id));
       list.replaceChildren(...devices.map(deviceRow));
-      status.textContent = devices.length ? "" : "Der Homeserver meldet keine Geräte.";
+      status.textContent = devices.length ? "" : t("devices.noneReported");
     } catch {
-      if (request === currentRequest) status.textContent = "Geräte konnten nicht geladen werden.";
+      if (request === currentRequest) status.textContent = t("devices.loadFailed");
     } finally {
       if (request === currentRequest) refreshButton.disabled = false;
     }
@@ -32,21 +31,24 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     const item = document.createElement("li");
     item.dataset.deviceId = device.id;
     const heading = document.createElement("strong");
-    heading.textContent = device.id === currentDevice ? "Dieses Gerät" : "Weitere Sitzung";
+    heading.textContent = device.id === currentDevice ? t("devices.currentDevice") : t("devices.otherSession");
     const details = document.createElement("span");
-    const trust = device.verified === undefined ? "Vertrauensstatus unbekannt" : device.verified ? "Verifiziert" : "Unverifiziert";
+    const trust = device.verified === undefined ? t("devices.trustUnknown") :
+      device.verified ? t("devices.trustVerified") : t("devices.trustUnverified");
     details.textContent = device.id + " · " + trust;
-    if (device.signedByOwner) details.textContent += " · Vom Konto signiert";
+    if (device.signedByOwner) details.textContent += t("devices.signedByOwner");
     const seen = device.seen ? new Date(device.seen) : undefined;
-    if (seen && Number.isFinite(seen.getTime())) details.textContent += " · Zuletzt aktiv " + lastSeenFormat.format(seen);
+    if (seen && Number.isFinite(seen.getTime())) {
+      details.textContent += t("devices.lastSeen", { date: formatDateTime(seen, { dateStyle: "medium", timeStyle: "short" }) });
+    }
     const form = document.createElement("form");
     const name = document.createElement("input");
     name.value = device.name;
     name.required = true;
     name.maxLength = 128;
-    name.setAttribute("aria-label", "Gerätename");
+    name.setAttribute("aria-label", t("devices.deviceNameAria"));
     const submit = document.createElement("button");
-    submit.textContent = "Name speichern";
+    submit.textContent = t("devices.saveName");
     form.append(name, submit);
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -54,9 +56,9 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
       try {
         await connector.renameDevice(device.id, name.value);
         name.value = name.value.trim();
-        status.textContent = "Gerätename gespeichert.";
+        status.textContent = t("devices.nameSaved");
       } catch {
-        status.textContent = "Gerätename konnte nicht gespeichert werden.";
+        status.textContent = t("devices.nameSaveFailed");
       } finally {
         name.disabled = submit.disabled = false;
       }
@@ -65,7 +67,7 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     if (device.id !== currentDevice) {
       const verify = document.createElement("button");
       verify.type = "button";
-      verify.textContent = "Gerät verifizieren";
+      verify.textContent = t("devices.verifyDevice");
       verify.onclick = () => startVerification(device.id);
       item.append(verify);
       bindRevocation(item, device.id, device.name);
@@ -77,19 +79,19 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     const revoke = document.createElement("button");
     revoke.type = "button";
     revoke.className = "danger";
-    revoke.textContent = "Sitzung widerrufen";
+    revoke.textContent = t("devices.revokeSession");
     const form = document.createElement("form");
     form.hidden = true;
     const password = document.createElement("input");
     password.type = "password";
     password.autocomplete = "current-password";
     password.required = true;
-    password.setAttribute("aria-label", "Passwort zur Bestätigung");
+    password.setAttribute("aria-label", t("devices.confirmPasswordAria"));
     const submit = document.createElement("button");
-    submit.textContent = "Widerruf bestätigen";
+    submit.textContent = t("devices.confirmRevokeBtn");
     const cancel = document.createElement("button");
     cancel.type = "button";
-    cancel.textContent = "Bestätigung abbrechen";
+    cancel.textContent = t("devices.cancelConfirmBtn");
     form.append(password, submit, cancel);
     item.append(revoke, form);
     let session: string | undefined;
@@ -100,15 +102,15 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
         const result = await connector.revokeDevice(id, authentication);
         if (result.revoked) {
           item.remove();
-          status.textContent = "Sitzung widerrufen.";
+          status.textContent = t("devices.revoked");
           refreshButton.focus();
           return;
         }
         session = result.session;
         form.hidden = false;
-        status.textContent = authentication ? "Bestätigung fehlgeschlagen. Passwort prüfen." : "Der Homeserver verlangt dein Passwort.";
+        status.textContent = authentication ? t("devices.wrongPassword") : t("devices.passwordRequired");
       } catch {
-        status.textContent = "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen.";
+        status.textContent = t("devices.revokeFailed");
       } finally {
         revoke.disabled = password.disabled = submit.disabled = cancel.disabled = false;
         if (!form.hidden && item.isConnected) password.focus();
@@ -116,7 +118,7 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     }
 
     revoke.onclick = () => {
-      if (window.confirm(`Die Sitzung „${name || id}“ widerrufen?`)) void revokeSession();
+      if (window.confirm(t("devices.confirmRevoke", { name: name || id }))) void revokeSession();
     };
     form.onsubmit = (event) => {
       event.preventDefault();

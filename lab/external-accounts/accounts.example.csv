@@ -1,3 +1,0 @@
-server_id,homeserver_url,role,user_id,username,password,recovery_key,notes
-kumpel-matrix,https://matrix.example.org,primary,@koala-test1:example.org,koala-test1,CHANGE_ME,,Hauptaccount fuer Desktop-Tests
-kumpel-matrix,https://matrix.example.org,peer,@koala-test2:example.org,koala-test2,CHANGE_ME,,Gegenstelle fuer DMs und Medien

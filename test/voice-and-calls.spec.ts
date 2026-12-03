@@ -195,12 +195,15 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
   const homeserver = `http://127.0.0.1:${port}`;
   const profile = await mkdtemp(join(tmpdir(), "koalachat-voice-"));
   const desktop = await _electron.launch({
-    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "."],
+    args: ["--mute-audio", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "."],
     env: { ...process.env, KOALA_LAB_PROFILE: profile },
   });
 
   try {
     const page = await desktop.firstWindow();
+    await desktop.evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.setAudioMuted(true);
+    });
     await page.getByLabel("Homeserver").fill(homeserver);
     await page.getByLabel("Benutzername").fill("caller");
     await page.getByLabel("Passwort").fill("secret");
@@ -247,9 +250,41 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.locator("#timeline .voice-play").click();
     await expect(page.locator("#timeline .voice-player audio")).toBeVisible();
 
-    // 4. Outgoing encrypted audio call -> mute -> hangup
+    // 4. Outgoing encrypted audio call uses the selected devices.
+    await page.evaluate(() => {
+      const devices = navigator.mediaDevices;
+      const getUserMedia = devices.getUserMedia.bind(devices);
+      Object.defineProperty(devices, "enumerateDevices", { value: async () => [
+        { kind: "audioinput", deviceId: "test-mic", label: "Test microphone" },
+        { kind: "audiooutput", deviceId: "test-speaker", label: "Test speaker" },
+      ] });
+      Object.defineProperty(devices, "getUserMedia", { value: async (constraints: MediaStreamConstraints) => {
+        const audio = constraints.audio;
+        if (typeof audio === "object" && typeof audio.deviceId === "object" && typeof audio.deviceId.exact === "string") {
+          document.documentElement.dataset.testCallMicrophone = audio.deviceId.exact;
+          return getUserMedia({ ...constraints, audio: true });
+        }
+        return getUserMedia(constraints);
+      } });
+      const audio = document.querySelector<HTMLAudioElement>("#call-remote-audio")!;
+      Object.defineProperty(audio, "setSinkId", { value: async (id: string) => {
+        audio.dataset.testCallSpeaker = id;
+      } });
+    });
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="calls"]').click();
+    await page.locator("#pref-call-microphone").selectOption("test-mic");
+    await page.locator("#pref-call-speaker").selectOption("test-speaker");
+    await page.locator("#test-call-microphone").click();
+    await expect(page.locator("#call-microphone-level")).toBeVisible();
+    await page.locator("#test-call-microphone").click();
+    await expect(page.locator("#call-microphone-level")).toBeHidden();
+    await page.locator("#settings-save").click();
+    await expect(page.locator("#settings")).toBeHidden();
     await page.locator("#start-audio-call").click();
     await expect(page.locator("#call-panel")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-test-call-microphone", "test-mic");
+    await expect(page.locator("#call-remote-audio")).toHaveAttribute("data-test-call-speaker", "test-speaker");
     await expect(page.locator("#call-status-label")).toContainText("Klingelt");
     await page.locator("#call-toggle-mic").click();
     await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon aktivieren");

@@ -1,1 +1,9 @@
+* text=auto eol=lf
+*.png binary
+*.webp binary
+*.ico binary
+*.wasm binary
+*.traineddata binary
 .githooks/* text eol=lf
+extensions/ocr-runtime/ocr.mjs text eol=lf
+extensions/ocr-runtime/ocr.wasm binary

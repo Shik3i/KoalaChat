@@ -291,11 +291,15 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
 
     // 1. Configure Hermes/OpenAI endpoint in KI tab and stream response with <think> + code block
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "KI", exact: true }).click();
+    await expect(page.locator('[data-view="ai"]')).toBeHidden();
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator("#settings-open-ai").click();
     await page.locator("#open-llm-settings").click();
     await page.locator("#llm-name").fill("Mein Hermes");
     await page.locator("#llm-url").fill(`http://127.0.0.1:${llmPort}/v1`);
     await page.locator("#llm-key").fill("sk-local-test-secret");
+    await page.locator("#llm-whisper-model").fill("whisper-large-v3");
     await page.locator("#llm-fetch-models").click();
     await expect(page.locator("#llm-settings-status")).toContainText("2 Modelle geladen");
     await page.locator("#llm-profile-form button.primary").click();
@@ -305,6 +309,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#ai-draft").fill("Analysiere mein Setup");
     await page.locator("#ai-send").click();
     await expect(page.locator("#ai-messages .ai-think-body")).toContainText("Prüfe Anfrage", { timeout: 15_000 });
+    await expect(page.locator("#ai-stop")).toBeHidden();
     await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("Code kopieren");
     await page.locator("#ai-messages .code-block-head button").click();
     await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("✓ Kopiert");
@@ -324,6 +329,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
 
     // 3. Encrypted room: TL;DR summary, Shared @ki Host, E2EE Checklist, E2EE Scratchpad, and Image Editor
     await page.locator(`#rooms [data-room-id="${encRoom}"]`).click();
+    await page.locator("#room-actions > summary").click();
     await page.locator("#summarize-room").click();
     await expect(page.locator("#ai-room-assist-body")).toContainText("Hier ist die Antwort", { timeout: 15_000 });
     await page.locator("#ai-room-assist-close").click();
@@ -358,6 +364,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#timeline .video-player-card")).toBeVisible({ timeout: 15_000 });
 
     // Checklist creation + toggle
+    await page.locator("#composer-options > summary").click();
     await page.locator("#open-checklist").click();
     await page.locator("#checklist-title").fill("Desktop Launch");
     await page.locator("#checklist-items").fill("Build\nPush");
@@ -367,6 +374,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#timeline .checklist-card")).toContainText("1 / 2 erledigt", { timeout: 15_000 });
 
     // Shared E2EE Scratchpad
+    await page.locator("#room-actions > summary").click();
     await page.locator("#toggle-scratchpad").click();
     await page.locator("#scratchpad-body").fill("Wichtige Server-Checkliste");
     await page.locator("#scratchpad-form button.primary").click();
@@ -408,6 +416,11 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     // 4. Command Palette + PIN Lock overlay (with top-layer dialog close + 5-try brute-force backoff)
     await page.keyboard.press("Control+p");
     await expect(page.locator("#command-palette")).toBeVisible();
+    await page.locator("#command-palette-input").fill("Sprache & Video");
+    await page.keyboard.press("Enter");
+    await expect(page.locator('[data-settings-page="calls"]')).toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+p");
     await page.locator("#command-palette-input").fill("KI-Workspace");
     await page.keyboard.press("Enter");
     await expect(page.locator("#ai-workspace")).toBeVisible();
@@ -424,6 +437,22 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#app-lock-pin").fill("1234");
     await page.locator("#app-lock-form button.primary").click();
     await expect(page.locator("#app-lock-overlay")).toBeHidden();
+
+    await page.locator("#open-llm-settings").click();
+    await page.locator("#llm-profile-list").getByRole("button", { name: "Bearbeiten", exact: true }).click();
+    await page.locator("#llm-url").fill("https://speech.example.invalid/v1");
+    await page.locator("#llm-profile-form button.primary").click();
+    await expect(page.locator("#llm-settings-status")).toContainText("verschlüsselt gespeichert");
+    await page.keyboard.press("Escape");
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    const confirmation = page.waitForEvent("dialog", { timeout: 15_000 });
+    const transcribing = page.locator("#timeline .voice-transcribe").click();
+    const dialog = await confirmation;
+    const message = dialog.message();
+    await dialog.dismiss();
+    await transcribing;
+    expect(message).toContain("entschlüsselte Audiodatei an https://speech.example.invalid");
+    await expect(page.locator("#timeline .voice-transcript")).toBeHidden();
   } finally {
     await desktop.close().catch(() => {});
     await new Promise<void>((r) => llmServer.close(() => r()));

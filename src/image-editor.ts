@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { checkImageDimensions } from "./qr-image-size";
 
 export type ImageEditorOptions = {
@@ -31,7 +32,7 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
   try {
     checkImageDimensions(opts.bytes);
   } catch {
-    opts.onError("Bildabmessungen überschreiten das Sicherheitslimit.");
+    opts.onError(t("panels.imageLimitError"));
     return;
   }
   const dialog = document.getElementById("image-editor-dialog") as HTMLDialogElement | null;
@@ -46,7 +47,7 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error("Bild konnte nicht geladen werden."));
+      img.onerror = () => reject(new Error(t("panels.imageLoadError")));
       img.src = objectUrl;
     });
   } finally {
@@ -65,7 +66,7 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
   };
 
   const titleEl = document.getElementById("image-editor-title");
-  if (titleEl) titleEl.textContent = `Bild bearbeiten · ${opts.name}`;
+  if (titleEl) titleEl.textContent = t("panels.imageEditorTitleFile", { name: opts.name });
 
   const toolButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-editor-tool]"));
   const syncTools = () => {
@@ -172,11 +173,11 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
       saveBtn.disabled = true;
       try {
         const outBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-        if (!outBlob) throw new Error("Bildexport fehlgeschlagen.");
+        if (!outBlob) throw new Error(t("panels.imageExportError"));
         await opts.onSave(new Uint8Array(await outBlob.arrayBuffer()), "image/png");
         dialog.close();
       } catch (err) {
-        opts.onError(err instanceof Error ? err.message : "Bild konnte nicht gespeichert werden.");
+        opts.onError(err instanceof Error ? err.message : t("panels.imageSaveError"));
       } finally {
         saveBtn.disabled = false;
       }

@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export const qrFileLimit = 4 * 1024 * 1024;
 const qrPixelLimit = 4_194_304;
 const qrEdgeLimit = 4096;
@@ -6,7 +8,7 @@ const imageEdgeLimit = 12_000;
 
 export function checkQrDimensions(width: number, height: number) {
   if (!width || !height || width > qrEdgeLimit || height > qrEdgeLimit || width * height > qrPixelLimit) {
-    throw new Error("Das Bild ist zu groß.");
+    throw new Error(t("verification.qrTooLarge"));
   }
 }
 
@@ -67,10 +69,10 @@ export function parseImageDimensions(bytes: DataView): [number, number] | undefi
 /** Reject decompression-bomb or malformed image headers before passing bytes to image decoders. */
 export function checkImageDimensions(bytes: Uint8Array, maxEdge = imageEdgeLimit, maxPixels = imagePixelLimit): [number, number] {
   const size = parseImageDimensions(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-  if (!size) throw new Error("Ungültiges Bildformat.");
+  if (!size) throw new Error(t("errors.invalidImageFormat"));
   const [width, height] = size;
   if (!width || !height || width > maxEdge || height > maxEdge || width * height > maxPixels) {
-    throw new Error("Bildabmessungen überschreiten das Sicherheitslimit.");
+    throw new Error(t("errors.imageDimensionsExceeded"));
   }
   return size;
 }
@@ -85,6 +87,6 @@ export function checkQrImage(bytes: DataView) {
   } else if (bytes.byteLength >= 30 && bytes.getUint32(0) === 0x52494646 && bytes.getUint32(8) === 0x57454250) {
     size = webpSize(bytes);
   }
-  if (!size) throw new Error("Ein PNG-, JPEG- oder statisches WebP-Bild wählen.");
+  if (!size) throw new Error(t("verification.qrInvalidFormat"));
   checkQrDimensions(...size);
 }

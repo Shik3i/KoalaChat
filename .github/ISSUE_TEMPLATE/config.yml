@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Sicherheitslücke privat melden
+    url: https://github.com/Shik3i/KoalaChat/security/advisories/new
+    about: Sicherheitsprobleme nicht öffentlich melden.

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isWithinQuietHours } from "../src/notifications";
+import { isWithinQuietHours, roomNotificationMode } from "../src/notifications";
 
 test("isWithinQuietHours handles overnight and daytime quiet schedules", () => {
   expect(isWithinQuietHours(22 * 60, "22:00", "07:00")).toBe(true);
@@ -18,6 +18,13 @@ test("isWithinQuietHours handles overnight and daytime quiet schedules", () => {
   expect(isWithinQuietHours(17 * 60, "09:00", "17:00")).toBe(false);
   expect(isWithinQuietHours(8 * 60, "09:00", "17:00")).toBe(false);
   expect(isWithinQuietHours(12 * 60, "12:00", "12:00")).toBe(false);
+});
+
+test("Room rules override global notifications and temporary mute expires", () => {
+  expect(roomNotificationMode("all", undefined, 50)).toBe("all");
+  expect(roomNotificationMode("off", { mode: "mentions" }, 50)).toBe("mentions");
+  expect(roomNotificationMode("all", { mode: "mentions", mutedUntil: 100 }, 99)).toBe("off");
+  expect(roomNotificationMode("all", { mode: "mentions", mutedUntil: 100 }, 100)).toBe("mentions");
 });
 
 test("Close-to-tray hides window instead of terminating and notification open-room switches active chat", async () => {

@@ -1,3 +1,5 @@
+import { matrixMentionIds } from "./mentions";
+import { collectInbox } from "./inbox";
 import {
   AuthType, ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
   MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
@@ -30,6 +32,7 @@ import { format } from "./format";
 import { directChats } from "./direct-chats";
 import { encryptAndUpload } from "./encrypted-upload";
 import { checkBackupRequest, checkMatrixSend } from "./matrix-wire";
+import { compareText, t } from "./i18n";
 import type { Platform } from "./platform";
 
 const silent = () => {};
@@ -55,11 +58,44 @@ export type Session = {
 };
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
+/**
+ * Token bucket for device-key queries. A homeserver that omits the queried users from
+ * `/keys/query` keeps them "outdated" in the crypto store, which otherwise re-queries in a
+ * tight loop (hundreds of requests per second, with steadily growing renderer memory).
+ */
+export function createKeyQueryThrottle(burst = 10, perSecond = 2, now = () => performance.now()) {
+  let tokens = burst;
+  let refilledAt = now();
+  let queue = Promise.resolve();
+  return (signal?: AbortSignal | null): Promise<void> => {
+    const turn = queue.then(async () => {
+      signal?.throwIfAborted();
+      const current = now();
+      tokens = Math.min(burst, tokens + (current - refilledAt) * perSecond / 1000);
+      refilledAt = current;
+      if (tokens < 1) {
+        const wait = (1 - tokens) * 1000 / perSecond;
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, wait);
+          signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        });
+        tokens = 1;
+        refilledAt = now();
+      }
+      tokens -= 1;
+    });
+    queue = turn.catch(() => {});
+    return turn;
+  };
+}
+
 function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean): typeof fetch {
-  return (input, init) => {
+  const keyQueryTurn = createKeyQueryThrottle();
+  return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     checkMatrixSend(url, init?.body, allowPlaintextRoom);
     checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
+    if (url.pathname.endsWith("/keys/query")) await keyQueryTurn(init?.signal);
     return fetch(input, { ...init, redirect: "error" });
   };
 }
@@ -219,6 +255,9 @@ export class MatrixConnector implements ChatProvider {
   stop() {
     this.calls.stop();
     this.client.stopClient();
+    for (const bytes of this.recoveryKeys.values()) bytes.fill(0);
+    this.recoveryKeys.clear();
+    this.roomSnapshots.clear();
   }
 
   setUnlockedPlaintextRooms(rooms: Iterable<string>) {
@@ -280,7 +319,7 @@ export class MatrixConnector implements ChatProvider {
 
   async renameDevice(id: string, name: string): Promise<void> {
     const displayName = name.trim();
-    if (!displayName || displayName.length > 128) throw new Error("Ungültiger Gerätename.");
+    if (!displayName || displayName.length > 128) throw new Error(t("errors.invalidDeviceName"));
     await this.client.setDeviceDetails(id, { display_name: displayName });
   }
 
@@ -292,7 +331,7 @@ export class MatrixConnector implements ChatProvider {
 
   async requestDeviceVerification(id: string): Promise<VerificationRequest> {
     const crypto = this.client.getCrypto();
-    if (!this.ready || !crypto || !id || id === this.session.deviceId) throw new Error("Gerät nicht verfügbar.");
+    if (!this.ready || !crypto || !id || id === this.session.deviceId) throw new Error(t("errors.deviceUnavailable"));
     await crypto.getUserDeviceInfo([this.account], true);
     return crypto.requestDeviceVerification(this.account, id);
   }
@@ -302,11 +341,11 @@ export class MatrixConnector implements ChatProvider {
       master_keys?: Record<string, { keys?: Record<string, string> }>;
       failures?: Record<string, unknown>;
     }>(Method.Post, "/keys/query", undefined, { device_keys: { [this.account]: [] } });
-    if (Object.keys(result.failures ?? {}).length) throw new Error("Geräteidentität konnte nicht geprüft werden.");
+    if (Object.keys(result.failures ?? {}).length) throw new Error(t("devices.identityCheckFailed"));
     const identity = result.master_keys?.[this.account];
     if (!identity) return;
     const [masterKey, ...extra] = Object.values(identity.keys ?? {});
-    if (typeof masterKey !== "string" || !masterKey || extra.length) throw new Error("Ungültige Geräteidentität.");
+    if (typeof masterKey !== "string" || !masterKey || extra.length) throw new Error(t("errors.invalidDeviceIdentity"));
     return masterKey;
   }
 
@@ -329,7 +368,7 @@ export class MatrixConnector implements ChatProvider {
       optional<KeyBackupInfo>("/room_keys/version"),
       optional<{ encrypted?: Record<string, unknown> }>(accountData + "m.megolm_backup.v1"),
     ]);
-    if (storage && !storage.key || backup && !backup.version) throw new Error("Ungültiger Sicherungsstatus des Homeservers.");
+    if (storage && !storage.key || backup && !backup.version) throw new Error(t("errors.invalidBackupState"));
     const defaultKey = storage?.key;
     return { defaultKey, backup, backupReady: Boolean(defaultKey && backup && Object.hasOwn(secret?.encrypted ?? {}, defaultKey)) };
   }
@@ -337,7 +376,7 @@ export class MatrixConnector implements ChatProvider {
   private async checkRecoveryState(defaultKey?: string, backupVersion?: string) {
     const current = await this.recoveryStateFromServer();
     if (current.defaultKey !== defaultKey || current.backup?.version !== backupVersion) {
-      throw new Error("Die Schlüsselsicherung hat sich geändert. Status erneut laden.");
+      throw new Error(t("errors.backupChanged"));
     }
     return current;
   }
@@ -354,15 +393,15 @@ export class MatrixConnector implements ChatProvider {
 
   async generateRecoveryKey() {
     const crypto = this.client.getCrypto();
-    if (!this.ready || !crypto) throw new Error("Schlüsselspeicher ist nicht verfügbar.");
+    if (!this.ready || !crypto) throw new Error(t("errors.keyStorageUnavailable"));
     const generated = await crypto.createRecoveryKeyFromPassphrase();
     generated.privateKey.fill(0);
-    if (!generated.encodedPrivateKey) throw new Error("Wiederherstellungsschlüssel konnte nicht erzeugt werden.");
+    if (!generated.encodedPrivateKey) throw new Error(t("recovery.generateFailed"));
     return generated.encodedPrivateKey;
   }
 
   private async withRecoveryKey<T>(encoded: string, operation: (key: Uint8Array<ArrayBuffer>) => Promise<T>): Promise<T> {
-    if (this.recoveryBusy) throw new Error("Eine Schlüsseloperation läuft bereits.");
+    if (this.recoveryBusy) throw new Error(t("errors.recoveryBusy"));
     this.recoveryBusy = true;
     let key: Uint8Array<ArrayBuffer> | undefined;
     try {
@@ -379,7 +418,7 @@ export class MatrixConnector implements ChatProvider {
   private async unlockSecretStorage(id: string, key: Uint8Array<ArrayBuffer>) {
     const definition = await this.client.secretStorage.getKey(id);
     if (!definition || !await this.client.secretStorage.checkKey(key, definition[1])) {
-      throw new Error("Der Wiederherstellungsschlüssel passt nicht zum Konto.");
+      throw new Error(t("errors.backupKeyMismatch"));
     }
     this.recoveryKeys.set(id, key);
   }
@@ -387,12 +426,12 @@ export class MatrixConnector implements ChatProvider {
   async setupRecovery(encoded: string, resume: boolean) {
     const crypto = this.client.getCrypto();
     if (!this.ready || !crypto || await this.deviceIdentity() !== "local") {
-      throw new Error("Die Identitätsschlüssel müssen auf diesem Gerät verfügbar sein.");
+      throw new Error(t("errors.identityKeysRequiredLocally"));
     }
     return this.withRecoveryKey(encoded, async (key) => {
       const initial = await this.recoveryStateFromServer();
       if (initial.backupReady || Boolean(initial.defaultKey) !== resume || !initial.defaultKey && initial.backup) {
-        throw new Error("Die Schlüsselsicherung hat sich geändert. Status erneut laden.");
+        throw new Error(t("errors.backupChanged"));
       }
       const version = initial.backup?.version;
       let defaultKey = initial.defaultKey;
@@ -400,7 +439,7 @@ export class MatrixConnector implements ChatProvider {
         await this.unlockSecretStorage(defaultKey, key);
         if (initial.backup) {
           const trust = await crypto.isKeyBackupTrusted(initial.backup);
-          if (!trust.trusted || !trust.matchesDecryptionKey) throw new Error("Der lokale Sicherungsschlüssel fehlt.");
+          if (!trust.trusted || !trust.matchesDecryptionKey) throw new Error(t("errors.localBackupKeyMissing"));
         }
       } else {
         const storage = this.client.secretStorage;
@@ -418,24 +457,24 @@ export class MatrixConnector implements ChatProvider {
       if (final.defaultKey !== defaultKey || !final.backupReady || !final.backup ||
           (version && final.backup.version !== version) ||
           !(await crypto.isKeyBackupTrusted(final.backup)).matchesDecryptionKey) {
-        throw new Error("Die Schlüsselsicherung wurde nicht vollständig bestätigt. Status erneut laden.");
+        throw new Error(t("errors.backupUnconfirmed"));
       }
     });
   }
 
   async restoreRecovery(encoded: string) {
     const crypto = this.client.getCrypto();
-    if (!this.ready || !crypto) throw new Error("Schlüsselspeicher ist nicht verfügbar.");
+    if (!this.ready || !crypto) throw new Error(t("errors.keyStorageUnavailable"));
     return this.withRecoveryKey(encoded, async (key) => {
       const state = await this.recoveryStateFromServer();
-      if (!state.defaultKey || !state.backupReady) throw new Error("Keine vollständige Schlüsselsicherung gefunden.");
+      if (!state.defaultKey || !state.backupReady) throw new Error(t("errors.backupNotFound"));
       await this.unlockSecretStorage(state.defaultKey, key);
       if (!await crypto.userHasCrossSigningKeys(this.account, true) ||
           !(await crypto.getCrossSigningStatus()).privateKeysInSecretStorage) {
-        throw new Error("In der Sicherung fehlen die Identitätsschlüssel.");
+        throw new Error(t("errors.backupIdentityKeysMissing"));
       }
       await crypto.bootstrapCrossSigning({ authUploadDeviceSigningKeys: async () => {
-        throw new Error("Die veröffentlichte Kontoidentität kann nicht wiederhergestellt werden.");
+        throw new Error(t("errors.publishedIdentityRestoreBlocked"));
       } });
       await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
       return crypto.restoreKeyBackup();
@@ -445,14 +484,14 @@ export class MatrixConnector implements ChatProvider {
   async setupDeviceIdentity(requestPassword: () => Promise<string>): Promise<void> {
     const crypto = this.client.getCrypto();
     if (!this.ready || !crypto || await this.publishedIdentity()) {
-      throw new Error("Eine vorhandene Geräteidentität wird nicht ersetzt.");
+      throw new Error(t("errors.existingIdentityPreserved"));
     }
     await crypto.bootstrapCrossSigning({
       // The SDK may already have generated local keys during an interrupted first upload.
       setupNewCrossSigning: true,
       authUploadDeviceSigningKeys: async (submit) => {
         const checkPublishedIdentity = async () => {
-          if (await this.publishedIdentity()) throw new Error("Eine vorhandene Geräteidentität wird nicht ersetzt.");
+          if (await this.publishedIdentity()) throw new Error(t("errors.existingIdentityPreserved"));
         };
         await checkPublishedIdentity();
         try {
@@ -472,7 +511,7 @@ export class MatrixConnector implements ChatProvider {
 
   async revokeDevice(id: string, authentication?: { session: string; password: string }):
     Promise<{ revoked: true } | { revoked: false; session: string }> {
-    if (!id || id === this.session.deviceId) throw new Error("Das aktuelle Gerät wird über Konto abgemeldet.");
+    if (!id || id === this.session.deviceId) throw new Error(t("errors.currentDeviceSignOutViaAccount"));
     try {
       await this.client.deleteDevice(id, authentication && {
         type: AuthType.Password,
@@ -485,7 +524,7 @@ export class MatrixConnector implements ChatProvider {
       if (!(error instanceof MatrixError) || error.httpStatus !== 401) throw error;
       const session = this.passwordSession(error);
       if (session) return { revoked: false, session };
-      throw new Error("Diese Bestätigungsmethode des Homeservers wird noch nicht unterstützt.");
+      throw new Error(t("errors.unsupportedAuthMethod"));
     }
   }
 
@@ -813,8 +852,21 @@ export class MatrixConnector implements ChatProvider {
             powerLevel: level,
             role,
           };
-        }).sort((a, b) => b.powerLevel - a.powerLevel || a.displayName.localeCompare(b.displayName, "de")) : [];
+        }).sort((a, b) => b.powerLevel - a.powerLevel || compareText(a.displayName, b.displayName)) : [];
+        const inbox = joined ? collectInbox(liveEvents.flatMap((event) => {
+          const id = event.getId();
+          const type = event.getType();
+          if (!id || event.status || event.isRedacted() || event.isDecryptionFailure() ||
+              (type !== EventType.RoomMessage && !type.startsWith("m.call.")) ||
+              event.isRelation(RelationType.Replace)) return [];
+          return [{
+            id, type, sender: event.getSender() ?? "", timestamp: event.getTs(),
+            content: event.getOriginalContent(), threadRootId: this.threadRootOf(event),
+            encrypted: event.isEncrypted(),
+          }];
+        }), this.account, (event) => room.hasUserReadEvent(this.account, event.id)) : [];
         const snapshot: Conversation = {
+          inbox: inbox.length ? inbox : undefined,
           id: room.roomId, name: room.name, topic, avatarUrl,
           typingNames: typingNames.length ? typingNames : undefined,
           pinnedEventIds: pinnedEventIds?.length ? pinnedEventIds : undefined,
@@ -859,8 +911,8 @@ export class MatrixConnector implements ChatProvider {
 
   async openPrivate(rawInvitee: string): Promise<{ room: string; created: boolean }> {
     const invitee = normalizeMatrixId(rawInvitee);
-    if (invitee === this.account.toLowerCase() || !matrixId.test(invitee)) throw new Error("Gültige Matrix-ID erforderlich.");
-    if (!this.ready) throw new Error("Direktchats sind erst nach der Synchronisierung verfügbar.");
+    if (invitee === this.account.toLowerCase() || !matrixId.test(invitee)) throw new Error(t("errors.validMxidRequired"));
+    if (!this.ready) throw new Error(t("errors.directChatsAfterSync"));
     const pending = this.openingDirect.get(invitee);
     if (pending) return { room: (await pending).room, created: false };
     const opening = this.findOrCreateDirect(invitee);
@@ -886,7 +938,7 @@ export class MatrixConnector implements ChatProvider {
   async createGroup(name: string, invitees: string[]): Promise<string> {
     const invite = [...new Set(invitees.map(normalizeMatrixId).filter(Boolean))];
     if (!name.trim() || !invite.length || invite.some((user) => user === this.account.toLowerCase() || !matrixId.test(user))) {
-      throw new Error("Gruppenname und gültige Matrix-IDs erforderlich.");
+      throw new Error(t("errors.groupNameAndMxidsRequired"));
     }
     return this.createEncrypted({
       name: name.trim(), invite,
@@ -931,24 +983,24 @@ export class MatrixConnector implements ChatProvider {
     const user = normalizeMatrixId(rawUser);
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || user === this.account.toLowerCase() || !matrixId.test(user)) {
-      throw new Error("Verschlüsselter Raum und gültige Matrix-ID erforderlich.");
+      throw new Error(t("errors.encryptedRoomAndMxidRequired"));
     }
     const contact = this.directContact(room, this.directRoomOwners());
-    if (contact && contact !== user) throw new Error("Für weitere Personen eine neue Gruppe öffnen.");
+    if (contact && contact !== user) throw new Error(t("errors.openNewGroupForMorePeople"));
     await this.client.invite(roomId, user);
   }
 
   async leave(roomId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!this.ready || !room || !["join", "invite"].includes(room.getMyMembership())) {
-      throw new Error("Raum derzeit nicht verfügbar.");
+      throw new Error(t("errors.roomCurrentlyUnavailable"));
     }
     await this.client.leave(roomId);
   }
 
   async setFavorite(roomId: string, favorite: boolean): Promise<void> {
     if (!this.ready || this.client.getRoom(roomId)?.getMyMembership() !== "join") {
-      throw new Error("Raum derzeit nicht verfügbar.");
+      throw new Error(t("errors.roomCurrentlyUnavailable"));
     }
     if (favorite) await this.client.setRoomTag(roomId, favoriteTag, {});
     else await this.client.deleteRoomTag(roomId, favoriteTag);
@@ -977,7 +1029,7 @@ export class MatrixConnector implements ChatProvider {
 
   async setMarkedUnread(roomId: string, unread: boolean): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.ready || room?.getMyMembership() !== "join") throw new Error("Ungelesen-Markierung nicht verfügbar.");
+    if (!this.ready || room?.getMyMembership() !== "join") throw new Error(t("errors.unreadUnavailable"));
     await this.client.setRoomAccountData(roomId, EventType.MarkedUnread, { unread });
   }
 
@@ -985,7 +1037,7 @@ export class MatrixConnector implements ChatProvider {
     const room = this.client.getRoom(roomId);
     const event = room?.findEventById(id);
     if (!this.ready || room?.getMyMembership() !== "join" || !event || !this.canReplyTo(event)) {
-      throw new Error("Leseposition für diese Nachricht nicht verfügbar.");
+      throw new Error(t("errors.readPositionUnavailable"));
     }
     await this.client.setRoomReadMarkers(roomId, id);
   }
@@ -1000,7 +1052,7 @@ export class MatrixConnector implements ChatProvider {
     const room = this.client.getRoom(roomId);
     const event = room?.findEventById(id);
     if (!this.ready || !event || room?.getMyMembership() !== "join" || !this.canAcknowledge(event)) {
-      throw new Error("Lesebestätigung für diese Nachricht nicht verfügbar.");
+      throw new Error(t("errors.readReceiptUnavailable"));
     }
     const type = visibility === "private" ? ReceiptType.ReadPrivate : ReceiptType.Read;
     if (!this.hasAcknowledged(room, id, type)) await this.client.sendReadReceipt(event, type, true);
@@ -1062,7 +1114,7 @@ export class MatrixConnector implements ChatProvider {
 
   private async uploadEncrypted(room: Room, bytes: Uint8Array,
     progress: (loaded: number, total: number) => void, abortController?: AbortController): Promise<MediaUpload> {
-    if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    if (!this.canSend(room)) throw new Error(t("errors.encryptedRoomNotReady"));
     abortController?.signal.throwIfAborted();
     this.client.getCrypto()!.prepareToEncrypt(room);
     return encryptAndUpload(bytes, (input) => Attachment.encrypt(input), async (ciphertext) => {
@@ -1081,7 +1133,7 @@ export class MatrixConnector implements ChatProvider {
 
   async send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void> {
     const room = this.client.getRoom(operation.room);
-    if (!room || !this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    if (!room || !this.canSend(room)) throw new Error(t("errors.encryptedRoomNotReady"));
     if (this.acceptedInSync(room, operation.id)) return;
     if (operation.editOf && (operation.asFile || operation.replyTo)) throw new InvalidRelation();
     const target = operation.editOf ?? operation.replyTo;
@@ -1097,18 +1149,18 @@ export class MatrixConnector implements ChatProvider {
     let content: RoomMessageEventContent;
     if (operation.asFile) {
       if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-        throw new Error("Dateianhänge sind in unverschlüsselten Räumen gesperrt.");
+        throw new Error(t("errors.attachmentsBlockedInPlaintext"));
       }
       const bytes = operation.attachment ? transfer?.bytes : encoder.encode(operation.text);
-      const metadata = operation.attachment ?? { name: "Nachricht.txt", mime: "text/plain", size: bytes!.byteLength };
+      const metadata = operation.attachment ?? { name: t("errors.defaultTextFileName"), mime: "text/plain", size: bytes!.byteLength };
       const effectiveLimit = Math.min(attachmentLimit, this.serverUploadLimit);
-      if (!metadata.size || metadata.size > effectiveLimit) throw new Error("Ungültige Dateigröße oder Serverlimit überschritten.");
+      if (!metadata.size || metadata.size > effectiveLimit) throw new Error(t("errors.invalidFileSizeOrLimit"));
       const image = supportedImageType(metadata.mime);
       const controller = transfer?.abortController;
       controller?.signal.throwIfAborted();
       const prepared = image && bytes && !operation.thumbnail ? await makeThumbnail(bytes, image) : undefined;
       if (!operation.uploaded) {
-        if (!bytes || bytes.byteLength !== metadata.size) throw new Error("Die lokale Datei ist nicht verfügbar.");
+        if (!bytes || bytes.byteLength !== metadata.size) throw new Error(t("errors.localFileUnavailable"));
         operation.uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
           total > 0 ? Math.min(99, Math.floor(loaded * (prepared ? 80 : 100) / total)) : undefined,
         ), controller);
@@ -1153,13 +1205,18 @@ export class MatrixConnector implements ChatProvider {
         content = { ...media, msgtype: MsgType.File };
       }
     } else {
-      const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: operation.text };
+      const mentions = this.messageMentionIds(room, operation.text);
+      const text: RoomMessageTextEventContent = {
+        msgtype: MsgType.Text, body: operation.text,
+        ...(mentions.length ? { "m.mentions": { user_ids: mentions } } : {}),
+      };
       if (operation.markdown) {
         text.format = "org.matrix.custom.html";
         text.formatted_body = format(operation.text);
       }
       content = operation.editOf ? {
         ...text, body: "* " + text.body,
+        "m.mentions": { user_ids: [] },
         ...(text.formatted_body ? { formatted_body: "* " + text.formatted_body } : {}),
         "m.new_content": text,
         "m.relates_to": { rel_type: RelationType.Replace, event_id: operation.editOf },
@@ -1175,7 +1232,7 @@ export class MatrixConnector implements ChatProvider {
       this.abandonPending(room, operation.id);
       throw new TooLarge();
     }
-    if (!this.canSend(room)) throw new Error("Verschlüsselter Raum derzeit nicht sendebereit.");
+    if (!this.canSend(room)) throw new Error(t("errors.encryptedRoomNotReady"));
     transfer?.abortController?.signal.throwIfAborted();
     transfer?.committing?.();
     try {
@@ -1183,7 +1240,7 @@ export class MatrixConnector implements ChatProvider {
       const { event_id } = pending?.status === EventStatus.NOT_SENT ? await this.client.resendEvent(pending, room) :
         await this.client.sendEvent(room.roomId, EventType.RoomMessage, content, operation.id);
       if (!event_id && !this.acceptedInSync(room, operation.id)) {
-        throw new Error("Matrix hat keine Annahme bestätigt.");
+        throw new Error(t("errors.matrixSendUnconfirmed"));
       }
     } catch (error) {
       const tooLarge = error instanceof TooLarge ||
@@ -1204,13 +1261,13 @@ export class MatrixConnector implements ChatProvider {
     if (!this.canSend(room) || !this.canRemove(event)) throw new InvalidRelation();
     const path = `/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(id)}/${encodeURIComponent(transaction)}`;
     const { event_id } = await this.client.http.authedRequest<{ event_id?: string }>(Method.Put, path, undefined, {});
-    if (!event_id) throw new Error("Matrix hat das Entfernen nicht bestätigt.");
+    if (!event_id) throw new Error(t("errors.matrixRedactUnconfirmed"));
   }
 
   async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
     const conversation = this.client.getRoom(room);
     const event = conversation?.findEventById(id);
-    if (!event?.isEncrypted()) throw new Error("Verschlüsselter Anhang nicht verfügbar.");
+    if (!event?.isEncrypted()) throw new Error(t("errors.encryptedAttachmentUnavailable"));
     const related = conversation?.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
     const replacement = latestReplacement(event, related);
     const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent();
@@ -1223,9 +1280,10 @@ export class MatrixConnector implements ChatProvider {
     }
     const url = this.client.mxcUrlToHttp(file.url, undefined, undefined, undefined, false, false, true);
     if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) {
-      throw new Error("Ungültige Medienadresse.");
+      throw new Error(t("errors.invalidMediaAddress"));
     }
-    const bytes = this.platform?.downloadMedia ? await this.platform.downloadMedia(url) : await this.fetchMedia(url);
+    const bytes = this.platform?.downloadMedia
+      ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId) : await this.fetchMedia(url);
     const { url: _url, ...metadata } = file;
     try {
       const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));
@@ -1276,7 +1334,8 @@ export class MatrixConnector implements ChatProvider {
     const url = this.client.mxcUrlToHttp(mxcUrl, 96, 96, "crop", false, true, true) ??
       this.client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, false, true);
     if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) return undefined;
-    const bytes = this.platform?.downloadMedia ? await this.platform.downloadMedia(url) : await this.fetchMedia(url);
+    const bytes = this.platform?.downloadMedia
+      ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId) : await this.fetchMedia(url);
     checkImageDimensions(bytes);
     const mime = detectImageMime(bytes);
     return mime ? { bytes, mime } : undefined;
@@ -1289,10 +1348,10 @@ export class MatrixConnector implements ChatProvider {
 
   async updateProfile(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void> {
     const trimmed = displayName.trim();
-    if (!trimmed || trimmed.length > 128) throw new Error("Gültiger Anzeigename erforderlich.");
+    if (!trimmed || trimmed.length > 128) throw new Error(t("errors.validDisplayNameRequired"));
     if (avatar) {
       if (!avatar.bytes.byteLength || avatar.bytes.byteLength > 5 * 1024 * 1024 || !supportedImageType(avatar.mime)) {
-        throw new Error("Ungültiges Profilbild (max. 5 MiB, PNG/JPEG/WebP/GIF).");
+        throw new Error(t("errors.invalidProfileAvatar"));
       }
       checkImageDimensions(avatar.bytes);
       const { content_uri } = await this.client.uploadContent(new Blob([new Uint8Array(avatar.bytes)], { type: avatar.mime }), {
@@ -1318,18 +1377,18 @@ export class MatrixConnector implements ChatProvider {
           .filter(Boolean);
         return {
           id: space.roomId,
-          name: space.name || "Space",
+          name: space.name || t("errors.spaceFallbackName"),
           avatarUrl: space.getMxcAvatarUrl() || undefined,
           childIds,
           accountId: this.account,
         };
       })
-      .sort((a, b) => a.name.localeCompare(b.name, "de"));
+      .sort((a, b) => compareText(a.name, b.name));
   }
 
   async togglePin(roomId: string, eventId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.ready || !room || !this.canSend(room)) throw new Error("Pinnen nicht verfügbar.");
+    if (!this.ready || !room || !this.canSend(room)) throw new Error(t("errors.pinUnavailable"));
     const existing = room.currentState.getStateEvents(EventType.RoomPinnedEvents, "")?.getContent().pinned;
     const pinned = Array.isArray(existing) ? existing.filter((id): id is string => typeof id === "string") : [];
     const next = pinned.includes(eventId) ? pinned.filter((id) => id !== eventId) : [...pinned, eventId];
@@ -1338,8 +1397,8 @@ export class MatrixConnector implements ChatProvider {
     this.onUpdate();
   }
 
-  async kickMember(roomId: string, userId: string, reason = "Entfernt"): Promise<void> {
-    if (!this.ready) throw new Error("Nicht verbunden.");
+  async kickMember(roomId: string, userId: string, reason = t("errors.kickReasonDefault")): Promise<void> {
+    if (!this.ready) throw new Error(t("errors.notConnected"));
     await this.client.kick(roomId, userId, reason);
     this.roomSnapshots.delete(roomId);
     this.onUpdate();
@@ -1347,7 +1406,7 @@ export class MatrixConnector implements ChatProvider {
 
   async setMemberPowerLevel(roomId: string, userId: string, level: number): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.ready || !room) throw new Error("Raum nicht verfügbar.");
+    if (!this.ready || !room) throw new Error(t("calls.roomUnavailable"));
     const current = (room.currentState.getStateEvents(EventType.RoomPowerLevels, "")?.getContent() ?? {}) as Record<string, unknown>;
     const users = { ...((current.users as Record<string, number> | undefined) ?? {}), [userId]: level };
     await this.client.sendStateEvent(roomId, EventType.RoomPowerLevels, { ...current, users }, "");
@@ -1355,10 +1414,22 @@ export class MatrixConnector implements ChatProvider {
     this.onUpdate();
   }
 
+  private messageMentionIds(room: Room, text: string): string[] {
+    if (!text.includes("@")) return [];
+    return matrixMentionIds(text, room.getJoinedMembers().map((member) => ({
+      userId: member.userId,
+      displayName: member.name,
+    })), this.account);
+  }
+
   async sendThreadReply(roomId: string, threadRootId: string, rawText: string, useMarkdown: boolean): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!room || !this.canSend(room) || !rawText.trim()) throw new Error("Thread-Antwort derzeit nicht sendebereit.");
-    const text: RoomMessageTextEventContent = { msgtype: MsgType.Text, body: rawText };
+    if (!room || !this.canSend(room) || !rawText.trim()) throw new Error(t("errors.threadReplyNotReady"));
+    const mentions = this.messageMentionIds(room, rawText);
+    const text: RoomMessageTextEventContent = {
+      msgtype: MsgType.Text, body: rawText,
+      ...(mentions.length ? { "m.mentions": { user_ids: mentions } } : {}),
+    };
     if (useMarkdown) {
       text.format = "org.matrix.custom.html";
       text.formatted_body = format(rawText);
@@ -1439,13 +1510,16 @@ export class MatrixConnector implements ChatProvider {
   toggleCallVideo(): Promise<boolean> { return this.calls.toggleVideo(); }
   toggleScreenShare(): Promise<boolean> { return this.calls.toggleScreenShare(); }
   listAudioInputs(): Promise<AudioDeviceInfo[]> { return this.calls.listAudioInputs(); }
+  configureCallDevices(preferences: import("./preferences").Preferences): void { this.calls.configureDevices(preferences); }
   selectAudioInput(deviceId: string): Promise<void> { return this.calls.selectAudioInput(deviceId); }
-  callStreams(): { local?: MediaStream; remote?: MediaStream } { return this.calls.streams(); }
+  callStreams() { return this.calls.streams(); }
+  groupCallAvailable(roomId: string): boolean { return this.calls.groupAvailable(roomId); }
+  joinGroupCall(roomId: string, kind: "audio" | "video"): Promise<void> { return this.calls.joinGroup(roomId, kind); }
 
   async startPoll(roomId: string, question: string, options: string[]): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Umfragen sind nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("errors.pollsEncryptedOnly"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, pollStartType as never, buildPollStartContent(question, options) as never);
@@ -1454,7 +1528,7 @@ export class MatrixConnector implements ChatProvider {
   async votePoll(roomId: string, pollEventId: string, optionId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Abstimmen ist nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("errors.voteEncryptedOnly"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, pollResponseType as never, buildPollResponseContent(pollEventId, optionId) as never);
@@ -1463,7 +1537,7 @@ export class MatrixConnector implements ChatProvider {
   async endPoll(roomId: string, pollEventId: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Umfragen sind nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("errors.pollsEncryptedOnly"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, pollEndType as never, buildPollEndContent(pollEventId) as never);
@@ -1472,7 +1546,7 @@ export class MatrixConnector implements ChatProvider {
   async startChecklist(roomId: string, title: string, items: string[]): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Checklisten sind nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("errors.checklistsEncryptedOnly"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, checklistStartType as never, buildChecklistContent(title, items) as never);
@@ -1481,7 +1555,7 @@ export class MatrixConnector implements ChatProvider {
   async toggleChecklistItem(roomId: string, checklistEventId: string, itemId: string, checked: boolean): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Checklisten sind nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("errors.checklistsEncryptedOnly"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, checklistToggleType as never, buildChecklistToggleContent(checklistEventId, itemId, checked) as never);
@@ -1490,7 +1564,7 @@ export class MatrixConnector implements ChatProvider {
   async saveScratchpad(roomId: string, title: string, content: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!room || !this.canSend(room) || !room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Gemeinsame Notizen sind nur in verschlüsselten Räumen verfügbar.");
+      throw new Error(t("panels.scratchpadRoomOnlyError"));
     }
     this.client.getCrypto()?.prepareToEncrypt(room);
     await this.client.sendEvent(roomId, scratchpadEventType as never, buildScratchpadContent(title, content) as never);
@@ -1498,15 +1572,15 @@ export class MatrixConnector implements ChatProvider {
 
   async sendLocation(roomId: string, lat: number, lon: number, label?: string): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!room || !this.canSend(room)) throw new Error("Raum derzeit nicht sendebereit.");
+    if (!room || !this.canSend(room)) throw new Error(t("errors.roomNotReadyToSend"));
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-      throw new Error("Ungültige Koordinaten.");
+      throw new Error(t("errors.invalidCoordinates"));
     }
     const cleanLat = Number(lat.toFixed(6));
     const cleanLon = Number(lon.toFixed(6));
     const content = {
       msgtype: MsgType.Location,
-      body: label?.trim() || `Standort: ${cleanLat}, ${cleanLon}`,
+      body: label?.trim() || t("errors.locationFallbackBody", { lat: cleanLat, lon: cleanLon }),
       geo_uri: `geo:${cleanLat},${cleanLon}`,
     };
     if (room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
@@ -1566,7 +1640,7 @@ export class MatrixConnector implements ChatProvider {
     historyVisibility?: "shared" | "joined" | "invited",
   ): Promise<void> {
     const room = this.client.getRoom(roomId);
-    if (!this.ready || !room) throw new Error("Raum nicht verfügbar.");
+    if (!this.ready || !room) throw new Error(t("calls.roomUnavailable"));
     const cleanName = name.trim();
     if (cleanName && cleanName !== room.name) {
       await this.client.sendStateEvent(roomId, EventType.RoomName, { name: cleanName }, "");
@@ -1585,15 +1659,15 @@ export class MatrixConnector implements ChatProvider {
     this.onUpdate();
   }
 
-  async banMember(roomId: string, userId: string, reason = "Gesperrt"): Promise<void> {
-    if (!this.ready) throw new Error("Nicht verbunden.");
+  async banMember(roomId: string, userId: string, reason = t("errors.banReasonDefault")): Promise<void> {
+    if (!this.ready) throw new Error(t("errors.notConnected"));
     await this.client.ban(roomId, userId, reason);
     this.roomSnapshots.delete(roomId);
     this.onUpdate();
   }
 
   async unbanMember(roomId: string, userId: string): Promise<void> {
-    if (!this.ready) throw new Error("Nicht verbunden.");
+    if (!this.ready) throw new Error(t("errors.notConnected"));
     await this.client.unban(roomId, userId);
     this.roomSnapshots.delete(roomId);
     this.onUpdate();
@@ -1604,7 +1678,7 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async setUserIgnored(userId: string, ignored: boolean): Promise<void> {
-    if (!this.ready) throw new Error("Nicht verbunden.");
+    if (!this.ready) throw new Error(t("errors.notConnected"));
     const list = new Set(this.client.getIgnoredUsers());
     if (ignored) list.add(userId);
     else list.delete(userId);
@@ -1613,13 +1687,13 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async reportMessage(roomId: string, eventId: string, reason: string): Promise<void> {
-    if (!this.ready) throw new Error("Nicht verbunden.");
-    await this.client.reportEvent(roomId, eventId, -100, reason.trim() || "Gemeldet über KoalaChat");
+    if (!this.ready) throw new Error(t("errors.notConnected"));
+    await this.client.reportEvent(roomId, eventId, -100, reason.trim() || t("chat.reportReason"));
   }
 
   async joinByAliasOrId(target: string): Promise<string> {
     const clean = target.trim();
-    if (!this.ready || !clean) throw new Error("Raumadresse erforderlich.");
+    if (!this.ready || !clean) throw new Error(t("errors.roomAddressRequired"));
     const room = await this.client.joinRoom(clean);
     this.roomSnapshots.delete(room.roomId);
     this.onUpdate();
@@ -1642,7 +1716,7 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async openSelfChat(): Promise<string> {
-    if (!this.ready) throw new Error("Selbstchat erst nach Sync verfügbar.");
+    if (!this.ready) throw new Error(t("errors.selfChatAfterSync"));
     const directMap = this.client.getAccountData(EventType.Direct)?.getContent() as Record<string, unknown> | undefined;
     const saved = Array.isArray(directMap?.[this.account]) ? directMap[this.account] as unknown[] : [];
     for (const candidate of saved) {
@@ -1654,10 +1728,11 @@ export class MatrixConnector implements ChatProvider {
     }
     const existingSelf = this.client.getRooms().find((room) =>
       !room.isSpaceRoom() && room.getMyMembership() === "join" &&
-      room.getInvitedAndJoinedMemberCount() === 1 && room.name === "Notizen" &&
+      room.getInvitedAndJoinedMemberCount() === 1 &&
+      (room.name === "Notizen" || room.name === "Notes" || room.name === t("chat.selfChatRoomName")) &&
       room.currentState.getStateEvents(EventType.RoomEncryption, ""));
     if (existingSelf) return existingSelf.roomId;
-    const roomId = await this.createEncrypted({ name: "Notizen", is_direct: true });
+    const roomId = await this.createEncrypted({ name: t("chat.selfChatRoomName"), is_direct: true });
     this.rememberDirect(roomId, this.account);
     return roomId;
   }
@@ -1681,7 +1756,7 @@ export class MatrixConnector implements ChatProvider {
     const response = await fetch(url, {
       headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
     });
-    if (!response.ok || !response.body) throw new Error("Download fehlgeschlagen.");
+    if (!response.ok || !response.body) throw new Error(t("desktop.downloadFailed"));
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -1691,7 +1766,7 @@ export class MatrixConnector implements ChatProvider {
       total += value.byteLength;
       if (total > attachmentLimit) {
         await reader.cancel();
-        throw new Error("Der Anhang überschreitet 25 MiB.");
+        throw new Error(t("desktop.attachmentExceeds25Mib"));
       }
       chunks.push(value);
     }

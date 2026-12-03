@@ -1,0 +1,162 @@
+import { onLocaleChange, t } from "./i18n";
+import type { Platform } from "./platform";
+
+export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
+  if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error(t("extensions.invalidAudio"));
+  const decoder = new OfflineAudioContext(1, 1, 16_000);
+  const audio = await decoder.decodeAudioData(new Uint8Array(bytes).buffer);
+  if (!audio.length || audio.duration > 600) throw new Error(t("extensions.invalidAudio"));
+  const buffer = new ArrayBuffer(44 + audio.length * 2);
+  const view = new DataView(buffer);
+  for (const [offset, label] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]] as const) {
+    new Uint8Array(buffer).set(new TextEncoder().encode(label), offset);
+  }
+  view.setUint32(4, buffer.byteLength - 8, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(40, audio.length * 2, true);
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  for (let i = 0; i < audio.length; i++) {
+    let value = 0;
+    for (const channel of channels) value += channel[i];
+    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value / channels.length)) * 32767, true);
+  }
+  return new Uint8Array(buffer);
+}
+
+export function bindWhisperTools(platform: Platform, changed: (enabled: boolean) => void) {
+  if (!platform.whisperStatus) return;
+  const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const install = el<HTMLButtonElement>("whisper-install");
+  const cancelInstall = el<HTMLButtonElement>("whisper-cancel-install");
+  const progress = el<HTMLProgressElement>("whisper-download-progress");
+  const toggle = el<HTMLButtonElement>("whisper-toggle");
+  const uninstall = el<HTMLButtonElement>("whisper-uninstall");
+  const info = el("whisper-status");
+  const workbench = el("whisper-workbench");
+  const file = el<HTMLInputElement>("whisper-file");
+  const output = el<HTMLTextAreaElement>("whisper-output");
+  const cancel = el<HTMLButtonElement>("whisper-cancel");
+  const result = el("whisper-job-status");
+  const language = el<HTMLSelectElement>("whisper-language");
+  const copy = el<HTMLButtonElement>("whisper-copy");
+  const exportText = el<HTMLButtonElement>("whisper-export");
+  const exportSrt = el<HTMLButtonElement>("whisper-export-srt");
+  let subtitles = "";
+  const updateOutputControls = () => {
+    copy.disabled = exportText.disabled = !output.value.trim();
+    exportSrt.disabled = !subtitles;
+  };
+  output.oninput = () => { subtitles = ""; updateOutputControls(); };
+  let job = 0;
+  let running = false;
+  let enabled = false;
+  async function refresh() {
+    const state = await platform.whisperStatus!();
+    enabled = state.installed && state.enabled;
+    changed(enabled);
+    workbench.hidden = !enabled;
+    if (!enabled) reset();
+    install.hidden = !state.supported;
+    install.textContent = state.installed ? t("extensions.repair") :
+      t("extensions.installSize", { size: Math.round(state.size / 1_000_000) });
+    toggle.hidden = !state.installed;
+    uninstall.hidden = !state.installed || !platform.uninstallWhisper;
+    toggle.textContent = t(enabled ? "extensions.disable" : "extensions.enable");
+    info.textContent = t(!state.supported ? "extensions.unsupported" : enabled ? "extensions.active" :
+      state.installed ? "extensions.inactive" : "extensions.notInstalled");
+  }
+  async function action(button: HTMLButtonElement, run: () => Promise<void>) {
+    button.disabled = true;
+    try { await run(); await refresh(); }
+    catch (error) { info.textContent = error instanceof Error ? error.message : t("extensions.downloadFailed"); }
+    finally { button.disabled = false; }
+  }
+  el("whisper-extension").hidden = false;
+  onLocaleChange(() => {
+    if (!install.disabled && !toggle.disabled && !uninstall.disabled) {
+      void refresh().catch(() => { info.textContent = t("extensions.downloadFailed"); });
+    }
+  });
+  install.onclick = () => void action(install, async () => {
+    info.textContent = t("extensions.installing");
+    cancelInstall.hidden = !platform.cancelExtensionInstall;
+    progress.removeAttribute("value");
+    progress.hidden = !platform.onExtensionDownloadProgress;
+    try { await platform.installWhisper!(); }
+    finally { cancelInstall.hidden = progress.hidden = true; }
+  });
+  cancelInstall.onclick = () => void platform.cancelExtensionInstall?.("whisper").catch(() => {});
+  toggle.onclick = () => void action(toggle, () => platform.enableWhisper!(!enabled));
+  uninstall.onclick = () => void action(uninstall, () => platform.uninstallWhisper!());
+  const start = el<HTMLButtonElement>("whisper-start");
+  workbench.ondragover = (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); };
+  workbench.ondrop = (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    if (!start.disabled && event.dataTransfer.files.length === 1) file.files = event.dataTransfer.files;
+  };
+  function cancelJob() {
+    if (!running) return;
+    job++;
+    cancel.disabled = true;
+    void platform.cancelWhisper?.().catch(() => {});
+  }
+  function reset() {
+    cancelJob();
+    output.value = file.value = result.textContent = subtitles = "";
+    updateOutputControls();
+  }
+  cancel.onclick = () => {
+    cancelJob();
+    result.textContent = t("extensions.cancelled");
+  };
+  start.onclick = async () => {
+    const audio = file.files?.[0];
+    if (!audio || !enabled) return;
+    running = start.disabled = true;
+    output.value = subtitles = "";
+    updateOutputControls();
+    const selectedLanguage = language.value === "de" || language.value === "en" ? language.value : "auto";
+    cancel.hidden = cancel.disabled = false;
+    const request = ++job;
+    result.textContent = t("timeline.transcribing");
+    try {
+      if (audio.size > 25 * 1024 * 1024) throw new Error(t("extensions.invalidAudio"));
+      const wav = await toSpeechWav(new Uint8Array(await audio.arrayBuffer()));
+      if (job !== request) return;
+      const srt = await platform.transcribeWhisper!(wav, selectedLanguage, "srt");
+      if (job !== request) return;
+      subtitles = srt;
+      output.value = srt.trim().split("\n\n").map((cue) => cue.split("\n").slice(2).join("\n")).join("\n");
+      updateOutputControls();
+      result.textContent = output.value ? "" : t("timeline.noSpeechDetected");
+    } catch { if (job === request) result.textContent = t("extensions.transcribeFailed"); }
+    finally {
+      running = start.disabled = false;
+      cancel.hidden = true;
+    }
+  };
+  copy.onclick = async () => {
+    const request = job;
+    try {
+      await platform.copy(output.value);
+      if (job === request) result.textContent = t("extensions.transcriptCopied");
+    } catch { if (job === request) result.textContent = t("extensions.transcribeFailed"); }
+  };
+  function saveTranscript(name: string, text: string) {
+    if (!text.trim()) return;
+    const request = job;
+    void platform.download(name, new TextEncoder().encode(text))
+      .catch(() => { if (job === request) result.textContent = t("extensions.transcribeFailed"); });
+  }
+  exportText.onclick = () => saveTranscript("transcript.txt", output.value);
+  exportSrt.onclick = () => saveTranscript("transcript.srt", subtitles);
+  void refresh().catch(() => { info.textContent = t("extensions.downloadFailed"); });
+  return reset;
+}

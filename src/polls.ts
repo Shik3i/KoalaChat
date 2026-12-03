@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export const pollStartType = "org.matrix.msc3381.poll.start";
 export const pollResponseType = "org.matrix.msc3381.poll.response";
 export const pollEndType = "org.matrix.msc3381.poll.end";
@@ -42,11 +44,12 @@ export function buildPollResponseContent(pollId: string, optionId: string): Reco
 }
 
 export function buildPollEndContent(pollId: string): Record<string, unknown> {
+  const text = t("timeline.pollEndedText");
   return {
     "m.relates_to": { rel_type: "m.reference", event_id: pollId },
     "org.matrix.msc3381.poll.end": {},
-    "org.matrix.msc1767.text": "Umfrage beendet.",
-    body: "Umfrage beendet.",
+    "org.matrix.msc1767.text": text,
+    body: text,
   };
 }
 
@@ -70,7 +73,7 @@ export function aggregatePoll(
   } | undefined;
   if (!startBlock || !Array.isArray(startBlock.answers)) return undefined;
   const qRaw = startBlock.question?.["m.text"] ?? startBlock.question?.body;
-  const question = typeof qRaw === "string" && qRaw.trim() ? qRaw.trim() : "Umfrage";
+  const question = typeof qRaw === "string" && qRaw.trim() ? qRaw.trim() : t("timeline.pollFallback");
   const answers = startBlock.answers
     .filter((a) => typeof a?.id === "string" && typeof a?.["m.text"] === "string")
     .map((a) => ({ id: a.id as string, text: a["m.text"] as string }));

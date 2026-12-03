@@ -6,6 +6,7 @@ playwright-report/
 *.log
 .env*
 /.local/
+/extensions/catalog-public.pem
 /lab/.element-cache/
 /lab/external-accounts/*
 !/lab/external-accounts/README.md

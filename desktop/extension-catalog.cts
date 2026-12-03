@@ -1,0 +1,79 @@
+import { verify } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type ExtensionAsset = { name: string; size: number; sha256: string };
+export type WhisperManifest = {
+  id: "whisper"; version: string; platform: "win32-x64";
+  runtime: ExtensionAsset & { url: string }; modelUrl: string; files: ExtensionAsset[];
+};
+export type OcrManifest = {
+  id: "ocr"; version: string; repository: string; files: ExtensionAsset[];
+};
+export type ExtensionCatalog = {
+  schemaVersion: 1;
+  extensions: [WhisperManifest, OcrManifest];
+};
+export type SignedCatalog = {
+  revision: number; expiresAt: number; catalog: ExtensionCatalog;
+};
+
+const directory = join(__dirname, "../extensions");
+export const bundledCatalog = JSON.parse(readFileSync(join(directory, "catalog.json"), "utf8")) as ExtensionCatalog;
+export const catalogPublicKey = (() => {
+  try { return readFileSync(join(directory, "catalog-public.pem"), "utf8"); }
+  catch { return undefined; }
+})();
+const releaseUrl = "https://raw.githubusercontent.com/Shik3i/KoalaChat/main/extensions/extension-catalog.json";
+const sizeLimit = 64 * 1024;
+const semver = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/u;
+const sha256 = /^[\da-f]{64}$/u;
+const approvedFiles = (files: ExtensionAsset[], baseline: ExtensionAsset[], maxSize: number) =>
+  Array.isArray(files) && files.length === baseline.length && baseline.every(({ name }) => {
+    const item = files.find((file) => file?.name === name);
+    return !!item && Number.isSafeInteger(item.size) && item.size > 0 && item.size <= maxSize && sha256.test(item.sha256);
+  });
+
+export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
+  if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");
+  const { payload, signature } = JSON.parse(envelope) as { payload: string; signature: string };
+  if (typeof payload !== "string" || typeof signature !== "string" ||
+      !verify(null, Buffer.from(payload, "base64"), key, Buffer.from(signature, "base64"))) {
+    throw new Error("Invalid extension catalog signature");
+  }
+  const signed = JSON.parse(Buffer.from(payload, "base64").toString("utf8")) as SignedCatalog;
+  const [whisper, ocr] = signed.catalog.extensions;
+  const runtimeBuild = /^https:\/\/github\.com\/ggml-org\/whisper\.cpp\/releases\/download\/b(\d{4,8})\/whisper-bin-x64\.zip$/u
+    .exec(whisper?.runtime?.url);
+  if (!Number.isSafeInteger(signed.revision) || signed.revision < 1 ||
+      !Number.isSafeInteger(signed.expiresAt) || signed.expiresAt <= now ||
+      signed.catalog.schemaVersion !== 1 || signed.catalog.extensions.length !== 2 ||
+      whisper?.id !== "whisper" || whisper.platform !== "win32-x64" || !semver.test(whisper.version) ||
+      !runtimeBuild || Number(runtimeBuild[1]) < 5454 ||
+      !approvedFiles([whisper.runtime], [bundledCatalog.extensions[0].runtime], 30_000_000) ||
+      !/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[\da-f]{40}\/ggml-base-q5_1\.bin$/u.test(whisper.modelUrl) ||
+      !approvedFiles(whisper.files, bundledCatalog.extensions[0].files, 200_000_000) ||
+      ocr?.id !== "ocr" || !semver.test(ocr.version) ||
+      !/^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/[\da-f]{40}\/$/u.test(ocr.repository) ||
+      !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000)) {
+    throw new Error("Invalid or expired extension catalog");
+  }
+  return signed;
+}
+
+export async function fetchSignedCatalog(signal: AbortSignal) {
+  const response = await fetch(releaseUrl, { signal, redirect: "error", cache: "no-store" });
+  if (!response.ok || !response.body) throw new Error("Official extension catalog unavailable");
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks).toString("utf8");
+      size += value.byteLength;
+      if (size > sizeLimit) throw new Error("Extension catalog is too large");
+      chunks.push(Buffer.from(value));
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}

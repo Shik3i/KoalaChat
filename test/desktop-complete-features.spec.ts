@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,9 +32,10 @@ test("Outbox and MSC3381 Poll aggregation handle scheduling, voting, and closing
   expect(poll.closed).toBe(true);
 });
 
-test("Desktop SSO loopback login completes token exchange and connects", async () => {
+test("Desktop SSO sign-in keeps the selected language and settings preview can be cancelled", async ({}, testInfo) => {
   const user = "@ssouser:koalachat.test";
   let syncCount = 0;
+  let callbackPage = "";
   const cors = {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "authorization, content-type",
@@ -45,7 +46,7 @@ test("Desktop SSO loopback login completes token exchange and connects", async (
     const url = new URL(request.url!, "http://127.0.0.1");
     const chunks: Buffer[] = [];
     request.on("data", (c) => chunks.push(c));
-    request.on("end", () => {
+    request.on("end", async () => {
       const reply = (body: unknown, status = 200) => {
         if (!response.destroyed) response.writeHead(status, cors).end(body === null ? "" : JSON.stringify(body));
       };
@@ -55,7 +56,13 @@ test("Desktop SSO loopback login completes token exchange and connects", async (
       }
       if (url.pathname.endsWith("/login/sso/redirect")) {
         const redirectUrl = url.searchParams.get("redirectUrl") || "";
-        response.writeHead(302, { Location: `${redirectUrl}?loginToken=sso-tok-123` }).end();
+        try {
+          const callback = await fetch(`${redirectUrl}?loginToken=sso-tok-123`);
+          callbackPage = await callback.text();
+          response.writeHead(callback.status).end(callbackPage);
+        } catch {
+          response.writeHead(502).end();
+        }
         return;
       }
       if (request.method === "POST" && url.pathname.endsWith("/login")) {
@@ -91,16 +98,145 @@ test("Desktop SSO loopback login completes token exchange and connects", async (
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   const profile = await mkdtemp(join(tmpdir(), "koalachat-sso-"));
-  const desktop = await _electron.launch({
+  const launch = () => _electron.launch({
     args: ["."],
     env: { ...process.env, KOALA_LAB_PROFILE: profile, KOALA_TEST_SSO_AUTO: "1" },
   });
+  let desktop = await launch();
   try {
     const page = await desktop.firstWindow();
-    await page.getByLabel("Homeserver").fill(`http://127.0.0.1:${port}`);
+    const homeserver = `http://127.0.0.1:${port}`;
+    await page.getByLabel("Homeserver").fill(homeserver);
+    await page.locator("#login-language").selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(page.locator("#server")).toHaveValue(homeserver);
     await page.locator("#sso-login").click();
-    await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+    await expect(page.locator("#sync")).toHaveText("Connected", { timeout: 30_000 });
     await expect(page.locator("#account")).toHaveText(user);
+    await expect.poll(() => callbackPage).toContain('<html lang="en"><h1>Sign-in successful</h1>');
+
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="behavior"]').click();
+    await expect(page.locator("#pref-language")).toHaveValue("en");
+    await page.locator("#pref-language").selectOption("de");
+    await expect(page.locator("#settings-title")).toHaveText("Einstellungen");
+    await expect(page.locator("#sync")).toHaveText("Verbunden");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#sync")).toHaveText("Connected");
+
+    // Compact window with 125 % zoom: header, search and both footer actions stay reachable,
+    // the settings search keeps the full row and extension status lines follow the language.
+    const bounds = await desktop.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const previous = window.getContentBounds();
+      window.setContentSize(720, 540);
+      window.webContents.setZoomFactor(1.25);
+      return previous;
+    });
+    await page.locator("#open-settings").click();
+    await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThan(450);
+    const geometry = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const dialog = rect("#settings");
+      const cancel = rect(".settings-footer form button");
+      return {
+        dialog: { top: dialog.top, bottom: dialog.bottom, width: dialog.width },
+        apply: rect("#settings-save"), cancel, head: rect("#settings > .dialog-head"), search: rect("#settings-search"),
+        viewport: window.innerHeight,
+        rangeAppearance: getComputedStyle(document.querySelector("#pref-call-volume")!).appearance,
+      };
+    });
+    expect(geometry.dialog.bottom).toBeLessThanOrEqual(geometry.viewport + 0.5);
+    for (const control of [geometry.apply, geometry.cancel]) {
+      expect(control.top).toBeGreaterThanOrEqual(geometry.dialog.top);
+      expect(control.bottom).toBeLessThanOrEqual(geometry.dialog.bottom + 0.5);
+    }
+    expect(geometry.head.top).toBeGreaterThanOrEqual(geometry.dialog.top - 0.5);
+    expect(geometry.search.width).toBeGreaterThan(geometry.dialog.width * 0.8);
+    expect(geometry.rangeAppearance).toBe("none");
+    await page.locator('[data-settings-page="extensions"]').click();
+    await expect(page.locator("#ocr-status")).not.toContainText("noch nicht");
+    await expect(page.locator("#whisper-status")).not.toContainText("noch nicht");
+    await page.locator("#settings-search").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#settings-search")).not.toBeFocused();
+    await page.keyboard.press("Escape");
+    await desktop.evaluate(({ BrowserWindow }, previous) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.webContents.setZoomFactor(1);
+      window.setContentSize(previous.width, previous.height);
+    }, bounds);
+
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="behavior"]').click();
+    await page.locator("#pref-language").selectOption("de");
+    await page.locator("#settings-search").fill("Ausgabelautstärke");
+    await expect(page.locator('[data-settings-page="calls"]')).toBeVisible();
+    await expect(page.locator('[data-settings-page="security"]')).toBeHidden();
+    await page.locator("#settings-search").press("Enter");
+    if (process.env.KOALA_VISUAL_CHECK) {
+      const browserWindow = await desktop.browserWindow(page);
+      await browserWindow.evaluate((window) => window.setSize(760, 620));
+      await expect(page.locator("#settings")).toHaveCSS("opacity", "1");
+      await page.screenshot({ path: testInfo.outputPath("voice-video-settings.png"), animations: "disabled" });
+    }
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.mediaDevices, "enumerateDevices", { value: async () => [
+        { kind: "audioinput", deviceId: "test-mic", label: "Test microphone" },
+        { kind: "audiooutput", deviceId: "test-speaker", label: "Test speaker" },
+      ] });
+      navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+    });
+    await page.locator("#pref-call-microphone").selectOption("test-mic");
+    await page.locator("#pref-call-speaker").selectOption("test-speaker");
+    await page.locator("#settings-search").fill("");
+    await page.locator('[data-settings-page="behavior"]').click();
+    await expect(page.locator("#shortcut-palette")).toBeHidden();
+    await page.locator("#shortcut-options > summary").click();
+    await page.locator("#shortcut-palette").press("Control+Shift+P");
+    await page.locator("#settings-save").click();
+    await expect(page.locator("#settings-title")).toBeHidden();
+    await page.keyboard.press("Control+Shift+P");
+    await expect(page.locator("#command-palette")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await desktop.close();
+    desktop = await launch();
+    const reopened = await desktop.firstWindow();
+    await expect(reopened.locator("#sync")).toHaveText("Verbunden");
+    await expect(reopened.locator("html")).toHaveAttribute("lang", "de");
+    await reopened.locator("#open-settings").click();
+    await reopened.locator('[data-settings-page="calls"]').click();
+    await expect(reopened.locator("#pref-call-microphone")).toHaveValue("test-mic");
+    await expect(reopened.locator("#pref-call-speaker")).toHaveValue("test-speaker");
+    await reopened.locator('[data-settings-page="extensions"]').click();
+    await expect(reopened.locator("#whisper-workbench")).toBeHidden();
+    await reopened.locator('[data-settings-page="security"]').click();
+    await reopened.locator("#profile-protection-setup summary").click();
+    await expect(reopened.locator("#profile-protection-recovery")).toHaveValue(/^[0-9a-f]{64}$/);
+    const recoveryCode = await reopened.locator("#profile-protection-recovery").inputValue();
+    await reopened.locator("#profile-protection-passphrase").fill("long laboratory passphrase");
+    await reopened.locator("#profile-protection-repeat").fill("long laboratory passphrase");
+    await reopened.locator("#profile-protection-backed-up").check();
+    await reopened.locator("#profile-protection-form button").click();
+    await expect(reopened.locator("#private-vault-unlock")).toBeVisible();
+    expect(await reopened.evaluate(() => window.koalaPlatform.load("session").then(() => false, () => true))).toBe(true);
+    await desktop.close();
+    desktop = await launch();
+    const locked = await desktop.firstWindow();
+    await expect(locked.locator("#private-vault-unlock")).toBeVisible();
+    await locked.locator("#private-vault-use-recovery").check();
+    await locked.locator("#private-vault-credential").fill(recoveryCode);
+    await locked.locator("#private-vault-unlock button").click();
+    await expect(locked.locator("#sync")).toHaveText("Verbunden");
+    await locked.keyboard.press("Control+l");
+    await expect(locked.locator("#private-vault-unlock")).toBeVisible();
+    await locked.locator("#private-vault-credential").fill("long laboratory passphrase");
+    await locked.locator("#private-vault-unlock button").click();
+    await expect(locked.locator("#sync")).toHaveText("Verbunden");
+    await locked.locator("#open-settings").click();
+    await locked.locator('[data-settings-page="calls"]').click();
+    await expect(locked.locator("#pref-call-speaker")).toHaveValue("test-speaker");
   } finally {
     await desktop.close().catch(() => {});
     await new Promise<void>((r) => server.close(() => r()));
@@ -303,7 +439,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
                   },
                   timeline: {
                     events: [
-                      { event_id: "$bob-1", type: "m.room.message", sender: bob, origin_server_ts: new Date("2026-12-01T10:00:00Z").getTime(), content: { msgtype: "m.text", body: "Siehe https://example.org/spec" } },
+                      { event_id: "$bob-1", type: "m.room.message", sender: bob, origin_server_ts: new Date("2026-12-01T10:00:00Z").getTime(), content: { msgtype: "m.text", body: "Siehe https://example.org/spec", "m.mentions": { user_ids: [user] } } },
                       { event_id: "$loc-1", type: "m.room.message", sender: bob, origin_server_ts: new Date("2026-12-02T10:00:00Z").getTime(), content: { msgtype: "m.location", body: "Standort: Berlin", geo_uri: "geo:52.52,13.40" } },
                     ],
                   },
@@ -352,6 +488,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#timeline .location-card")).toContainText("52.52, 13.40");
     await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Lesezeichen setzen" }).click();
+    await page.locator("#activity-more > summary").click();
     await page.getByRole("button", { name: "Lesezeichen", exact: true }).click();
     await expect(page.locator("#history-search-results")).toContainText("example.org/spec");
     await page.getByRole("button", { name: "Alle", exact: true }).click();
@@ -367,18 +504,49 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect.poll(() => reportedEvents.length).toBe(1);
 
     // 2. Media library panel (Links tab)
+    await expect(page.locator("#toggle-media")).toBeHidden();
+    await page.locator("#room-actions > summary").click();
     await page.locator("#toggle-media").click();
     await expect(page.locator("#media-panel")).toBeVisible();
     await page.locator("#media-panel button", { hasText: "Links" }).click();
     await expect(page.locator("#media-list")).toContainText("https://example.org/spec");
     await page.locator("#close-media").click();
 
+    await page.locator("#activity-more > summary").click();
+    await page.locator('[data-activity="inbox"]').click();
+    await expect(page.locator(".inbox-row")).toContainText("Erwähnung");
+    await expect(page.locator(".inbox-row")).toContainText("Siehe https://example.org/spec");
+    await page.locator(".inbox-row").getByRole("button", { name: /Als erledigt markieren/ }).click();
+    await expect(page.locator(".inbox-row")).toHaveCount(0);
+    await expect(page.locator("#sidebar-empty")).toContainText("Keine neuen Einträge");
+    await page.locator('[data-activity="all"]').click();
+
     // 3. Search date filters
     await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+    await expect(page.locator("#filter")).toBeFocused();
+    await expect(page.locator("#search-date-from")).toBeHidden();
+    await page.locator("#search-filters > summary").click();
     await page.locator("#search-date-from").fill("2026-12-02");
+    await expect(page.locator("#search-filter-count")).toBeVisible();
+    await page.locator("#search-filters > summary").click();
+    await expect(page.locator("#search-filter-count")).toBeVisible();
+    await page.locator("#search-filters > summary").click();
     await expect(page.locator("#history-search-results")).toContainText("Standort: Berlin");
     await expect(page.locator("#history-search-results")).not.toContainText("example.org/spec");
-    await page.locator("#search-date-from").fill("");
+    await page.locator("#filter").fill("Berlin");
+    await page.locator("#search-reset-filters").click();
+    await expect(page.locator("#search-filter-count")).toBeHidden();
+    await expect(page.locator("#filter")).toHaveValue("Berlin");
+    await page.locator("#search-scope-current").click();
+    await expect(page.locator("#search-scope-current")).toHaveAttribute("aria-pressed", "true");
+    const roomChip = page.locator("#search-active-filters button");
+    await expect(roomChip).toHaveCount(1);
+    await roomChip.click();
+    await expect(page.locator("#search-scope-all")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#filter")).toBeFocused();
+    await page.locator("#filter").press("Enter");
+    await expect(page.locator("#timeline article:focus")).toContainText("Berlin");
+    await expect(page.locator("#filter")).toHaveValue("Berlin");
     await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
 
     // 4. Moderator redaction of Bob's message
@@ -400,6 +568,8 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.locator("#close-members").click();
 
     // 6. Scheduled outbox send & immediate flush ("Jetzt senden")
+    await expect(page.locator("#toggle-schedule")).toBeHidden();
+    await page.locator("#composer-options > summary").click();
     await page.locator("#toggle-schedule").click();
     await page.locator("#schedule-at").fill("2099-01-01T12:00");
     await page.locator("#draft").fill("Geplante Nachricht");
@@ -423,11 +593,41 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
     await page.getByRole("button", { name: "Bedienung", exact: true }).click();
     await expect(page.locator("#settings-behavior")).toContainText("Tastenkürzel-Übersicht");
+    await page.locator("#behavior-advanced > summary").click();
+    await page.locator('[data-notification-profile="focus"]').click();
+    await expect(page.locator("#pref-notifications")).toHaveValue("mentions");
+    await expect(page.locator("#pref-notification-sound")).not.toBeChecked();
+    await expect(page.locator("#pref-quiet-hours")).not.toBeChecked();
+    await page.locator('[data-notification-profile="quiet"]').click();
+    await expect(page.locator("#pref-notifications")).toHaveValue("all");
+    await expect(page.locator("#pref-notification-sound")).toBeChecked();
+    await expect(page.locator("#pref-quiet-hours")).toBeChecked();
     await page.locator("#clear-media-cache").click();
     await expect(page.locator("#settings-status")).toContainText("Medien-Cache geleert.");
     await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
     await page.locator("#copy-diagnostics").click();
     await expect(page.locator("#settings-status")).toContainText("Diagnosebericht kopiert.");
+
+    await test.step("A protected vault locks even when saving the workspace fails", async () => {
+      const passphrase = "audit-only-passphrase";
+      await page.locator("#profile-protection-setup summary").click();
+      await page.locator("#profile-protection-passphrase").fill(passphrase);
+      await page.locator("#profile-protection-repeat").fill(passphrase);
+      await page.locator("#profile-protection-backed-up").check();
+      await page.locator("#profile-protection-form button").click();
+      await page.locator("#private-vault-credential").fill(passphrase);
+      await page.locator("#private-vault-unlock button").click();
+      await expect(page.locator("#sync")).toHaveText("Verbunden");
+      const vault = join(profile, "vault");
+      const workspaceState = (await readdir(vault)).find((name) => /^state-[a-f0-9]{64}$/u.test(name));
+      expect(workspaceState).toBeDefined();
+      await mkdir(join(vault, workspaceState! + ".tmp"));
+      await page.locator("#open-settings").click();
+      await page.locator('[data-settings-page="security"]').click();
+      await page.locator("#profile-protection-lock").click();
+      await expect(page.locator("#private-vault-credential")).toBeVisible();
+      await expect(page.locator(".conversation")).toHaveCount(0);
+    });
   } finally {
     await desktop.close().catch(() => {});
     await new Promise<void>((r) => server.close(() => r()));

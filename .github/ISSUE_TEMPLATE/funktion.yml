@@ -1,0 +1,20 @@
+name: Funktion vorschlagen
+description: Neue Funktion oder Verbesserung für KoalaChat
+labels: [enhancement]
+body:
+  - type: textarea
+    id: anliegen
+    attributes:
+      label: Anliegen
+      description: Welches Problem soll gelöst werden?
+    validations:
+      required: true
+  - type: textarea
+    id: vorschlag
+    attributes:
+      label: Vorschlag
+  - type: textarea
+    id: matrix
+    attributes:
+      label: Matrix-Bezug
+      description: Betroffene Spezifikation, MSC oder Verhalten in Element, falls bekannt.

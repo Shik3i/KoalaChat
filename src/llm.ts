@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export type LlmMessage = {
   id: string;
   role: "user" | "assistant";
@@ -61,9 +63,11 @@ export function parseThinkBlocks(content: string): { reasoning: string; answer: 
 export function forkLlmThread(thread: LlmThread, upToMessageId: string): LlmThread {
   const idx = thread.messages.findIndex((m) => m.id === upToMessageId);
   const slice = idx >= 0 ? thread.messages.slice(0, idx + 1) : thread.messages.slice();
+  const branchSuffix = t("ai.branchSuffix");
+  const baseTitle = thread.title.replace(/\s*\((?:Zweig|Branch)\)$/u, "");
   return {
     id: crypto.randomUUID(),
-    title: `${thread.title.replace(/\s*\(Zweig\)$/u, "")} (Zweig)`.slice(0, 120),
+    title: `${baseTitle}${branchSuffix}`.slice(0, 120),
     profileId: thread.profileId,
     systemPrompt: thread.systemPrompt,
     updatedAt: Date.now(),
@@ -98,7 +102,7 @@ export function parseLlmVaultData(raw: string | null): LlmVaultData {
       }
       threads.push({
         id: obj.id,
-        title: typeof obj.title === "string" && obj.title.trim() ? obj.title.trim().slice(0, 120) : "KI-Unterhaltung",
+        title: typeof obj.title === "string" && obj.title.trim() ? obj.title.trim().slice(0, 120) : t("ai.defaultThreadTitle"),
         profileId: typeof obj.profileId === "string" ? obj.profileId : "",
         systemPrompt: typeof obj.systemPrompt === "string" ? obj.systemPrompt.slice(0, 8000) : undefined,
         pinned: obj.pinned === true,

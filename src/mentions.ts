@@ -27,3 +27,32 @@ export function matchingMentions(
   if (!items.length) return undefined;
   return { start, query, items };
 }
+
+/** Resolve exact Matrix IDs and unambiguous labels inserted by the composer. */
+export function matrixMentionIds(
+  body: string,
+  members: readonly { userId: string; displayName: string }[],
+  selfId: string,
+): string[] {
+  if (!body.includes("@")) return [];
+  const labels = new Map<string, string | undefined>();
+  for (const { userId, displayName } of members) {
+    if (!displayName) continue;
+    if (labels.has(displayName) && labels.get(displayName) !== userId) labels.set(displayName, undefined);
+    else labels.set(displayName, userId);
+  }
+  for (const { userId } of members) {
+    if (userId.startsWith("@")) labels.set(userId.slice(1), userId);
+  }
+  const found = new Set<string>();
+  const ordered = [...labels.keys()].sort((a, b) => b.length - a.length);
+  for (const match of body.matchAll(/(?:^|[\s(])@/gu)) {
+    const rest = body.slice(match.index + match[0].length);
+    const label = ordered.find((name) =>
+      rest.startsWith(name) && /^(?:$|[\s),.!?;])/u.test(rest.slice(name.length)));
+    const id = label ? labels.get(label) : undefined;
+    if (id && id !== selfId) found.add(id);
+    if (found.size >= 50) break;
+  }
+  return [...found];
+}

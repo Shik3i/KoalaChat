@@ -6,6 +6,7 @@ export class ProviderRegistry {
   private readonly providers = new Map<string, MatrixConnector>();
   private readonly roomOwners = new Map<string, MatrixConnector>();
   private readonly accountSessions = new Map<string, Session>();
+  private readonly roomViews = new WeakMap<Conversation, Conversation>();
   accountFilter = "all";
 
   constructor(readonly primary: MatrixConnector, primarySession: Session) {
@@ -46,7 +47,16 @@ export class ProviderRegistry {
     return (accountId ? this.providers.get(accountId) : undefined) ?? this.primary;
   }
 
-  connectorForRoom(roomId?: string): MatrixConnector {
+  getAccount(accountId: string): MatrixConnector | undefined {
+    return this.providers.get(accountId);
+  }
+
+  connectorForRoom(roomId?: string, accountId?: string): MatrixConnector {
+    if (accountId) {
+      const owner = this.providers.get(accountId);
+      if (!owner) throw new Error("Matrix account is disconnected");
+      return owner;
+    }
     if (roomId) {
       const owner = this.roomOwners.get(roomId);
       if (owner && this.providers.has(owner.account)) return owner;
@@ -100,22 +110,25 @@ export class ProviderRegistry {
     if (this.accountFilter === userId) this.accountFilter = "all";
   }
 
-  setUnlockedPlaintextRooms(rooms: Iterable<string>) {
-    const list = Array.from(rooms);
-    for (const provider of this.providers.values()) provider.setUnlockedPlaintextRooms(list);
-  }
-
   setAllowUnverifiedDevices(allow: boolean) {
     for (const provider of this.providers.values()) provider.setAllowUnverifiedDevices(allow);
   }
 
   conversations(): Conversation[] {
     const all: Conversation[] = [];
+    this.roomOwners.clear();
     for (const [userId, provider] of this.providers) {
       if (!provider.ready) continue;
       for (const room of provider.conversations()) {
-        this.roomOwners.set(room.id, provider);
-        all.push({ ...room, accountId: userId });
+        if (this.accountFilter === userId || (this.accountFilter === "all" && !this.roomOwners.has(room.id))) {
+          this.roomOwners.set(room.id, provider);
+        }
+        let view = this.roomViews.get(room);
+        if (!view) {
+          view = { ...room, accountId: userId };
+          this.roomViews.set(room, view);
+        }
+        all.push(view);
       }
     }
     if (this.accountFilter === "all") return all;
@@ -151,6 +164,10 @@ export class ProviderRegistry {
 
   stopAll() {
     for (const provider of this.providers.values()) provider.stop();
+  }
+
+  endCalls() {
+    for (const provider of this.providers.values()) void provider.hangupCall();
   }
 
   activeCallConnector(): MatrixConnector | undefined {

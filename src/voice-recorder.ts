@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export type VoiceRecorderState = "idle" | "recording" | "paused" | "recorded";
 
 export type VoiceRecordingResult = {
@@ -35,13 +37,13 @@ export class VoiceRecorder {
   async start(): Promise<void> {
     this.cancel();
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      throw new Error("Mikrofonaufnahme wird in dieser Umgebung nicht unterstützt.");
+      throw new Error(t("voice.unsupported"));
     }
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      throw new Error("Mikrofonzugriff verweigert oder kein Mikrofon verfügbar.");
+      throw new Error(t("voice.micDenied"));
     }
     const candidates = [
       { full: "audio/webm;codecs=opus", base: "audio/webm" },
@@ -61,7 +63,7 @@ export class VoiceRecorder {
       this.recorder = selected ? new MediaRecorder(stream, { mimeType: selected.full }) : new MediaRecorder(stream);
     } catch {
       this.stopStream();
-      throw new Error("Audio-Aufnahme konnte nicht gestartet werden.");
+      throw new Error(t("voice.startFailed"));
     }
     this.recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) this.chunks.push(event.data);
@@ -89,7 +91,7 @@ export class VoiceRecorder {
   async finishPreview(): Promise<VoiceRecordingResult> {
     if (this.state === "recorded" && this.result) return this.result;
     if (!this.recorder || (this.state !== "recording" && this.state !== "paused")) {
-      throw new Error("Keine aktive Aufnahme vorhanden.");
+      throw new Error(t("voice.noActiveRecording"));
     }
     const recorder = this.recorder;
     const totalMs = Math.max(250, this.currentDurationMs());
@@ -111,7 +113,7 @@ export class VoiceRecorder {
     this.recorder = undefined;
     const ext = this.baseMime.includes("ogg") ? "ogg" : this.baseMime.includes("mp4") ? "m4a" : "webm";
     const blob = new Blob(this.chunks, { type: this.baseMime });
-    const file = new File([blob], `sprachnachricht-${Date.now()}.${ext}`, { type: this.baseMime });
+    const file = new File([blob], `${t("voice.filePrefix")}-${Date.now()}.${ext}`, { type: this.baseMime });
     const previewUrl = URL.createObjectURL(blob);
     this.result = { file, durationMs: totalMs, previewUrl };
     this.state = "recorded";

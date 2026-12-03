@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Session } from "./matrix";
 import type { Platform } from "./platform";
 
@@ -26,7 +27,7 @@ const maxAttachmentFiles = 64;
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB-Fehler"));
+    req.onerror = () => reject(req.error ?? new Error(t("errors.idbError")));
   });
 }
 
@@ -39,7 +40,7 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
     open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error ?? new Error("IndexedDB nicht verfügbar"));
+    open.onerror = () => reject(open.error ?? new Error(t("errors.idbUnavailable")));
   });
 }
 
@@ -62,7 +63,7 @@ async function seal(key: CryptoKey, plain: Uint8Array): Promise<Uint8Array> {
 }
 
 async function open(key: CryptoKey, sealed: Uint8Array): Promise<Uint8Array> {
-  if (sealed.byteLength < 28) throw new Error("Beschädigter Tresoreintrag");
+  if (sealed.byteLength < 28) throw new Error(t("errors.corruptedVaultEntry"));
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(0, 12) }, key, sealed.slice(12));
   return new Uint8Array(plain);
 }
@@ -71,7 +72,7 @@ function homeserverUrl(value: string): URL {
   const url = new URL(value);
   const lab = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
   if ((url.protocol !== "https:" && !lab) || url.username || url.password || url.search || url.hash) {
-    throw new Error("Ungültige Homeserver-Adresse");
+    throw new Error(t("errors.invalidHomeserverAddress"));
   }
   return url;
 }
@@ -98,7 +99,7 @@ async function resolveBaseUrl(entered: URL): Promise<string> {
 
 async function matrixLogin(server: string, user: string, password: string): Promise<Session> {
   const baseUrl = await resolveBaseUrl(homeserverUrl(server));
-  if (!user || user.length > 1024 || !password || password.length > 8192) throw new Error("Ungültige Anmeldedaten");
+  if (!user || user.length > 1024 || !password || password.length > 8192) throw new Error(t("errors.invalidCredentials"));
   const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
     headers: { "content-type": "application/json" },
@@ -113,10 +114,10 @@ async function matrixLogin(server: string, user: string, password: string): Prom
     const data = await response.json().catch(() => ({})) as { retry_after_ms?: unknown };
     throw new Error("RATE_LIMIT:" + Math.max(1, Math.ceil((Number(data?.retry_after_ms) || 60_000) / 1000)));
   }
-  if (!response.ok) throw new Error("Anmeldung fehlgeschlagen");
+  if (!response.ok) throw new Error(t("errors.loginFailed"));
   const data = await response.json() as { user_id?: unknown; device_id?: unknown; access_token?: unknown };
   if (typeof data.user_id !== "string" || typeof data.device_id !== "string" || typeof data.access_token !== "string") {
-    throw new Error("Ungültige Serverantwort");
+    throw new Error(t("errors.invalidServerResponse"));
   }
   return {
     baseUrl, userId: data.user_id, deviceId: data.device_id, accessToken: data.access_token,
@@ -142,12 +143,12 @@ export async function acquireWebTabLock(): Promise<boolean> {
 export function showMultiTabGuard(app: HTMLElement) {
   app.innerHTML = `<section class="login" id="multi-tab-guard" role="alert">
     <h1>KoalaChat</h1>
-    <p>KoalaChat ist bereits in einem anderen Browser-Tab geöffnet. Zum Schutz der lokalen Ende-zu-Ende-Schlüsseldatenbank ist nur ein aktiver Tab gleichzeitig erlaubt.</p>
+    <p>${t("login.multiTabGuard")}</p>
   </section>`;
 }
 
 export function createWebPlatform(): Platform {
-  if (!window.isSecureContext) throw new Error("Unsicherer Browserkontext: HTTPS oder localhost erforderlich.");
+  if (!window.isSecureContext) throw new Error(t("login.insecureContext"));
   const android = window.koalaAndroid;
   const databasePromise = openDatabase();
   const keyPromise = databasePromise.then(masterKey);
@@ -180,11 +181,11 @@ export function createWebPlatform(): Platform {
     await request((await databasePromise).transaction("attachments", "readwrite").objectStore("attachments").clear());
   }
   function checkKey(key: unknown): asserts key is string {
-    if (typeof key !== "string" || !vaultKeyPattern.test(key)) throw new Error("Ungültiger Tresorschlüssel");
+    if (typeof key !== "string" || !vaultKeyPattern.test(key)) throw new Error(t("errors.invalidVaultKey"));
   }
   function attachmentKey(scope: unknown, id: unknown): string {
     if (typeof scope !== "string" || !/^state-[0-9a-f]{64}$/u.test(scope) || typeof id !== "string" || !attachmentId.test(id)) {
-      throw new Error("Ungültiger Anhangsverweis");
+      throw new Error(t("errors.invalidAttachmentRef"));
     }
     return scope + "-" + id;
   }
@@ -207,7 +208,7 @@ export function createWebPlatform(): Platform {
     },
     async save(key, value) {
       checkKey(key);
-      if (typeof value !== "string" || encoder.encode(value).byteLength > maxEntry) throw new Error("Ungültiger Tresorwert");
+      if (typeof value !== "string" || encoder.encode(value).byteLength > maxEntry) throw new Error(t("errors.invalidVaultValue"));
       await kvSave(key, value);
     },
     async login(server, user, password) {
@@ -242,7 +243,7 @@ export function createWebPlatform(): Platform {
     },
     async openLink(url) {
       const target = new URL(url);
-      if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) throw new Error("Ungültige Adresse");
+      if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) throw new Error(t("errors.invalidExternalAddress"));
       if (android) android.openExternal(target.href);
       else window.open(target.href, "_blank", "noopener,noreferrer");
     },
@@ -250,7 +251,7 @@ export function createWebPlatform(): Platform {
       const link = document.createElement("a");
       const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }));
       link.href = url;
-      link.download = name.replace(/[<>:"/\\|?*\x00-\x1f]/gu, "_").slice(0, 180) || "KoalaChat-Anhang";
+      link.download = name.replace(/[<>:"/\\|?*\x00-\x1f]/gu, "_").slice(0, 180) || t("desktop.downloadFallbackName");
       link.rel = "noopener";
       document.body.append(link);
       link.click();
@@ -271,7 +272,7 @@ export function createWebPlatform(): Platform {
     onOpenRoom(handler) { openRoomHandler = handler; },
     async storeAttachment(scope, id, bytes) {
       const key = attachmentKey(scope, id);
-      if (!bytes.byteLength || bytes.byteLength > maxAttachment) throw new Error("Ungültige Anhangsdaten");
+      if (!bytes.byteLength || bytes.byteLength > maxAttachment) throw new Error(t("errors.invalidAttachmentData"));
       const db = await databasePromise;
       const store = () => db.transaction("attachments", "readwrite").objectStore("attachments");
       const keys = (await request(store().getAllKeys())).filter((k) => typeof k === "string" && k.startsWith(scope + "-") && k !== key);
@@ -280,13 +281,13 @@ export function createWebPlatform(): Platform {
         const blob = await request(store().get(existing)) as Uint8Array | undefined;
         usage += blob?.byteLength ?? 0;
       }
-      if (keys.length >= maxAttachmentFiles || usage > maxAttachmentBytes) throw new Error("Anhangstresor voll");
+      if (keys.length >= maxAttachmentFiles || usage > maxAttachmentBytes) throw new Error(t("errors.attachmentVaultFull"));
       await request(store().put(await seal(await keyPromise, bytes), key));
     },
     async readAttachment(scope, id) {
       const key = attachmentKey(scope, id);
       const sealed = await request((await databasePromise).transaction("attachments", "readonly").objectStore("attachments").get(key)) as Uint8Array | undefined;
-      if (!sealed) throw new Error("Anhang nicht gefunden");
+      if (!sealed) throw new Error(t("errors.attachmentNotFound"));
       return open(await keyPromise, sealed);
     },
     async discardAttachment(scope, id) {

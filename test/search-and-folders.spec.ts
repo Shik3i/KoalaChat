@@ -14,6 +14,7 @@ test("SearchIndex filters by term, sender, room, mediaOnly, and prunes redacted 
   idx.ingest([{
     id: "!r1:test",
     name: "Projekt A",
+    accountId: "@one:test",
     invited: false,
     favorite: false,
     memberCount: 2,
@@ -28,6 +29,7 @@ test("SearchIndex filters by term, sender, room, mediaOnly, and prunes redacted 
   }, {
     id: "!r2:test",
     name: "Kaffee",
+    accountId: "@two:test",
     invited: false,
     favorite: false,
     memberCount: 2,
@@ -43,6 +45,7 @@ test("SearchIndex filters by term, sender, room, mediaOnly, and prunes redacted 
   expect(idx.size).toBe(3);
   expect(idx.query("Finanzbericht").map((m) => m.eventId)).toEqual(["$m3", "$m1"]);
   expect(idx.query("Finanzbericht", { roomId: "!r1:test" }).map((m) => m.eventId)).toEqual(["$m1"]);
+  expect(idx.query("Finanzbericht", { accountId: "@two:test" }).map((m) => m.eventId)).toEqual(["$m3"]);
   expect(idx.query("", { mediaOnly: true }).map((m) => m.eventId)).toEqual(["$m2"]);
   expect(idx.query("", { sender: "Bob" }).map((m) => m.eventId)).toEqual(["$m2"]);
 
@@ -50,6 +53,7 @@ test("SearchIndex filters by term, sender, room, mediaOnly, and prunes redacted 
   idx.ingest([{
     id: "!r1:test",
     name: "Projekt A",
+    accountId: "@one:test",
     invited: false,
     favorite: false,
     memberCount: 2,
@@ -62,6 +66,45 @@ test("SearchIndex filters by term, sender, room, mediaOnly, and prunes redacted 
     ],
   }], true);
   expect(idx.query("Finanzbericht").map((m) => m.eventId)).toEqual(["$m3"]);
+  idx.removeAccount("@two:test");
+  expect(idx.query("Finanzbericht")).toEqual([]);
+  expect(idx.query("", { mediaOnly: true })).toHaveLength(1);
+});
+
+test("the index retains separate copies of the same Matrix event for two accounts", async () => {
+  const stored = JSON.stringify({ version: 1, docs: ["@one:test", "@two:test"].map((accountId) => ({
+    roomId: "!shared:test", eventId: "$shared", accountId, roomName: "Shared",
+    sender: "@sender:test", senderName: "Sender", body: "same message", timestamp: 1000, hasAttachment: false,
+  })) });
+  const index = new SearchIndex({ load: async () => stored, save: async () => {} } as never, "index-test");
+  await index.load();
+  expect(index.query("same message", { accountId: "@one:test" })).toHaveLength(1);
+  expect(index.query("same message", { accountId: "@two:test" })).toHaveLength(1);
+  index.removeRoom("!shared:test", "@two:test");
+  await index.flush();
+  expect(index.query("same message", { accountId: "@one:test" })).toHaveLength(1);
+  expect(index.query("same message", { accountId: "@two:test" })).toEqual([]);
+});
+
+test("removing a disconnected account is retried after an index write fails", async () => {
+  let saved = JSON.stringify({ version: 1, docs: [
+    { roomId: "!old:test", eventId: "$old", accountId: "@old:test", body: "old private text" },
+    { roomId: "!active:test", eventId: "$active", accountId: "@active:test", body: "active private text" },
+  ] });
+  let fail = true;
+  const index = new SearchIndex({
+    load: async () => saved,
+    save: async (_key: string, value: string) => {
+      if (fail) throw new Error("Write failed");
+      saved = value;
+    },
+  } as never, "index-test");
+  await index.load();
+  index.retainAccounts(new Set(["@active:test"]));
+  await expect(index.flush()).rejects.toThrow("Write failed");
+  fail = false;
+  await index.flush();
+  expect(JSON.parse(saved).docs.map(({ eventId }: { eventId: string }) => eventId)).toEqual(["$active"]);
 });
 
 test("Encrypted search index persists offline beyond restart alongside folders, pinned chats, and archive", async () => {
@@ -168,6 +211,7 @@ test("Encrypted search index persists offline beyond restart alongside folders, 
     await page.locator("#archive-room").click();
     await expect(page.locator(`#rooms [data-room-id="${room2}"]`)).toHaveCount(0);
 
+    await page.locator("#activity-more > summary").click();
     await page.getByRole("button", { name: "Archiv", exact: true }).click();
     await expect(page.locator(`#rooms [data-room-id="${room2}"]`)).toBeVisible();
     await page.getByRole("button", { name: "Alle", exact: true }).click();
@@ -185,6 +229,7 @@ test("Encrypted search index persists offline beyond restart alongside folders, 
     await expect(page.locator("#search-stats")).toContainText("46 Nachrichten");
     await page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill("Architekturbeschluss");
     await expect(page.locator("#history-search-results button").filter({ hasText: "Uralter Architekturbeschluss" })).toBeVisible();
+
   } finally {
     await desktop.close().catch(() => {});
     await new Promise<void>((done) => server.close(() => done()));

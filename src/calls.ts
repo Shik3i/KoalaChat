@@ -1,57 +1,76 @@
-import { EventType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { ActiveCallState, AudioDeviceInfo } from "./connector";
+import { t } from "./i18n";
+import { defaultPreferences, type Preferences } from "./preferences";
+import { GroupCallManager } from "./group-calls";
 
 const callTtlMs = 60_000;
-const rtcMemberEventType = "org.matrix.msc3401.call.member";
 
 type CandidateInit = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 
-/** Manages encrypted 1:1 WebRTC calls and MatrixRTC group call membership state. */
+/** Manages encrypted 1:1 calls and dispatches KoalaChat group calls. */
 export class MatrixCallManager {
   private state?: ActiveCallState;
+  private mediaRequest?: object;
+  private screenRequest?: object;
   private peer?: RTCPeerConnection;
   private localStream?: MediaStream;
   private remoteStream?: MediaStream;
   private screenStream?: MediaStream;
   private cameraTrack?: MediaStreamTrack;
   private selectedAudioDeviceId?: string;
+  private audioChange?: Promise<void>;
+  private pendingAudioTrack?: MediaStreamTrack;
+  private devicePreferences = defaultPreferences;
   private pendingOffer?: { sdp: string; lifetime: number };
+  private publishedDescription?: string;
   private pendingCandidates: CandidateInit[] = [];
+  private remoteCandidates: CandidateInit[] = [];
   private candidateTimer?: ReturnType<typeof setTimeout>;
+  private candidateFlush?: Promise<void>;
+  private candidateRetry?: number;
+  private ringTimer?: ReturnType<typeof setTimeout>;
+  private readonly endedIncoming = new Map<string, number>();
+  private readonly earlyCandidates = new Map<string, CandidateInit[]>();
   private readonly handledEvents = new Set<string>();
   private readonly startedAt = Date.now();
+  private readonly group: GroupCallManager;
 
   constructor(
     private readonly client: MatrixClient,
     private readonly account: string,
     private readonly onUpdate: () => void,
-  ) {}
-
-  activeCall(): ActiveCallState | undefined {
-    return this.state ? { ...this.state, participants: [...this.state.participants] } : undefined;
+  ) {
+    this.group = new GroupCallManager(client, account, onUpdate,
+      (video) => this.acquireMedia(video), () => this.fetchIceServers());
   }
 
-  streams(): { local?: MediaStream; remote?: MediaStream } {
-    return { local: this.localStream, remote: this.remoteStream };
+  activeCall(): ActiveCallState | undefined {
+    return this.group.activeCall() ?? (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
+  }
+
+  streams() {
+    return this.group.activeCall()
+      ? this.group.streams()
+      : { local: this.screenStream ?? this.localStream, remote: this.remoteStream, group: [] };
+  }
+
+  groupAvailable(roomId: string): boolean {
+    return this.group.available(roomId);
+  }
+
+  async joinGroup(roomId: string, kind: "audio" | "video"): Promise<void> {
+    if (this.mediaRequest || (this.state && this.state.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
+    await this.group.join(roomId, kind);
   }
 
   private assertEncryptedRoom(roomId: string): Room {
     const room = this.client.getRoom(roomId);
-    if (!room || room.getMyMembership() !== "join") throw new Error("Raum nicht verfügbar.");
+    if (!room || room.getMyMembership() !== "join") throw new Error(t("calls.roomUnavailable"));
     if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) {
-      throw new Error("Anrufe sind nur in Ende-zu-Ende-verschlüsselten Räumen verfügbar.");
+      throw new Error(t("calls.encryptedOnly"));
     }
     return room;
-  }
-
-  private groupParticipants(room: Room): string[] {
-    const active: string[] = [];
-    for (const ev of room.currentState.getStateEvents(rtcMemberEventType)) {
-      const memberships = (ev.getContent()?.memberships as Array<Record<string, unknown>> | undefined) ?? [];
-      const sender = ev.getSender();
-      if (sender && memberships.length > 0 && !active.includes(sender)) active.push(sender);
-    }
-    return active;
   }
 
   private async fetchIceServers(): Promise<RTCIceServer[]> {
@@ -68,16 +87,18 @@ export class MatrixCallManager {
   private async createPeer(roomId: string, callId: string): Promise<RTCPeerConnection> {
     const iceServers = await this.fetchIceServers();
     const pc = new RTCPeerConnection({ iceServers });
-    this.remoteStream = new MediaStream();
     pc.ontrack = (event) => {
+      if (this.peer !== pc) return;
       if (!this.remoteStream) this.remoteStream = new MediaStream();
       for (const track of event.streams?.[0]?.getTracks() ?? [event.track]) {
         if (!this.remoteStream.getTracks().includes(track)) this.remoteStream.addTrack(track);
       }
+      event.track.onunmute = this.onUpdate;
+      event.track.onmute = this.onUpdate;
       this.onUpdate();
     };
     pc.onicecandidate = (event) => {
-      if (!event.candidate) return;
+      if (this.peer !== pc || !event.candidate) return;
       this.pendingCandidates.push({
         candidate: event.candidate.candidate,
         sdpMid: event.candidate.sdpMid,
@@ -91,12 +112,12 @@ export class MatrixCallManager {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (!this.state || this.state.callId !== callId) return;
+      if (this.peer !== pc || !this.state || this.state.roomId !== roomId || this.state.callId !== callId) return;
       if (pc.connectionState === "connected") {
         this.state.phase = "connected";
         this.onUpdate();
       } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-        this.cleanup("Verbindung beendet");
+        this.cleanup(t("calls.connectionEnded"));
       }
     };
     return pc;
@@ -104,44 +125,122 @@ export class MatrixCallManager {
 
   private async flushCandidates(roomId: string, callId: string) {
     if (!this.pendingCandidates.length || !this.state || this.state.callId !== callId) return;
+    if (this.publishedDescription !== callId || this.candidateFlush) return;
     const candidates = this.pendingCandidates.splice(0, this.pendingCandidates.length);
-    await this.sendCallEvent(roomId, "m.call.candidates", { call_id: callId, party_id: "koala", version: 1, candidates }).catch(() => {});
+    const isCurrent = () => this.state?.callId === callId && this.publishedDescription === callId;
+    const flush = this.sendCallEvent(roomId, "m.call.candidates",
+      { call_id: callId, party_id: "koala", version: 1, candidates }, isCurrent)
+      .then(() => { if (isCurrent()) this.candidateRetry = 0; }, () => {
+        // Dropped candidates leave ICE without a route; requeue them while this call is still current.
+        if (!isCurrent()) return;
+        this.pendingCandidates = candidates.concat(this.pendingCandidates).slice(0, 256);
+        this.candidateRetry = (this.candidateRetry ?? 0) + 1;
+      });
+    this.candidateFlush = flush;
+    try { await flush; }
+    finally { if (this.candidateFlush === flush) this.candidateFlush = undefined; }
+    if (this.pendingCandidates.length && isCurrent() && !this.candidateTimer && (this.candidateRetry ?? 0) <= 5) {
+      const delay = this.candidateRetry ? Math.min(1000 * 2 ** (this.candidateRetry - 1), 8000) : 80;
+      this.candidateTimer = setTimeout(() => {
+        this.candidateTimer = undefined;
+        void this.flushCandidates(roomId, callId);
+      }, delay);
+    }
   }
 
-  private async sendCallEvent(roomId: string, type: string, content: Record<string, unknown>) {
+  private async sendCallEvent(roomId: string, type: string, content: Record<string, unknown>, isCurrent?: () => boolean) {
     const room = this.assertEncryptedRoom(roomId);
     this.client.getCrypto()?.prepareToEncrypt(room);
-    await this.client.sendEvent(roomId, type as never, content as never);
-  }
-
-  private async publishGroupMembership(roomId: string, callId: string | undefined) {
-    const room = this.client.getRoom(roomId);
-    if (!room || room.getInvitedAndJoinedMemberCount() <= 2) return;
-    const memberships = callId
-      ? [{ call_id: callId, scope: "m.room", application: "m.call", device_id: this.client.getDeviceId() ?? "koala" }]
-      : [];
-    await this.client.sendStateEvent(roomId, rtcMemberEventType as never, { memberships } as never, `_${this.account}_${callId ?? "left"}`).catch(() => {});
+    let pending: MatrixEvent | undefined;
+    // Homeservers rate-limit room events (Synapse defaults to a burst of 10 and 0.2/s).
+    // Call signalling must survive that budget instead of failing the second call in a row.
+    const deadline = Date.now() + 30_000;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (pending) await this.client.resendEvent(pending, room);
+        else await this.client.sendEvent(roomId, type as never, content as never);
+        return;
+      } catch (error) {
+        pending = error instanceof MatrixError ? error.event : undefined;
+        if (pending && error instanceof MatrixError && error.isRateLimitError() && attempt < 6) {
+          let delay = 1000;
+          try { delay = error.getRetryAfterMs() ?? delay; } catch {}
+          delay = Math.min(Math.max(delay, 500), 10_000);
+          if (Date.now() + delay <= deadline) {
+            await new Promise<void>((resolve) => setTimeout(resolve, delay));
+            if (!isCurrent || isCurrent()) continue;
+          }
+        }
+        if (pending?.status === EventStatus.NOT_SENT) this.client.cancelPendingEvent(pending);
+        throw error;
+      }
+    }
   }
 
   private async acquireMedia(video: boolean): Promise<MediaStream> {
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Audio-/Videoaufnahme wird nicht unterstützt.");
+      throw new Error(t("calls.mediaUnsupported"));
     }
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: this.selectedAudioDeviceId ? { deviceId: { exact: this.selectedAudioDeviceId } } : true,
-        video,
+        audio: this.audioInputConstraints(),
+        video: video && this.devicePreferences.callCamera
+          ? { deviceId: { exact: this.devicePreferences.callCamera } } : video,
       });
-    } catch {
-      throw new Error("Kamera- oder Mikrofonzugriff wurde verweigert.");
+    } catch (error) {
+      if ((this.selectedAudioDeviceId || (video && this.devicePreferences.callCamera)) && error instanceof DOMException &&
+          (error.name === "NotFoundError" || error.name === "OverconstrainedError")) {
+        return navigator.mediaDevices.getUserMedia({ audio: this.audioInputConstraints(false), video })
+          .catch(() => { throw new Error(t("calls.permissionDenied")); });
+      }
+      throw new Error(t("calls.permissionDenied"));
+    }
+  }
+
+  private audioInputConstraints(useSelected = true): MediaTrackConstraints {
+    return {
+      deviceId: useSelected && this.selectedAudioDeviceId ? { exact: this.selectedAudioDeviceId } : undefined,
+      echoCancellation: this.devicePreferences.callEchoCancellation,
+      noiseSuppression: this.devicePreferences.callNoiseSuppression,
+      autoGainControl: this.devicePreferences.callAutomaticGain,
+    };
+  }
+
+  private async setRemoteDescription(peer: RTCPeerConnection, description: RTCSessionDescriptionInit) {
+    await peer.setRemoteDescription(description);
+    if (this.peer !== peer) return;
+    for (const candidate of this.remoteCandidates.splice(0)) {
+      await peer.addIceCandidate(candidate).catch(() => {});
+    }
+  }
+
+  configureDevices(preferences: Preferences): void {
+    this.devicePreferences = preferences;
+    this.selectedAudioDeviceId = preferences.callAudioInput || undefined;
+  }
+
+  private async acquireCallMedia(video: boolean): Promise<MediaStream | undefined> {
+    if (this.mediaRequest) return undefined;
+    const request = {};
+    this.mediaRequest = request;
+    try {
+      const stream = await this.acquireMedia(video);
+      if (this.mediaRequest === request) return stream;
+      for (const track of stream.getTracks()) track.stop();
+    } catch (error) {
+      if (this.mediaRequest === request) throw error;
+    } finally {
+      if (this.mediaRequest === request) this.mediaRequest = undefined;
     }
   }
 
   async startCall(roomId: string, kind: "audio" | "video"): Promise<void> {
-    if (this.state && this.state.phase !== "ended") throw new Error("Es läuft bereits ein Anruf.");
-    const room = this.assertEncryptedRoom(roomId);
+    const active = this.activeCall();
+    if (this.group.isOpening() || (active && active.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
+    this.assertEncryptedRoom(roomId);
     const callId = crypto.randomUUID();
-    const stream = await this.acquireMedia(kind === "video");
+    const stream = await this.acquireCallMedia(kind === "video");
+    if (!stream) return;
     this.localStream = stream;
     this.cameraTrack = stream.getVideoTracks()[0];
     this.state = {
@@ -153,92 +252,125 @@ export class MatrixCallManager {
       mutedAudio: false,
       mutedVideo: kind !== "video",
       screenSharing: false,
-      participants: Array.from(new Set([this.account, ...this.groupParticipants(room)])),
+      participants: [this.account],
     };
+    const call = this.state;
     this.onUpdate();
     try {
       const pc = await this.createPeer(roomId, callId);
+      if (this.state !== call) { pc.close(); return; }
       this.peer = pc;
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (kind === "audio") pc.addTransceiver("video", { direction: "sendrecv" });
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await this.publishGroupMembership(roomId, callId);
+      if (this.state !== call) return;
       await this.sendCallEvent(roomId, "m.call.invite", {
         call_id: callId,
         party_id: "koala",
         version: 1,
         lifetime: callTtlMs,
+        "im.koalachat.call.kind": kind,
         offer: { type: offer.type, sdp: offer.sdp ?? "" },
-      });
+      }, () => this.state === call);
+      if (this.state === call) {
+        this.publishedDescription = callId;
+        await this.flushCandidates(roomId, callId);
+      }
     } catch (error) {
-      this.cleanup(error instanceof Error ? error.message : "Anruf fehlgeschlagen.");
+      if (this.state !== call) return;
+      this.cleanup(error instanceof Error ? error.message : t("calls.callFailed"));
       throw error;
     }
   }
 
   async acceptCall(): Promise<void> {
+    const groupCall = this.group.activeCall();
+    if (groupCall?.phase === "ringing") {
+      await this.joinGroup(groupCall.roomId, groupCall.kind);
+      return;
+    }
     if (!this.state || this.state.direction !== "incoming" || this.state.phase !== "ringing" || !this.pendingOffer) {
       return;
     }
-    const { roomId, callId, kind } = this.state;
-    const room = this.assertEncryptedRoom(roomId);
-    const stream = await this.acquireMedia(kind === "video");
+    const ringingCall = this.state;
+    const offer = this.pendingOffer;
+    const { roomId, callId, kind } = ringingCall;
+    this.assertEncryptedRoom(roomId);
+    const stream = await this.acquireCallMedia(kind === "video");
+    if (!stream) return;
+    if (this.state !== ringingCall) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     this.localStream = stream;
     this.cameraTrack = stream.getVideoTracks()[0];
+    clearTimeout(this.ringTimer);
+    this.ringTimer = undefined;
     this.state.phase = "connecting";
-    this.state.participants = Array.from(new Set([...this.state.participants, this.account, ...this.groupParticipants(room)]));
+    this.state.participants = [...this.state.participants, this.account];
+    const call = this.state;
     this.onUpdate();
     try {
       const pc = await this.createPeer(roomId, callId);
+      if (this.state !== call) { pc.close(); return; }
       this.peer = pc;
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
-      await pc.setRemoteDescription({ type: "offer", sdp: this.pendingOffer.sdp });
+      await this.setRemoteDescription(pc, { type: "offer", sdp: offer.sdp });
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      if (this.state !== call) return;
       this.pendingOffer = undefined;
-      await this.publishGroupMembership(roomId, callId);
       await this.sendCallEvent(roomId, "m.call.answer", {
         call_id: callId,
         party_id: "koala",
         version: 1,
         answer: { type: answer.type, sdp: answer.sdp ?? "" },
-      });
-      await this.flushCandidates(roomId, callId);
+      }, () => this.state === call);
+      if (this.state === call) {
+        this.publishedDescription = callId;
+        await this.flushCandidates(roomId, callId);
+      }
     } catch (error) {
-      this.cleanup(error instanceof Error ? error.message : "Anruf konnte nicht angenommen werden.");
+      if (this.state !== call) return;
+      this.cleanup(error instanceof Error ? error.message : t("calls.acceptFailed"));
       throw error;
     }
   }
 
   async rejectCall(): Promise<void> {
-    if (!this.state) return;
+    if (this.group.activeCall()) { this.group.dismiss(); return; }
+    if (!this.state) { this.mediaRequest = undefined; return; }
     const { roomId, callId } = this.state;
-    await this.sendCallEvent(roomId, "m.call.reject", { call_id: callId, party_id: "koala", version: 1 }).catch(() => {});
     this.cleanup();
+    await this.sendCallEvent(roomId, "m.call.reject", { call_id: callId, party_id: "koala", version: 1 }).catch(() => {});
   }
 
   async hangupCall(): Promise<void> {
-    if (!this.state) return;
+    this.group.leave();
+    if (!this.state) { this.mediaRequest = undefined; return; }
     const { roomId, callId } = this.state;
-    await this.publishGroupMembership(roomId, undefined);
+    this.cleanup();
     await this.sendCallEvent(roomId, "m.call.hangup", {
       call_id: callId,
       party_id: "koala",
       version: 1,
       reason: "user_hangup",
     }).catch(() => {});
-    this.cleanup();
   }
 
   async toggleAudio(): Promise<boolean> {
+    if (this.group.activeCall()) return this.group.toggleAudio();
     if (!this.state || !this.localStream) return false;
     this.state.mutedAudio = !this.state.mutedAudio;
     for (const track of this.localStream.getAudioTracks()) track.enabled = !this.state.mutedAudio;
+    if (this.pendingAudioTrack) this.pendingAudioTrack.enabled = !this.state.mutedAudio;
     this.onUpdate();
     return this.state.mutedAudio;
   }
 
   async toggleVideo(): Promise<boolean> {
+    if (this.group.activeCall()) return this.group.toggleVideo();
     if (!this.state || !this.localStream) return false;
     this.state.mutedVideo = !this.state.mutedVideo;
     for (const track of this.localStream.getVideoTracks()) track.enabled = !this.state.mutedVideo;
@@ -247,33 +379,48 @@ export class MatrixCallManager {
   }
 
   async toggleScreenShare(): Promise<boolean> {
-    if (!this.state || !this.peer) return false;
-    if (this.state.screenSharing) {
-      for (const track of this.screenStream?.getTracks() ?? []) track.stop();
-      this.screenStream = undefined;
-      this.state.screenSharing = false;
-      const sender = this.peer.getSenders().find((s) => s.track?.kind === "video");
-      if (sender && this.cameraTrack) await sender.replaceTrack(this.cameraTrack).catch(() => {});
+    if (this.group.activeCall()) return this.group.toggleScreenShare();
+    const call = this.state;
+    const peer = this.peer;
+    if (!call || !peer || this.screenRequest) return false;
+    const sender = peer.getTransceivers().find((item) => item.receiver.track.kind === "video")?.sender;
+    if (!sender) return false;
+    const request = {};
+    this.screenRequest = request;
+    let display: MediaStream | undefined;
+    try {
+      if (call.screenSharing) {
+        for (const track of this.screenStream?.getTracks() ?? []) track.stop();
+        this.screenStream = undefined;
+        call.screenSharing = false;
+        this.onUpdate();
+        await sender.replaceTrack(this.cameraTrack ?? null);
+        return false;
+      }
+      if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
+      display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const screenTrack = display.getVideoTracks()[0];
+      if (!screenTrack || this.screenRequest !== request) return false;
+      this.screenStream = display;
+      await sender.replaceTrack(screenTrack);
+      if (this.screenRequest !== request) return false;
+      if (screenTrack.readyState === "ended") {
+        await sender.replaceTrack(this.cameraTrack ?? null);
+        return false;
+      }
+      const shared = display;
+      screenTrack.onended = () => {
+        if (this.screenStream === shared) void this.toggleScreenShare().catch(() => {});
+      };
+      call.screenSharing = true;
+      display = undefined;
       this.onUpdate();
-      return false;
+      return true;
+    } finally {
+      if (display && this.screenStream === display) this.screenStream = undefined;
+      for (const track of display?.getTracks() ?? []) track.stop();
+      if (this.screenRequest === request) this.screenRequest = undefined;
     }
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("Bildschirmfreigabe wird nicht unterstützt.");
-    const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
-    const screenTrack = display.getVideoTracks()[0];
-    if (!screenTrack) {
-      for (const t of display.getTracks()) t.stop();
-      return false;
-    }
-    this.screenStream = display;
-    this.state.screenSharing = true;
-    const sender = this.peer.getSenders().find((s) => s.track?.kind === "video");
-    if (sender) await sender.replaceTrack(screenTrack);
-    else if (this.localStream) this.peer.addTrack(screenTrack, this.localStream);
-    screenTrack.onended = () => {
-      if (this.state?.screenSharing) void this.toggleScreenShare();
-    };
-    this.onUpdate();
-    return true;
   }
 
   async listAudioInputs(): Promise<AudioDeviceInfo[]> {
@@ -281,55 +428,87 @@ export class MatrixCallManager {
     const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
     return devices
       .filter((d) => d.kind === "audioinput")
-      .map((d, idx) => ({ deviceId: d.deviceId, label: d.label || `Mikrofon ${idx + 1}` }));
+      .map((d, idx) => ({ deviceId: d.deviceId, label: d.label || t("calls.fallbackMic", { index: idx + 1 }) }));
   }
 
   async selectAudioInput(deviceId: string): Promise<void> {
     this.selectedAudioDeviceId = deviceId || undefined;
-    if (!this.state || !this.peer || !deviceId || !navigator.mediaDevices?.getUserMedia) return;
-    const replacement = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId } } });
-    const nextTrack = replacement.getAudioTracks()[0];
-    if (!nextTrack) return;
-    nextTrack.enabled = !this.state.mutedAudio;
-    const oldTrack = this.localStream?.getAudioTracks()[0];
-    if (oldTrack && this.localStream) {
-      this.localStream.removeTrack(oldTrack);
-      oldTrack.stop();
-    }
-    this.localStream?.addTrack(nextTrack);
-    const sender = this.peer.getSenders().find((s) => s.track?.kind === "audio");
-    if (sender) await sender.replaceTrack(nextTrack);
+    if (this.group.activeCall()) return this.group.selectAudioInput(this.audioInputConstraints());
+    const state = this.state;
+    const peer = this.peer;
+    const local = this.localStream;
+    if (!state || !peer || !local) return;
+    const constraints = this.audioInputConstraints();
+    const previousChange = this.audioChange;
+    const change = (async () => {
+      await previousChange?.catch(() => {});
+      if (this.state !== state || this.selectedAudioDeviceId !== (deviceId || undefined)) return;
+      const sender = peer.getSenders().find((item) => item.track?.kind === "audio");
+      if (!sender) return;
+      const replacement = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      const next = replacement.getAudioTracks()[0];
+      if (!next || this.state !== state || this.selectedAudioDeviceId !== (deviceId || undefined)) {
+        for (const track of replacement.getTracks()) track.stop();
+        if (!next && this.state === state) throw new Error(t("calls.permissionDenied"));
+        return;
+      }
+      this.pendingAudioTrack = next;
+      next.enabled = !state.mutedAudio;
+      const previous = sender.track;
+      try {
+        await sender.replaceTrack(next);
+        if (this.state !== state) return;
+        next.enabled = !state.mutedAudio;
+        if (previous) { local.removeTrack(previous); previous.stop(); }
+        local.addTrack(next);
+      } finally {
+        if (this.pendingAudioTrack === next) this.pendingAudioTrack = undefined;
+        if (!local.getTracks().includes(next)) next.stop();
+      }
+    })();
+    this.audioChange = change;
+    try { await change; }
+    finally { if (this.audioChange === change) this.audioChange = undefined; }
   }
 
   handleEvent(event: MatrixEvent, room?: Room) {
     const evId = event.getId();
     const type = event.getType();
-    if (!evId || !type.startsWith("m.call.") && type !== rtcMemberEventType) return;
-    if (type === rtcMemberEventType && room && this.state?.roomId === room.roomId) {
-      this.state.participants = Array.from(new Set([this.account, ...this.groupParticipants(room)]));
-      this.onUpdate();
-      return;
-    }
-    if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     const roomId = event.getRoomId();
+    const resolvedRoom = room ?? (roomId ? this.client.getRoom(roomId) : undefined);
+    if (resolvedRoom) this.group.handle(event, resolvedRoom, Boolean(this.state && this.state.phase !== "ended"));
+    if (!evId || !type.startsWith("m.call.")) return;
+    if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     if (!roomId) return;
-    const resolvedRoom = room ?? this.client.getRoom(roomId);
     if (!resolvedRoom?.currentState.getStateEvents(EventType.RoomEncryption, "")) return;
     if (event.getTs() < this.startedAt - callTtlMs) return;
     const content = (event.getContent() ?? {}) as Record<string, unknown>;
     const callId = typeof content.call_id === "string" ? content.call_id : "";
     if (!callId) return;
+    const sender = event.getSender() ?? "";
+    const endKey = JSON.stringify([roomId, callId, sender]);
+    if (type === "m.call.hangup") {
+      this.endedIncoming.set(endKey, event.getTs());
+      this.earlyCandidates.delete(endKey);
+      if (this.endedIncoming.size > 256) this.endedIncoming.delete(this.endedIncoming.keys().next().value!);
+    }
     this.handledEvents.add(evId);
+    if (this.handledEvents.size > 4096) this.handledEvents.delete(this.handledEvents.values().next().value!);
 
     if (type === "m.call.invite") {
-      if (this.state && this.state.phase !== "ended") return;
+      const active = this.activeCall();
+      if (this.mediaRequest || (active && active.phase !== "ended")) return;
       const offer = content.offer as { sdp?: string } | undefined;
       if (!offer?.sdp) return;
-      const lifetime = typeof content.lifetime === "number" ? content.lifetime : callTtlMs;
-      if (Date.now() - event.getTs() > lifetime) return;
-      const hasVideo = /\nm=video\b/u.test(offer.sdp);
+      const lifetime = typeof content.lifetime === "number" && Number.isFinite(content.lifetime)
+        ? Math.min(content.lifetime, callTtlMs) : callTtlMs;
+      const remaining = Math.min(lifetime, event.getTs() + lifetime - Date.now());
+      if (remaining <= 0 || (this.endedIncoming.get(endKey) ?? -Infinity) >= event.getTs()) return;
+      const hasVideo = content["im.koalachat.call.kind"] === "video" ||
+        (content["im.koalachat.call.kind"] !== "audio" && /\nm=video\b/u.test(offer.sdp));
       this.pendingOffer = { sdp: offer.sdp, lifetime };
-      const sender = event.getSender() ?? "";
+      this.remoteCandidates = this.earlyCandidates.get(endKey) ?? [];
+      this.earlyCandidates.delete(endKey);
       this.state = {
         roomId,
         callId,
@@ -340,28 +519,41 @@ export class MatrixCallManager {
         mutedAudio: false,
         mutedVideo: !hasVideo,
         screenSharing: false,
-        participants: Array.from(new Set([sender, ...this.groupParticipants(resolvedRoom)])),
+        participants: [sender],
       };
+      const ringing = this.state;
+      this.ringTimer = setTimeout(() => {
+        if (this.state === ringing && ringing.phase === "ringing") this.cleanup();
+      }, remaining);
       this.onUpdate();
       return;
     }
 
-    if (!this.state || this.state.callId !== callId) return;
+    if (!this.state || this.state.roomId !== roomId || this.state.callId !== callId) {
+      if (type === "m.call.candidates" && Array.isArray(content.candidates) &&
+          event.getTs() + callTtlMs > Date.now() && !this.endedIncoming.has(endKey)) {
+        const buffered = this.earlyCandidates.get(endKey) ?? [];
+        this.earlyCandidates.set(endKey, buffered.concat(content.candidates.slice(0, 64 - buffered.length) as CandidateInit[]));
+        if (this.earlyCandidates.size > 16) this.earlyCandidates.delete(this.earlyCandidates.keys().next().value!);
+      }
+      return;
+    }
+    if (this.state.direction === "incoming" && !this.state.participants.includes(sender)) return;
     if (type === "m.call.answer") {
       const answer = content.answer as { sdp?: string } | undefined;
       if (answer?.sdp && this.peer && this.peer.signalingState === "have-local-offer") {
         this.state.phase = "connecting";
-        void this.peer.setRemoteDescription({ type: "answer", sdp: answer.sdp }).then(() => {
-          if (this.state?.callId === callId) {
-            this.state.phase = "connected";
-            this.onUpdate();
-          }
-        }).catch(() => {});
+        this.onUpdate();
+        void this.setRemoteDescription(this.peer, { type: "answer", sdp: answer.sdp }).catch(() => {
+          if (this.state?.callId === callId) this.cleanup(t("calls.connectionEnded"));
+        });
       }
     } else if (type === "m.call.candidates") {
-      const candidates = Array.isArray(content.candidates) ? content.candidates as CandidateInit[] : [];
+      const candidates = Array.isArray(content.candidates) ? content.candidates.slice(0, 256) as CandidateInit[] : [];
       if (this.peer?.remoteDescription) {
         for (const c of candidates) void this.peer.addIceCandidate(c).catch(() => {});
+      } else {
+        this.remoteCandidates.push(...candidates.slice(0, Math.max(0, 256 - this.remoteCandidates.length)));
       }
     } else if (type === "m.call.reject" || type === "m.call.hangup") {
       this.cleanup();
@@ -369,15 +561,28 @@ export class MatrixCallManager {
   }
 
   stop() {
+    this.group.leave();
+    this.earlyCandidates.clear();
     this.cleanup();
   }
 
   private cleanup(error?: string) {
+    clearTimeout(this.ringTimer);
+    this.ringTimer = undefined;
+    this.mediaRequest = undefined;
+    this.screenRequest = undefined;
+    this.audioChange = undefined;
+    this.pendingAudioTrack?.stop();
+    this.pendingAudioTrack = undefined;
     if (this.candidateTimer) {
       clearTimeout(this.candidateTimer);
       this.candidateTimer = undefined;
     }
     this.pendingCandidates = [];
+    this.candidateFlush = undefined;
+    this.candidateRetry = undefined;
+    this.publishedDescription = undefined;
+    this.remoteCandidates = [];
     this.pendingOffer = undefined;
     for (const track of this.localStream?.getTracks() ?? []) track.stop();
     for (const track of this.screenStream?.getTracks() ?? []) track.stop();
@@ -386,16 +591,18 @@ export class MatrixCallManager {
     this.screenStream = undefined;
     this.remoteStream = undefined;
     this.cameraTrack = undefined;
-    try { this.peer?.close(); } catch {}
+    const peer = this.peer;
     this.peer = undefined;
+    try { peer?.close(); } catch {}
     this.state = error ? { ...(this.state ?? {
       roomId: "", callId: "", direction: "outgoing", kind: "audio",
       phase: "ended", mutedAudio: false, mutedVideo: false, screenSharing: false, participants: [],
     }), phase: "ended", error } : undefined;
     this.onUpdate();
     if (error) {
+      const endedCall = this.state;
       setTimeout(() => {
-        if (this.state?.phase === "ended" && this.state.error === error) {
+        if (this.state === endedCall) {
           this.state = undefined;
           this.onUpdate();
         }

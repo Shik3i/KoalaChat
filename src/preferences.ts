@@ -1,5 +1,7 @@
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
+import { foldCase, getLocale, isSupportedLanguageSetting } from "./i18n";
 import { applyThemeV2 } from "./theme-engine";
+import { defaultShortcuts, parseShortcuts, type Shortcuts } from "./shortcuts";
 
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
@@ -11,6 +13,18 @@ export type FontFamilyChoice = "default" | "mono" | "rounded";
 export type CodeFontChoice = "mono-system" | "cascadia" | "fira" | "jetbrains";
 
 export type Preferences = {
+  language: string;
+  callAudioInput: string;
+  callAudioOutput: string;
+  callCamera: string;
+  callOutputVolume: number;
+  callRing: boolean;
+  callNoiseSuppression: boolean;
+  callEchoCancellation: boolean;
+  callAutomaticGain: boolean;
+  shortcuts: Shortcuts;
+  readOnOpen: "manual" | "private" | "public";
+  defaultMessageTtl: number;
   sendKey: SendKey;
   longMessageMode: LongMessageMode;
   chatStyle: ChatStyle;
@@ -27,6 +41,7 @@ export type Preferences = {
   launchAtLogin: boolean;
   startMinimized: boolean;
   notificationSound: boolean;
+  notificationVolume: number;
   quietHoursEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
@@ -47,6 +62,18 @@ export type Preferences = {
 };
 
 export const defaultPreferences: Preferences = {
+  language: "de",
+  callAudioInput: "",
+  callAudioOutput: "",
+  callCamera: "",
+  callOutputVolume: 100,
+  callRing: true,
+  callNoiseSuppression: true,
+  callEchoCancellation: true,
+  callAutomaticGain: true,
+  shortcuts: defaultShortcuts,
+  readOnOpen: "manual",
+  defaultMessageTtl: 0,
   sendKey: "enter",
   longMessageMode: "ask",
   chatStyle: "bubbles",
@@ -63,6 +90,7 @@ export const defaultPreferences: Preferences = {
   launchAtLogin: false,
   startMinimized: false,
   notificationSound: true,
+  notificationVolume: 100,
   quietHoursEnabled: false,
   quietHoursStart: "22:00",
   quietHoursEnd: "07:00",
@@ -99,7 +127,22 @@ function parseHexColor(value: unknown): string {
 export function parsePreferences(value: unknown): Preferences {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...defaultPreferences };
   const input = value as Record<string, unknown>;
+  const rawLang = typeof input.language === "string" ? input.language.trim().toLowerCase() : "";
   return {
+    language: isSupportedLanguageSetting(rawLang) ? rawLang : defaultPreferences.language,
+    callAudioInput: typeof input.callAudioInput === "string" ? input.callAudioInput.slice(0, 256) : "",
+    callAudioOutput: typeof input.callAudioOutput === "string" ? input.callAudioOutput.slice(0, 256) : "",
+    callCamera: typeof input.callCamera === "string" ? input.callCamera.slice(0, 256) : "",
+    callOutputVolume: typeof input.callOutputVolume === "number" && Number.isFinite(input.callOutputVolume)
+      ? Math.min(100, Math.max(0, Math.round(input.callOutputVolume))) : defaultPreferences.callOutputVolume,
+    callRing: input.callRing !== false,
+    callNoiseSuppression: input.callNoiseSuppression !== false,
+    callEchoCancellation: input.callEchoCancellation !== false,
+    callAutomaticGain: input.callAutomaticGain !== false,
+    shortcuts: parseShortcuts(input.shortcuts),
+    readOnOpen: input.readOnOpen === "private" || input.readOnOpen === "public" ? input.readOnOpen : "manual",
+    defaultMessageTtl: typeof input.defaultMessageTtl === "number" &&
+      [60_000, 3_600_000, 86_400_000].includes(input.defaultMessageTtl) ? input.defaultMessageTtl : 0,
     sendKey: sendKeys.has(input.sendKey as SendKey) ? input.sendKey as SendKey : defaultPreferences.sendKey,
     longMessageMode: longModes.has(input.longMessageMode as LongMessageMode)
       ? input.longMessageMode as LongMessageMode : defaultPreferences.longMessageMode,
@@ -129,6 +172,8 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.startMinimized : defaultPreferences.startMinimized,
     notificationSound: typeof input.notificationSound === "boolean"
       ? input.notificationSound : defaultPreferences.notificationSound,
+    notificationVolume: typeof input.notificationVolume === "number" && Number.isFinite(input.notificationVolume)
+      ? Math.min(100, Math.max(0, Math.round(input.notificationVolume))) : defaultPreferences.notificationVolume,
     quietHoursEnabled: typeof input.quietHoursEnabled === "boolean"
       ? input.quietHoursEnabled : defaultPreferences.quietHoursEnabled,
     quietHoursStart: typeof input.quietHoursStart === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.quietHoursStart)
@@ -160,12 +205,15 @@ export function parsePreferences(value: unknown): Preferences {
 }
 
 let lastKeywordRaw: string | undefined;
+let lastKeywordLocale: string | undefined;
 let lastKeywordList: string[] = [];
 
 export function parseKeywordTerms(raw: string): string[] {
-  if (raw === lastKeywordRaw) return lastKeywordList;
+  const locale = getLocale();
+  if (raw === lastKeywordRaw && locale === lastKeywordLocale) return lastKeywordList;
   lastKeywordRaw = raw;
-  lastKeywordList = raw.split(",").map((s) => s.trim().toLocaleLowerCase("de")).filter((s) => s.length >= 2).slice(0, 24);
+  lastKeywordLocale = locale;
+  lastKeywordList = raw.split(",").map((s) => foldCase(s.trim())).filter((s) => s.length >= 2).slice(0, 24);
   return lastKeywordList;
 }
 

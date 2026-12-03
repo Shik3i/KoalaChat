@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
+import { get as httpsGet } from "node:https";
+import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
 
 export type Session = {
   baseUrl: string;
@@ -10,41 +13,31 @@ export type Session = {
   storagePassword: string;
 };
 
+const nonPublicIpv4 = new BlockList();
+const nonPublicIpv6 = new BlockList();
+for (const [address, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16],
+  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
+] as const) nonPublicIpv4.addSubnet(address, bits, "ipv4");
+for (const [address, bits] of [
+  ["::", 96], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
+  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+] as const) nonPublicIpv6.addSubnet(address, bits, "ipv6");
+
 function isPrivateIp(address: string): boolean {
-  const clean = address.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
-  const mapped = clean.startsWith("::ffff:") ? clean.slice(7) : clean;
-  const kind = isIP(mapped);
-  if (kind === 4) {
-    const [a, b] = mapped.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  if (kind === 6) {
-    return mapped === "::" || mapped === "::1" || mapped.startsWith("fc") || mapped.startsWith("fd") ||
-      /^fe[89ab]/u.test(mapped);
-  }
-  return false;
+  const clean = address.replace(/^\[|\]$/gu, "").split("%")[0];
+  const kind = isIP(clean);
+  return kind === 0 || (kind === 4 ? nonPublicIpv4.check(clean, "ipv4") : nonPublicIpv6.check(clean, "ipv6"));
 }
 
 export function isDisallowedDiscoveryHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/u, "");
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
       host.endsWith(".internal")) {
     return true;
   }
   return isIP(host) > 0 && isPrivateIp(host);
-}
-
-export async function assertSafeExternalUrl(url: URL): Promise<void> {
-  if (url.protocol !== "https:" || url.username || url.password || isDisallowedDiscoveryHost(url.hostname)) {
-    throw new Error("Blocked unsafe external URL");
-  }
-  if (isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0) {
-    const records = await lookup(url.hostname, { all: true });
-    if (!records.length || records.some((record) => isPrivateIp(record.address))) {
-      throw new Error("Blocked private network resolution");
-    }
-  }
 }
 
 export function homeserver(value: unknown): URL {
@@ -82,24 +75,72 @@ async function resolveHomeserver(entered: URL): Promise<string> {
   const fallback = entered.href.replace(/\/$/, "");
   if (entered.protocol !== "https:" || entered.pathname !== "/") return fallback;
   try {
-    await assertSafeExternalUrl(entered);
-    const wellKnown = await fetch(entered.origin + "/.well-known/matrix/client", {
-      redirect: "follow", signal: AbortSignal.timeout(5_000),
-    });
-    if (!wellKnown.ok) return fallback;
-    const text = await wellKnown.text();
-    if (text.length > 65_536) return fallback;
+    const signal = AbortSignal.timeout(5_000);
+    let url = new URL("/.well-known/matrix/client", entered);
+    let text: string | undefined;
+    for (let hop = 0; hop < 4; hop++) {
+      const response = await getPublicHttps(url, signal);
+      if (response.statusCode && [301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
+        response.destroy();
+        url = new URL(response.headers.location, url);
+        continue;
+      }
+      if (response.statusCode !== 200) { response.destroy(); return fallback; }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of response as AsyncIterable<Buffer>) {
+        total += chunk.byteLength;
+        if (total > 65_536) return fallback;
+        chunks.push(chunk);
+      }
+      text = Buffer.concat(chunks).toString("utf8");
+      break;
+    }
+    if (text === undefined) return fallback;
     const parsed = JSON.parse(text) as { "m.homeserver"?: { base_url?: unknown } };
     const candidate = homeserver(parsed?.["m.homeserver"]?.base_url);
-    await assertSafeExternalUrl(candidate);
     const resolved = candidate.href.replace(/\/$/, "");
-    const versions = await fetch(resolved + "/_matrix/client/versions", {
-      redirect: "error", signal: AbortSignal.timeout(5_000),
-    });
-    return versions.ok ? resolved : fallback;
+    const versions = await getPublicHttps(new URL(resolved + "/_matrix/client/versions"), signal);
+    versions.destroy();
+    return versions.statusCode === 200 ? resolved : fallback;
   } catch {
     return fallback;
   }
+}
+
+async function getPublicHttps(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+  if (url.protocol !== "https:" || url.username || url.password || isDisallowedDiscoveryHost(url.hostname)) {
+    throw new Error("Blocked unsafe external URL");
+  }
+  const host = url.hostname.replace(/^\[|\]$/gu, "");
+  const family = isIP(host);
+  const records = family ? [{ address: host, family }] : await lookup(host, { all: true });
+  if (!records.length || records.some(({ address }) => isPrivateIp(address))) {
+    throw new Error("Blocked private network resolution");
+  }
+  const selected = records[0];
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    httpsGet(url, {
+      signal, agent: false, family: selected.family,
+      headers: { "accept-encoding": "identity" },
+      lookup: (_host, _options, callback) => callback(null, selected.address, selected.family),
+    }, resolve).once("error", reject);
+  });
+}
+
+export async function fetchPublicMedia(url: URL, signal: AbortSignal): Promise<Response> {
+  const incoming = await getPublicHttps(url, signal);
+  const status = incoming.statusCode ?? 502;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    if (typeof value === "string") headers.set(name, value);
+  }
+  if (status < 200 || status >= 300 || status === 204 || status === 205) {
+    incoming.destroy();
+    return new Response(null, { status: status < 200 ? 502 : status, headers });
+  }
+  return new Response(Readable.toWeb(incoming) as ReadableStream<Uint8Array>, { status, headers });
 }
 
 export async function login(server: unknown, user: unknown, password: unknown): Promise<Session> {

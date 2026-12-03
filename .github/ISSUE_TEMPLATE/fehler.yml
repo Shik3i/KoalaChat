@@ -1,0 +1,44 @@
+name: Fehler melden
+description: Reproduzierbares Fehlverhalten in KoalaChat
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Sicherheitslücken bitte nicht hier melden, sondern über den Weg in SECURITY.md. Keine Zugangsdaten, Tokens, Wiederherstellungsschlüssel oder Nachrichteninhalte einfügen.
+  - type: dropdown
+    id: plattform
+    attributes:
+      label: Plattform
+      options: [Windows-Desktop, Linux-Desktop, Web (experimentell), Andere]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version oder Commit
+      placeholder: z. B. 0.1.0 oder 9adb665
+    validations:
+      required: true
+  - type: dropdown
+    id: gegenstelle
+    attributes:
+      label: Homeserver
+      options: [Lokales Synapse-Labor, Externer Homeserver, Unbekannt]
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+    validations:
+      required: true
+  - type: textarea
+    id: erwartet
+    attributes:
+      label: Erwartetes und tatsächliches Verhalten
+    validations:
+      required: true
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: Redigierter Diagnosebericht oder Logauszug
+      description: Der Diagnosebericht der App enthält keine Matrix-IDs, Tokens, Server-URLs oder Nachrichteninhalte.
+      render: text

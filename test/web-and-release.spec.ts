@@ -9,16 +9,21 @@ import { extname, join, resolve } from "node:path";
 const nodeRequire = createRequire(resolve("package.json"));
 const updater = nodeRequire("./dist-main/updater.cjs") as {
   compareSemver(a: string, b: string): number;
-  canonicalManifest(m: { releasedAt: string; sha512: string; url: string; version: string }): string;
-  verifySignedUpdateManifest(json: string, pem: string, current: string): { version: string };
+  canonicalManifest(m: Record<string, string>): string;
+  verifySignedUpdateManifest(json: string, keys: string | Record<string, string>, current: string, now?: number): { version: string };
+  updateKeyId(pem: string): string;
+  trustedUpdateKeys(pems: string[]): Record<string, string>;
   verifyArchiveSha512(bytes: Uint8Array, hex: string): boolean;
   collectRedactedDiagnostics(meta: Record<string, unknown>): string;
 };
 
 function signedManifest(overrides: Record<string, string> = {}, key = generateKeyPairSync("ed25519")) {
   const archive = Buffer.from("koala-archive");
+  const releasedAt = new Date(Date.now() - 60_000);
   const base = {
-    version: "1.2.0", url: "https://updates.example.org/koala.zip", releasedAt: "2026-12-01T00:00:00.000Z",
+    version: "1.2.0", url: "https://updates.example.org/koala.zip", releasedAt: releasedAt.toISOString(),
+    expiresAt: new Date(releasedAt.getTime() + 30 * 86_400_000).toISOString(),
+    keyId: updater.updateKeyId(key.publicKey.export({ type: "spki", format: "pem" }).toString()),
     sha512: createHash("sha512").update(archive).digest("hex"), ...overrides,
   };
   const signature = sign(null, Buffer.from(updater.canonicalManifest(base), "utf8"), key.privateKey).toString("base64");
@@ -47,13 +52,29 @@ test("Update manifests verify Ed25519 signatures, HTTPS, versions, and archive c
   expect(() => updater.verifySignedUpdateManifest(tampered, good.publicPem, "1.1.0")).toThrow("Invalid update signature");
   // Wrong key
   const other = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
-  expect(() => updater.verifySignedUpdateManifest(good.json, other, "1.1.0")).toThrow("Invalid update signature");
+  expect(() => updater.verifySignedUpdateManifest(good.json, other, "1.1.0")).toThrow("Untrusted or revoked update key");
   // Plain HTTP URL, even when correctly signed
   const http = signedManifest({ url: "http://updates.example.org/koala.zip" });
   expect(() => updater.verifySignedUpdateManifest(http.json, http.publicPem, "1.1.0")).toThrow("HTTPS");
   // Malformed checksum
   const badSum = signedManifest({ sha512: "abc" });
   expect(() => updater.verifySignedUpdateManifest(badSum.json, badSum.publicPem, "1.1.0")).toThrow("checksum");
+  // Expiry: a signed manifest stops being accepted after its lifetime, and the lifetime is bounded.
+  const expires = Date.parse(JSON.parse(good.json).expiresAt);
+  expect(() => updater.verifySignedUpdateManifest(good.json, good.publicPem, "1.1.0", expires)).toThrow("expired");
+  const forever = signedManifest({ expiresAt: "2099-01-01T00:00:00.000Z" });
+  expect(() => updater.verifySignedUpdateManifest(forever.json, forever.publicPem, "1.1.0")).toThrow("lifetime");
+  const future = signedManifest({ releasedAt: new Date(Date.now() + 86_400_000).toISOString(),
+    expiresAt: new Date(Date.now() + 2 * 86_400_000).toISOString() });
+  expect(() => updater.verifySignedUpdateManifest(future.json, future.publicPem, "1.1.0")).toThrow("not yet valid");
+  // Rotation: a trusted key set accepts current and next keys; removing a key revokes it.
+  const nextPem = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString();
+  const rotated = updater.trustedUpdateKeys([nextPem, good.publicPem]);
+  expect(updater.verifySignedUpdateManifest(good.json, rotated, "1.1.0").version).toBe("1.2.0");
+  expect(() => updater.verifySignedUpdateManifest(good.json, updater.trustedUpdateKeys([nextPem]), "1.1.0"))
+    .toThrow("revoked");
+  const swappedKeyId = JSON.stringify({ ...JSON.parse(good.json), keyId: updater.updateKeyId(nextPem) });
+  expect(() => updater.verifySignedUpdateManifest(swappedKeyId, rotated, "1.1.0")).toThrow("Invalid update signature");
 });
 
 test("Diagnostics contain only version and counter fields and reject identifying data", () => {

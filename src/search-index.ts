@@ -1,5 +1,6 @@
 import type { Conversation } from "./connector";
 import type { Platform } from "./platform";
+import { t } from "./i18n";
 
 export type IndexedDoc = {
   roomId: string;
@@ -16,6 +17,7 @@ export type IndexedDoc = {
 
 export type SearchFilters = {
   roomId?: string;
+  accountId?: string;
   sender?: string;
   mediaOnly?: boolean;
   dateFrom?: number;
@@ -30,6 +32,7 @@ const encoder = new TextEncoder();
 
 export class SearchIndex {
   private docs = new Map<string, IndexedDoc>();
+  private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string }>();
   private timer?: ReturnType<typeof setTimeout>;
   private writes = Promise.resolve();
   private lastSaved = "";
@@ -50,7 +53,7 @@ export class SearchIndex {
       this.docs.clear();
       for (const item of parsed.docs as IndexedDoc[]) {
         if (!item || typeof item.roomId !== "string" || typeof item.eventId !== "string" || typeof item.body !== "string") continue;
-        this.docs.set(this.docKey(item.roomId, item.eventId), item);
+        this.docs.set(this.docKey(item.roomId, item.eventId, item.accountId), item);
       }
       this.enforceBudget();
       this.lastSaved = raw;
@@ -64,10 +67,11 @@ export class SearchIndex {
     for (const room of rooms) {
       const activeIds = new Set<string>();
       for (const message of room.messages) {
-        if (!message.id || message.missingKeys) continue;
+        if (!message.id) continue;
         activeIds.add(message.id);
-        const key = this.docKey(room.id, message.id);
-        const senderName = message.senderName || message.sender.replace(/^@/, "").split(":")[0] || "Unbekannt";
+        if (message.missingKeys) continue;
+        const key = this.docKey(room.id, message.id, room.accountId);
+        const senderName = message.senderName || message.sender.replace(/^@/, "").split(":")[0] || "";
         const body = message.body ?? "";
         const attachmentName = message.attachment?.name;
         const hasAttachment = Boolean(message.attachment);
@@ -103,7 +107,7 @@ export class SearchIndex {
         }
         if (Number.isFinite(windowFloor)) {
           for (const [key, doc] of this.docs) {
-            if (doc.roomId === room.id && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId)) {
+            if (doc.roomId === room.id && doc.accountId === room.accountId && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId)) {
               this.docs.delete(key);
               changed = true;
             }
@@ -125,13 +129,33 @@ export class SearchIndex {
     this.scheduleSave();
   }
 
-  removeRoom(roomId: string) {
+  removeRoom(roomId: string, accountId?: string) {
     let removed = false;
     for (const [key, doc] of this.docs) {
-      if (doc.roomId === roomId) {
+      if (doc.roomId === roomId && (!accountId || doc.accountId === accountId)) {
         this.docs.delete(key);
         removed = true;
       }
+    }
+    if (removed) this.scheduleSave();
+  }
+
+  removeAccount(accountId: string) {
+    let removed = false;
+    for (const [key, doc] of this.docs) {
+      if (doc.accountId !== accountId) continue;
+      this.docs.delete(key);
+      removed = true;
+    }
+    if (removed) this.scheduleSave();
+  }
+
+  retainAccounts(accounts: ReadonlySet<string>) {
+    let removed = false;
+    for (const [key, doc] of this.docs) {
+      if (!doc.accountId || accounts.has(doc.accountId)) continue;
+      this.docs.delete(key);
+      removed = true;
     }
     if (removed) this.scheduleSave();
   }
@@ -143,32 +167,42 @@ export class SearchIndex {
       filters.dateFrom !== undefined || filters.dateTo !== undefined);
     if (!hasCriteria) return [];
 
-    const matches: SearchMatch[] = [];
+    const matches: { doc: IndexedDoc; senderName: string; combined: string; hitIndex: number }[] = [];
     for (const doc of this.docs.values()) {
+      const senderName = doc.senderName && (doc.sender || doc.senderName !== "Unbekannt")
+        ? doc.senderName : t("common.unknown");
       if (filters.roomId && doc.roomId !== filters.roomId) continue;
+      if (filters.accountId && doc.accountId !== filters.accountId) continue;
       if (filters.mediaOnly && !doc.hasAttachment) continue;
       if (filters.dateFrom !== undefined && doc.timestamp < filters.dateFrom) continue;
       if (filters.dateTo !== undefined && doc.timestamp > filters.dateTo) continue;
       if (senderFilter &&
-          !doc.senderName.toLocaleLowerCase("de").includes(senderFilter) &&
+          !senderName.toLocaleLowerCase("de").includes(senderFilter) &&
           !doc.sender.toLocaleLowerCase("de").includes(senderFilter)) {
         continue;
       }
-      const combined = (doc.attachmentName ? `${doc.body} ${doc.attachmentName}` : doc.body).replace(/\s+/gu, " ").trim();
-      const lower = combined.toLocaleLowerCase("de");
+      let prepared = this.searchableText.get(doc);
+      if (!prepared) {
+        const combined = (doc.attachmentName ? `${doc.body} ${doc.attachmentName}` : doc.body).replace(/\s+/gu, " ").trim();
+        prepared = { combined, lower: combined.toLocaleLowerCase("de") };
+        this.searchableText.set(doc, prepared);
+      }
+      const { combined, lower } = prepared;
       const hitIndex = term ? lower.indexOf(term) : 0;
       if (term && hitIndex < 0 &&
           !doc.roomName.toLocaleLowerCase("de").includes(term) &&
-          !doc.senderName.toLocaleLowerCase("de").includes(term)) {
+          !senderName.toLocaleLowerCase("de").includes(term)) {
         continue;
       }
+      matches.push({ doc, senderName, combined, hitIndex });
+    }
+    matches.sort((a, b) => b.doc.timestamp - a.doc.timestamp);
+    return matches.slice(0, limit).map(({ doc, senderName, combined, hitIndex }) => {
       const start = term && hitIndex >= 0 ? Math.max(0, hitIndex - 28) : 0;
       const end = term && hitIndex >= 0 ? Math.min(combined.length, hitIndex + term.length + 72) : Math.min(combined.length, 100);
       const snippet = (start ? "…" : "") + combined.slice(start, end) + (end < combined.length ? "…" : "");
-      matches.push({ ...doc, snippet: snippet || doc.attachmentName || doc.roomName });
-    }
-    matches.sort((a, b) => b.timestamp - a.timestamp);
-    return matches.slice(0, limit);
+      return { ...doc, senderName, snippet: snippet || doc.attachmentName || doc.roomName };
+    });
   }
 
   async flush(): Promise<void> {
@@ -181,15 +215,20 @@ export class SearchIndex {
       this.dirty = false;
       this.writes = this.writes.catch(() => {}).then(async () => {
         if (this.lastSaved === serialized) return;
-        await this.platform.save(this.key, serialized);
-        this.lastSaved = serialized;
+        try {
+          await this.platform.save(this.key, serialized);
+          this.lastSaved = serialized;
+        } catch (error) {
+          this.dirty = true;
+          throw error;
+        }
       });
     }
     await this.writes;
   }
 
-  private docKey(roomId: string, eventId: string): string {
-    return `${roomId}\u0000${eventId}`;
+  private docKey(roomId: string, eventId: string, accountId?: string): string {
+    return `${accountId ?? ""}\u0000${roomId}\u0000${eventId}`;
   }
 
   private enforceBudget() {

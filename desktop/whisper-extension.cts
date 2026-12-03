@@ -1,0 +1,177 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { constants, createReadStream, existsSync, lstatSync, readdirSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { mt } from "./i18n.cjs";
+import { downloadAsset } from "./extension-download.cjs";
+
+import { bundledCatalog, type ExtensionAsset as Asset, type WhisperManifest } from "./extension-catalog.cjs";
+
+const modelName = "ggml-base-q5_1.bin";
+const extractArchive = promisify(execFile);
+const windowsEnvironment = Object.fromEntries(
+  ["SystemRoot", "SystemDrive", "windir", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"].map((key) => [key, process.env[key]]),
+);
+
+async function hashFile(path: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function verifyFile(directory: string, asset: Asset) {
+  const path = join(directory, asset.name);
+  try {
+    const info = lstatSync(path);
+    return info.isFile() && !info.isSymbolicLink() && info.size === asset.size && await hashFile(path) === asset.sha256;
+  } catch {
+    return false;
+  }
+}
+
+export class WhisperExtension {
+  private readonly parent: string;
+  private readonly path: string;
+  private installing = false;
+  private running = false;
+
+  private readonly model: Asset;
+  private readonly runtimeFiles: Asset[];
+
+  constructor(userData: string, private readonly manifest: WhisperManifest = bundledCatalog.extensions[0]) {
+    this.model = manifest.files.find(({ name }) => name === modelName)!;
+    this.runtimeFiles = manifest.files.filter(({ name }) => name !== modelName);
+    this.parent = join(userData, "extensions");
+    this.path = join(this.parent, "whisper-" + this.manifest.version);
+  }
+
+  status() {
+    const supported = process.platform + "-" + process.arch === this.manifest.platform;
+    return {
+      id: this.manifest.id,
+      version: this.manifest.version,
+      size: this.manifest.runtime.size + this.model.size,
+      supported,
+      installed: supported && existsSync(this.path),
+    };
+  }
+
+  async install(signal: AbortSignal, previousVersion?: string, progress?: (received: number) => void) {
+    if (!this.status().supported || this.installing || this.running) throw new Error(mt("extensions.downloadFailed"));
+    this.installing = true;
+    let staging: string | undefined;
+    try {
+      if (await this.verified()) return;
+      await mkdir(this.parent, { recursive: true, mode: 0o700 });
+      staging = await mkdtemp(join(this.parent, ".whisper-"));
+      const archive = join(staging, this.manifest.runtime.name);
+      await downloadAsset(this.manifest.runtime, this.manifest.runtime.url,
+        "https://release-assets.githubusercontent.com", staging, signal, progress);
+      await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+        ["-xf", archive, "-C", staging, "--strip-components", "1", ...this.runtimeFiles.map(({ name }) => "Release/" + name)],
+        { windowsHide: true, signal });
+      await unlink(archive);
+      if (!(await Promise.all(this.runtimeFiles.map((file) => verifyFile(staging!, file)))).every(Boolean)) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+      const previousPath = previousVersion ? join(this.parent, "whisper-" + previousVersion) : this.path;
+      if (await verifyFile(previousPath, this.model)) {
+        await copyFile(join(previousPath, this.model.name), join(staging, this.model.name), constants.COPYFILE_EXCL);
+        if (!await verifyFile(staging, this.model)) throw new Error(mt("extensions.integrityFailed"));
+      } else {
+        await downloadAsset(this.model, this.manifest.modelUrl, "https://us.aws.cdn.hf.co", staging, signal,
+          (received) => progress?.(this.manifest.runtime.size + received));
+      }
+      progress?.(this.status().size);
+      signal.throwIfAborted();
+      if (existsSync(this.path)) await this.removePackage(this.path);
+      await rename(staging, this.path);
+      staging = undefined;
+    } finally {
+      this.installing = false;
+      if (staging) await this.removePackage(staging).catch(() => {});
+    }
+  }
+
+  private async removePackage(path: string) {
+    if (lstatSync(path).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
+    for (const file of [...this.manifest.files, this.manifest.runtime]) {
+      await unlink(join(path, file.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
+    await rmdir(path);
+  }
+
+  async uninstall() {
+    if (this.installing || this.running) throw new Error(mt("extensions.busy"));
+    if (!existsSync(this.parent)) return;
+    for (const entry of await readdir(this.parent, { withFileTypes: true })) {
+      if (entry.isDirectory() && /^whisper-\d+\.\d+\.\d+$/u.test(entry.name)) {
+        await this.removePackage(join(this.parent, entry.name));
+      }
+    }
+  }
+
+  async verified(): Promise<boolean> {
+    if (!this.status().installed) return false;
+    const root = lstatSync(this.path);
+    if (!root.isDirectory() || root.isSymbolicLink() || readdirSync(this.path).length !== this.manifest.files.length) return false;
+    return (await Promise.all(this.manifest.files.map((file) => verifyFile(this.path, file)))).every(Boolean);
+  }
+
+  async transcribe(wav: Uint8Array, language: string, signal: AbortSignal, format: "text" | "srt" = "text") {
+    if (this.running || this.installing) throw new Error(mt("extensions.busy"));
+    if (wav.byteLength <= 44 || wav.byteLength > 19_200_044 ||
+        !Buffer.from(wav.subarray(0, 4)).equals(Buffer.from("RIFF")) ||
+        !Buffer.from(wav.subarray(8, 12)).equals(Buffer.from("WAVE"))) {
+      throw new Error(mt("extensions.invalidAudio"));
+    }
+    this.running = true;
+    try {
+      if (!await this.verified()) throw new Error(mt("extensions.integrityFailed"));
+      signal.throwIfAborted();
+      const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
+      return await new Promise<string>((resolve, reject) => {
+        const child = spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, ...(format === "srt" ? ["timestamps"] : [])], {
+            cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], signal,
+            env: windowsEnvironment,
+          });
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const fail = () => reject(new Error(mt("extensions.transcribeFailed")));
+        child.on("error", fail);
+        child.stdout.on("data", (chunk: Buffer) => {
+          total += chunk.byteLength;
+          if (total > 1_000_000) {
+            child.kill();
+            fail();
+          } else chunks.push(chunk);
+        });
+        child.stdin.on("error", () => {});
+        child.once("close", (code) => {
+          if (code !== 0) { fail(); return; }
+          const stdout = Buffer.concat(chunks).toString().trim();
+          resolve(format === "srt" ? whisperSubtitles(stdout) : stdout);
+        });
+        child.stdin.end(wav);
+      });
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
+function whisperSubtitles(stdout: string): string {
+  const pattern = /^\[(\d{2}:\d{2}:\d{2})\.(\d{3}) --> (\d{2}:\d{2}:\d{2})\.(\d{3})\][ \t]*(.*)$/u;
+  const cues: string[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    const match = pattern.exec(line);
+    if (!match || !match[5].trim()) continue;
+    const [, start, startMs, end, endMs, content] = match;
+    cues.push(`${cues.length + 1}\n${start},${startMs} --> ${end},${endMs}\n${content.trim()}`);
+  }
+  return cues.length ? `${cues.join("\n\n")}\n` : "";
+}

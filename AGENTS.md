@@ -1,0 +1,8 @@
+# Arbeiten im KoalaChat-Repository
+
+- Einstieg über [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) und [Architektur](docs/architecture.md). Plattformfolge und Abnahme stehen unter [Parität](docs/parity.md). Der [Dokumentationsindex](docs/README.md) trennt aktuelle Anleitungen, Pläne und datierte Berichte.
+- Vor Änderungen `git status --short --branch` prüfen. Bei mehreren Dateien zuerst planen, fremde Änderungen erhalten und gemeinsam bearbeitete Dateien unmittelbar vor dem Schreiben erneut prüfen. Mehrere Agenten können im selben Arbeitsbaum arbeiten. Kein Reset, Stash, Force-Push oder History-Rewrite und kein Commit oder Push ohne Auftrag.
+- Renderer ohne Node-Integration halten. Neue Plattformoperationen über den typisierten Vertrag und eine schmale Preload-Bridge führen. Matrix-Drahtformat, Gerätevertrauen, Krypto-Store und Profilgrenzen bei Änderungen an Sync, Senden oder Tresor berücksichtigen.
+- Mit der Node-Version aus [`.node-version`](.node-version) arbeiten. Bevorzugte Prüfungen sind `git diff --check`, `npm run typecheck` und bei Desktop-Änderungen `npm run verify`. Für gezielte Prüfungen die passende Suite aus [test/](test/) verwenden. Testumfang, Gegenstellen und offene Abnahme explizit dokumentieren.
+- Labor- und Live-Testprofile trennen. Zugangsdaten, Schlüssel, Logs, lokale Modelle und erzeugte Pakete in ignorierten Pfaden halten, üblicherweise unter `.local/`. Bei Live-Tests die [Kontenanleitung](lab/external-accounts/README.md) beachten.
+- Datierte Berichte und Audits unter `docs/` nicht nachträglich umschreiben. Neue Befunde in einem neuen Bericht oder in den aktuellen Anleitungen festhalten und im Dokumentationsindex eintragen.

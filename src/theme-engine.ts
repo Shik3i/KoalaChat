@@ -91,6 +91,11 @@ export function parseThemePack(input: unknown, fallbackPrefs: Preferences = defa
     format: "koalachat.theme",
     version: 1,
     appearance,
-    preferences: { ...importedPrefs, allowUnverifiedDevices: fallbackPrefs.allowUnverifiedDevices },
+    preferences: {
+      ...importedPrefs,
+      language: fallbackPrefs.language,
+      lockPinHash: fallbackPrefs.lockPinHash,
+      allowUnverifiedDevices: fallbackPrefs.allowUnverifiedDevices,
+    },
   };
 }

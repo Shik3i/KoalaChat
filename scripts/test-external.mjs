@@ -17,7 +17,14 @@ if (!server?.homeserverUrl || accounts.length < 2 || accounts.some((a) => !a.pas
   process.exit(1);
 }
 
-const allAccounts = process.argv.includes("--all-accounts");
+const groupCallsOnly = process.argv.includes("--group-calls-only");
+const allAccounts = groupCallsOnly || process.argv.includes("--all-accounts");
+const testCalls = groupCallsOnly || process.argv.includes("--calls");
+const testExtensions = process.env.KOALA_TEST_EXTENSION_UPSTREAMS === "1";
+if (allAccounts && accounts.length < 4) {
+  console.error("Group coverage requires four configured external test accounts.");
+  process.exit(1);
+}
 const shouldLogout = process.argv.includes("--logout");
 const homeserver = server.homeserverUrl.replace(/\/$/, "");
 const profilesRoot = resolve(".local/external-profiles");
@@ -46,10 +53,20 @@ async function launchClient(account) {
   const profile = join(profilesRoot, safeRole);
   mkdirSync(profile, { recursive: true });
   const app = await _electron.launch({
-    args: ["."],
+    args: testCalls
+      ? ["--mute-audio", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "."]
+      : ["--mute-audio", "."],
     env: { ...process.env, KOALA_LAB_PROFILE: profile },
   });
+  if (testCalls) {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.setAudioMuted(true);
+    });
+  }
   const page = await app.firstWindow();
+  if (groupCallsOnly) page.on("console", (message) => {
+    if (message.text().startsWith("Group call signaling error:")) console.error(message.text());
+  });
   const handle = { account, app, page, userId: account.userId.toLowerCase(), session: null };
   sessions.push(handle);
 
@@ -70,6 +87,45 @@ async function launchClient(account) {
 
   handle.session = JSON.parse(await page.evaluate(() => window.koalaPlatform.load("session")));
   handle.userId = handle.session.userId;
+  if (testCalls) await page.evaluate(() => {
+    const peers = [];
+    const Original = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends Original {
+      constructor(...args) {
+        super(...args);
+        peers.push(this);
+      }
+    };
+    window.koalaTestMedia = async () => {
+      const connected = peers.filter((peer) => peer.connectionState === "connected");
+      const available = { audio: 0, video: 0, peers: peers.map((peer) => peer.connectionState) };
+      for (const peer of connected) {
+        for (const stat of (await peer.getStats()).values()) {
+          if (stat.type !== "inbound-rtp") continue;
+          if (stat.kind === "audio" && stat.totalSamplesReceived > 0) available.audio++;
+          if (stat.kind === "video" && stat.framesDecoded > 0) available.video++;
+        }
+      }
+      return available;
+    };
+    Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 180;
+      const brush = canvas.getContext("2d");
+      const stream = canvas.captureStream(12);
+      const track = stream.getVideoTracks()[0];
+      let frame = 0;
+      const paint = () => {
+        if (track.readyState !== "live") return;
+        brush.fillStyle = frame++ % 2 ? "#8039f2" : "#20a994";
+        brush.fillRect(0, 0, canvas.width, canvas.height);
+        setTimeout(paint, 80);
+      };
+      paint();
+      return stream;
+    } });
+  });
   return handle;
 }
 
@@ -124,16 +180,114 @@ async function teardownClient(client) {
   }
 }
 
-try {
-  console.log("1. Launching primary & peer clients...");
-  const primary = await launchClient(accounts[0]);
-  const peer = await launchClient(accounts[1]);
+async function checkDirectCall(caller, callee, kind) {
+  const callerPage = caller.page;
+  const calleePage = callee.page;
+  await callerPage.locator(`#start-${kind}-call`).click();
+  try {
+    await expect(calleePage.locator("#call-accept")).toBeVisible({ timeout: 15_000 });
+    await calleePage.locator("#call-accept").click();
+    for (const [role, page] of [["caller", callerPage], ["callee", calleePage]]) {
+      const readMedia = () => page.locator("#call-remote-audio").evaluate((audio) => {
+        const remote = audio.srcObject;
+        const video = document.querySelector("video#call-remote-video");
+        return {
+          audio: remote instanceof MediaStream && remote.getAudioTracks().some((track) => track.readyState === "live" && !track.muted),
+          frames: video?.getVideoPlaybackQuality().totalVideoFrames ?? 0,
+          time: audio.currentTime,
+          paused: audio.paused,
+        };
+      });
+      try {
+        await expect.poll(async () => {
+          const media = await readMedia();
+          const stats = await page.evaluate(() => window.koalaTestMedia());
+          return media.audio && !media.paused && stats.audio >= 1 && (kind === "audio" || stats.video >= 1);
+        }, { timeout: 20_000, message: `Remote ${kind} must play for the ${role}` }).toBe(true);
+      } catch (error) {
+        console.error(`Call media (${role}, ${kind}): ${JSON.stringify(await readMedia())}`);
+        throw error;
+      }
+    }
+    if (kind === "audio") {
+      await callerPage.locator("#call-toggle-screen").click();
+      await expect.poll(async () => (await calleePage.evaluate(() => window.koalaTestMedia())).video,
+        { timeout: 20_000, message: "Synthetic screen must reach the remote audio-call participant" }).toBeGreaterThanOrEqual(1);
+      await callerPage.locator("#call-toggle-screen").click();
+    }
+  } finally {
+    const hangup = callerPage.locator("#call-hangup");
+    if (await hangup.isVisible()) await hangup.click();
+  }
+  await expect(callerPage.locator("#call-panel")).toBeHidden({ timeout: 15_000 });
+  await expect(calleePage.locator("#call-panel")).toBeHidden({ timeout: 15_000 });
+}
 
-  // Real shared test accounts may already have existing devices or cross-signing without a stored recovery key.
-  const primaryFallback = await configureE2ee(primary, true);
-  const peerFallback = await configureE2ee(peer, true);
-  console.log(`   E2EE ready (primary allowUnverified=${primaryFallback}, peer allowUnverified=${peerFallback})`);
+async function checkGroupCall(clients) {
+  const [host, ...other] = clients;
+  const checkPeers = async (minimum) => {
+    await Promise.all(clients.map(({ page }) => expect.poll(
+      async () => (await page.evaluate(() => window.koalaTestMedia())).audio,
+      { timeout: 30_000, message: "Each group participant must receive all remote audio streams" },
+    ).toBeGreaterThanOrEqual(minimum)));
+  };
+  await expect(host.page.locator("#start-video-call")).toHaveAttribute("aria-label", "Gruppen-Videoanruf starten");
+  await host.page.locator("#start-video-call").click();
+  try {
+    await Promise.all(other.map(async ({ page }, index) => {
+      try {
+        await page.locator("#call-accept").click({ timeout: 20_000 });
+      } catch (error) {
+        const state = await Promise.all(clients.map(({ page: participant }) => participant.evaluate(() => ({
+          group: !document.querySelector("#call-group-participants").hidden,
+          phase: document.querySelector("#call-status-label").textContent?.split(" · ")[0]?.split(" (")[0],
+          canJoin: !document.querySelector("#join-group-call").hidden,
+          hostError: document.querySelector("#send-status").textContent?.split(" (")[0],
+        }))));
+        console.error(`Group call join failed for participant ${index + 2}: ${JSON.stringify(state)}`);
+        throw error;
+      }
+    }));
+    try {
+      await checkPeers(2);
+    } catch (error) {
+      const media = await Promise.all(clients.map(({ page }) => page.evaluate(async () => ({
+        ...await window.koalaTestMedia(),
+        tiles: document.querySelector("#call-group-participants").childElementCount,
+        error: document.querySelector("#send-status").textContent?.split(" (")[0],
+      }))));
+      console.error("Group call media:", JSON.stringify(media));
+      throw error;
+    }
+    try {
+      await Promise.all(clients.map(({ page }) => expect.poll(
+        async () => (await page.evaluate(() => window.koalaTestMedia())).video,
+        { timeout: 25_000, message: "Each group participant must receive both remote videos" },
+      ).toBeGreaterThanOrEqual(2)));
+    } catch (error) {
+      console.error("Group call media:", JSON.stringify(await Promise.all(
+        clients.map(({ page }) => page.evaluate(() => window.koalaTestMedia())))));
+      throw error;
+    }
+    const rejoining = other.at(-1).page;
+    await rejoining.locator("#call-hangup").click();
+    await expect(rejoining.locator("#call-panel")).toBeHidden();
+    await rejoining.locator("#join-group-call").click();
+    await checkPeers(2);
+    await rejoining.locator("#call-toggle-screen").click();
+    await expect.poll(async () => (await host.page.evaluate(() => window.koalaTestMedia())).video,
+      { timeout: 20_000, message: "Synthetic screen must reach the group after an audio-only rejoin" }).toBeGreaterThanOrEqual(2);
+    await rejoining.locator("#call-toggle-screen").click();
+  } finally {
+    await Promise.all(clients.map(async ({ page }) => {
+      const hangup = page.locator("#call-hangup");
+      if (await hangup.isVisible()) await hangup.click();
+      else if (await page.locator("#call-reject").isVisible()) await page.locator("#call-reject").click();
+    }));
+  }
+}
 
+async function checkDirectMessaging(primary, peer) {
   console.log("2. Opening 1:1 encrypted direct chat (testing case-insensitive Matrix ID input)...");
   await primary.page.locator("#compose-room").click();
   await primary.page.locator("#invitee").fill(peer.userId.toUpperCase());
@@ -202,6 +356,9 @@ try {
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#5944b7";
     ctx.fillRect(0, 0, 480, 320);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "42px Arial";
+    ctx.fillText("KoalaChat reads this text", 20, 128, 440);
     return canvas.toDataURL("image/png").split(",")[1];
   });
   const chooser = primary.page.waitForEvent("filechooser");
@@ -217,6 +374,22 @@ try {
   await expect(peer.page.getByRole("img", { name: pngName, exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await peer.page.locator("#attachment-image").evaluate((img) => img.naturalWidth)).toBe(480);
   await peer.page.getByRole("button", { name: "Schließen", exact: true }).click();
+  if (testExtensions) {
+    console.log("5b. Testing local OCR on the encrypted live image...");
+    const before = await peer.page.evaluate(() => window.koalaPlatform.ocrStatus());
+    try {
+      if (!before.installed) await peer.page.evaluate(() => window.koalaPlatform.installOcr());
+      if (!before.enabled) await peer.page.evaluate(() => window.koalaPlatform.enableOcr(true));
+      await peer.page.getByRole("button", { name: `Öffnen: ${pngName}`, exact: true }).click();
+      await peer.page.locator("#attachment-ocr").click();
+      await expect(peer.page.locator("#attachment-text")).toHaveText("KoalaChat reads this text", { timeout: 60_000 });
+      await peer.page.getByRole("button", { name: "Schließen", exact: true }).click();
+      console.log("   Live encrypted-image OCR passed.");
+    } finally {
+      if (!before.installed) await peer.page.evaluate(() => window.koalaPlatform.uninstallOcr());
+      else if (!before.enabled) await peer.page.evaluate(() => window.koalaPlatform.enableOcr(false));
+    }
+  }
 
   console.log("6. Testing oversized message auto-split...");
   const splitEnd = `Split-Ende-${runId}`;
@@ -229,6 +402,7 @@ try {
   await expect(peer.page.locator("#timeline article").filter({ hasText: splitEnd })).toBeVisible({ timeout: 30_000 });
 
   console.log("6b. Testing E2EE checklist & shared scratchpad across real accounts...");
+  await primary.page.locator("#composer-options > summary").click();
   await primary.page.locator("#open-checklist").click();
   await primary.page.locator("#checklist-title").fill(`Audit-${runId}`);
   await primary.page.locator("#checklist-items").fill("Punkt Eins\nPunkt Zwei");
@@ -240,14 +414,49 @@ try {
   await expect(primary.page.locator("#timeline .checklist-card").filter({ hasText: `Audit-${runId}` }))
     .toContainText("1 / 2 erledigt", { timeout: 30_000 });
 
+  await primary.page.locator("#room-actions > summary").click();
   await primary.page.locator("#toggle-scratchpad").click();
   await primary.page.locator("#scratchpad-body").fill(`Live-Notiz-${runId}`);
   await primary.page.locator("#scratchpad-form button.primary").click();
   await expect(primary.page.locator("#scratchpad-meta")).toContainText(primary.userId, { timeout: 30_000 });
   await primary.page.locator("#close-scratchpad").click();
+  await peer.page.locator("#room-actions > summary").click();
   await peer.page.locator("#toggle-scratchpad").click();
   await expect(peer.page.locator("#scratchpad-body")).toHaveValue(`Live-Notiz-${runId}`, { timeout: 30_000 });
   await peer.page.locator("#close-scratchpad").click();
+
+  if (testCalls) {
+    console.log("6c. Testing two-way audio and video on the live homeserver...");
+    await checkDirectCall(primary, peer, "audio");
+    console.log("   Live audio call passed.");
+    await checkDirectCall(peer, primary, "video");
+    console.log("   Live video call passed.");
+    await peer.page.locator('[data-view="recent"]').click();
+    await peer.page.locator("#activity-more > summary").click();
+    await peer.page.locator('[data-activity="inbox"]').click();
+    const missed = peer.page.locator(".inbox-row").filter({ hasText: "Verpasster Anruf" });
+    const before = await missed.count();
+    await primary.page.locator("#start-audio-call").click();
+    await expect(peer.page.locator("#call-accept")).toBeVisible({ timeout: 15_000 });
+    await primary.page.locator("#call-hangup").click();
+    await expect(peer.page.locator("#call-panel")).toBeHidden({ timeout: 15_000 });
+    await expect(missed).toHaveCount(before + 1, { timeout: 15_000 });
+    await peer.page.locator('[data-activity="all"]').click();
+    console.log("   Missed call appeared in the live inbox.");
+  }
+}
+
+try {
+  console.log("1. Launching primary & peer clients...");
+  const primary = await launchClient(accounts[0]);
+  const peer = await launchClient(accounts[1]);
+
+  // Real shared test accounts may already have existing devices or cross-signing without a stored recovery key.
+  const primaryFallback = await configureE2ee(primary, true);
+  const peerFallback = await configureE2ee(peer, true);
+  console.log(`   E2EE ready (primary allowUnverified=${primaryFallback}, peer allowUnverified=${peerFallback})`);
+
+  if (!groupCallsOnly) await checkDirectMessaging(primary, peer);
 
   if (allAccounts && accounts.length >= 4) {
     console.log("7. Testing 4-account encrypted group chat...");
@@ -286,6 +495,11 @@ try {
     await groupOne.page.locator("#draft").fill(groupReply);
     await groupOne.page.locator("#draft").press("Enter");
     await expect(primary.page.locator("#timeline article").filter({ hasText: groupReply })).toBeVisible({ timeout: 30_000 });
+    if (testCalls) {
+      console.log("8. Testing three-way audio/video and rejoin on the live homeserver...");
+      await checkGroupCall([primary, peer, groupOne]);
+      console.log("   Live group call passed.");
+    }
   }
 
   console.log("ALL LIVE EXTERNAL TESTS PASSED!");

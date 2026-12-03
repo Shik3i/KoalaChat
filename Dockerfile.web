@@ -2,8 +2,11 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
-COPY tsconfig.json tsconfig.desktop.json index.html ./
+COPY tsconfig.json tsconfig.desktop.json index.html vite.config.ts ./
 COPY src ./src
+COPY locales ./locales
+COPY public ./public
+COPY extensions/ocr-runtime/ocr.mjs extensions/ocr-runtime/ocr.wasm ./extensions/ocr-runtime/
 RUN npx vite build
 
 FROM nginx:1.27-alpine

@@ -1,16 +1,19 @@
+import { compareText, foldCase, t } from "./i18n";
+
 export type CommandItem = {
   id: string;
   label: string;
   hint?: string;
   keywords?: string;
+  priority?: number;
   run: () => void | Promise<void>;
 };
 
 export function scoreCommandItem(rawQuery: string, rawLabel: string, rawKeywords = ""): number {
-  const query = rawQuery.trim().toLocaleLowerCase("de");
+  const query = foldCase(rawQuery.trim());
   if (!query) return 1;
-  const label = rawLabel.toLocaleLowerCase("de");
-  const hay = `${label} ${rawKeywords.toLocaleLowerCase("de")}`.trim();
+  const label = foldCase(rawLabel);
+  const hay = `${label} ${foldCase(rawKeywords)}`.trim();
   if (label === query) return 1000;
   if (label.startsWith(query)) return 800 - label.length;
   const idx = hay.indexOf(query);
@@ -34,18 +37,20 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
 
   let activeIndex = 0;
   let visible: CommandItem[] = [];
+  let items: CommandItem[] = [];
 
   const render = () => {
-    const query = input.value;
-    visible = getItems()
-      .map((item) => ({ item, score: scoreCommandItem(query, item.label, item.hint ?? item.keywords) }))
+    const query = input.value.trim();
+    visible = items
+      .map((item) => ({ item, score: scoreCommandItem(query, item.label, [item.hint, item.keywords].filter(Boolean).join(" ")) }))
       .filter((entry) => entry.score > 0)
-      .sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label, "de"))
+      .sort((a, b) => b.score - a.score ||
+        (b.item.priority ?? 0) - (a.item.priority ?? 0) || compareText(a.item.label, b.item.label))
       .slice(0, 14)
       .map((entry) => entry.item);
     activeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, visible.length - 1)));
     if (!visible.length) {
-      list.textContent = "Keine passenden Befehle oder Chats.";
+      list.textContent = t("commands.noResults");
       return;
     }
     list.replaceChildren(...visible.map((item, idx) => {
@@ -62,7 +67,7 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
       }
       btn.onclick = () => {
         dialog.close();
-        void Promise.resolve(item.run()).catch(() => onError("Aktion fehlgeschlagen."));
+        void Promise.resolve(item.run()).catch(() => onError(t("common.actionFailed")));
       };
       return btn;
     }));
@@ -85,11 +90,12 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
       event.preventDefault();
       const target = visible[activeIndex];
       dialog.close();
-      void Promise.resolve(target.run()).catch(() => onError("Aktion fehlgeschlagen."));
+      void Promise.resolve(target.run()).catch(() => onError(t("common.actionFailed")));
     }
   };
 
   const open = () => {
+    items = getItems();
     input.value = "";
     activeIndex = 0;
     render();
@@ -97,5 +103,11 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
     input.focus();
   };
 
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    items = [];
+    visible = [];
+    list.replaceChildren();
+  });
   return { open };
 }

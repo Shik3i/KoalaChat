@@ -5,7 +5,7 @@ Abgleich der stabilen Versionen am 29. November 2026. Der lokale Build verwendet
 | Paket | Gepinnt | Entscheidung |
 | --- | --- | --- |
 | `matrix-js-sdk` | `45.2.0` | Aktueller stabiler SDK-Release. Seine Abhängigkeit verlangt exakt `@matrix-org/matrix-sdk-crypto-wasm@18.9.2`. WASM `19.0.1` bleibt bis zu einem dazu passenden stabilen SDK zurückgestellt. |
-| `electron`, `vite`, `@playwright/test` | `45.5.0`, `8.4.0`, `1.65.1` | Stabile Versionen aus dem Paketregister. Installation, Desktop-Build und Laborsuite laufen unter Node 24. |
+| `electron`, `vite`, `@playwright/test` | `45.6.1`, `8.4.0`, `1.65.1` | Electron 45.6.1 enthält Chromium 156.0.8078.129. Installation, Desktop-Build und Laborsuite laufen unter Node 24. |
 | `typescript` | `7.0.2` | Renderer-Typecheck und Desktop-Emit verwenden den nativen Compiler mit `rootDir: "desktop"`. |
 | `dompurify`, `highlight.js`, `markdown-it` | `3.5.0`, `11.12.0`, `15.0.3` | `markdown-it` exportiert eigene `.d.mts`- und `.d.cts`-Dateien. Das separate Typenpaket entfällt. |
 | `jsqr`, `qrcode`, `@types/qrcode` | `1.4.0`, `1.5.4`, `1.5.6` | `jsqr` veröffentlichte `1.4.0` im April 2021. Der QR-Pfad hat eine Größenprüfung vor dem Decodieren. Ein Wechsel des Decoders bleibt offen, bis ein konkreter Vorteil im KoalaChat-Labor nachweisbar ist. |

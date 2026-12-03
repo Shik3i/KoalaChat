@@ -1,4 +1,5 @@
 import type { Contact, Conversation } from "./connector";
+import { formatClock, formatShortDay, getLocale, t, tp } from "./i18n";
 
 const paths = {
   direct: '<path d="M4 5h16v11h-6l-4 3v-3H4z"/><path d="M8 9h8m-8 3h5"/>',
@@ -26,62 +27,96 @@ export const icon = (name: keyof typeof paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
 export type View = "recent" | "direct" | "group" | "contacts" | "search" | "ai";
+const viewKeys: Record<View, `sidebar.views.${View}`> = {
+  recent: "sidebar.views.recent",
+  direct: "sidebar.views.direct",
+  group: "sidebar.views.group",
+  contacts: "sidebar.views.contacts",
+  search: "sidebar.views.search",
+  ai: "sidebar.views.ai",
+};
 export const viewNames: Record<View, string> = {
-  recent: "Zuletzt", direct: "Unterhaltungen", group: "Gruppen", contacts: "Kontakte", search: "Suche", ai: "KI",
+  get recent() { return t("sidebar.views.recent"); },
+  get direct() { return t("sidebar.views.direct"); },
+  get group() { return t("sidebar.views.group"); },
+  get contacts() { return t("sidebar.views.contacts"); },
+  get search() { return t("sidebar.views.search"); },
+  get ai() { return t("sidebar.views.ai"); },
 };
 
-export const workspace = `
+export function renderWorkspaceTemplate(): string {
+  return `
   <aside class="sidebar">
     <header class="sidebar-head">
       <div class="sidebar-brand">
-        <div class="brand-mark" aria-label="KoalaChat"><span>K</span><i></i></div>
-        <div><span class="wordmark">KoalaChat</span><h1 id="section-title">Zuletzt</h1></div>
+        <img class="brand-mark" src="/brand/icon.png" alt="" width="36" height="36">
+        <div><span class="wordmark" data-i18n="common.appName">${t("common.appName")}</span><h1 id="section-title">${t("sidebar.views.recent")}</h1></div>
       </div>
       <div class="sidebar-actions">
-        <button id="open-command-palette" class="icon-button" type="button" aria-label="Schnellbefehle (Strg+P)" title="Schnellbefehle (Strg+P)" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
-        <button id="open-settings" class="icon-button" type="button" aria-label="Einstellungen" title="Einstellungen" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
-        <button id="compose-room" class="icon-button primary" type="button" aria-label="Unterhaltung erstellen" title="Unterhaltung erstellen">${icon("add")}</button>
+        <button id="open-command-palette" class="icon-button" type="button" data-i18n-aria-label="commands.openPaletteAria" data-i18n-title="commands.openPaletteAria" aria-label="${t("commands.openPaletteAria")}" title="${t("commands.openPaletteAria")}" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
+        <button id="open-settings" class="icon-button" type="button" data-i18n-aria-label="commands.openSettingsAria" data-i18n-title="commands.openSettingsAria" aria-label="${t("commands.openSettingsAria")}" title="${t("commands.openSettingsAria")}" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
+        <button id="compose-room" class="icon-button primary" type="button" data-i18n-aria-label="chat.openConversation" data-i18n-title="chat.openConversation" aria-label="${t("chat.openConversation")}" title="${t("chat.openConversation")}">${icon("add")}</button>
       </div>
     </header>
     <div class="sidebar-tools">
       <form id="sidebar-search" class="search">
-        ${icon("search")}<label class="sr-only" for="filter">Unterhaltungen filtern</label>
-        <input id="filter" type="search" placeholder="Unterhaltungen filtern" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
-        <button id="directory-search" type="submit" hidden>Suchen</button>
+        ${icon("search")}<label class="sr-only" for="filter" data-i18n="sidebar.filterRooms">${t("sidebar.filterRooms")}</label>
+        <input id="filter" type="search" data-i18n-placeholder="sidebar.filterRooms" placeholder="${t("sidebar.filterRooms")}" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
+        <button id="directory-search" type="submit" data-i18n="common.search" hidden>${t("common.search")}</button>
       </form>
-      <nav id="workspace-nav" class="view-tabs" aria-label="Chatnavigation">
-        ${(Object.keys(viewNames) as View[]).map((view) =>
-          `<button type="button" data-view="${view}" aria-label="${viewNames[view]}" aria-pressed="false">${icon(view)}<span>${viewNames[view]}</span></button>`).join("")}
+      <nav id="workspace-nav" class="view-tabs" data-i18n-aria-label="sidebar.chatNavigation" aria-label="${t("sidebar.chatNavigation")}">
+        ${(Object.keys(viewKeys) as View[]).map((v) =>
+          `<button type="button" data-view="${v}" data-i18n-aria-label="${viewKeys[v]}" aria-label="${viewNames[v]}" data-i18n-title="${viewKeys[v]}" title="${viewNames[v]}" aria-pressed="false">${icon(v)}</button>`).join("")}
       </nav>
-      <div id="activity-filters" aria-label="Aktivitätsfilter">
-        <button type="button" data-activity="all" aria-pressed="true">Alle</button>
-        <button type="button" data-activity="unread" aria-pressed="false">Ungelesen</button>
-        <button type="button" data-activity="invites" aria-pressed="false">Einladungen</button>
-        <button type="button" data-activity="archived" aria-pressed="false">Archiv</button>
-        <button type="button" data-activity="bookmarks" aria-pressed="false">Lesezeichen</button>
+      <div id="activity-filters" data-i18n-aria-label="sidebar.activityFilter" aria-label="${t("sidebar.activityFilter")}">
+        <button type="button" data-activity="all" data-i18n="common.all" aria-pressed="true">${t("common.all")}</button>
+        <button type="button" data-activity="unread" data-i18n="sidebar.unread" aria-pressed="false">${t("sidebar.unread")}</button>
+        <button type="button" data-activity="invites" data-i18n="sidebar.invites" aria-pressed="false">${t("sidebar.invites")}</button>
+        <details id="activity-more" class="disclosure-heading">
+          <summary class="icon-button" data-i18n-aria-label="sidebar.moreViews" data-i18n-title="sidebar.moreViews" aria-label="${t("sidebar.moreViews")}" title="${t("sidebar.moreViews")}">${icon("more")}<span id="activity-extra-label" hidden></span></summary>
+          <div class="room-action-list">
+            <button type="button" data-activity="inbox" data-i18n="sidebar.inbox" aria-pressed="false">${t("sidebar.inbox")}</button>
+            <button type="button" data-activity="archived" data-i18n="sidebar.archived" aria-pressed="false">${t("sidebar.archived")}</button>
+            <button type="button" data-activity="bookmarks" data-i18n="sidebar.bookmarks" aria-pressed="false">${t("sidebar.bookmarks")}</button>
+          </div>
+        </details>
       </div>
-      <div id="space-filter" class="space-filter" role="group" aria-label="Spaces" hidden></div>
-      <select id="folder-filter" class="folder-filter" aria-label="Ordnerfilter" hidden></select>
-      <div id="search-filters" class="search-filters" hidden>
-        <select id="search-room" aria-label="Raumfilter"><option value="">Alle Räume</option></select>
-        <input id="search-sender" type="search" placeholder="Absender filtern" aria-label="Absenderfilter" maxlength="128" autocomplete="off">
-        <div class="search-filter-row">
-          <input id="search-date-from" type="date" aria-label="Von Datum">
-          <input id="search-date-to" type="date" aria-label="Bis Datum">
-        </div>
-        <div class="search-filter-row">
-          <label class="setting-checkbox"><input id="search-media-only" type="checkbox"> Nur Dateien</label>
-          <button id="search-reindex" type="button">Neu aufbauen</button>
-        </div>
-        <span id="search-stats" class="search-stats" role="status"></span>
+      <div id="space-filter" class="space-filter" role="group" data-i18n-aria-label="sidebar.spaces" aria-label="${t("sidebar.spaces")}" hidden></div>
+      <select id="folder-filter" class="folder-filter" data-i18n-aria-label="sidebar.folderFilter" aria-label="${t("sidebar.folderFilter")}" hidden></select>
+      <div id="search-scope" class="search-scope" hidden>
+        <button id="search-scope-all" type="button" aria-pressed="true" data-i18n="sidebar.allRooms">${t("sidebar.allRooms")}</button>
+        <button id="search-scope-current" type="button" aria-pressed="false" data-i18n="sidebar.thisChat">${t("sidebar.thisChat")}</button>
       </div>
+      <details id="search-filters" class="search-disclosure" hidden>
+        <summary><span data-i18n="sidebar.filters">${t("sidebar.filters")}</span><span id="search-filter-count" class="filter-count" hidden></span></summary>
+        <div class="search-filters">
+          <select id="search-room" data-i18n-aria-label="sidebar.roomFilter" aria-label="${t("sidebar.roomFilter")}"><option value="" data-i18n="sidebar.allRooms">${t("sidebar.allRooms")}</option></select>
+          <input id="search-sender" type="search" data-i18n-placeholder="sidebar.senderPlaceholder" data-i18n-aria-label="sidebar.senderFilter" placeholder="${t("sidebar.senderPlaceholder")}" aria-label="${t("sidebar.senderFilter")}" maxlength="128" autocomplete="off">
+          <div class="search-filter-row">
+            <label class="search-date-field"><span data-i18n="sidebar.dateFrom">${t("sidebar.dateFrom")}</span><input id="search-date-from" type="date"></label>
+            <label class="search-date-field"><span data-i18n="sidebar.dateTo">${t("sidebar.dateTo")}</span><input id="search-date-to" type="date"></label>
+          </div>
+          <div class="search-filter-row">
+            <label class="setting-checkbox"><input id="search-media-only" type="checkbox"> <span data-i18n="sidebar.mediaOnly">${t("sidebar.mediaOnly")}</span></label>
+            <button id="search-reset-filters" type="button" data-i18n="sidebar.clearFilters">${t("sidebar.clearFilters")}</button>
+          </div>
+          <details class="settings-disclosure">
+            <summary data-i18n="sidebar.searchIndexSettings">${t("sidebar.searchIndexSettings")}</summary>
+            <div class="search-index-controls">
+              <span id="search-stats" class="search-stats" role="status"></span>
+              <button id="search-reindex" type="button" data-i18n="sidebar.reindex">${t("sidebar.reindex")}</button>
+            </div>
+          </details>
+        </div>
+      </details>
     </div>
+    <div id="search-active-filters" class="search-active-filters" hidden></div>
     <div id="sidebar-scroll" class="sidebar-scroll">
       <div id="rooms-label" class="list-label" hidden></div>
-      <nav aria-label="Räume" id="rooms"></nav>
+      <nav data-i18n-aria-label="sidebar.roomsAria" aria-label="${t("sidebar.roomsAria")}" id="rooms"></nav>
       <div id="ai-threads-pane" hidden></div>
       <div id="contact-list" hidden></div>
-      <div id="history-search-results" aria-label="Nachrichtentreffer" hidden></div>
+      <div id="history-search-results" data-i18n-aria-label="sidebar.resultsAria" aria-label="${t("sidebar.resultsAria")}" hidden></div>
       <p id="directory-status" class="list-feedback" role="status" hidden></p>
       <p id="sidebar-empty" class="list-feedback" hidden></p>
     </div>
@@ -90,393 +125,425 @@ export const workspace = `
       <div>
         <strong id="account"></strong>
         <span id="sync" role="status"></span>
-        <div id="account-switcher" class="account-switcher" role="group" aria-label="Aktive Konten" hidden></div>
+        <div id="account-switcher" class="account-switcher" role="group" data-i18n-aria-label="sidebar.activeAccounts" aria-label="${t("sidebar.activeAccounts")}" hidden></div>
       </div>
     </footer>
   </aside>
   <section class="conversation">
     <div id="expired-session" class="history-bar" hidden>
-      <span>Deine Sitzung ist abgelaufen. Melde dich erneut an.</span>
-      <button type="button">Erneut anmelden</button>
+      <span data-i18n="sidebar.sessionExpired">${t("sidebar.sessionExpired")}</span>
+      <button type="button" data-i18n="sidebar.relogin">${t("sidebar.relogin")}</button>
     </div>
     <div id="device-trust-notice" class="history-bar" hidden>
       <span role="status"></span>
-      <button type="button">Geräteeinstellungen öffnen</button>
+      <button type="button" data-i18n="sidebar.openDeviceSettings">${t("sidebar.openDeviceSettings")}</button>
     </div>
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
-      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="direct-user"></span></div></div>
-      <button id="start-audio-call" class="icon-button" type="button" aria-label="Sprachanruf starten" title="Sprachanruf starten" hidden>${icon("phone")}</button>
-      <button id="start-video-call" class="icon-button" type="button" aria-label="Videoanruf starten" title="Videoanruf starten" hidden>${icon("video")}</button>
-      <button id="summarize-room" class="icon-button" type="button" aria-label="Verlauf lokal zusammenfassen (TL;DR)" title="Verlauf zusammenfassen (TL;DR)" hidden>${icon("ai")}</button>
-      <button id="toggle-scratchpad" class="icon-button" type="button" aria-label="Gemeinsame Raum-Notizen" title="Gemeinsame Raum-Notizen" aria-expanded="false" hidden>${icon("note")}</button>
-      <button id="toggle-media" class="icon-button" type="button" aria-label="Geteilte Medien und Links" title="Geteilte Medien und Links" aria-expanded="false">${icon("image")}</button>
-      <button id="toggle-members" class="icon-button" type="button" aria-label="Mitglieder und Rauminfo" title="Mitglieder und Rauminfo" aria-expanded="false">${icon("group")}</button>
-      <button id="join" class="primary" hidden>Beitreten</button>
+      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span></div></div>
+      <button id="start-audio-call" class="icon-button" type="button" data-i18n-aria-label="chat.startAudioCall" data-i18n-title="chat.startAudioCall" aria-label="${t("chat.startAudioCall")}" title="${t("chat.startAudioCall")}" hidden>${icon("phone")}</button>
+      <button id="start-video-call" class="icon-button" type="button" data-i18n-aria-label="chat.startVideoCall" data-i18n-title="chat.startVideoCall" aria-label="${t("chat.startVideoCall")}" title="${t("chat.startVideoCall")}" hidden>${icon("video")}</button>
+      <button id="join-group-call" type="button" data-i18n="calls.joinGroup" hidden>${t("calls.joinGroup")}</button>
+      <button id="toggle-members" class="icon-button" type="button" data-i18n-aria-label="chat.membersInfoBtn" data-i18n-title="chat.membersInfoBtn" aria-label="${t("chat.membersInfoBtn")}" title="${t("chat.membersInfoBtn")}" aria-expanded="false">${icon("group")}</button>
+      <button id="join" class="primary" data-i18n="chat.join" hidden>${t("chat.join")}</button>
       <details id="room-actions" class="room-actions">
-        <summary class="icon-button" aria-label="Raumaktionen" title="Raumaktionen">${icon("more")}</summary>
+        <summary class="icon-button" data-i18n-aria-label="chat.roomActions" data-i18n-title="chat.roomActions" aria-label="${t("chat.roomActions")}" title="${t("chat.roomActions")}">${icon("more")}</summary>
         <div class="room-action-list">
-          <button id="favorite" hidden>Zu Favoriten hinzufügen</button>
-          <button id="pin-room" hidden>Chat anpinnen</button>
-          <button id="archive-room" hidden>Archivieren</button>
+          <span id="direct-user"></span>
+          <button data-close-room-actions id="summarize-room" type="button" data-i18n-aria-label="chat.summarizeRoom" data-i18n-title="chat.summarizeRoomTitle" aria-label="${t("chat.summarizeRoom")}" title="${t("chat.summarizeRoomTitle")}" hidden data-i18n="chat.summarizeRoom">${t("chat.summarizeRoom")}</button>
+          <button data-close-room-actions id="toggle-scratchpad" type="button" data-i18n-aria-label="chat.sharedNotesBtn" data-i18n-title="chat.sharedNotesBtn" aria-label="${t("chat.sharedNotesBtn")}" title="${t("chat.sharedNotesBtn")}" aria-expanded="false" hidden data-i18n="chat.sharedNotesBtn">${t("chat.sharedNotesBtn")}</button>
+          <button data-close-room-actions id="toggle-media" type="button" data-i18n-aria-label="chat.sharedMediaBtn" data-i18n-title="chat.sharedMediaBtn" aria-label="${t("chat.sharedMediaBtn")}" title="${t("chat.sharedMediaBtn")}" aria-expanded="false" data-i18n="chat.sharedMediaBtn">${t("chat.sharedMediaBtn")}</button>
+          <button id="favorite" hidden>${t("chat.addFavorite")}</button>
+          <button id="pin-room" hidden>${t("chat.pinChat")}</button>
+          <button id="archive-room" hidden>${t("chat.archive")}</button>
           <details id="folder-assign" hidden>
-            <summary>Ordner</summary>
+            <summary data-i18n="chat.folders">${t("chat.folders")}</summary>
             <div id="folder-assign-list"></div>
             <form id="folder-create-form">
-              <label class="sr-only" for="new-folder-name">Ordnername</label>
-              <input id="new-folder-name" placeholder="Neuer Ordner" maxlength="40" required>
-              <button>Anlegen</button>
+              <label class="sr-only" for="new-folder-name" data-i18n="chat.folderName">${t("chat.folderName")}</label>
+              <input id="new-folder-name" data-i18n-placeholder="chat.newFolder" placeholder="${t("chat.newFolder")}" maxlength="40" required>
+              <button data-i18n="chat.createFolder">${t("chat.createFolder")}</button>
             </form>
           </details>
           <details id="direct-histories" hidden>
-            <summary>Direktchat-Verläufe</summary>
+            <summary data-i18n="chat.directHistories">${t("chat.directHistories")}</summary>
             <div id="direct-history-list"></div>
           </details>
-          <button id="reinvite-direct" hidden>Erneut einladen</button>
-          <button id="start-group-from-direct" hidden>Neue Gruppe mit diesem Kontakt</button>
+          <button id="reinvite-direct" data-i18n="chat.reinviteDirect" hidden>${t("chat.reinviteDirect")}</button>
+          <button id="start-group-from-direct" data-i18n="chat.startGroupFromDirect" hidden>${t("chat.startGroupFromDirect")}</button>
           <details id="invite-member" hidden>
-            <summary>Person hinzufügen</summary>
+            <summary data-i18n="chat.addPerson">${t("chat.addPerson")}</summary>
             <form id="invite-member-form">
-              <label>Matrix-ID<input id="new-member" placeholder="@name:server" required></label>
-              <button>Einladung senden</button>
+              <label><span data-i18n="chat.matrixId">${t("chat.matrixId")}</span><input id="new-member" data-i18n-placeholder="chat.matrixIdPlaceholder" placeholder="${t("chat.matrixIdPlaceholder")}" required></label>
+              <button data-i18n="chat.sendInvite">${t("chat.sendInvite")}</button>
             </form>
           </details>
-          <button id="mark-read" hidden>Öffentlich als gelesen markieren</button>
-          <button id="mark-read-private" hidden>Privat als gelesen markieren</button>
-          <button id="mark-unread" hidden>Als ungelesen markieren</button>
-          <button id="save-read-position" hidden>Leseposition am Verlaufsende speichern</button>
-          <button id="export-chat" type="button" hidden>Verlauf als Markdown exportieren</button>
-          <button id="mute-room" hidden>Stummschalten</button>
-          <button id="leave" class="danger" hidden>Raum verlassen</button>
+          <button id="mark-read" data-i18n="chat.markReadPublic" hidden>${t("chat.markReadPublic")}</button>
+          <button id="mark-read-private" data-i18n="chat.markReadPrivate" hidden>${t("chat.markReadPrivate")}</button>
+          <button id="mark-unread" hidden>${t("chat.markUnread")}</button>
+          <button id="save-read-position" data-i18n="chat.saveReadPosition" hidden>${t("chat.saveReadPosition")}</button>
+          <button id="export-chat" type="button" data-i18n="chat.exportMarkdown" hidden>${t("chat.exportMarkdown")}</button>
+          <button id="mute-room" hidden>${t("chat.mute")}</button>
+          <label id="room-notifications-field" class="setting-field" hidden>
+            <span data-i18n="chat.roomNotifications">${t("chat.roomNotifications")}</span>
+            <select id="room-notifications" aria-describedby="room-notification-effective">
+              <option value="" data-i18n="chat.notificationDefault">${t("chat.notificationDefault")}</option>
+              <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
+              <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
+              <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
+            </select>
+            <small id="room-notification-effective" class="setting-hint"></small>
+          </label>
+          <label id="room-mute-field" class="setting-field" hidden>
+            <span data-i18n="chat.roomMuteUntil">${t("chat.roomMuteUntil")}</span>
+            <select id="room-mute-duration">
+              <option value="0" data-i18n="chat.roomMuteOff">${t("chat.roomMuteOff")}</option>
+              <option value="3600000" data-i18n="chat.roomMuteHour">${t("chat.roomMuteHour")}</option>
+              <option value="28800000" data-i18n="chat.roomMuteEightHours">${t("chat.roomMuteEightHours")}</option>
+              <option value="86400000" data-i18n="chat.roomMuteDay">${t("chat.roomMuteDay")}</option>
+              <option id="room-mute-current" value="current" hidden></option>
+            </select>
+          </label>
+          <button id="leave" class="danger" hidden>${t("chat.leaveRoom")}</button>
         </div>
       </details>
     </header>
     <div id="chat-empty" class="chat-empty">
       <div class="empty-icon">${icon("recent")}</div>
-      <h2>Deine Unterhaltungen</h2>
-      <p>Wähle einen Chat oder starte eine verschlüsselte Unterhaltung.</p>
-      <button id="empty-compose" class="primary" type="button">Unterhaltung erstellen</button>
+      <h2 data-i18n="chat.yourConversations">${t("chat.yourConversations")}</h2>
+      <p data-i18n="chat.emptyStateHint">${t("chat.emptyStateHint")}</p>
+      <button id="empty-compose" class="primary" type="button" data-i18n="chat.openConversation">${t("chat.openConversation")}</button>
     </div>
-    <section id="call-panel" class="call-panel" aria-label="Anruf" hidden>
+    <section id="call-panel" class="call-panel" data-i18n-aria-label="calls.ariaLabel" aria-label="${t("calls.ariaLabel")}" hidden>
       <div class="call-header"><strong id="call-status-label"></strong><span id="call-participants"></span></div>
+      <audio id="call-remote-audio" autoplay></audio>
+      <div id="call-group-participants" class="call-group-participants" hidden></div>
       <div id="call-videos" class="call-videos" hidden>
-        <video id="call-remote-video" autoplay playsinline></video>
+        <video id="call-remote-video" autoplay muted playsinline></video>
         <video id="call-local-video" autoplay muted playsinline></video>
       </div>
       <div class="call-controls">
-        <button id="call-accept" type="button" class="primary" hidden>Annehmen</button>
-        <button id="call-reject" type="button" class="danger" hidden>Ablehnen</button>
-        <button id="call-toggle-mic" type="button" hidden>Mikrofon stumm</button>
-        <button id="call-toggle-cam" type="button" hidden>Kamera aus</button>
-        <button id="call-toggle-screen" type="button" hidden>Bildschirm teilen</button>
-        <select id="call-audio-input" aria-label="Mikrofonauswahl" hidden></select>
-        <button id="call-hangup" type="button" class="danger" hidden>Auflegen</button>
+        <button id="call-accept" type="button" class="primary" data-i18n="calls.accept" hidden>${t("calls.accept")}</button>
+        <button id="call-reject" type="button" class="danger" data-i18n="calls.reject" hidden>${t("calls.reject")}</button>
+        <button id="call-toggle-mic" type="button" hidden>${t("calls.micMute")}</button>
+        <button id="call-toggle-cam" type="button" hidden>${t("calls.camOff")}</button>
+        <button id="call-toggle-screen" type="button" hidden>${t("calls.screenShare")}</button>
+        <select id="call-audio-input" data-i18n-aria-label="calls.micSelectAria" aria-label="${t("calls.micSelectAria")}" hidden></select>
+        <button id="call-hangup" type="button" class="danger" data-i18n="calls.hangup" hidden>${t("calls.hangup")}</button>
       </div>
     </section>
     <div id="multiselect-bar" class="pinned-bar" hidden>
       <strong id="multiselect-count"></strong>
-      <button id="multiselect-copy" type="button">Kopieren</button>
-      <button id="multiselect-forward" type="button">Weiterleiten</button>
-      <button id="multiselect-delete" type="button" class="danger">Entfernen</button>
-      <button id="multiselect-cancel" type="button">Abbrechen</button>
+      <button id="multiselect-copy" type="button" data-i18n="common.copy">${t("common.copy")}</button>
+      <button id="multiselect-forward" type="button" data-i18n="chat.forward">${t("chat.forward")}</button>
+      <button id="multiselect-delete" type="button" class="danger" data-i18n="common.remove">${t("common.remove")}</button>
+      <button id="multiselect-cancel" type="button" data-i18n="common.cancel">${t("common.cancel")}</button>
     </div>
     <div id="pinned-bar" class="pinned-bar" hidden>
-      <strong id="pinned-label">Angepinnt:</strong>
+      <strong id="pinned-label" data-i18n="chat.pinnedPrefix">${t("chat.pinnedPrefix")}</strong>
       <span id="pinned-text"></span>
-      <button id="pinned-jump" type="button">Anzeigen</button>
-      <button id="pinned-unpin" type="button" hidden>Lösen</button>
+      <button id="pinned-jump" type="button" data-i18n="chat.showPinned">${t("chat.showPinned")}</button>
+      <button id="pinned-unpin" type="button" data-i18n="chat.unpin" hidden>${t("chat.unpin")}</button>
     </div>
     <div id="unverified-mode-warning" class="security-banner warn" role="alert" hidden>
       <div>
-        <strong>WARNUNG: Unverifizierte Geräte zugelassen</strong>
-        <p>Neue Raumschlüssel werden auch mit nicht verifizierten Sitzungen geteilt. Prüfe Geräte unter Einstellungen → Geräte.</p>
+        <strong data-i18n="chat.unverifiedWarningTitle">${t("chat.unverifiedWarningTitle")}</strong>
+        <p data-i18n="chat.unverifiedWarningText">${t("chat.unverifiedWarningText")}</p>
       </div>
       <div class="security-banner-actions">
-        <button id="restore-strict-devices" type="button">Strikten Modus aktivieren</button>
+        <button id="restore-strict-devices" type="button" data-i18n="chat.restoreStrictDevices">${t("chat.restoreStrictDevices")}</button>
       </div>
     </div>
     <div id="unencrypted-room-warning" class="security-banner danger" role="alert" hidden>
       <div>
-        <strong id="unencrypted-room-title">WARNUNG: Unverschlüsselter Raum (Klartext)</strong>
-        <p id="unencrypted-room-text">Dieser Raum ist nicht Ende-zu-Ende-verschlüsselt. Nachrichten sind für den Homeserver und Dritte im Klartext sichtbar. Das Senden ist standardmäßig gesperrt.</p>
+        <strong id="unencrypted-room-title">${t("chat.plaintextWarningTitle")}</strong>
+        <p id="unencrypted-room-text">${t("chat.plaintextWarningText")}</p>
       </div>
       <div class="security-banner-actions">
-        <button id="unlock-plaintext" type="button">Klartext-Senden für diesen Raum freigeben</button>
-        <button id="lock-plaintext" type="button" hidden>Wieder sperren</button>
+        <button id="unlock-plaintext" type="button" data-i18n="chat.unlockPlaintext">${t("chat.unlockPlaintext")}</button>
+        <button id="lock-plaintext" type="button" data-i18n="chat.lockPlaintext" hidden>${t("chat.lockPlaintext")}</button>
       </div>
     </div>
     <div id="missing-room-keys" class="history-bar" hidden>
-      <button id="open-room-recovery" type="button">Fehlende Raumschlüssel wiederherstellen</button>
+      <button id="open-room-recovery" type="button" data-i18n="chat.missingRoomKeys">${t("chat.missingRoomKeys")}</button>
     </div>
-    <div id="history-bar" class="history-bar" hidden><button id="load-older" hidden>Ältere Nachrichten laden</button></div>
-    <div id="timeline" role="region" aria-label="Nachrichten" tabindex="0" hidden></div>
-    <section id="ai-workspace" class="ai-workspace" aria-label="KI-Workspace" hidden>
+    <div id="history-bar" class="history-bar" hidden><button id="load-older" data-i18n="chat.loadOlder" hidden>${t("chat.loadOlder")}</button></div>
+    <div id="timeline" role="region" data-i18n-aria-label="chat.messagesRegion" aria-label="${t("chat.messagesRegion")}" tabindex="0" hidden></div>
+    <section id="ai-workspace" class="ai-workspace" data-i18n-aria-label="ai.workspaceAria" aria-label="${t("ai.workspaceAria")}" hidden>
       <header class="ai-head">
-        <strong>KI-Assistent</strong>
-        <select id="ai-profile-select" aria-label="KI-Profil auswählen"></select>
-        <button id="ai-manage-endpoints" type="button">Endpunkte</button>
+        <strong data-i18n="ai.assistant">${t("ai.assistant")}</strong>
+        <select id="ai-profile-select" data-i18n-aria-label="ai.selectProfile" aria-label="${t("ai.selectProfile")}"></select>
+        <button id="ai-manage-endpoints" type="button" data-i18n="ai.endpoints">${t("ai.endpoints")}</button>
         <span class="ai-head-spacer"></span>
-        <button id="ai-export-md" type="button">Export (.md)</button>
-        <button id="ai-delete-thread" type="button" class="danger">Chat löschen</button>
+        <button id="ai-export-md" type="button" data-i18n="ai.exportMd">${t("ai.exportMd")}</button>
+        <button id="ai-delete-thread" type="button" class="danger" data-i18n="ai.deleteChat">${t("ai.deleteChat")}</button>
       </header>
       <div id="ai-messages" class="ai-messages"></div>
       <form id="ai-form" class="ai-composer">
-        <label class="sr-only" for="ai-draft">KI-Nachricht</label>
-        <textarea id="ai-draft" placeholder="Frage an dein Modell (Enter zum Senden, Shift+Enter Zeilenumbruch)" rows="2" maxlength="100000"></textarea>
+        <label class="sr-only" for="ai-draft" data-i18n="ai.draftLabel">${t("ai.draftLabel")}</label>
+        <textarea id="ai-draft" data-i18n-placeholder="ai.draftPlaceholder" placeholder="${t("ai.draftPlaceholder")}" rows="2" maxlength="100000"></textarea>
         <div class="actions">
-          <span class="setting-hint">Läuft direkt über deinen eingetragenen Endpunkt (SSE-Streaming).</span>
-          <button id="ai-stop" type="button" class="danger" hidden>Stopp</button>
-          <button id="ai-send" class="primary">Senden</button>
+          <span class="setting-hint" data-i18n="ai.directHint">${t("ai.directHint")}</span>
+          <button id="ai-stop" type="button" class="danger" data-i18n="ai.stop" hidden>${t("ai.stop")}</button>
+          <button id="ai-send" class="primary" data-i18n="ai.send">${t("ai.send")}</button>
         </div>
       </form>
     </section>
     <div id="ai-room-assist" class="ai-summary-card" hidden>
       <div class="ai-summary-head">
-        <strong id="ai-room-assist-title">KI-Zusammenfassung</strong>
+        <strong id="ai-room-assist-title" data-i18n="panels.aiSummaryTitle">${t("panels.aiSummaryTitle")}</strong>
         <div>
-          <button id="ai-room-assist-post" type="button" hidden>In Raum posten</button>
-          <button id="ai-room-assist-close" type="button" aria-label="Schließen">${icon("close")}</button>
+          <button id="ai-room-assist-post" type="button" data-i18n="panels.aiSummaryPost" hidden>${t("panels.aiSummaryPost")}</button>
+          <button id="ai-room-assist-close" type="button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button>
         </div>
       </div>
       <div id="ai-room-assist-body" class="ai-summary-body message-body formatted"></div>
     </div>
-    <button id="jump-bottom" class="jump-bottom" type="button" aria-label="Zum Ende springen" hidden>↓ Nach unten</button>
+    <button id="jump-bottom" class="jump-bottom" type="button" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
       <div id="composer-relation" class="composer-relation" hidden>
         <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>
-        <button type="button" id="cancel-relation" class="icon-button" aria-label="Antwortbezug entfernen">${icon("close")}</button>
+        <button type="button" id="cancel-relation" class="icon-button" data-i18n-aria-label="composer.removeReplyRef" aria-label="${t("composer.removeReplyRef")}">${icon("close")}</button>
       </div>
-      <div id="slash-menu" class="slash-menu" role="listbox" aria-label="Slash-Befehle" hidden></div>
-      <div id="mention-menu" class="slash-menu" role="listbox" aria-label="Person erwähnen" hidden></div>
-      <label class="sr-only" for="draft">Nachricht</label>
-      <textarea id="draft" placeholder="Nachricht schreiben" rows="2" maxlength="1000000"></textarea>
+      <div id="slash-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.slashMenuAria" aria-label="${t("composer.slashMenuAria")}" hidden></div>
+      <div id="mention-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.mentionMenuAria" aria-label="${t("composer.mentionMenuAria")}" hidden></div>
+      <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
+      <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="2" maxlength="1000000"></textarea>
       <div id="preview" class="message-body" hidden></div>
-      <label id="file-caption-label" hidden>Begleittext zur Textdatei (optional)
+      <label id="file-caption-label" hidden><span data-i18n="composer.captionLabel">${t("composer.captionLabel")}</span>
         <input id="file-caption" type="text" maxlength="640">
       </label>
-      <input id="attachment-picker" type="file" multiple hidden aria-label="Anhänge auswählen">
-      <ul id="attachment-queue" aria-label="Dateiübertragungen" hidden></ul>
+      <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
+      <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
       <p id="attachment-queue-status" role="status"></p>
       <div id="voice-recorder-bar" class="voice-recorder-bar" hidden>
         <span id="voice-timer" class="voice-timer">00:00</span>
         <audio id="voice-preview" controls hidden></audio>
-        <button type="button" id="voice-pause">Pausieren</button>
-        <button type="button" id="voice-stop">Vorhören</button>
-        <button type="button" id="voice-send" class="primary" hidden>Sprachnachricht senden</button>
-        <button type="button" id="voice-cancel" class="danger">Verwerfen</button>
+        <button type="button" id="voice-pause">${t("voice.pause")}</button>
+        <button type="button" id="voice-stop" data-i18n="voice.preview">${t("voice.preview")}</button>
+        <button type="button" id="voice-send" class="primary" data-i18n="voice.send" hidden>${t("voice.send")}</button>
+        <button type="button" id="voice-cancel" class="danger" data-i18n="voice.discard">${t("voice.discard")}</button>
       </div>
       <div id="outbox-bar" class="pinned-bar" hidden></div>
-      <input id="schedule-at" type="datetime-local" aria-label="Geplanter Sendezeitpunkt" hidden>
+      <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
       <div class="actions">
-        <button type="button" id="add-attachments" class="icon-button" aria-label="Anhänge auswählen" title="Anhänge auswählen">${icon("paperclip")}</button>
-        <button type="button" id="record-voice" class="icon-button" aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht aufnehmen">${icon("mic")}</button>
-        <button type="button" id="open-poll" class="icon-button" aria-label="Umfrage erstellen" title="Umfrage erstellen">📊</button>
-        <button type="button" id="open-checklist" class="icon-button" aria-label="Checkliste erstellen" title="Gemeinsame Checkliste">☑</button>
-        <button type="button" id="insert-emoji" class="icon-button" aria-label="Emoji einfügen" title="Emoji einfügen">☺</button>
-        <button type="button" id="ai-polish-draft" class="icon-button" aria-label="Entwurf mit KI verbessern" title="Entwurf mit KI verbessern" hidden>${icon("ai")}</button>
-        <select id="ephemeral-ttl" class="ephemeral-select" aria-label="Selbstlösch-Timer" title="Selbstlösch-Timer">
-          <option value="0">Kein Timer</option>
-          <option value="60000">1 Min.</option>
-          <option value="3600000">1 Std.</option>
-          <option value="86400000">24 Std.</option>
-        </select>
-        <button type="button" id="toggle-schedule" class="icon-button" aria-label="Nachricht planen" title="Später senden">🕒</button>
-        <button type="button" id="send-attachments" hidden>Wartende Dateien senden</button>
-        <label><input type="checkbox" id="markdown"> Markdown</label>
-        <button type="button" id="preview-button" aria-expanded="false">Vorschau</button>
-        <button type="button" id="send-split" hidden>In Teilnachrichten aufteilen</button>
-        <button type="button" id="send-file" hidden>Als Textdatei senden</button>
-        <button type="button" id="retry" hidden>Erneut versuchen</button>
+        <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
+        <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
+        <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">☺</button>
+        <details id="composer-options" class="composer-options">
+          <summary class="icon-button" data-i18n-aria-label="composer.moreOptions" data-i18n-title="composer.moreOptions" aria-label="${t("composer.moreOptions")}" title="${t("composer.moreOptions")}">${icon("more")}</summary>
+          <div class="room-action-list">
+            <button type="button" id="open-poll" data-i18n-aria-label="composer.createPoll" data-i18n-title="composer.createPoll" aria-label="${t("composer.createPoll")}" title="${t("composer.createPoll")}" data-i18n="composer.createPoll">${t("composer.createPoll")}</button>
+            <button type="button" id="open-checklist" data-i18n-aria-label="composer.createChecklist" data-i18n-title="composer.createChecklistTitle" aria-label="${t("composer.createChecklist")}" title="${t("composer.createChecklistTitle")}" data-i18n="composer.createChecklist">${t("composer.createChecklist")}</button>
+            <button type="button" id="ai-polish-draft" data-i18n-aria-label="composer.aiPolishDraft" data-i18n-title="composer.aiPolishDraft" aria-label="${t("composer.aiPolishDraft")}" title="${t("composer.aiPolishDraft")}" hidden data-i18n="composer.aiPolishDraft">${t("composer.aiPolishDraft")}</button>
+            <label class="composer-option"><span data-i18n="composer.ephemeralLabel">${t("composer.ephemeralLabel")}</span><select id="ephemeral-ttl" class="ephemeral-select" data-i18n-aria-label="composer.ephemeralLabel" data-i18n-title="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" title="${t("composer.ephemeralLabel")}">
+              <option value="0" data-i18n="composer.ephemeralNone">${t("composer.ephemeralNone")}</option>
+              <option value="60000" data-i18n="composer.ephemeral1m">${t("composer.ephemeral1m")}</option>
+              <option value="3600000" data-i18n="composer.ephemeral1h">${t("composer.ephemeral1h")}</option>
+              <option value="86400000" data-i18n="composer.ephemeral24h">${t("composer.ephemeral24h")}</option>
+            </select></label>
+            <button type="button" id="toggle-schedule" data-i18n-aria-label="composer.scheduleAria" data-i18n-title="composer.scheduleTitle" aria-label="${t("composer.scheduleAria")}" title="${t("composer.scheduleTitle")}" data-i18n="composer.scheduleTitle">${t("composer.scheduleTitle")}</button>
+            <label><input type="checkbox" id="markdown"> <span data-i18n="composer.markdown">${t("composer.markdown")}</span></label>
+            <button type="button" id="preview-button" aria-expanded="false" data-i18n="composer.preview">${t("composer.preview")}</button>
+          </div>
+        </details>
+        <button id="composer-timer-state" type="button" class="composer-state" data-i18n-aria-label="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" hidden></button>
+        <button type="button" id="send-attachments" data-i18n="composer.sendPendingFiles" hidden>${t("composer.sendPendingFiles")}</button>
+        <button type="button" id="send-split" data-i18n="composer.splitSend" hidden>${t("composer.splitSend")}</button>
+        <button type="button" id="send-file" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
+        <button type="button" id="retry" data-i18n="common.retry" hidden>${t("common.retry")}</button>
         <span id="draft-length" class="draft-length" hidden></span>
-        <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">Senden</span> ${icon("send")}</button>
+        <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">${t("composer.send")}</span> ${icon("send")}</button>
       </div>
     </form>
     <div id="send-status" role="status"></div>
-    <aside id="member-panel" class="side-panel" aria-label="Mitglieder und Rauminfo" hidden>
-      <header class="dialog-head"><h3>Mitglieder &amp; Raum</h3><button id="close-members" type="button" class="icon-button" aria-label="Mitgliederliste schließen">${icon("close")}</button></header>
+    <aside id="member-panel" class="side-panel" data-i18n-aria-label="panels.membersAria" aria-label="${t("panels.membersAria")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="panels.membersTitle">${t("panels.membersTitle")}</h3><button id="close-members" type="button" class="icon-button" data-i18n-aria-label="panels.closeMembers" aria-label="${t("panels.closeMembers")}">${icon("close")}</button></header>
       <p id="member-topic" class="setting-hint" hidden></p>
       <form id="room-edit-form" class="dialog-form" hidden>
-        <label>Raumname<input id="edit-room-name" maxlength="128" required></label>
-        <label>Thema<input id="edit-room-topic" maxlength="500"></label>
-        <label>Beitritt<select id="edit-join-rule"><option value="invite">Nur mit Einladung</option><option value="public">Öffentlich</option></select></label>
-        <label>Verlaufssichtbarkeit<select id="edit-history-vis"><option value="shared">Seit Erstellung (shared)</option><option value="joined">Ab Beitritt (joined)</option><option value="invited">Ab Einladung (invited)</option></select></label>
-        <button class="primary">Raum speichern</button>
+        <label><span data-i18n="panels.roomName">${t("panels.roomName")}</span><input id="edit-room-name" maxlength="128" required></label>
+        <label><span data-i18n="panels.roomTopic">${t("panels.roomTopic")}</span><input id="edit-room-topic" maxlength="500"></label>
+        <label><span data-i18n="panels.joinRule">${t("panels.joinRule")}</span><select id="edit-join-rule"><option value="invite" data-i18n="panels.joinInvite">${t("panels.joinInvite")}</option><option value="public" data-i18n="panels.joinPublic">${t("panels.joinPublic")}</option></select></label>
+        <label><span data-i18n="panels.historyVisibility">${t("panels.historyVisibility")}</span><select id="edit-history-vis"><option value="shared" data-i18n="panels.visShared">${t("panels.visShared")}</option><option value="joined" data-i18n="panels.visJoined">${t("panels.visJoined")}</option><option value="invited" data-i18n="panels.visInvited">${t("panels.visInvited")}</option></select></label>
+        <button class="primary" data-i18n="panels.saveRoom">${t("panels.saveRoom")}</button>
       </form>
       <div id="direct-contact-tools" hidden>
         <button id="toggle-ignore-user" type="button"></button>
-        <h4 class="list-label">Gemeinsame Räume</h4>
+        <h4 class="list-label" data-i18n="panels.mutualRooms">${t("panels.mutualRooms")}</h4>
         <ul id="mutual-rooms-list" class="member-list"></ul>
       </div>
       <ul id="member-list" class="member-list"></ul>
       <div id="banned-section" hidden>
-        <h4 class="list-label">Gesperrte Konten</h4>
+        <h4 class="list-label" data-i18n="panels.bannedHeading">${t("panels.bannedHeading")}</h4>
         <ul id="banned-list" class="member-list"></ul>
       </div>
       <div id="room-ai-host-section" class="dialog-form" hidden>
-        <h4 class="list-label">Geteilter Raum-KI-Host (@ki)</h4>
-        <label class="setting-checkbox"><input id="room-ai-host-toggle" type="checkbox"> Auf <code>@ki</code> / <code>/ki</code> verschlüsselt über meinen Endpunkt antworten</label>
-        <select id="room-ai-host-profile" aria-label="KI-Profil für diesen Raum"></select>
+        <h4 class="list-label" data-i18n="panels.roomAiHostHeading">${t("panels.roomAiHostHeading")}</h4>
+        <label class="setting-checkbox"><input id="room-ai-host-toggle" type="checkbox"> <span data-i18n="panels.roomAiHostToggle">${t("panels.roomAiHostToggle")}</span></label>
+        <select id="room-ai-host-profile" data-i18n-aria-label="panels.roomAiHostProfile" aria-label="${t("panels.roomAiHostProfile")}"></select>
       </div>
     </aside>
-    <aside id="scratchpad-panel" class="side-panel" aria-label="Gemeinsame Raum-Notizen" hidden>
-      <header class="dialog-head"><h3>Raum-Notizen (E2EE)</h3><button id="close-scratchpad" type="button" class="icon-button" aria-label="Notizen schließen">${icon("close")}</button></header>
-      <p id="scratchpad-meta" class="setting-hint">Geteilt &amp; Ende-zu-Ende-verschlüsselt im Raum synchronisiert.</p>
+    <aside id="scratchpad-panel" class="side-panel" data-i18n-aria-label="panels.scratchpadAria" aria-label="${t("panels.scratchpadAria")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="panels.scratchpadHeading">${t("panels.scratchpadHeading")}</h3><button id="close-scratchpad" type="button" class="icon-button" data-i18n-aria-label="panels.closeScratchpad" aria-label="${t("panels.closeScratchpad")}">${icon("close")}</button></header>
+      <p id="scratchpad-meta" class="setting-hint">${t("panels.scratchpadDefaultMeta")}</p>
       <form id="scratchpad-form" class="dialog-form" style="flex:1">
-        <label>Titel<input id="scratchpad-title" maxlength="120" value="Raum-Notizen"></label>
-        <textarea id="scratchpad-body" class="scratchpad-textarea" placeholder="Gemeinsame Notizen, Links, Snippets …" maxlength="28000"></textarea>
-        <button class="primary">Verschlüsselt speichern</button>
+        <label><span data-i18n="panels.scratchpadTitleLabel">${t("panels.scratchpadTitleLabel")}</span><input id="scratchpad-title" maxlength="120" value="${t("common.notesDefaultTitle")}"></label>
+        <textarea id="scratchpad-body" class="scratchpad-textarea" data-i18n-placeholder="panels.scratchpadBodyPlaceholder" placeholder="${t("panels.scratchpadBodyPlaceholder")}" maxlength="28000"></textarea>
+        <button class="primary" data-i18n="panels.scratchpadSave">${t("panels.scratchpadSave")}</button>
       </form>
     </aside>
-    <aside id="media-panel" class="side-panel" aria-label="Geteilte Medien" hidden>
-      <header class="dialog-head"><h3>Geteilte Medien</h3><button id="close-media" type="button" class="icon-button" aria-label="Medienbibliothek schließen">${icon("close")}</button></header>
-      <div id="media-tabs" class="segmented" aria-label="Medienfilter">
-        <button type="button" data-media-tab="images" aria-pressed="true">Bilder</button>
-        <button type="button" data-media-tab="files" aria-pressed="false">Dateien</button>
-        <button type="button" data-media-tab="audio" aria-pressed="false">Audio</button>
-        <button type="button" data-media-tab="links" aria-pressed="false">Links</button>
+    <aside id="media-panel" class="side-panel" data-i18n-aria-label="panels.mediaAria" aria-label="${t("panels.mediaAria")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="panels.mediaHeading">${t("panels.mediaHeading")}</h3><button id="close-media" type="button" class="icon-button" data-i18n-aria-label="panels.closeMedia" aria-label="${t("panels.closeMedia")}">${icon("close")}</button></header>
+      <div id="media-tabs" class="segmented" data-i18n-aria-label="panels.mediaTabsAria" aria-label="${t("panels.mediaTabsAria")}">
+        <button type="button" data-media-tab="images" data-i18n="panels.mediaImages" aria-pressed="true">${t("panels.mediaImages")}</button>
+        <button type="button" data-media-tab="files" data-i18n="panels.mediaFiles" aria-pressed="false">${t("panels.mediaFiles")}</button>
+        <button type="button" data-media-tab="audio" data-i18n="panels.mediaAudio" aria-pressed="false">${t("panels.mediaAudio")}</button>
+        <button type="button" data-media-tab="links" data-i18n="panels.mediaLinks" aria-pressed="false">${t("panels.mediaLinks")}</button>
       </div>
       <div id="media-list" class="member-list"></div>
     </aside>
-    <aside id="thread-panel" class="side-panel" aria-label="Thread" hidden>
-      <header class="dialog-head"><h3>Thread</h3><button id="close-thread" type="button" class="icon-button" aria-label="Thread schließen">${icon("close")}</button></header>
-      <button id="thread-load-older" type="button">Ältere Thread-Antworten laden</button>
+    <aside id="thread-panel" class="side-panel" data-i18n-aria-label="panels.threadAria" aria-label="${t("panels.threadAria")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="panels.threadHeading">${t("panels.threadHeading")}</h3><button id="close-thread" type="button" class="icon-button" data-i18n-aria-label="panels.closeThread" aria-label="${t("panels.closeThread")}">${icon("close")}</button></header>
+      <button id="thread-load-older" type="button" data-i18n="panels.threadLoadOlder">${t("panels.threadLoadOlder")}</button>
       <div id="thread-messages" class="thread-messages"></div>
       <form id="thread-form" class="thread-form">
-        <label class="sr-only" for="thread-draft">Thread-Antwort</label>
-        <input id="thread-draft" placeholder="Im Thread antworten …" maxlength="16000" required>
-        <button class="primary">Senden</button>
+        <label class="sr-only" for="thread-draft" data-i18n="panels.threadReplyLabel">${t("panels.threadReplyLabel")}</label>
+        <input id="thread-draft" data-i18n-placeholder="panels.threadPlaceholder" placeholder="${t("panels.threadPlaceholder")}" maxlength="16000" required>
+        <button class="primary" data-i18n="common.send">${t("common.send")}</button>
       </form>
     </aside>
-    <div id="emoji-picker" class="emoji-picker" role="dialog" aria-label="Emoji auswählen" hidden></div>
+    <div id="emoji-picker" class="emoji-picker" role="dialog" data-i18n-aria-label="composer.emojiPickerAria" aria-label="${t("composer.emojiPickerAria")}" hidden></div>
     <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
   </section>
   <dialog id="forward-dialog" aria-labelledby="forward-title">
-    <header class="dialog-head"><h2 id="forward-title">Nachricht weiterleiten</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="forward-title" data-i18n="chat.forwardTitle">${t("chat.forwardTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <p id="forward-preview" class="setting-hint"></p>
     <div id="forward-targets" class="forward-targets"></div>
   </dialog>
   <dialog id="poll-dialog" aria-labelledby="poll-dialog-title">
-    <header class="dialog-head"><h2 id="poll-dialog-title">Verschlüsselte Umfrage</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="poll-dialog-title" data-i18n="panels.pollDialogTitle">${t("panels.pollDialogTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <form id="poll-form" class="dialog-form">
-      <label>Frage<input id="poll-question" maxlength="300" required></label>
-      <label>Antwort 1<input class="poll-opt-input" maxlength="140" required></label>
-      <label>Antwort 2<input class="poll-opt-input" maxlength="140" required></label>
-      <label>Antwort 3 (optional)<input class="poll-opt-input" maxlength="140"></label>
-      <label>Antwort 4 (optional)<input class="poll-opt-input" maxlength="140"></label>
-      <button class="primary">Umfrage senden</button>
+      <label><span data-i18n="panels.pollQuestion">${t("panels.pollQuestion")}</span><input id="poll-question" maxlength="300" required></label>
+      <label><span data-i18n="panels.pollOpt1">${t("panels.pollOpt1")}</span><input class="poll-opt-input" maxlength="140" required></label>
+      <label><span data-i18n="panels.pollOpt2">${t("panels.pollOpt2")}</span><input class="poll-opt-input" maxlength="140" required></label>
+      <label><span data-i18n="panels.pollOpt3">${t("panels.pollOpt3")}</span><input class="poll-opt-input" maxlength="140"></label>
+      <label><span data-i18n="panels.pollOpt4">${t("panels.pollOpt4")}</span><input class="poll-opt-input" maxlength="140"></label>
+      <button class="primary" data-i18n="panels.pollSend">${t("panels.pollSend")}</button>
     </form>
   </dialog>
   <dialog id="checklist-dialog" aria-labelledby="checklist-dialog-title">
-    <header class="dialog-head"><h2 id="checklist-dialog-title">Gemeinsame Checkliste (E2EE)</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="checklist-dialog-title" data-i18n="panels.checklistDialogTitle">${t("panels.checklistDialogTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <form id="checklist-form" class="dialog-form">
-      <label>Titel<input id="checklist-title" maxlength="180" required placeholder="z. B. Release-Check"></label>
-      <label>Punkte (einer pro Zeile)<textarea id="checklist-items" class="checklist-items-input" required placeholder="Build prüfen&#10;Tests starten&#10;Tag setzen"></textarea></label>
-      <button class="primary">Checkliste senden</button>
+      <label><span data-i18n="panels.checklistTitle">${t("panels.checklistTitle")}</span><input id="checklist-title" maxlength="180" required data-i18n-placeholder="panels.checklistTitlePlaceholder" placeholder="${t("panels.checklistTitlePlaceholder")}"></label>
+      <label><span data-i18n="panels.checklistItems">${t("panels.checklistItems")}</span><textarea id="checklist-items" class="checklist-items-input" required data-i18n-placeholder="panels.checklistItemsPlaceholder" placeholder="${t("panels.checklistItemsPlaceholder")}"></textarea></label>
+      <button class="primary" data-i18n="panels.checklistSend">${t("panels.checklistSend")}</button>
     </form>
   </dialog>
   <dialog id="llm-settings-dialog" aria-labelledby="llm-settings-title">
-    <header class="dialog-head"><h2 id="llm-settings-title">KI-Endpunkte (Hermes / Ollama / OpenAI)</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="llm-settings-title" data-i18n="ai.settingsTitle">${t("ai.settingsTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <div class="preset-list" style="margin-bottom:.75rem">
-      <button type="button" data-llm-preset="hermes">Hermes / OpenRouter</button>
-      <button type="button" data-llm-preset="ollama">Ollama Lokal</button>
-      <button type="button" data-llm-preset="lmstudio">LM Studio</button>
-      <button type="button" data-llm-preset="custom">Eigener Endpunkt</button>
+      <button type="button" data-llm-preset="hermes" data-i18n="ai.presetHermes">${t("ai.presetHermes")}</button>
+      <button type="button" data-llm-preset="ollama" data-i18n="ai.presetOllama">${t("ai.presetOllama")}</button>
+      <button type="button" data-llm-preset="lmstudio" data-i18n="ai.presetLmStudio">${t("ai.presetLmStudio")}</button>
+      <button type="button" data-llm-preset="custom" data-i18n="ai.presetCustom">${t("ai.presetCustom")}</button>
     </div>
     <ul id="llm-profile-list" class="snippet-list"></ul>
     <form id="llm-profile-form" class="dialog-form">
       <input id="llm-id" type="hidden">
-      <label>Profilname<input id="llm-name" required maxlength="80" placeholder="Mein Hermes"></label>
-      <label>Endpunkt-URL (OpenAI-kompatibel /v1)<input id="llm-url" type="url" required placeholder="http://127.0.0.1:11434/v1"></label>
+      <label><span data-i18n="ai.profileName">${t("ai.profileName")}</span><input id="llm-name" required maxlength="80" data-i18n-placeholder="ai.profileNamePlaceholder" placeholder="${t("ai.profileNamePlaceholder")}"></label>
+      <label><span data-i18n="ai.endpointUrl">${t("ai.endpointUrl")}</span><input id="llm-url" type="url" required data-i18n-placeholder="ai.endpointUrlPlaceholder" placeholder="${t("ai.endpointUrlPlaceholder")}"></label>
       <div class="accent-picker-row">
-        <label style="flex:1">API-Key (optional, sicher im Tresor)<input id="llm-key" type="password" placeholder="Optionaler Bearer Key"></label>
-        <button id="llm-clear-key" type="button" hidden>Key löschen</button>
+        <label style="flex:1"><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
+        <button id="llm-clear-key" type="button" data-i18n="ai.clearKey" hidden>${t("ai.clearKey")}</button>
       </div>
       <div class="accent-picker-row">
-        <label style="flex:1">Modell-ID<input id="llm-model" required maxlength="200" placeholder="hermes-3-llama-3.1-70b"></label>
-        <button id="llm-fetch-models" type="button">Modelle laden</button>
+        <label style="flex:1"><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
+        <button id="llm-fetch-models" type="button" data-i18n="ai.fetchModels">${t("ai.fetchModels")}</button>
       </div>
-      <select id="llm-model-select" aria-label="Geladene Modelle" hidden></select>
+      <select id="llm-model-select" data-i18n-aria-label="ai.loadedModelsAria" aria-label="${t("ai.loadedModelsAria")}" hidden></select>
       <div class="custom-appearance-grid">
-        <label>Whisper-Modell (optional)<input id="llm-whisper-model" maxlength="120" placeholder="whisper-1"></label>
-        <label>Temperatur<input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+        <label><span data-i18n="ai.whisperModel">${t("ai.whisperModel")}</span><input id="llm-whisper-model" maxlength="120" data-i18n-placeholder="ai.whisperPlaceholder" placeholder="${t("ai.whisperPlaceholder")}"></label>
+        <label><span data-i18n="ai.temperature">${t("ai.temperature")}</span><input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
       </div>
-      <label>Max. Tokens<input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
-      <label>System-Prompt<textarea id="llm-system-prompt" rows="2" maxlength="8000" placeholder="Optionaler Standard-Prompt …"></textarea></label>
-      <button class="primary">Endpunkt speichern</button>
+      <label><span data-i18n="ai.maxTokens">${t("ai.maxTokens")}</span><input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
+      <label><span data-i18n="ai.systemPrompt">${t("ai.systemPrompt")}</span><textarea id="llm-system-prompt" rows="2" maxlength="8000" data-i18n-placeholder="ai.systemPromptPlaceholder" placeholder="${t("ai.systemPromptPlaceholder")}"></textarea></label>
+      <button class="primary" data-i18n="ai.saveEndpoint">${t("ai.saveEndpoint")}</button>
     </form>
     <p id="llm-settings-status" class="setting-hint" role="status"></p>
   </dialog>
-  <dialog id="command-palette" aria-label="Schnellbefehle">
-    <input id="command-palette-input" type="text" placeholder="Raum, Kontakt, KI-Chat oder Befehl suchen …" autocomplete="off">
+  <dialog id="command-palette" data-i18n-aria-label="commands.ariaLabel" aria-label="${t("commands.ariaLabel")}">
+    <input id="command-palette-input" type="text" data-i18n-placeholder="commands.placeholder" placeholder="${t("commands.placeholder")}" autocomplete="off">
     <div id="command-palette-list"></div>
   </dialog>
   <dialog id="image-editor-dialog" aria-labelledby="image-editor-title">
-    <header class="dialog-head"><h2 id="image-editor-title">Bild bearbeiten</h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
-    <div class="segmented" aria-label="Werkzeuge">
-      <button type="button" data-editor-tool="pixelate" aria-pressed="true">Verpixeln</button>
-      <button type="button" data-editor-tool="draw" aria-pressed="false">Markieren</button>
-      <button type="button" data-editor-tool="crop" aria-pressed="false">Zuschneiden</button>
+    <header class="dialog-head"><h2 id="image-editor-title" data-i18n="panels.imageEditorTitle">${t("panels.imageEditorTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <div class="segmented" data-i18n-aria-label="panels.imageEditorToolsAria" aria-label="${t("panels.imageEditorToolsAria")}">
+      <button type="button" data-editor-tool="pixelate" data-i18n="panels.toolPixelate" aria-pressed="true">${t("panels.toolPixelate")}</button>
+      <button type="button" data-editor-tool="draw" data-i18n="panels.toolDraw" aria-pressed="false">${t("panels.toolDraw")}</button>
+      <button type="button" data-editor-tool="crop" data-i18n="panels.toolCrop" aria-pressed="false">${t("panels.toolCrop")}</button>
     </div>
     <div class="image-editor-stage"><canvas id="image-editor-canvas"></canvas></div>
     <div class="actions">
-      <button id="image-editor-undo" type="button">Rückgängig</button>
+      <button id="image-editor-undo" type="button" data-i18n="panels.undo">${t("panels.undo")}</button>
       <span class="ai-head-spacer"></span>
-      <button id="image-editor-save" type="button" class="primary">Änderung übernehmen</button>
+      <button id="image-editor-save" type="button" class="primary" data-i18n="panels.applyChanges">${t("panels.applyChanges")}</button>
     </div>
   </dialog>
   <div id="app-lock-overlay" class="app-lock-overlay" hidden>
+    <p id="vault-lock-error" class="app-lock-card" role="alert" hidden></p>
     <form id="app-lock-form" class="app-lock-card">
-      <h2>KoalaChat gesperrt</h2>
-      <p class="setting-hint">Gib deine lokale PIN ein, um die Oberfläche zu entsperren.</p>
-      <label>PIN<input id="app-lock-pin" type="password" inputmode="numeric" required placeholder="PIN eingeben"></label>
-      <button class="primary">Entsperren</button>
+      <h2 data-i18n="settings.lockTitle">${t("settings.lockTitle")}</h2>
+      <p class="setting-hint" data-i18n="settings.lockHint">${t("settings.lockHint")}</p>
+      <label><span data-i18n="settings.lockPinLabel">${t("settings.lockPinLabel")}</span><input id="app-lock-pin" type="password" inputmode="numeric" required data-i18n-placeholder="settings.lockPinPlaceholder" placeholder="${t("settings.lockPinPlaceholder")}"></label>
+      <button class="primary" data-i18n="settings.unlock">${t("settings.unlock")}</button>
       <p id="app-lock-error" class="login-status" role="status"></p>
     </form>
   </div>
   <dialog id="create-dialog" aria-labelledby="compose-title">
-    <header class="dialog-head"><h2 id="compose-title">Unterhaltung öffnen</h2><button id="open-self-chat" type="button">Notizen an mich</button><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
-    <div id="compose-tabs" class="segmented" aria-label="Unterhaltungsart">
-      <button type="button" data-compose="direct" aria-pressed="true">Direktchat</button>
-      <button type="button" data-compose="group" aria-pressed="false">Neue Gruppe</button>
-      <button type="button" data-compose="directory" aria-pressed="false">Beitreten / Verzeichnis</button>
+    <header class="dialog-head"><h2 id="compose-title" data-i18n="chat.createTitle">${t("chat.createTitle")}</h2><button id="open-self-chat" type="button" data-i18n="chat.selfChat">${t("chat.selfChat")}</button><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <div id="compose-tabs" class="segmented" data-i18n-aria-label="chat.composeTypeAria" aria-label="${t("chat.composeTypeAria")}">
+      <button type="button" data-compose="direct" data-i18n="chat.directChat" aria-pressed="true">${t("chat.directChat")}</button>
+      <button type="button" data-compose="group" data-i18n="chat.newGroup" aria-pressed="false">${t("chat.newGroup")}</button>
+      <button type="button" data-compose="directory" data-i18n="chat.joinDirectory" aria-pressed="false">${t("chat.joinDirectory")}</button>
     </div>
     <form id="create" class="dialog-form">
-      <label>Matrix-ID<input id="invitee" placeholder="@name:server" required></label>
-      <button class="primary">Chat öffnen</button>
+      <label><span data-i18n="chat.matrixId">${t("chat.matrixId")}</span><input id="invitee" data-i18n-placeholder="chat.matrixIdPlaceholder" placeholder="${t("chat.matrixIdPlaceholder")}" required></label>
+      <button class="primary" data-i18n="chat.openChat">${t("chat.openChat")}</button>
     </form>
     <form id="create-group" class="dialog-form" hidden>
-      <label>Gruppenname<input id="group-name" required maxlength="128"></label>
-      <label>Matrix-IDs, durch Komma getrennt<input id="group-invitees" placeholder="@name:server, @name:server" required></label>
-      <button class="primary">Gruppe erstellen</button>
+      <label><span data-i18n="chat.groupName">${t("chat.groupName")}</span><input id="group-name" required maxlength="128"></label>
+      <label><span data-i18n="chat.groupInvitees">${t("chat.groupInvitees")}</span><input id="group-invitees" data-i18n-placeholder="chat.groupInviteesPlaceholder" placeholder="${t("chat.groupInviteesPlaceholder")}" required></label>
+      <button class="primary" data-i18n="chat.createGroup">${t("chat.createGroup")}</button>
     </form>
     <div id="join-directory-pane" class="dialog-form" hidden>
       <form id="join-room-form" class="dialog-form">
-        <label>Raum-Alias oder ID<input id="join-target" placeholder="#raum:server oder !id:server" required></label>
-        <button class="primary">Beitreten</button>
+        <label><span data-i18n="chat.joinAliasOrId">${t("chat.joinAliasOrId")}</span><input id="join-target" data-i18n-placeholder="chat.joinTargetPlaceholder" placeholder="${t("chat.joinTargetPlaceholder")}" required></label>
+        <button class="primary" data-i18n="chat.join">${t("chat.join")}</button>
       </form>
       <form id="public-search-form" class="dialog-form">
-        <label>Öffentliches Raumverzeichnis<input id="public-room-search" placeholder="Suchbegriff …"></label>
-        <button type="submit">Räume suchen</button>
+        <label><span data-i18n="chat.publicDirectory">${t("chat.publicDirectory")}</span><input id="public-room-search" data-i18n-placeholder="chat.publicSearchPlaceholder" placeholder="${t("chat.publicSearchPlaceholder")}"></label>
+        <button type="submit" data-i18n="chat.searchRooms">${t("chat.searchRooms")}</button>
       </form>
       <div id="public-room-results" class="forward-targets"></div>
     </div>
     <p id="create-status" role="status"></p>
   </dialog>
   <dialog id="attachment" aria-labelledby="attachment-name">
-    <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" aria-label="Schließen">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <div id="attachment-zoom-bar" class="accent-picker-row" hidden>
-      <button id="attachment-zoom-out" type="button" aria-label="Verkleinern">−</button>
+      <button id="attachment-zoom-out" type="button" data-i18n-aria-label="panels.attachmentZoomOut" aria-label="${t("panels.attachmentZoomOut")}">−</button>
       <button id="attachment-zoom-reset" type="button">100%</button>
-      <button id="attachment-zoom-in" type="button" aria-label="Vergrößern">+</button>
+      <button id="attachment-zoom-in" type="button" data-i18n-aria-label="panels.attachmentZoomIn" aria-label="${t("panels.attachmentZoomIn")}">+</button>
     </div>
     <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><pre id="attachment-text"></pre>
-    <button id="attachment-original" class="primary" hidden>Original öffnen</button>
-    <button id="attachment-copy" hidden>Kopieren</button><button id="attachment-download" class="primary" hidden>Herunterladen</button>
+    <button id="attachment-original" class="primary" data-i18n="panels.attachmentOpenOriginal" hidden>${t("panels.attachmentOpenOriginal")}</button>
+    <button id="attachment-ocr" type="button" data-i18n="extensions.ocrStart" hidden>${t("extensions.ocrStart")}</button>
+    <button id="attachment-copy" data-i18n="common.copy" hidden>${t("common.copy")}</button><button id="attachment-download" class="primary" data-i18n="panels.attachmentDownload" hidden>${t("panels.attachmentDownload")}</button>
   </dialog>`;
+}
 
-export const clockLabel = new Intl.DateTimeFormat("de", { hour: "2-digit", minute: "2-digit" });
-const dayLabel = new Intl.DateTimeFormat("de", { day: "2-digit", month: "2-digit" });
+export const clockLabel = { format: (date: number | Date) => formatClock(date) };
 
 export type AvatarLoader = (mxcUrl: string) => Promise<string | undefined>;
 
@@ -490,7 +557,7 @@ export function setAvatar(avatar: HTMLElement, name: string, key = name, avatarU
     fallback.className = "avatar-initials";
     avatar.append(fallback);
   }
-  fallback.textContent = letters.join("").toLocaleUpperCase("de") || "?";
+  fallback.textContent = letters.join("").toLocaleUpperCase(getLocale()) || "?";
   let color = 0;
   for (const character of key) color = (color + (character.codePointAt(0) ?? 0)) % 5;
   avatar.dataset.color = String(color);
@@ -546,9 +613,9 @@ function row(name: string, key: string, caption: string, identity?: string, avat
 
 export function roomCaption(room: Conversation, draft: boolean): string {
   const latest = room.messages.at(-1);
-  return draft ? "Entwurf" : room.invited ? "Einladung ausstehend" :
-    latest?.missingKeys ? "Verschlüsselte Nachricht" : latest?.attachment?.name ||
-    latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || "Noch keine Nachrichten";
+  return draft ? t("sidebar.draftCaption") : room.invited ? t("sidebar.invitePendingCaption") :
+    latest?.missingKeys ? t("sidebar.encryptedCaption") : latest?.attachment?.name ||
+    latest?.body.replace(/\s+/g, " ").trim().slice(0, 140) || t("sidebar.noMessagesCaption");
 }
 
 export function roomRow(room: Conversation, active: boolean, draft: boolean, showIdentity: boolean, loadAvatar?: AvatarLoader, accountBadge?: string): HTMLButtonElement {
@@ -566,20 +633,20 @@ export function roomRow(room: Conversation, active: boolean, draft: boolean, sho
   if (Number.isFinite(room.updatedAt) && room.updatedAt > 0) {
     const date = new Date(room.updatedAt);
     if (Number.isFinite(date.getTime())) metadata.textContent =
-      date.toDateString() === new Date().toDateString() ? clockLabel.format(date) : dayLabel.format(date);
+      date.toDateString() === new Date().toDateString() ? formatClock(date) : formatShortDay(date);
   }
   if (room.unread > 0) {
     const badge = document.createElement("span");
     badge.className = "unread";
     badge.textContent = room.unread > 99 ? "99+" : String(room.unread);
-    badge.setAttribute("aria-label", `${room.unread} ungelesene Benachrichtigungen`);
+    badge.setAttribute("aria-label", tp("sidebar.unreadCountAria", room.unread));
     metadata.append(badge);
   }
   if (room.markedUnread) {
     const marker = document.createElement("span");
     marker.className = "unread-marker";
     marker.setAttribute("role", "img");
-    marker.setAttribute("aria-label", "Als ungelesen markiert");
+    marker.setAttribute("aria-label", t("sidebar.markedUnreadAria"));
     metadata.append(marker);
   }
   button.append(metadata);

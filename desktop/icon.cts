@@ -55,50 +55,13 @@ function setPixel(rgba: Uint8Array, width: number, x: number, y: number, r: numb
   rgba[i + 3] = a;
 }
 
-export function createAppIconPng(size = 32): Buffer {
-  const rgba = new Uint8Array(size * size * 4);
-  const radius = Math.max(4, Math.round(size * 0.22));
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = Math.max(0, Math.abs(x - (size - 1) / 2) - (size / 2 - radius));
-      const dy = Math.max(0, Math.abs(y - (size - 1) / 2) - (size / 2 - radius));
-      if (dx * dx + dy * dy > radius * radius) continue;
-      // Smooth gradient violet -> indigo background
-      const t = (x + y) / (2 * size);
-      setPixel(rgba, size, x, y, Math.round(138 - t * 38), Math.round(108 - t * 34), Math.round(240 - t * 30), 255);
-    }
-  }
-  // White stylized 'K' monogram in the center
-  const left = Math.round(size * 0.28);
-  const right = Math.round(size * 0.72);
-  const top = Math.round(size * 0.24);
-  const bottom = Math.round(size * 0.76);
-  const midY = Math.round((top + bottom) / 2);
-  const stem = Math.max(2, Math.round(size * 0.1));
-  for (let y = top; y <= bottom; y++) {
-    for (let dx = 0; dx < stem; dx++) setPixel(rgba, size, left + dx, y, 255, 255, 255);
-  }
-  const steps = Math.max(1, bottom - midY);
-  for (let i = 0; i <= steps; i++) {
-    const x = Math.round(left + stem + (right - (left + stem)) * (i / steps));
-    const yUp = midY - i;
-    const yDown = midY + i;
-    for (let d = 0; d < stem; d++) {
-      setPixel(rgba, size, x - d, yUp, 255, 255, 255);
-      setPixel(rgba, size, x - d, yDown, 255, 255, 255);
-    }
-  }
-  return encodePngRgba(size, size, rgba);
-}
-
-export function createAppIconIco(): Buffer {
-  const png = createAppIconPng(64);
+export function createAppIconIco(png: Buffer): Buffer {
   const header = Buffer.alloc(6 + 16);
   header.writeUInt16LE(0, 0);
   header.writeUInt16LE(1, 2); // ICO
   header.writeUInt16LE(1, 4); // 1 image
-  header[6] = 64; // width
-  header[7] = 64; // height
+  header[6] = 0; // 256 px width
+  header[7] = 0; // 256 px height
   header.writeUInt16LE(1, 10); // planes
   header.writeUInt16LE(32, 12); // bpp
   header.writeUInt32LE(png.byteLength, 14);

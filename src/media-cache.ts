@@ -1,7 +1,8 @@
+import { attachmentLimit } from "./connector";
 import { checkImageDimensions } from "./qr-image-size";
 
 const maxEntries = 48;
-const maxTotalBytes = 24 * 1024 * 1024;
+const maxTotalBytes = attachmentLimit;
 const maxCompressEdge = 1920;
 
 type Entry = { url: string; size: number };
@@ -9,6 +10,7 @@ const cache = new Map<string, Entry>();
 const pending = new Map<string, Promise<string | undefined>>();
 const failed = new Set<string>();
 let totalBytes = 0;
+let generation = 0;
 
 function evictOverflow() {
   while ((cache.size > maxEntries || totalBytes > maxTotalBytes) && cache.size > 0) {
@@ -21,6 +23,7 @@ function evictOverflow() {
 }
 
 export function clearMediaCache() {
+  generation++;
   for (const entry of cache.values()) URL.revokeObjectURL(entry.url);
   cache.clear();
   pending.clear();
@@ -64,24 +67,31 @@ async function loadCachedUrl(
   if (failed.has(key)) return undefined;
   const active = pending.get(key);
   if (active) return active;
-  const promise = (async () => {
+  const started = generation;
+  const promise = Promise.resolve().then(async () => {
     try {
       const loaded = await loader();
-      if (!loaded || !loaded.bytes.byteLength) return undefined;
+      if (started !== generation || !loaded || !loaded.bytes.byteLength || loaded.bytes.byteLength > maxTotalBytes) return undefined;
       if (checkDimensions) checkImageDimensions(loaded.bytes);
-      const url = URL.createObjectURL(new Blob([new Uint8Array(loaded.bytes)], { type: loaded.mime }));
+      const { bytes, mime } = loaded;
+      const blobBytes = bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes);
+      const url = URL.createObjectURL(new Blob([blobBytes], { type: mime }));
       cache.set(key, { url, size: loaded.bytes.byteLength });
       totalBytes += loaded.bytes.byteLength;
       evictOverflow();
       return url;
     } catch {
-      failed.add(key);
-      if (failed.size > 256) failed.delete(failed.values().next().value!);
+      if (started === generation) {
+        failed.add(key);
+        if (failed.size > 256) failed.delete(failed.values().next().value!);
+      }
       return undefined;
     } finally {
-      pending.delete(key);
+      if (started === generation) pending.delete(key);
     }
-  })();
+  });
   pending.set(key, promise);
   return promise;
 }
@@ -97,7 +107,7 @@ export async function maybeCompressImage(file: File, enabled: boolean): Promise<
     const scale = maxCompressEdge / Math.max(width, height);
     const targetWidth = Math.max(1, Math.round(width * scale));
     const targetHeight = Math.max(1, Math.round(height * scale));
-    const sourceUrl = URL.createObjectURL(new Blob([bytes], { type: file.type }));
+    const sourceUrl = URL.createObjectURL(file);
     try {
       const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const element = new Image();
@@ -112,7 +122,7 @@ export async function maybeCompressImage(file: File, enabled: boolean): Promise<
       if (!context) return file;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.86));
-      if (!blob || blob.size >= file.size) return file;
+      if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
       const baseName = file.name.replace(/\.[^.]+$/u, "") || "bild";
       return new File([blob], `${baseName}.webp`, { type: "image/webp", lastModified: file.lastModified });
     } finally {

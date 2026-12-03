@@ -3,8 +3,8 @@
   "version": 1,
   "servers": [
     {
-      "id": "kumpel-matrix",
-      "label": "Matrix-Server vom Kumpel",
+      "id": "external-lab",
+      "label": "Externer Test-Homeserver",
       "homeserverUrl": "https://matrix.example.org",
       "serverName": "example.org",
       "notes": "Falls /.well-known genutzt wird: homeserverUrl ist die echte Client-API-URL (z. B. https://matrix.example.org), serverName die Domain hinter dem Doppelpunkt (@name:example.org).",

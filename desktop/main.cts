@@ -5,7 +5,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
-import { createAppIconPng, createBadgePng } from "./icon.cjs";
+import { createBadgePng } from "./icon.cjs";
+import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
+import { ProfileVault } from "./profile-vault.cjs";
+import { WhisperExtension } from "./whisper-extension.cjs";
+import { OcrExtension } from "./ocr-extension.cjs";
+import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog } from "./extension-catalog.cjs";
 import {
   fetchLlmModels,
   normalizeLlmBaseUrl,
@@ -16,8 +21,8 @@ import {
   type LlmChatMessage,
   type StoredLlmProfile,
 } from "./llm.cjs";
-import { collectRedactedDiagnostics } from "./updater.cjs";
-import { assertSafeExternalUrl, discoverLoginFlows, login, loginWithToken, parseSession, profileKeys, type Session } from "./profile.cjs";
+import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
+import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, profileKeys, type Session } from "./profile.cjs";
 
 const origin = "koala://app";
 const entry = origin + "/index.html";
@@ -26,10 +31,13 @@ const mime: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".webp": "image/webp",
 };
 const csp = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self'",
   "style-src 'self'",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
   "img-src 'self' blob:",
@@ -91,20 +99,43 @@ let quitting = false;
 
 async function open() {
   const assets = resolve(__dirname, "../dist");
+  const userData = app.getPath("userData");
+  const catalogCache = join(userData, "extension-catalog.json");
+  let release = { revision: 0, catalog: bundledCatalog };
+  if (catalogPublicKey) {
+    try {
+      const cached = verifyCatalog(readFileSync(catalogCache, "utf8"), catalogPublicKey, 0);
+      if (cached.catalog.extensions.every(({ version }, index) =>
+        compareSemver(version, bundledCatalog.extensions[index].version) >= 0)) release = cached;
+    } catch { /* The bundled catalog is the offline fallback. */ }
+  }
+  let whisper = new WhisperExtension(userData, release.catalog.extensions[0]);
+  let ocr = new OcrExtension(userData, release.catalog.extensions[1]);
+  const ocrVersions = new Map([[release.catalog.extensions[1].version, ocr]]);
   const windowStateFile = join(app.getPath("userData"), "window-state.json");
   const initialBounds = loadWindowBounds(windowStateFile);
-  const appIcon = nativeImage.createFromBuffer(createAppIconPng(64));
+  const appIcon = nativeImage.createFromPath(join(assets, "brand", "icon.png"));
   let closeToTray = !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1";
   app.on("before-quit", () => { quitting = true; });
   protocol.handle("koala", async (request) => {
     const url = new URL(request.url);
     if (url.host !== "app" || request.method !== "GET") return new Response(null, { status: 403 });
     try {
+      const modelPath = /^\/ocr-model\/([\d.]+)\/([a-z]+\.traineddata)$/u.exec(url.pathname);
+      if (modelPath) {
+        const model = await ocrVersions.get(modelPath[1])?.model(modelPath[2]);
+        return model ? new Response(new Uint8Array(model), { headers: {
+          "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
+        } }) : new Response(null, { status: 404 });
+      }
       const file = resolve(assets, "." + decodeURIComponent(url.pathname));
       const type = mime[extname(file)];
       if (!type || !file.startsWith(assets + sep)) return new Response(null, { status: 404 });
       return new Response(await readFile(file), { headers: {
-        "Content-Type": type, "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff",
+        "Content-Type": type,
+        "Content-Security-Policy": /^\/assets\/ocr-worker-[\w-]+\.js$/u.test(url.pathname)
+          ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" : csp,
+        "X-Content-Type-Options": "nosniff",
       } });
     } catch {
       return new Response(null, { status: 404 });
@@ -119,6 +150,9 @@ async function open() {
       contextIsolation: true, nodeIntegration: false,
     },
   });
+  if (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_MUTE_AUDIO === "1") {
+    window.webContents.setAudioMuted(true);
+  }
   if (initialBounds.maximized) window.maximize();
   if (!process.env.KOALA_LAB_PROFILE) {
     let boundsTimer: NodeJS.Timeout | undefined;
@@ -140,14 +174,17 @@ async function open() {
     if (window.isMinimized()) window.restore();
     window.focus();
   };
-  if (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") {
-    tray = new Tray(nativeImage.createFromBuffer(createAppIconPng(32)));
-    tray.setToolTip("KoalaChat");
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: "KoalaChat öffnen", click: restoreWindow },
+  const updateTrayMenu = () => {
+    tray?.setContextMenu(Menu.buildFromTemplate([
+      { label: mt("desktop.trayOpen"), click: restoreWindow },
       { type: "separator" },
-      { label: "Beenden", click: () => { quitting = true; app.quit(); } },
+      { label: mt("desktop.trayQuit"), click: () => { quitting = true; app.quit(); } },
     ]));
+  };
+  if (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") {
+    tray = new Tray(appIcon.resize({ width: 32, height: 32 }));
+    tray.setToolTip("KoalaChat");
+    updateTrayMenu();
     tray.on("click", restoreWindow);
   }
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -155,11 +192,12 @@ async function open() {
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const allowedOrigin = details?.requestingUrl?.startsWith(origin + "/") || contents.getURL() === entry;
-    callback(contents === window.webContents && allowedOrigin && (permission === "media" || permission === "display-capture"));
+    callback(contents === window.webContents && allowedOrigin &&
+      (permission === "media" || permission === "display-capture" || permission === "speaker-selection"));
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
     contents === window.webContents && requestingOrigin === origin &&
-    (permission === "media" || permission === "display-capture"),
+    (permission === "media" || permission === "display-capture" || permission === "speaker-selection"),
   );
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     if (request.frame?.url !== entry) {
@@ -167,22 +205,145 @@ async function open() {
       return;
     }
     try {
-      const sources = await desktopCapturer.getSources({ types: ["screen", "window"] });
-      callback(sources[0] ? { video: sources[0] } : {});
+      const sources = await desktopCapturer.getSources({
+        types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 },
+      });
+      if (!sources.length) {
+        callback({});
+        return;
+      }
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: mt("desktop.chooseShareSource"),
+        buttons: [mt("common.cancel"), ...sources.map((source) => source.name.slice(0, 100))],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      callback(response > 0 && sources[response - 1] ? { video: sources[response - 1] } : {});
     } catch {
       callback({});
     }
   });
 
-  const vault = join(app.getPath("userData"), "vault");
-  mkdirSync(vault, { recursive: true, mode: 0o700 });
+  const protectedVault = new ProfileVault(app.getPath("userData"), safeStorage);
+  let checkingExtensionUpdates = false;
+  let installingExtensions = 0;
+  const extensionDownloads = new Map<string, AbortController>();
+  async function installExtension(id: "whisper" | "ocr", timeout: number, install: (signal: AbortSignal) => Promise<void>) {
+    if (checkingExtensionUpdates || extensionDownloads.has(id)) throw new Error(mt("extensions.busy"));
+    const download = new AbortController();
+    extensionDownloads.set(id, download);
+    installingExtensions++;
+    try { await install(AbortSignal.any([profileAbort.signal, download.signal, AbortSignal.timeout(timeout)])); }
+    catch (error) {
+      if (download.signal.aborted) throw new Error(mt("extensions.cancelled"));
+      throw error;
+    } finally {
+      extensionDownloads.delete(id);
+      installingExtensions--;
+    }
+  }
+  function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "ocr", total: number) {
+    const profileSignal = profileAbort.signal;
+    return (received: number) => {
+      if (!event.sender.isDestroyed() && !profileSignal.aborted) {
+        event.sender.send("extensions:download-progress", id, received, total);
+      }
+    };
+  }
+  ipcMain.handle("extensions:cancel-install", (event, id: unknown) => {
+    validateSender(event);
+    if (id === "whisper" || id === "ocr") extensionDownloads.get(id)?.abort();
+  });
+  ipcMain.handle("extensions:update-available", (event) => {
+    validateSender(event);
+    return Boolean(catalogPublicKey);
+  });
+  ipcMain.handle("extensions:update", async (event) => {
+    validateSender(event);
+    ocrPreference();
+    if (!catalogPublicKey || checkingExtensionUpdates || installingExtensions) {
+      throw new Error(mt("extensions.downloadFailed"));
+    }
+    checkingExtensionUpdates = true;
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(180_000)]);
+    try {
+      const envelope = await fetchSignedCatalog(signal);
+      const next = verifyCatalog(envelope, catalogPublicKey);
+      if (next.revision < release.revision) throw new Error(mt("extensions.integrityFailed"));
+      if (next.revision === release.revision) {
+        if (JSON.stringify(next.catalog) !== JSON.stringify(release.catalog)) throw new Error(mt("extensions.integrityFailed"));
+        return false;
+      }
+      for (const [index, entry] of next.catalog.extensions.entries()) {
+        const previous = release.catalog.extensions[index];
+        const comparison = compareSemver(entry.version, previous.version);
+        if (comparison < 0 || (comparison === 0 && JSON.stringify(entry) !== JSON.stringify(previous))) {
+          throw new Error(mt("extensions.integrityFailed"));
+        }
+      }
+      const nextWhisper = new WhisperExtension(userData, next.catalog.extensions[0]);
+      const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
+      if (whisper.status().installed) await nextWhisper.install(signal, whisper.status().version);
+      if ((await ocr.status()).installed) await nextOcr.install(signal, ocr);
+      signal.throwIfAborted();
+      const temporary = catalogCache + "." + randomUUID() + ".tmp";
+      try {
+        writeFileSync(temporary, envelope, { flag: "wx", mode: 0o600, flush: true });
+        renameSync(temporary, catalogCache);
+      } finally { unlinkIfPresent(temporary); }
+      release = next;
+      whisper = nextWhisper;
+      ocr = nextOcr;
+      ocrVersions.set(next.catalog.extensions[1].version, ocr);
+      return true;
+    } finally { checkingExtensionUpdates = false; }
+  });
+  function ocrPreference() {
+    if (!active || protectedVault.locked) throw new Error(mt("vault.locked"));
+    return join(vault, active.keys.state + "-ocr");
+  }
+  ipcMain.handle("extensions:ocr-status", async (event) => {
+    validateSender(event);
+    const path = ocrPreference();
+    return { ...await ocr.status(), enabled: path === ocrPreference() && protectedVault.read(path) === "true" };
+  });
+  ipcMain.handle("extensions:ocr-install", async (event) => {
+    validateSender(event);
+    ocrPreference();
+    await installExtension("ocr", 90_000, (signal) => ocr.install(signal, undefined,
+      reportDownload(event, "ocr", ocr.downloadSize)));
+  });
+  ipcMain.handle("extensions:ocr-enable", async (event, enabled: unknown) => {
+    validateSender(event);
+    const path = ocrPreference();
+    if (enabled === true && !(await ocr.status()).installed) throw new Error(mt("extensions.integrityFailed"));
+    if (path !== ocrPreference()) throw new Error(mt("vault.locked"));
+    protectedVault.write(path, String(enabled === true));
+  });
+  ipcMain.handle("extensions:ocr-uninstall", async (event) => {
+    validateSender(event);
+    if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
+    protectedVault.write(ocrPreference(), "false");
+    installingExtensions++;
+    try { await ocr.uninstall(); }
+    finally { installingExtensions--; }
+  });
+  const vault = protectedVault.root;
   const attachmentVault = join(vault, "attachments");
   mkdirSync(attachmentVault, { recursive: true, mode: 0o700 });
-  function validateSender(event: IpcMainInvokeEvent) {
+  let attachmentWritePath: string | undefined;
+  let vaultMigrating = false;
+  function validateSender(event: IpcMainInvokeEvent, allowLocked = false) {
     if (event.sender !== window.webContents || event.senderFrame?.parent !== null ||
         event.senderFrame?.url !== entry) throw new Error("Invalid platform request");
+    if (protectedVault.locked && !allowLocked) throw new Error(mt("vault.locked"));
   }
   function requireSecureStorage() {
+    if (protectedVault.configured) {
+      if (protectedVault.locked) throw new Error(mt("vault.locked"));
+      return;
+    }
     if (!safeStorage.isEncryptionAvailable() ||
         (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
       throw new Error("Secure platform storage is unavailable");
@@ -195,7 +356,7 @@ async function open() {
   function readSecure(target: string) {
     requireSecureStorage();
     try {
-      return safeStorage.decryptString(readFileSync(target));
+      return protectedVault.read(target);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw new Error("Could not read the secure vault");
@@ -209,9 +370,61 @@ async function open() {
   let extraSessions: Session[] = [];
   let llmProfiles: StoredLlmProfile[] = [];
   const llmStreams = new Map<string, AbortController>();
+  const visibleNotifications = new Set<Notification>();
+  let profileAbort = new AbortController();
   let sessionReadError: unknown;
   let loggingIn = false;
   const sessionFile = join(vault, "session");
+  function whisperPreference() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return join(vault, active.keys.state + "-whisper");
+  }
+  ipcMain.handle("extensions:status", (event) => {
+    validateSender(event);
+    return { ...whisper.status(), enabled: !!active && protectedVault.read(whisperPreference()) === "true" };
+  });
+  ipcMain.handle("extensions:install", async (event) => {
+    validateSender(event);
+    whisperPreference();
+    await installExtension("whisper", 180_000, (signal) => whisper.install(signal, undefined,
+      reportDownload(event, "whisper", whisper.status().size)));
+  });
+  ipcMain.handle("extensions:enable", async (event, enabled: unknown) => {
+    validateSender(event);
+    const path = whisperPreference();
+    if (enabled === true && !await whisper.verified()) throw new Error(mt("extensions.integrityFailed"));
+    validateSender(event);
+    if (path !== whisperPreference()) throw new Error(mt("vault.locked"));
+    protectedVault.write(path, String(enabled === true));
+  });
+  let whisperJob: AbortController | undefined;
+  ipcMain.handle("extensions:transcribe", async (event, bytes: unknown, language: unknown = "auto", format: unknown = "text") => {
+    validateSender(event);
+    if (protectedVault.read(whisperPreference()) !== "true" || !types.isUint8Array(bytes) ||
+        (language !== "auto" && language !== "de" && language !== "en") || (format !== "text" && format !== "srt")) {
+      throw new Error(mt("extensions.invalidAudio"));
+    }
+    if (whisperJob) throw new Error(mt("extensions.busy"));
+    const job = new AbortController();
+    whisperJob = job;
+    try {
+      return await whisper.transcribe(bytes, language, AbortSignal.any([
+        job.signal, profileAbort.signal, AbortSignal.timeout(300_000),
+      ]), format);
+    } finally { whisperJob = undefined; }
+  });
+  ipcMain.handle("extensions:cancel", (event) => {
+    validateSender(event);
+    whisperJob?.abort();
+  });
+  ipcMain.handle("extensions:uninstall", async (event) => {
+    validateSender(event);
+    if (checkingExtensionUpdates || installingExtensions || whisperJob) throw new Error(mt("extensions.busy"));
+    protectedVault.write(whisperPreference(), "false");
+    installingExtensions++;
+    try { await whisper.uninstall(); }
+    finally { installingExtensions--; }
+  });
   function extraSessionsPath() {
     return active ? join(vault, active.keys.state + "-extra-sessions") : undefined;
   }
@@ -243,25 +456,80 @@ async function open() {
     const file = extraSessionsPath();
     if (!file) throw new Error("No active Matrix session");
     requireSecureStorage();
-    writeSecure(file, safeStorage.encryptString(JSON.stringify(extraSessions)));
+    protectedVault.write(file, JSON.stringify(extraSessions));
   }
   function saveLlmProfiles() {
     const file = llmProfilesPath();
     if (!file) throw new Error("No active Matrix session");
     requireSecureStorage();
-    writeSecure(file, safeStorage.encryptString(JSON.stringify(llmProfiles)));
+    protectedVault.write(file, JSON.stringify(llmProfiles));
   }
   function activateSession(session: Session) {
     active = { session, keys: profileKeys(session), origin: new URL(session.baseUrl).origin };
     extraSessions = loadExtraSessions();
     llmProfiles = loadLlmProfiles();
   }
-  try {
-    const stored = readSecure(sessionFile);
-    if (stored !== null) activateSession(parseSession(stored));
-  } catch (error) {
-    sessionReadError = error;
+  function loadSession() {
+    sessionReadError = undefined;
+    if (protectedVault.locked) return;
+    try {
+      const stored = readSecure(sessionFile);
+      if (stored !== null) activateSession(parseSession(stored));
+    } catch (error) {
+      sessionReadError = error;
+    }
   }
+  loadSession();
+  function clearSessionMemory() {
+    profileAbort.abort();
+    profileAbort = new AbortController();
+    for (const ctrl of llmStreams.values()) ctrl.abort();
+    llmStreams.clear();
+    for (const note of visibleNotifications) note.close();
+    visibleNotifications.clear();
+    active = undefined;
+    extraSessions = [];
+    llmProfiles = [];
+    sessionReadError = undefined;
+  }
+  function lockProtectedProfile() {
+    if (!protectedVault.configured) return;
+    clearSessionMemory();
+    protectedVault.lock();
+    unreadBadgeCount = 0;
+    app.setBadgeCount(0);
+    if (process.platform === "win32") window.setOverlayIcon(null, "");
+    setImmediate(() => { if (!window.isDestroyed()) void window.loadURL(entry); });
+  }
+  ipcMain.handle("profile-protection:status", (event) => {
+    validateSender(event, true);
+    return { enabled: protectedVault.configured, locked: protectedVault.locked };
+  });
+  ipcMain.handle("profile-protection:enable", async (event, passphrase: unknown, recovery: unknown) => {
+    validateSender(event);
+    if (!active || loggingIn || attachmentWritePath || vaultMigrating ||
+        typeof passphrase !== "string" || typeof recovery !== "string") {
+      throw new Error(mt("vault.setupFailed"));
+    }
+    requireSecureStorage();
+    vaultMigrating = true;
+    try { await protectedVault.enable(passphrase, recovery); }
+    finally {
+      vaultMigrating = false;
+      if (protectedVault.configured) lockProtectedProfile();
+    }
+  });
+  ipcMain.handle("profile-protection:unlock", async (event, credential: unknown, recovery: unknown) => {
+    validateSender(event, true);
+    if (typeof credential !== "string" || !await protectedVault.unlock(credential, recovery === true)) return false;
+    loadSession();
+    setImmediate(() => { if (!window.isDestroyed()) void window.loadURL(entry); });
+    return true;
+  });
+  ipcMain.handle("profile-protection:lock", (event) => {
+    validateSender(event);
+    lockProtectedProfile();
+  });
   let closeId = 0;
   let closeRequest: { id: number; timeout: NodeJS.Timeout } | undefined;
   let closeApproved = false;
@@ -282,7 +550,7 @@ async function open() {
       if (window.isDestroyed()) return;
       window.webContents.send("drafts:close-cancelled");
       void dialog.showMessageBox(window, {
-        type: "warning", message: "Die App konnte das Speichern der Entwürfe nicht bestätigen.",
+        type: "warning", message: mt("desktop.closeConfirmWarning"),
       });
     }, 5000);
     closeRequest = { id, timeout };
@@ -295,6 +563,7 @@ async function open() {
     closeRequest = undefined;
     if (saved === true) {
       if (closeToTray && !quitting && tray) {
+        lockProtectedProfile();
         window.hide();
         return;
       }
@@ -318,7 +587,7 @@ async function open() {
     try {
       const session = await login(server, user, password);
       validateSender(event);
-      writeSecure(sessionFile, safeStorage.encryptString(JSON.stringify(session)));
+      protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
       return session;
     } finally {
@@ -347,13 +616,14 @@ async function open() {
           }
           const loginToken = url.searchParams.get("loginToken");
           if (!loginToken) {
-            res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end("<h1>Anmeldung abgebrochen</h1>");
+            res.writeHead(400, { "content-type": "text/html; charset=utf-8" })
+              .end(`<!doctype html><html lang="${getMainLocale()}"><h1>${mt("desktop.ssoCancelledTitle")}</h1></html>`);
             clearTimeout(timeout);
             rejectToken(new Error("Missing SSO token"));
             return;
           }
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-            .end("<h1>Anmeldung erfolgreich</h1><p>Du kannst dieses Fenster schließen und zu KoalaChat zurückkehren.</p>");
+            .end(`<!doctype html><html lang="${getMainLocale()}"><h1>${mt("desktop.ssoSuccessTitle")}</h1><p>${mt("desktop.ssoSuccessBody")}</p></html>`);
           clearTimeout(timeout);
           resolveToken(loginToken);
         });
@@ -373,7 +643,7 @@ async function open() {
       });
       const session = await loginWithToken(baseUrl, token);
       validateSender(event);
-      writeSecure(sessionFile, safeStorage.encryptString(JSON.stringify(session)));
+      protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
       return session;
     } finally {
@@ -409,33 +679,54 @@ async function open() {
   });
   function attachmentPath(event: IpcMainInvokeEvent, scope: unknown, id: unknown) {
     validateSender(event);
-    if (!active || scope !== active.keys.state ||
+    if (vaultMigrating || !active || scope !== active.keys.state ||
         typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
       throw new Error("Invalid attachment reference");
     }
     requireSecureStorage();
     return join(attachmentVault, scope + "-" + id);
   }
-  ipcMain.handle("attachment:store", (event, scope: unknown, id: unknown, bytes: unknown) => {
+  ipcMain.handle("attachment:store", async (event, scope: unknown, id: unknown, bytes: unknown) => {
     const path = attachmentPath(event, scope, id);
     if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 25 * 1024 * 1024) {
       throw new Error("Invalid attachment data");
     }
-    const data = safeStorage.encryptString(Buffer.from(bytes).toString("base64"));
+    if (attachmentWritePath) throw new Error("Attachment vault write in progress");
+    const signal = profileAbort.signal;
     const prefix = active!.keys.state + "-";
-    const stored = readdirSync(attachmentVault, { withFileTypes: true })
-      .filter((file) => file.isFile() && file.name.startsWith(prefix))
-      .map((file) => join(attachmentVault, file.name))
-      .filter((file) => file !== path && file !== path + ".tmp");
-    const usage = stored.reduce((total, file) => total + statSync(file).size, data.length);
-    // safeStorage protects Base64. The disk limit includes its encoding and encryption overhead.
-    if (stored.length >= 64 || usage > 44 * 1024 * 1024) throw new Error("Attachment vault limit exceeded");
-    writeSecure(path, data);
+    const temp = path + "." + randomUUID() + ".tmp";
+    attachmentWritePath = path;
+    try {
+      const data = await protectedVault.encodeAttachment(path, bytes);
+      signal.throwIfAborted();
+      const stored = readdirSync(attachmentVault, { withFileTypes: true })
+        .filter((file) => file.isFile() && file.name.startsWith(prefix) && !file.name.endsWith(".tmp"))
+        .map((file) => join(attachmentVault, file.name))
+        .filter((file) => file !== path);
+      const usage = stored.reduce((total, file) => total + statSync(file).size, data.length);
+      if (stored.length >= 64 || usage > 44 * 1024 * 1024) throw new Error("Attachment vault limit exceeded");
+      await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true, signal });
+      signal.throwIfAborted();
+      renameSync(temp, path);
+    } finally {
+      attachmentWritePath = undefined;
+      unlinkIfPresent(temp);
+    }
   });
-  ipcMain.handle("attachment:read", (event, scope: unknown, id: unknown) =>
-    new Uint8Array(Buffer.from(safeStorage.decryptString(readFileSync(attachmentPath(event, scope, id))), "base64")));
+  ipcMain.handle("attachment:read", async (event, scope: unknown, id: unknown) => {
+    const path = attachmentPath(event, scope, id);
+    const signal = profileAbort.signal;
+    const bytes = await protectedVault.readAttachment(path);
+    if (signal.aborted) {
+      bytes.fill(0);
+      signal.throwIfAborted();
+    }
+    return bytes;
+  });
   ipcMain.handle("attachment:discard", (event, scope: unknown, id: unknown) => {
-    unlinkIfPresent(attachmentPath(event, scope, id));
+    const path = attachmentPath(event, scope, id);
+    if (attachmentWritePath === path) throw new Error("Attachment vault write in progress");
+    unlinkIfPresent(path);
   });
   ipcMain.handle("platform:copy", (event, value: unknown) => {
     validateSender(event);
@@ -460,69 +751,104 @@ async function open() {
     }
     const sanitized = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 180).replace(/^[. ]+|[. ]+$/g, "");
     const filename = !sanitized || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized)
-      ? "KoalaChat-Anhang" : sanitized;
+      ? mt("desktop.downloadFallbackName") : sanitized;
     const target = await dialog.showSaveDialog(window, {
       defaultPath: join(app.getPath("downloads"), filename),
     });
     if (!target.canceled && target.filePath) await writeFile(target.filePath, bytes);
   });
-  ipcMain.handle("session:download-media", async (event, value: unknown) => {
+  const activeMediaReads = new Set<Promise<void>>();
+  ipcMain.handle("session:download-media", async (event, value: unknown, userId: unknown, deviceId: unknown) => {
     validateSender(event);
     if (!active || typeof value !== "string" || value.length > 8192) throw new Error("Invalid media URL");
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(30_000)]);
     let current = new URL(value);
-    const ownerSession = current.origin === active.origin ? active.session :
-      extraSessions.find((item) => new URL(item.baseUrl).origin === current.origin);
+    const ownerSession = [active.session, ...extraSessions].find((item) =>
+      item.userId === userId && item.deviceId === deviceId && new URL(item.baseUrl).origin === current.origin);
     if (!ownerSession) throw new Error("Invalid media URL");
-    const ownerOrigin = new URL(ownerSession.baseUrl).origin;
-    let response: Response | undefined;
-    for (let hop = 0; hop < 4; hop++) {
-      const sameOrigin = current.origin === ownerOrigin;
-      if (!sameOrigin) await assertSafeExternalUrl(current);
-      const next = await fetch(current, {
-        headers: sameOrigin ? { Authorization: "Bearer " + ownerSession.accessToken } : undefined,
-        redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (next.status >= 300 && next.status < 400) {
-        const location = next.headers.get("location");
-        void next.body?.cancel();
-        if (!location || hop === 3) throw new Error("Too many media redirects");
-        const resolved = new URL(location, current);
-        if (resolved.origin !== ownerOrigin) await assertSafeExternalUrl(resolved);
-        current = resolved;
-        continue;
+    const ownerBase = new URL(ownerSession.baseUrl);
+    const ownerOrigin = ownerBase.origin;
+    const mediaPrefix = ownerBase.pathname.replace(/\/$/u, "") + "/_matrix/client/v1/media/download/";
+    const isMediaPath = (url: URL) => url.pathname.startsWith(mediaPrefix) &&
+      /^[^/]+\/[^/]+$/u.test(url.pathname.slice(mediaPrefix.length)) && !url.username && !url.password;
+    if (!isMediaPath(current)) throw new Error("Invalid media URL");
+    while (activeMediaReads.size >= 3) {
+      await Promise.race(activeMediaReads);
+      signal.throwIfAborted();
+    }
+    let releaseSlot!: () => void;
+    const slot = new Promise<void>((resolve) => { releaseSlot = resolve; });
+    activeMediaReads.add(slot);
+    try {
+      let response: Response | undefined;
+      for (let hop = 0; hop < 4; hop++) {
+        const sameOrigin = current.origin === ownerOrigin;
+        const next = sameOrigin ? await fetch(current, {
+          headers: isMediaPath(current) ? { Authorization: "Bearer " + ownerSession.accessToken } : undefined,
+          redirect: "manual",
+          signal,
+        }) : await fetchPublicMedia(current, signal);
+        if (next.status >= 300 && next.status < 400) {
+          const location = next.headers.get("location");
+          void next.body?.cancel();
+          if (!location || hop === 3) throw new Error("Too many media redirects");
+          current = new URL(location, current);
+          continue;
+        }
+        response = next;
+        break;
       }
-      response = next;
-      break;
-    }
-    if (!response?.ok || !response.body) throw new Error("Download fehlgeschlagen.");
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    const limit = 25 * 1024 * 1024;
-    for (;;) {
-      const { done, value: chunk } = await reader.read();
-      if (done) break;
-      total += chunk.byteLength;
-      if (total > limit) {
-        await reader.cancel();
-        throw new Error("Der Anhang überschreitet 25 MiB.");
+      if (!response?.ok || !response.body) throw new Error(mt("desktop.downloadFailed"));
+      const limit = 25 * 1024 * 1024;
+      const length = response.headers.get("content-length");
+      const declared = length !== null && !response.headers.get("content-encoding") && /^\d+$/u.test(length)
+        ? Number(length) : undefined;
+      if (declared !== undefined && declared > limit) {
+        await response.body.cancel();
+        throw new Error(mt("desktop.attachmentExceeds25Mib"));
       }
-      chunks.push(chunk);
+      const sized = declared === undefined ? undefined : new Uint8Array(declared);
+      const chunks: Uint8Array[] = [];
+      const reader = response.body.getReader();
+      let total = 0;
+      try {
+        for (;;) {
+          const { done, value: chunk } = await reader.read();
+          if (done) break;
+          const start = total;
+          total += chunk.byteLength;
+          if (total > limit) throw new Error(mt("desktop.attachmentExceeds25Mib"));
+          if (!sized) chunks.push(chunk);
+          else {
+            if (total > sized.length) throw new Error(mt("desktop.downloadFailed"));
+            sized.set(chunk, start);
+          }
+        }
+        if (sized) {
+          if (total !== sized.length) throw new Error(mt("desktop.downloadFailed"));
+          return sized;
+        }
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return bytes;
+      } finally { await reader.cancel().catch(() => {}); }
+    } finally {
+      activeMediaReads.delete(slot);
+      releaseSlot();
     }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return bytes;
   });
   ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown) => {
     validateSender(event);
     if ((process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1") ||
         typeof title !== "string" || typeof body !== "string" || !Notification.isSupported()) return;
     const note = new Notification({ title: title.slice(0, 120), body: body.slice(0, 280), icon: appIcon });
+    if (visibleNotifications.size >= 32) visibleNotifications.values().next().value?.close();
+    visibleNotifications.add(note);
+    note.on("close", () => { visibleNotifications.delete(note); });
     note.on("click", () => {
       restoreWindow();
       if (typeof roomId === "string" && roomId.length > 0 && roomId.length <= 256) {
@@ -531,18 +857,33 @@ async function open() {
     });
     note.show();
   });
+  let unreadBadgeCount = 0;
+  const updateBadgeOverlay = () => {
+    if (process.platform !== "win32" || window.isDestroyed()) return;
+    window.setOverlayIcon(
+      unreadBadgeCount > 0 ? nativeImage.createFromBuffer(createBadgePng(unreadBadgeCount)) : null,
+      unreadBadgeCount > 0 ? mtp("desktop.badgeUnread", unreadBadgeCount) : "",
+    );
+  };
   let startupMinApplied = false;
   ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
     validateSender(event);
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
-    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown };
+    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown; locale?: unknown };
+    if (typeof obj.locale === "string" && obj.locale.length <= 32) {
+      const previous = getMainLocale();
+      if (setMainLocale(obj.locale) !== previous) {
+        updateTrayMenu();
+        if (unreadBadgeCount > 0) updateBadgeOverlay();
+      }
+    }
     if (typeof obj.closeToTray === "boolean") {
       closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && obj.closeToTray;
     }
     if (!process.env.KOALA_LAB_PROFILE && typeof obj.launchAtLogin === "boolean") {
       try { app.setLoginItemSettings({ openAtLogin: obj.launchAtLogin }); } catch {}
     }
-    if (!startupMinApplied) {
+    if (!startupMinApplied && typeof obj.startMinimized === "boolean") {
       startupMinApplied = true;
       if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed()) {
         if (tray && closeToTray) window.hide();
@@ -553,14 +894,9 @@ async function open() {
   ipcMain.handle("platform:badge", (event, count: unknown) => {
     validateSender(event);
     if (process.env.KOALA_LAB_PROFILE || typeof count !== "number" || !Number.isFinite(count)) return;
-    const clean = Math.max(0, Math.min(9999, Math.trunc(count)));
-    app.setBadgeCount(clean);
-    if (process.platform === "win32" && !window.isDestroyed()) {
-      window.setOverlayIcon(
-        clean > 0 ? nativeImage.createFromBuffer(createBadgePng(clean)) : null,
-        clean > 0 ? `${clean} ungelesene Nachrichten` : "",
-      );
-    }
+    unreadBadgeCount = Math.max(0, Math.min(9999, Math.trunc(count)));
+    app.setBadgeCount(unreadBadgeCount);
+    updateBadgeOverlay();
   });
   ipcMain.handle("platform:diagnostics", (event) => {
     validateSender(event);
@@ -587,7 +923,7 @@ async function open() {
       if (typeof value !== "string" || Buffer.byteLength(value) > 8 * 1024 * 1024) {
         throw new Error("Invalid vault value");
       }
-      writeSecure(target, safeStorage.encryptString(value));
+      protectedVault.write(target, value);
     });
   }
   ipcMain.handle("llm:list-profiles", (event) => {
@@ -598,12 +934,12 @@ async function open() {
     validateSender(event);
     requireSecureStorage();
     if (!active || !rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
-      throw new Error("Ungültige KI-Profil-Anfrage");
+      throw new Error(mt("ai.invalidProfileRequest"));
     }
     const input = rawInput as Record<string, unknown>;
     const id = typeof input.id === "string" && input.id.trim() ? input.id.trim().slice(0, 80) : randomUUID();
     const existing = llmProfiles.find((p) => p.id === id);
-    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : "KI-Profil";
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : mt("ai.defaultProfileName");
     const baseUrl = normalizeLlmBaseUrl(input.baseUrl);
     const apiKey = input.clearApiKey === true
       ? ""
@@ -621,7 +957,7 @@ async function open() {
       id, name, baseUrl, apiKey, model, transcriptionModel, systemPrompt, temperature, maxTokens,
     };
     const next = existing ? llmProfiles.map((p) => (p.id === id ? updated : p)) : [...llmProfiles, updated];
-    if (next.length > 16) throw new Error("Maximal 16 KI-Profile möglich");
+    if (next.length > 16) throw new Error(mt("ai.maxProfiles"));
     llmProfiles = next;
     saveLlmProfiles();
     return llmProfiles.map(toPublicLlmProfile);
@@ -629,7 +965,7 @@ async function open() {
   ipcMain.handle("llm:delete-profile", (event, id: unknown) => {
     validateSender(event);
     requireSecureStorage();
-    if (!active || typeof id !== "string" || !id) throw new Error("Ungültiges KI-Profil");
+    if (!active || typeof id !== "string" || !id) throw new Error(mt("ai.invalidProfile"));
     llmProfiles = llmProfiles.filter((p) => p.id !== id);
     saveLlmProfiles();
     return llmProfiles.map(toPublicLlmProfile);
@@ -637,7 +973,7 @@ async function open() {
   ipcMain.handle("llm:models", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
-      throw new Error("Ungültige Modellanfrage");
+      throw new Error(mt("ai.invalidModelRequest"));
     }
     const opts = rawOpts as { profileId?: unknown; baseUrl?: unknown; apiKey?: unknown };
     const existing = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
@@ -648,7 +984,7 @@ async function open() {
   ipcMain.handle("llm:stream", (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
-      throw new Error("Ungültige KI-Stream-Anfrage");
+      throw new Error(mt("ai.invalidStreamRequest"));
     }
     const opts = rawOpts as {
       requestId?: unknown; profileId?: unknown; messages?: unknown; temperature?: unknown; maxTokens?: unknown;
@@ -656,7 +992,7 @@ async function open() {
     const requestId = typeof opts.requestId === "string" && opts.requestId ? opts.requestId.slice(0, 80) : "";
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
     if (!requestId || !profile || !profile.model || !Array.isArray(opts.messages)) {
-      throw new Error("KI-Profil oder Modell unvollständig");
+      throw new Error(mt("ai.incompleteProfile"));
     }
     const messages: LlmChatMessage[] = [];
     for (const msg of opts.messages.slice(-100)) {
@@ -669,7 +1005,7 @@ async function open() {
     }
     const controller = new AbortController();
     if (!llmStreams.has(requestId) && llmStreams.size >= 4) {
-      throw new Error("Zu viele parallele KI-Anfragen (max. 4).");
+      throw new Error(mt("ai.tooManyStreams"));
     }
     llmStreams.get(requestId)?.abort();
     llmStreams.set(requestId, controller);
@@ -697,7 +1033,7 @@ async function open() {
     }).catch((err) => {
       if (!window.isDestroyed()) {
         window.webContents.send("llm:stream-event", {
-          requestId, type: "error", error: err instanceof Error ? err.message : "KI-Anfrage fehlgeschlagen",
+          requestId, type: "error", error: err instanceof Error ? err.message : mt("ai.requestFailed"),
         });
       }
     }).finally(() => {
@@ -711,12 +1047,12 @@ async function open() {
   ipcMain.handle("llm:transcribe", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
-      throw new Error("Ungültige Transkriptions-Anfrage");
+      throw new Error(mt("ai.invalidTranscribeRequest"));
     }
     const opts = rawOpts as { profileId?: unknown; audioBytes?: unknown; mimeType?: unknown; fileName?: unknown };
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
     if (!profile || !types.isUint8Array(opts.audioBytes)) {
-      throw new Error("Ungültiges KI-Profil oder Audiodaten");
+      throw new Error(mt("ai.invalidTranscribeAudio"));
     }
     const text = await transcribeLlmAudio({
       baseUrl: profile.baseUrl,
@@ -725,19 +1061,16 @@ async function open() {
       audioBytes: opts.audioBytes,
       mimeType: typeof opts.mimeType === "string" ? opts.mimeType : "audio/webm",
       fileName: typeof opts.fileName === "string" ? opts.fileName : "voice.webm",
+      signal: profileAbort.signal,
     });
     return { text };
   });
   function forgetSession() {
     if (loggingIn) throw new Error("A Matrix login is in progress");
-    for (const ctrl of llmStreams.values()) ctrl.abort();
-    llmStreams.clear();
     unlinkIfPresent(sessionFile);
     unlinkIfPresent(sessionFile + ".tmp");
-    active = undefined;
-    extraSessions = [];
-    llmProfiles = [];
-    sessionReadError = undefined;
+    clearSessionMemory();
+    if (protectedVault.configured) protectedVault.lock();
     setImmediate(() => { void window.loadURL(entry); });
   }
   ipcMain.handle("vault:forget-session", (event) => {
@@ -748,6 +1081,8 @@ async function open() {
     validateSender(event);
     if (!active) throw new Error("No active Matrix profile");
     const keys = active.keys;
+    unlinkIfPresent(whisperPreference());
+    unlinkIfPresent(ocrPreference());
     for (const key of Object.values(keys)) {
       unlinkIfPresent(join(vault, key));
       unlinkIfPresent(join(vault, key + ".tmp"));

@@ -1,10 +1,9 @@
+import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 
-const messages = {
-  absent: "Für dieses Konto ist noch keine Geräteidentität eingerichtet.",
-  remote: "Geräteidentität vorhanden. Die privaten Identitätsschlüssel fehlen auf diesem Gerät.",
-  local: "Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.",
-};
+function identityStatusMessage(identity: "absent" | "remote" | "local"): string {
+  return identity === "absent" ? t("devices.absent") : identity === "remote" ? t("devices.remote") : t("devices.local");
+}
 
 export function bindDeviceIdentity(connector: MatrixConnector) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
@@ -16,20 +15,20 @@ export function bindDeviceIdentity(connector: MatrixConnector) {
   let revision = 0;
   let saving = false;
   let challenge: { resolve: (password: string) => void; reject: (error: Error) => void } | undefined;
-  const cancelled = new Error("Einrichtung abgebrochen");
+  const cancelled = new Error("setup-cancelled");
 
   async function refresh() {
     if (saving) return;
     const current = ++revision;
     start.hidden = true;
-    status.textContent = "Geräteidentität wird geprüft …";
+    status.textContent = t("devices.checkingIdentity");
     try {
       const identity = await connector.deviceIdentity();
       if (current !== revision) return;
       start.hidden = identity !== "absent";
-      status.textContent = messages[identity];
+      status.textContent = identityStatusMessage(identity);
     } catch {
-      if (current === revision) status.textContent = "Geräteidentität konnte nicht geprüft werden.";
+      if (current === revision) status.textContent = t("devices.identityCheckFailed");
     }
   }
 
@@ -44,7 +43,7 @@ export function bindDeviceIdentity(connector: MatrixConnector) {
   function requestPassword() {
     if (!dialog.open || form.closest<HTMLElement>("section")?.hidden) throw cancelled;
     form.hidden = false;
-    status.textContent = "Der Homeserver verlangt dein Passwort.";
+    status.textContent = t("devices.passwordPrompt");
     password.focus();
     return new Promise<string>((resolve, reject) => { challenge = { resolve, reject }; });
   }
@@ -53,7 +52,7 @@ export function bindDeviceIdentity(connector: MatrixConnector) {
     event.preventDefault();
     const value = password.value;
     endChallenge()?.resolve(value);
-    status.textContent = "Geräteidentität wird eingerichtet …";
+    status.textContent = t("devices.settingUpIdentity");
   };
   cancel.onclick = () => endChallenge()?.reject(cancelled);
   dialog.addEventListener("close", () => endChallenge()?.reject(cancelled));
@@ -68,12 +67,12 @@ export function bindDeviceIdentity(connector: MatrixConnector) {
     saving = true;
     ++revision;
     start.hidden = true;
-    status.textContent = "Geräteidentität wird eingerichtet …";
+    status.textContent = t("devices.settingUpIdentity");
     let failure: string | undefined;
     try {
       await connector.setupDeviceIdentity(requestPassword);
     } catch (error) {
-      failure = error === cancelled ? "Einrichtung abgebrochen." : "Einrichtung fehlgeschlagen. Bestätigung und Verbindung prüfen.";
+      failure = error === cancelled ? t("devices.setupCancelled") : t("devices.setupFailed");
     } finally {
       saving = false;
       await refresh();

@@ -1,6 +1,21 @@
 import type { Conversation } from "./connector";
+import { t } from "./i18n";
 import type { Platform } from "./platform";
-import type { Preferences } from "./preferences";
+import type { NotificationMode, Preferences } from "./preferences";
+
+export const notificationProfiles = {
+  all: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: false },
+  mentions: { desktopNotifications: "mentions", notificationSound: true, quietHoursEnabled: false },
+  focus: { desktopNotifications: "mentions", notificationSound: false, quietHoursEnabled: false },
+  quiet: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: true },
+} as const satisfies Record<string, Pick<Preferences, "desktopNotifications" | "notificationSound" | "quietHoursEnabled">>;
+
+export type RoomNotificationRule = { mode?: NotificationMode; mutedUntil?: number };
+
+export function roomNotificationMode(globalMode: NotificationMode, rule?: RoomNotificationRule, now = Date.now()): NotificationMode {
+  if ((rule?.mutedUntil ?? 0) > now) return "off";
+  return rule?.mode ?? globalMode;
+}
 
 export function parseClockMinutes(value: string): number | undefined {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
@@ -17,7 +32,8 @@ export function isWithinQuietHours(nowMinutes: number, start: string, end: strin
     : (nowMinutes >= startMin || nowMinutes < endMin);
 }
 
-export function playNotificationChime() {
+export function playNotificationChime(volume = 1) {
+  if (volume <= 0) return;
   try {
     const AudioCtx = globalThis.AudioContext || (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
@@ -29,7 +45,7 @@ export function playNotificationChime() {
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, now + offset);
       gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + offset + 0.02);
+      gain.gain.linearRampToValueAtTime(0.08 * volume, now + offset + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -57,10 +73,15 @@ export class NotificationTracker {
     prefs: Preferences,
     platform: Platform,
     now = new Date(),
+    rules: Readonly<Record<string, RoomNotificationRule>> = {},
+    locked = false,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
-    const unreadTotal = roomList.reduce((sum, room) => sum + (muted.has(room.id) ? 0 : room.unread), 0);
+    const modeFor = (roomId: string) => muted.has(roomId) ? "off" :
+      roomNotificationMode(prefs.desktopNotifications, rules[roomId], now.getTime());
+    const unreadTotal = roomList.reduce((sum, room) =>
+      sum + (muted.has(room.id) || (rules[room.id]?.mutedUntil ?? 0) > now.getTime() ? 0 : room.unread), 0);
     if (unreadTotal !== this.lastBadge) {
       this.lastBadge = unreadTotal;
       void platform.setBadge?.(unreadTotal);
@@ -72,17 +93,17 @@ export class NotificationTracker {
       this.primed = true;
       return;
     }
-    const mode = prefs.desktopNotifications;
+    const shortAccounts = Array.from(accounts, (id) => id.split(":")[0]);
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
     const quiet = prefs.quietHoursEnabled && isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);
     let chimed = false;
     for (const room of roomList) {
-      const shortAccounts = Array.from(accounts).map((id) => id.split(":")[0]);
+      const mode = modeFor(room.id);
       for (const message of room.messages) {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
-        if (mode === "off" || quiet || document.hasFocus() || room.invited || muted.has(room.id) ||
+        if (locked || mode === "off" || quiet || document.hasFocus() || room.invited ||
             accounts.has(message.sender) || message.missingKeys) continue;
         if (mode === "mentions") {
           const mentioned = Array.from(accounts).some((id) => message.body.includes(id)) ||
@@ -90,11 +111,11 @@ export class NotificationTracker {
           if (!mentioned) continue;
         }
         const preview = prefs.notificationPreview === false
-          ? "Neue Nachricht"
-          : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || "Neue Nachricht";
+          ? t("notifications.newMessage")
+          : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || t("notifications.newMessage");
         if (prefs.notificationSound && !chimed) {
           chimed = true;
-          playNotificationChime();
+          playNotificationChime(prefs.notificationVolume / 100);
         }
         void platform.notify?.(room.name, preview, room.id);
       }

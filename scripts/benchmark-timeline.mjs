@@ -7,6 +7,21 @@ import { _electron } from "@playwright/test";
 const sizes = [100, 1000, 5000];
 const check = process.argv.includes("--check");
 const profileWorkloads = process.argv.includes("--profile");
+const memoryArgument = process.argv.find((argument) => argument.startsWith("--memory="));
+const memoryWorkload = memoryArgument?.slice("--memory=".length);
+if (memoryArgument && !["idle", "switch", "scroll", "combined"].includes(memoryWorkload)) {
+  throw new Error("Use --memory=idle, --memory=switch, --memory=scroll, or --memory=combined");
+}
+const syncArgument = process.argv.find((argument) => argument.startsWith("--sync="))?.slice("--sync=".length) ?? "on";
+if (!["on", "off"].includes(syncArgument)) throw new Error("Use --sync=on or --sync=off");
+const cooldownArgument = process.argv.find((argument) => argument.startsWith("--cooldown="));
+const cooldownSeconds = cooldownArgument ? Number(cooldownArgument.slice("--cooldown=".length)) : 0;
+if (!Number.isInteger(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 600) {
+  throw new Error("Use --cooldown=<0-600 seconds>");
+}
+// With --sync=off the incremental long-poll is held open after the initial sync, so the
+// renderer receives no further sync traffic. This isolates the mock sync as a memory factor.
+let syncHeld = false;
 let offline = false;
 const user = "@benchmark:koalachat.test";
 const roomId = (size) => `!benchmark-${size}:koalachat.test`;
@@ -41,7 +56,8 @@ const cors = {
 };
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
-  request.resume();
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
   const reply = (body, status = 200) => {
     if (!response.destroyed) response.writeHead(status, cors).end(JSON.stringify(body));
   };
@@ -52,9 +68,14 @@ const server = createServer(async (request, response) => {
   if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
   if (url.pathname.endsWith("/pushrules/") || url.pathname.endsWith("/pushrules")) return reply({ global: {} });
   if (url.pathname.endsWith("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
-  if (url.pathname.endsWith("/keys/query")) return reply({ device_keys: {}, failures: {} });
+  if (url.pathname.endsWith("/keys/query")) {
+    // Answer for every queried user, as a homeserver does; omitting them keeps the users outdated.
+    const queried = Object.keys(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").device_keys ?? {});
+    return reply({ device_keys: Object.fromEntries(queried.map((id) => [id, {}])), failures: {} });
+  }
   if (url.pathname.endsWith("/sync")) {
     const since = url.searchParams.get("since");
+    if (since && syncHeld) return;
     if (since) {
       const poll = setTimeout(() => reply({ next_batch: "benchmark" }), 1200);
       response.on("close", () => clearTimeout(poll));
@@ -131,6 +152,50 @@ try {
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
     await page.locator(`#rooms button[data-room-id="${roomId(5000)}"]`).click();
     await original.waitFor();
+  }
+  if (memoryWorkload) {
+    await page.locator(`#rooms button[data-room-id="${roomId(5000)}"]`).click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Performance.enable");
+    syncHeld = syncArgument === "off";
+    const samples = [];
+    const sample = async (label) => {
+      await cdp.send("HeapProfiler.collectGarbage");
+      const { metrics } = await cdp.send("Performance.getMetrics");
+      const dom = await cdp.send("Memory.getDOMCounters");
+      const processes = await desktop.evaluate(({ app }) => app.getAppMetrics().map(({ type, memory }) => ({
+        type, workingSetKiB: memory.workingSetSize, privateKiB: memory.privateBytes ?? null,
+      })));
+      samples.push({
+        ...label, ...dom,
+        jsHeapBytes: metrics.find(({ name }) => name === "JSHeapUsedSize").value, processes,
+      });
+    };
+    const rounds = 20;
+    const cyclesPerRound = 24;
+    for (let round = 0; round <= rounds; round++) {
+      if (round > 0) await page.evaluate(async ({ ids, cycles, switchRooms, scroll }) => {
+        const afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const timeline = document.querySelector("#timeline");
+        for (let i = 0; i < cycles; i++) {
+          if (switchRooms) document.querySelector(`#rooms button[data-room-id="${ids[i % ids.length]}"]`).click();
+          await afterPaint();
+          if (scroll) timeline.scrollTop = i % 2 ? 0 : 2000;
+          await afterPaint();
+        }
+      }, {
+        ids: sizes.map(roomId), cycles: cyclesPerRound,
+        switchRooms: memoryWorkload === "switch" || memoryWorkload === "combined",
+        scroll: memoryWorkload === "scroll" || memoryWorkload === "combined",
+      });
+      await sample({ cycles: round * cyclesPerRound });
+    }
+    for (let elapsed = 5; elapsed <= cooldownSeconds; elapsed += 5) {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await sample({ cycles: rounds * cyclesPerRound, cooldownSeconds: elapsed });
+    }
+    console.log(JSON.stringify({ memoryWorkload, sync: syncArgument, cooldownSeconds, samples }));
+    await cdp.detach();
   }
   if (profileWorkloads) {
     const samples = await page.evaluate(async () => {

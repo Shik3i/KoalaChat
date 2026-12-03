@@ -1,7 +1,7 @@
 import type { Connector, Conversation, Message } from "./connector";
-import { safeHtml } from "./format";
-import { format } from "./format";
-import { forkLlmThread, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmThread, type LlmVaultData, type RoomAiHostConfig } from "./llm";
+import { format, safeHtml } from "./format";
+import { getLocale, t } from "./i18n";
+import { forkLlmThread, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig } from "./llm";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
 type StreamTarget = {
@@ -11,16 +11,17 @@ type StreamTarget = {
   buffer: string;
 };
 
-const endpointPresets = {
-  hermes: { name: "Hermes / OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "nousresearch/hermes-3-llama-3.1-70b" },
-  ollama: { name: "Ollama Lokal", baseUrl: "http://127.0.0.1:11434/v1", model: "" },
-  lmstudio: { name: "LM Studio Lokal", baseUrl: "http://127.0.0.1:1234/v1", model: "" },
-  custom: { name: "Eigener Endpunkt", baseUrl: "", model: "" },
-} as const;
+function getEndpointPreset(key: "hermes" | "ollama" | "lmstudio" | "custom") {
+  if (key === "hermes") return { name: t("ai.presetHermes"), baseUrl: "https://openrouter.ai/api/v1", model: "nousresearch/hermes-3-llama-3.1-70b" };
+  if (key === "ollama") return { name: t("ai.presetOllama"), baseUrl: "http://127.0.0.1:11434/v1", model: "" };
+  if (key === "lmstudio") return { name: t("ai.presetLmStudioFull"), baseUrl: "http://127.0.0.1:1234/v1", model: "" };
+  return { name: t("ai.presetCustom"), baseUrl: "", model: "" };
+}
 
 export type LlmController = {
   load(llmKey: string): Promise<void>;
   hasProfiles(): boolean;
+  hasTranscriptionProfile(): boolean;
   profiles(): PublicLlmProfile[];
   threads(): LlmThread[];
   activeThreadId(): string | undefined;
@@ -30,7 +31,7 @@ export type LlmController = {
   renderWorkspace(): void;
   openWithContext(title: string, prompt: string): Promise<void>;
   runQuickAssist(prompt: string, onUpdate: (text: string, done: boolean, error?: string) => void): Promise<void>;
-  transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string>;
+  transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined>;
   getRoomHostConfig(roomId: string): RoomAiHostConfig | undefined;
   setRoomHostConfig(roomId: string, config: RoomAiHostConfig): Promise<void>;
   handleRoomHostTrigger(room: Conversation, triggerMsg: Message, owner: Connector): Promise<void>;
@@ -49,7 +50,9 @@ export function createLlmController(opts: {
   let profiles: PublicLlmProfile[] = [];
   let streamingThreadId = "";
   let streamingRequestId = "";
+  let renderedMessages: { list: HTMLElement; threadId: string; locale: string; entries: LlmMessage[] } | undefined;
   const activeStreams = new Map<string, StreamTarget>();
+  let loadGeneration = 0;
   const processedHostEvents = new Set<string>();
   const lastRoomHostTrigger = new Map<string, number>();
 
@@ -78,7 +81,7 @@ export function createLlmController(opts: {
     if (!thread && profiles.length) {
       thread = {
         id: crypto.randomUUID(),
-        title: "Neuer KI-Chat",
+        title: t("ai.newChat"),
         profileId: vaultData.activeProfileId || profiles[0].id,
         updatedAt: Date.now(),
         messages: [],
@@ -102,7 +105,7 @@ export function createLlmController(opts: {
     overrides?: { maxTokens?: number },
   ): string => {
     if (!opts.platform.llmStream) {
-      callbacks.onError("KI-Streaming ist nur in der Desktop-App verfügbar.");
+      callbacks.onError(t("ai.desktopRequiredStream"));
       return "";
     }
     const requestId = crypto.randomUUID();
@@ -115,7 +118,7 @@ export function createLlmController(opts: {
       maxTokens: overrides?.maxTokens ?? profile.maxTokens,
     }).catch((err) => {
       if (activeStreams.delete(requestId)) {
-        callbacks.onError(err instanceof Error ? err.message : "KI-Anfrage fehlgeschlagen.");
+        callbacks.onError(err instanceof Error ? err.message : t("ai.requestFailed"));
       }
     });
     return requestId;
@@ -125,12 +128,12 @@ export function createLlmController(opts: {
     const profile = resolveProfile(thread.profileId);
     if (!profile || !profile.model) {
       openSettingsDialog();
-      opts.status("Bitte zuerst einen KI-Endpunkt und ein Modell konfigurieren.");
+      opts.status(t("ai.configureFirstError"));
       return;
     }
     const clean = userText.trim();
     if (!clean || streamingThreadId) return;
-    if (!thread.messages.length && thread.title === "Neuer KI-Chat") {
+    if (!thread.messages.length && (thread.title === "Neuer KI-Chat" || thread.title === "New AI chat" || thread.title === t("ai.newChat"))) {
       thread.title = clean.replace(/\s+/gu, " ").slice(0, 48);
     }
     thread.updatedAt = Date.now();
@@ -141,7 +144,7 @@ export function createLlmController(opts: {
       content: "",
       timestamp: Date.now(),
       model: `${profile.name} (${profile.model})`,
-      stats: "Schreibt …",
+      stats: t("ai.writingStats"),
     };
     thread.messages.push(assistantMsg);
     vaultData.activeThreadId = thread.id;
@@ -171,10 +174,10 @@ export function createLlmController(opts: {
       onDone: (full, durationMs) => {
         streamingThreadId = "";
         streamingRequestId = "";
-        assistantMsg.content = full || "*(Keine Antwort erhalten)*";
+        assistantMsg.content = full || t("ai.noAnswer");
         const sec = Math.max(0.1, durationMs / 1000);
         const approxTokens = Math.max(1, Math.round(assistantMsg.content.length / 4));
-        assistantMsg.stats = `${approxTokens} tok · ${(approxTokens / sec).toFixed(1)} tok/s`;
+        assistantMsg.stats = t("ai.tokPerSec", { tokens: approxTokens, rate: (approxTokens / sec).toFixed(1) });
         thread.updatedAt = Date.now();
         void persistVault();
         renderWorkspace();
@@ -185,7 +188,7 @@ export function createLlmController(opts: {
         assistantMsg.content = assistantMsg.content
           ? `${assistantMsg.content}\n\n⚠ ${err}`
           : `⚠ ${err}`;
-        assistantMsg.stats = "Fehler";
+        assistantMsg.stats = t("ai.errorStat");
         void persistVault();
         renderWorkspace();
       },
@@ -218,7 +221,7 @@ export function createLlmController(opts: {
       nameInput.value = p?.name ?? "";
       urlInput.value = p?.baseUrl ?? "";
       keyInput.value = "";
-      keyInput.placeholder = p?.hasApiKey ? "Gespeichert (leer lassen zum Behalten)" : "Optionaler Bearer API-Key";
+      keyInput.placeholder = p?.hasApiKey ? t("ai.apiKeySavedPlaceholder") : t("ai.apiKeyPlaceholder");
       clearKeyBtn.hidden = !p?.hasApiKey;
       modelInput.value = p?.model ?? "";
       whisperInput.value = p?.transcriptionModel ?? "";
@@ -232,17 +235,17 @@ export function createLlmController(opts: {
       listEl.replaceChildren(...profiles.map((p) => {
         const li = document.createElement("li");
         const label = document.createElement("span");
-        label.textContent = `${p.name} · ${p.model || "(kein Modell)"}`;
+        label.textContent = `${p.name} · ${p.model || t("ai.noModelLabel")}`;
         const actions = document.createElement("div");
         actions.className = "member-actions";
         const edit = document.createElement("button");
         edit.type = "button";
-        edit.textContent = "Bearbeiten";
+        edit.textContent = t("common.edit");
         edit.onclick = () => fillForm(p);
         const del = document.createElement("button");
         del.type = "button";
         del.className = "danger";
-        del.textContent = "Löschen";
+        del.textContent = t("common.delete");
         del.onclick = async () => {
           if (!opts.platform.llmDeleteProfile) return;
           profiles = await opts.platform.llmDeleteProfile(p.id);
@@ -258,21 +261,20 @@ export function createLlmController(opts: {
 
     for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-llm-preset]")) {
       btn.onclick = () => {
-        const key = btn.dataset.llmPreset as keyof typeof endpointPresets;
-        const preset = endpointPresets[key];
-        if (!preset) return;
+        const key = btn.dataset.llmPreset as "hermes" | "ollama" | "lmstudio" | "custom";
+        const preset = getEndpointPreset(key);
         fillForm();
         nameInput.value = preset.name;
         urlInput.value = preset.baseUrl;
         modelInput.value = preset.model;
-        statusEl.textContent = `Vorlage „${preset.name}“ übernommen.`;
+        statusEl.textContent = t("ai.presetApplied", { name: preset.name });
       };
     }
 
     fetchModelsBtn.onclick = async () => {
       if (!opts.platform.llmFetchModels) return;
       fetchModelsBtn.disabled = true;
-      statusEl.textContent = "Lade Modelle …";
+      statusEl.textContent = t("ai.loadingModels");
       try {
         const list = await opts.platform.llmFetchModels({
           profileId: editingProfileId || undefined,
@@ -280,16 +282,16 @@ export function createLlmController(opts: {
           apiKey: keyInput.value.trim() || undefined,
         });
         if (!list.length) {
-          statusEl.textContent = "Keine Modelle vom Endpunkt gemeldet.";
+          statusEl.textContent = t("ai.noModelsReported");
           return;
         }
         modelSelect.replaceChildren(...list.map((id) => new Option(id, id)));
         modelSelect.hidden = false;
         if (!modelInput.value.trim()) modelInput.value = list[0];
         modelSelect.value = list.includes(modelInput.value) ? modelInput.value : list[0];
-        statusEl.textContent = `${list.length} Modelle geladen.`;
+        statusEl.textContent = t("ai.modelsLoaded", { count: list.length });
       } catch (err) {
-        statusEl.textContent = err instanceof Error ? err.message : "Modelle konnten nicht geladen werden.";
+        statusEl.textContent = err instanceof Error ? err.message : t("ai.modelsLoadFailed");
       } finally {
         fetchModelsBtn.disabled = false;
       }
@@ -313,19 +315,19 @@ export function createLlmController(opts: {
       });
       fillForm(profiles.find((p) => p.id === editingProfileId));
       renderProfileList();
-      statusEl.textContent = "API-Key aus Tresor entfernt.";
+      statusEl.textContent = t("ai.keyRemoved");
     };
 
     form.onsubmit = async (event) => {
       event.preventDefault();
       if (!opts.platform.llmSaveProfile) {
-        statusEl.textContent = "Desktop-Bridge erforderlich.";
+        statusEl.textContent = t("ai.desktopRequiredBridge");
         return;
       }
       try {
         profiles = await opts.platform.llmSaveProfile({
           id: editingProfileId || undefined,
-          name: nameInput.value.trim() || "KI-Endpunkt",
+          name: nameInput.value.trim() || t("ai.defaultEndpointName"),
           baseUrl: urlInput.value.trim(),
           apiKey: keyInput.value.trim() || undefined,
           model: modelInput.value.trim(),
@@ -340,9 +342,9 @@ export function createLlmController(opts: {
         renderProfileList();
         await persistVault();
         renderWorkspace();
-        statusEl.textContent = "KI-Endpunkt verschlüsselt gespeichert.";
+        statusEl.textContent = t("ai.endpointSaved");
       } catch (err) {
-        statusEl.textContent = err instanceof Error ? err.message : "Speichern fehlgeschlagen.";
+        statusEl.textContent = err instanceof Error ? err.message : t("ai.endpointSaveFailed");
       }
     };
 
@@ -357,12 +359,12 @@ export function createLlmController(opts: {
     newBtn.type = "button";
     newBtn.id = "ai-new-thread";
     newBtn.className = "primary";
-    newBtn.textContent = "+ Neuer KI-Chat";
+    newBtn.textContent = t("ai.newChatBtn");
     newBtn.onclick = () => {
       const profile = resolveProfile();
       const thread: LlmThread = {
         id: crypto.randomUUID(),
-        title: "Neuer KI-Chat",
+        title: t("ai.newChat"),
         profileId: profile?.id ?? "",
         updatedAt: Date.now(),
         messages: [],
@@ -375,7 +377,7 @@ export function createLlmController(opts: {
     const cfgBtn = document.createElement("button");
     cfgBtn.type = "button";
     cfgBtn.id = "open-llm-settings";
-    cfgBtn.textContent = `Endpunkte verwalten (${profiles.length})`;
+    cfgBtn.textContent = t("ai.manageEndpoints", { count: profiles.length });
     cfgBtn.onclick = openSettingsDialog;
     const controls = document.createElement("div");
     controls.className = "dialog-form";
@@ -393,7 +395,7 @@ export function createLlmController(opts: {
       title.textContent = thread.title;
       const cap = document.createElement("span");
       cap.className = "entry-caption";
-      cap.textContent = thread.messages.at(-1)?.content.replace(/\s+/gu, " ").slice(0, 72) || "Noch keine Nachrichten";
+      cap.textContent = thread.messages.at(-1)?.content.replace(/\s+/gu, " ").slice(0, 72) || t("sidebar.noMessagesCaption");
       text.append(title, cap);
       btn.append(text);
       btn.onclick = () => {
@@ -421,11 +423,15 @@ export function createLlmController(opts: {
     const delThreadBtn = document.getElementById("ai-delete-thread") as HTMLButtonElement;
 
     const thread = ensureThread();
-    profileSelect.replaceChildren(
-      ...(profiles.length
-        ? profiles.map((p) => new Option(`${p.name} · ${p.model || "?"}`, p.id))
-        : [new Option("Kein Endpunkt konfiguriert", "")]),
-    );
+    const profileOptions = profiles.length
+      ? profiles.map((p) => ({ value: p.id, label: `${p.name} · ${p.model || "?"}` }))
+      : [{ value: "", label: t("ai.noProfileOption") }];
+    if (profileSelect.options.length !== profileOptions.length || profileOptions.some(({ value, label }, index) => {
+      const option = profileSelect.options[index];
+      return option?.value !== value || option.text !== label;
+    })) {
+      profileSelect.replaceChildren(...profileOptions.map(({ value, label }) => new Option(label, value)));
+    }
     const activeProfile = resolveProfile(thread?.profileId);
     if (activeProfile) profileSelect.value = activeProfile.id;
     profileSelect.onchange = () => {
@@ -452,39 +458,37 @@ export function createLlmController(opts: {
     exportBtn.onclick = () => {
       if (!thread) return;
       const md = `# ${thread.title}\n\n` + thread.messages.map((m) =>
-        `## ${m.role === "user" ? "Du" : m.model || "KI"}\n\n${m.content}`,
+        `## ${m.role === "user" ? t("common.you") : m.model || t("common.aiShort")}\n\n${m.content}`,
       ).join("\n\n---\n\n");
       void opts.platform.download(`${thread.title.replace(/[^\w-]+/gu, "_")}.md`, new TextEncoder().encode(md));
     };
 
     if (!profiles.length) {
+      renderedMessages = undefined;
       const box = document.createElement("div");
       box.className = "ai-welcome";
       const h = document.createElement("h2");
-      h.textContent = "Eigener KI-Workspace (Hermes / Ollama / OpenAI)";
+      h.textContent = t("ai.welcomeTitle");
       const p = document.createElement("p");
-      p.textContent = "Verbinde deinen eigenen OpenAI-kompatiblen Endpunkt. API-Keys werden ausschließlich im verschlüsselten Tresor im Desktop-Main-Prozess gespeichert.";
+      p.textContent = t("ai.welcomeDesc");
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "primary";
-      btn.textContent = "KI-Endpunkt konfigurieren";
+      btn.textContent = t("ai.configureEndpoint");
       btn.onclick = openSettingsDialog;
       box.append(h, p, btn);
       msgList.replaceChildren(box);
     } else if (!thread || !thread.messages.length) {
+      renderedMessages = undefined;
       const box = document.createElement("div");
       box.className = "ai-welcome";
       const h = document.createElement("h2");
-      h.textContent = activeProfile?.name || "KI-Chat";
+      h.textContent = activeProfile?.name || t("ai.welcomeChatFallback");
       const p = document.createElement("p");
-      p.textContent = "Starte eine lokale/private Unterhaltung oder nutze eine Schnellvorlage:";
+      p.textContent = t("ai.welcomeStartHint");
       const chips = document.createElement("div");
       chips.className = "ai-welcome-chips";
-      for (const sample of [
-        "Erkläre mir ein komplexes Konzept kurz und präzise.",
-        "Schreibe ein sauberes TypeScript-Beispiel mit Tests.",
-        "Fasse folgenden Text strukturiert zusammen:",
-      ]) {
+      for (const sample of [t("ai.sample1"), t("ai.sample2"), t("ai.sample3")]) {
         const chip = document.createElement("button");
         chip.type = "button";
         chip.textContent = sample;
@@ -496,14 +500,23 @@ export function createLlmController(opts: {
       }
       box.append(h, p, chips);
       msgList.replaceChildren(box);
-    } else {
+    } else if (renderedMessages?.list !== msgList || renderedMessages.threadId !== thread.id ||
+        renderedMessages.locale !== getLocale() || renderedMessages.entries.length !== thread.messages.length ||
+        thread.messages.some(({ id, role, content, stats, model }, index) => {
+          const previous = renderedMessages?.entries[index];
+          return previous?.id !== id || previous.role !== role || previous.content !== content ||
+            previous.stats !== stats || previous.model !== model;
+        })) {
+      const scrollTop = msgList.scrollTop;
+      const followNewest = renderedMessages?.threadId !== thread.id ||
+        msgList.scrollHeight - scrollTop - msgList.clientHeight < 48;
       msgList.replaceChildren(...thread.messages.map((m) => {
         const card = document.createElement("article");
         card.className = `ai-msg ${m.role}`;
         const meta = document.createElement("div");
         meta.className = "ai-msg-meta";
         const author = document.createElement("strong");
-        author.textContent = m.role === "user" ? "Du" : (m.model || "KI");
+        author.textContent = m.role === "user" ? t("common.you") : (m.model || t("common.aiShort"));
         meta.append(author);
         if (m.stats) {
           const stat = document.createElement("span");
@@ -519,7 +532,7 @@ export function createLlmController(opts: {
             details.className = "ai-think-block";
             if (parsed.thinking) details.open = true;
             const summary = document.createElement("summary");
-            summary.textContent = parsed.thinking ? "Denkprozess läuft …" : "Gedankengang anzeigen";
+            summary.textContent = parsed.thinking ? t("ai.thinking") : t("ai.showThought");
             const body = document.createElement("div");
             body.className = "ai-think-body";
             body.textContent = parsed.reasoning;
@@ -536,11 +549,11 @@ export function createLlmController(opts: {
           actions.className = "ai-msg-actions";
           const copyBtn = document.createElement("button");
           copyBtn.type = "button";
-          copyBtn.textContent = "Kopieren";
+          copyBtn.textContent = t("common.copy");
           copyBtn.onclick = () => void opts.platform.copy(parsed.answer || m.content);
           const forkBtn = document.createElement("button");
           forkBtn.type = "button";
-          forkBtn.textContent = "Ab hier verzweigen";
+          forkBtn.textContent = t("ai.forkHere");
           forkBtn.onclick = () => {
             const forked = forkLlmThread(thread, m.id);
             vaultData.threads.unshift(forked);
@@ -550,7 +563,7 @@ export function createLlmController(opts: {
           };
           const shareBtn = document.createElement("button");
           shareBtn.type = "button";
-          shareBtn.textContent = "In Matrix-Raum teilen";
+          shareBtn.textContent = t("ai.shareToRoom");
           shareBtn.onclick = () => void opts.shareToRoom(parsed.answer || m.content);
           actions.append(copyBtn, forkBtn, shareBtn);
           card.append(actions);
@@ -562,7 +575,8 @@ export function createLlmController(opts: {
         }
         return card;
       }));
-      msgList.scrollTop = msgList.scrollHeight;
+      renderedMessages = { list: msgList, threadId: thread.id, locale: getLocale(), entries: thread.messages.map((entry) => ({ ...entry })) };
+      msgList.scrollTop = followNewest ? msgList.scrollHeight : scrollTop;
     }
 
     form.onsubmit = (event) => {
@@ -587,15 +601,18 @@ export function createLlmController(opts: {
 
   return {
     async load(llmKey: string) {
+      const generation = ++loadGeneration;
       vaultKey = llmKey;
       const [rawVault, loadedProfiles] = await Promise.all([
         opts.platform.load(llmKey).catch(() => null),
         opts.platform.llmListProfiles?.().catch(() => []) ?? Promise.resolve([]),
       ]);
+      if (generation !== loadGeneration) return;
       vaultData = parseLlmVaultData(rawVault);
       profiles = loadedProfiles;
     },
     hasProfiles: () => profiles.length > 0 && profiles.some((p) => Boolean(p.model)),
+    hasTranscriptionProfile: () => Boolean(resolveProfile()?.transcriptionModel),
     profiles: () => profiles.slice(),
     threads: () => vaultData.threads.slice(),
     activeThreadId: () => vaultData.activeThreadId,
@@ -615,7 +632,7 @@ export function createLlmController(opts: {
       }
       const thread: LlmThread = {
         id: crypto.randomUUID(),
-        title: title.slice(0, 80) || "KI-Analyse",
+        title: title.slice(0, 80) || t("ai.analysisTitle"),
         profileId: profile.id,
         updatedAt: Date.now(),
         messages: [],
@@ -629,7 +646,7 @@ export function createLlmController(opts: {
     async runQuickAssist(prompt: string, onUpdate: (text: string, done: boolean, error?: string) => void) {
       const profile = resolveProfile();
       if (!profile || !profile.model) {
-        onUpdate("", true, "Kein KI-Endpunkt mit Modell konfiguriert.");
+        onUpdate("", true, t("ai.noEndpointModelError"));
         openSettingsDialog();
         return;
       }
@@ -643,11 +660,14 @@ export function createLlmController(opts: {
         onError: (err) => onUpdate("", true, err),
       });
     },
-    async transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string> {
+    async transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined> {
       const profile = resolveProfile();
       if (!profile || !opts.platform.llmTranscribe) {
-        throw new Error("Bitte zuerst einen KI-Endpunkt für Transkription konfigurieren.");
+        throw new Error(t("ai.configureTranscribeError"));
       }
+      const { hostname, origin } = new URL(profile.baseUrl);
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname) &&
+          !window.confirm(t("ai.confirmExternalTranscription", { origin }))) return;
       const res = await opts.platform.llmTranscribe({
         profileId: profile.id,
         audioBytes: bytes,
@@ -668,7 +688,7 @@ export function createLlmController(opts: {
       if (owner.ignoredUsers?.().includes(triggerMsg.sender)) return;
       if (processedHostEvents.has(triggerMsg.id)) return;
       const body = triggerMsg.body.trim();
-      const match = /^(?:@ki\b:?|\/ki\b)\s*([\s\S]+)$/iu.exec(body);
+      const match = /^(?:@(?:ki|ai)\b:?|\/(?:ki|ai)\b)\s*([\s\S]+)$/iu.exec(body);
       if (!match) return;
       const now = Date.now();
       const last = lastRoomHostTrigger.get(room.id) ?? 0;
@@ -676,7 +696,9 @@ export function createLlmController(opts: {
       const profile = resolveProfile(cfg.profileId);
       if (!profile || !profile.model) return;
       processedHostEvents.add(triggerMsg.id);
+      lastRoomHostTrigger.delete(room.id);
       lastRoomHostTrigger.set(room.id, now);
+      if (lastRoomHostTrigger.size > 400) lastRoomHostTrigger.delete(lastRoomHostTrigger.keys().next().value!);
       if (processedHostEvents.size > 400) processedHostEvents.delete(processedHostEvents.values().next().value!);
 
       const recentContext = room.messages
@@ -687,13 +709,15 @@ export function createLlmController(opts: {
       const messages: LlmChatMessage[] = [
         {
           role: "system",
-          content: (profile.systemPrompt ? profile.systemPrompt + "\n\n" : "") +
-            "Du antwortest als geteilter KI-Assistent in einem Ende-zu-Ende-verschlüsselten Matrix-Gruppenchat. Antworte präzise auf Deutsch.",
+          content: (profile.systemPrompt ? profile.systemPrompt + "\n\n" : "") + t("ai.roomAssistantSystemPrompt"),
         },
         {
           role: "user",
-          content: (recentContext ? `Letzter Chatkontext:\n${recentContext}\n\n` : "") +
-            `Frage von ${triggerMsg.senderName || triggerMsg.sender}:\n${match[1].trim()}`,
+          content: (recentContext ? t("ai.roomAssistantContextPrefix", { context: recentContext }) : "") +
+            t("ai.roomAssistantQuestionPrefix", {
+              sender: triggerMsg.senderName || triggerMsg.sender,
+              question: match[1].trim(),
+            }),
         },
       ];
       await new Promise<void>((resolve) => {
@@ -716,6 +740,9 @@ export function createLlmController(opts: {
       });
     },
     reset() {
+      loadGeneration++;
+      processedHostEvents.clear();
+      lastRoomHostTrigger.clear();
       for (const id of activeStreams.keys()) void opts.platform.llmAbort?.(id);
       activeStreams.clear();
       streamingThreadId = "";
@@ -723,6 +750,8 @@ export function createLlmController(opts: {
       vaultKey = "";
       vaultData = { threads: [], hostRooms: {} };
       profiles = [];
+      renderedMessages?.list.replaceChildren();
+      renderedMessages = undefined;
     },
   };
 }

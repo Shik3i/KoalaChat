@@ -36,6 +36,24 @@ export type LlmStreamEvent =
   | { requestId: string; type: "error"; error: string };
 
 export interface Platform {
+  whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
+  installWhisper?(): Promise<void>;
+  enableWhisper?(enabled: boolean): Promise<void>;
+  transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt"): Promise<string>;
+  cancelWhisper?(): Promise<void>;
+  uninstallWhisper?(): Promise<void>;
+  ocrStatus?(): Promise<{ installed: boolean; enabled: boolean; size: number; version: string }>;
+  installOcr?(): Promise<void>;
+  enableOcr?(enabled: boolean): Promise<void>;
+  uninstallOcr?(): Promise<void>;
+  canUpdateExtensions?(): Promise<boolean>;
+  updateExtensions?(): Promise<boolean>;
+  cancelExtensionInstall?(id: "whisper" | "ocr"): Promise<void>;
+  onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr", received: number, total: number) => void): void;
+  profileProtectionStatus?(): Promise<{ enabled: boolean; locked: boolean }>;
+  enableProfileProtection?(passphrase: string, recoveryCode: string): Promise<void>;
+  unlockProfile?(credential: string, recovery: boolean): Promise<boolean>;
+  lockProfile?(): Promise<void>;
   load(key: string): Promise<string | null>;
   save(key: string, value: string): Promise<void>;
   login(server: string, user: string, password: string): Promise<Session>;
@@ -45,13 +63,13 @@ export interface Platform {
   copy(value: string): Promise<void>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
-  downloadMedia?(url: string): Promise<Uint8Array>;
+  downloadMedia?(url: string, userId: string, deviceId: string): Promise<Uint8Array>;
   listExtraSessions?(): Promise<Session[]>;
   addExtraSession?(server: string, user: string, password: string): Promise<Session>;
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
   onOpenRoom?(handler: (roomId: string) => void): void;
-  configureDesktop?(config: { closeToTray: boolean; launchAtLogin?: boolean; startMinimized?: boolean }): Promise<void>;
+  configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
   setBadge?(count: number): Promise<void>;
   loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean }>;
   loginSso?(server: string): Promise<Session>;

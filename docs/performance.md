@@ -44,7 +44,9 @@ node scripts/benchmark-timeline.mjs --profile
 
 Der verschlüsselte Timeline-Cache belegte 54.729 Byte. Ein Offline-Neustart vom Prozessstart bis zur sichtbaren Cache-Anzeige dauerte 670,5 ms.
 
-## Aktuelle Audit-Messung (2. Dezember 2026, mit Code-Splitting, LLM-Workspace & Motion-System)
+## Audit-Messung vom 2. Dezember 2026 (mit Code-Splitting, LLM-Workspace & Motion-System)
+
+Spätere Speicher- und Raumwechselmessungen stehen im [Folgeaudit](desktop-followup-audit.md) und im Abschnitt [Renderer-Speicher im Leerlauf](#renderer-speicher-im-leerlauf).
 
 Gemessen nach Einführung von `vite.config.ts` Vendor-Code-Splitting (`index` Main-Bundle **299,56 kB / 88,26 kB gzip**, `image-editor` lazy `3,38 kB`), memoisiertem Keyword-Matching und dem 2026-`@starting-style`-Motion-System:
 
@@ -57,3 +59,23 @@ Gemessen nach Einführung von `vite.config.ts` Vendor-Code-Splitting (`index` Ma
 | Lokale Suche über 6.100 Nachrichten (`--profile`) | 17,20 ms | 20,60 ms | — |
 | 5-MiB-Anhang in Tresor schreiben / lesen (`--profile`) | 45,10 ms / 23,05 ms | 53,50 ms / 26,40 ms | — |
 | Gespeicherter Offline-Cache lesen (`--profile`) | **0,50 ms** | 8,40 ms | 58.261 Byte (Start: 837,8 ms) |
+
+## Renderer-Speicher im Leerlauf
+
+Stand 3. Dezember 2026, Electron 45.6.1, Windows x64. Frühere Serien zeigten wachsende private Renderer- und Browser-Bytes bei flachem JS-Heap, auch im Leerlauf. Die Gegenprobe mit gehaltenem Long-Poll (`--sync=off`) wuchs genauso, eine Probe ganz ohne CDP-Sitzung ebenfalls (bis etwa 590 MiB nach 90 s). Ursache war eine Abfrageschleife: Der Benchmark-Server beantwortete `/keys/query` ohne die angefragten Nutzer. Die Krypto-Schicht hielt sie dadurch für veraltet und fragte rund 440-mal pro Sekunde erneut.
+
+- `src/matrix.ts` drosselt `/keys/query` je Konto auf einen Burst von 10 und danach 2 Anfragen pro Sekunde. Wartende Anfragen bleiben abbrechbar. Ein fehlerhafter Homeserver erzeugt dadurch keine Lastschleife mehr. Mit dem alten Fixture blieb der Renderer bei rund 168 MiB.
+- Der Benchmark-Server antwortet jetzt für jeden angefragten Nutzer.
+- `--sync=off` hält den Long-Poll nach der ersten Synchronisierung offen. `--cooldown=<s>` misst danach alle 5 s weiter.
+
+```sh
+node scripts/benchmark-timeline.mjs --check --memory=idle --cooldown=60
+node scripts/benchmark-timeline.mjs --check --memory=combined --cooldown=60
+```
+
+| Workload | Private Bytes Renderer 0 → 96 → 480 (MiB) | Nach 60 s Ruhe | JS-Heap nach GC 96 → 480 (MiB) | DOM-Knoten |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 122,8 → 121,3 → 121,2 | 116,4 | 20,19 → 20,24 | 4.745 |
+| Combined | 121,0 → 124,4 → 133,6 | 123,1 | 20,35 → 20,66 | 4.668 |
+
+Beide Serien erreichen ein Plateau. Browser-Prozess 74–81 MiB, GPU-Prozess 101–118 MiB. Regression: `test/audit-lifecycle.spec.ts`, Drosseltest für Geräteschlüsselabfragen.

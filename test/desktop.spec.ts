@@ -486,7 +486,14 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await expect(rendered).toHaveCount(1);
 
     original = "**Übergröße 🐨**\n\n```txt\n" + "    ÄÖÜ – 🦘\n".repeat(3800) + "```\n";
-    await alice.page.locator("#draft").fill(original);
+    const oversizedDraft = alice.page.locator("#draft");
+    await expect(oversizedDraft).toBeEditable();
+    // Keep the full payload while bypassing Electron's synthetic text insertion for a multi-kilobyte paste.
+    await oversizedDraft.evaluate((textarea: HTMLTextAreaElement, value) => {
+      textarea.value = value;
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    }, original);
+    await expect(oversizedDraft).toHaveValue(original);
     await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
     await alice.page.getByLabel("Begleittext zur Textdatei (optional)").fill(caption);
     await alice.page.getByRole("button", { name: "Als Textdatei senden" }).click();
@@ -684,6 +691,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       if (process.env.KOALA_VISUAL_CHECK) {
         await alice.page.screenshot({ path: testInfo.outputPath("workspace.png") });
         await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+        await expect(dialog).toHaveCSS("opacity", "1");
         await alice.page.screenshot({ path: testInfo.outputPath("settings.png") });
         await alice.page.getByRole("button", { name: "Abbrechen" }).click();
       }

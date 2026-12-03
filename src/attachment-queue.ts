@@ -1,4 +1,5 @@
 import { attachmentLimit, type Connector, type Conversation, type Operation, type SelectedAttachment } from "./connector";
+import { t } from "./i18n";
 import type { Platform } from "./platform";
 
 type Item = {
@@ -7,9 +8,12 @@ type Item = {
 };
 export type AttachmentDrafts = Record<string, Item[]>;
 
-const stateLabels = { waiting: "Wartet", failed: "Fehlgeschlagen", sent: "Vom Server angenommen" };
 const queueBytes = 32 * 1024 * 1024;
 const queueFiles = 64;
+
+function stateLabel(state: Item["state"]): string {
+  return state === "waiting" ? t("common.waiting") : state === "failed" ? t("common.failed") : t("common.accepted");
+}
 
 export class AttachmentQueue {
   private readonly input = document.querySelector<HTMLInputElement>("#attachment-picker")!;
@@ -22,30 +26,36 @@ export class AttachmentQueue {
   private storing = false;
   private active?: { id: string; percent?: number; abortController: AbortController; committing: boolean };
   private transferInProgress = false;
-  private pickingFor?: string;
+  private pickingFor?: Conversation;
   private readonly notices = new Map<string, string>();
 
   constructor(private readonly platform: Platform, private readonly connector: Connector,
     private readonly scope: string, private readonly drafts: AttachmentDrafts,
     private readonly persist: () => Promise<void>, private readonly changed: () => void,
+    private readonly roomKey: (room: Conversation) => string,
     private readonly prepareFile?: (file: File) => Promise<File>,
     private readonly onEditImage?: (
       item: { name: string; mime: string; bytes: Uint8Array },
       saveEdited: (bytes: Uint8Array, mime: string) => Promise<void>,
     ) => Promise<void>) {
     this.pick.onclick = () => {
-      this.pickingFor = this.room?.id;
+      this.pickingFor = this.room;
       this.input.click();
     };
     this.input.onchange = () => {
       const room = this.pickingFor;
       const selection = Array.from(this.input.files ?? []);
       this.input.value = "";
-      if (room && selection.length) void this.addFiles(room, selection);
+      if (room && this.room && this.roomKey(this.room) === this.roomKey(room) && selection.length) {
+        void this.addFiles(room, selection);
+      }
     };
     this.sendAll.onclick = () => {
       const room = this.room;
-      if (room) void this.transmit(room.id, (this.drafts[room.id] ?? []).filter((item) => item.state === "waiting"));
+      if (room) {
+        const key = this.roomKey(room);
+        void this.transmit(key, (this.drafts[key] ?? []).filter((item) => item.state === "waiting"));
+      }
     };
   }
 
@@ -53,25 +63,27 @@ export class AttachmentQueue {
 
   async ingestFiles(room: string, files: File[]): Promise<void> {
     if (!files.length || this.locked || this.room?.id !== room || !this.room.canSend) return;
-    await this.addFiles(room, files);
+    await this.addFiles(this.room, files);
   }
 
   async sendVoice(room: string, file: File, durationMs: number): Promise<void> {
     if (this.busy || this.locked || this.room?.id !== room || !this.room.canSend) {
-      throw new Error("Sprachnachricht derzeit nicht sendebereit.");
+      throw new Error(t("composer.voiceNotReady"));
     }
-    if (!file.size || file.size > attachmentLimit) throw new Error("Ungültige Dateigröße.");
-    const queue = this.drafts[room] ??= [];
+    if (!file.size || file.size > attachmentLimit) throw new Error(t("composer.invalidSize"));
+    const activeRoom = this.room;
+    const key = this.roomKey(activeRoom);
+    const queue = this.drafts[key] ??= [];
     const pending = Object.values(this.drafts).flat().filter((item) => item.state !== "sent");
     const reservedBytes = pending.reduce((total, item) => total + item.operation.attachment.size, 0);
     if (pending.length >= queueFiles || reservedBytes + file.size > queueBytes) {
-      throw new Error("Die Warteschlange ist voll.");
+      throw new Error(t("composer.queueFullVoice"));
     }
     const id = crypto.randomUUID();
     const attachment = { name: file.name, mime: file.type || "audio/webm", size: file.size };
     const item: Item = {
       operation: {
-        id, room, text: "", asFile: true, markdown: false, attachment,
+        id, room, accountId: activeRoom.accountId, text: "", asFile: true, markdown: false, attachment,
         durationMs: Math.max(0, Math.round(durationMs)), isVoice: true,
       },
       state: "waiting",
@@ -91,7 +103,7 @@ export class AttachmentQueue {
       this.storing = false;
       this.changed();
     }
-    await this.transmit(room, [item]);
+    await this.transmit(key, [item]);
   }
 
   update(room: Conversation | undefined, locked: boolean) {
@@ -102,12 +114,13 @@ export class AttachmentQueue {
 
   private render() {
     const room = this.room;
-    const items = room ? this.drafts[room.id] ?? [] : [];
+    const key = room ? this.roomKey(room) : undefined;
+    const items = key ? this.drafts[key] ?? [] : [];
     const canSend = Boolean(room?.canSend && !this.locked && !this.busy);
     this.pick.disabled = !canSend;
     this.sendAll.hidden = !items.some((item) => item.state === "waiting");
     this.sendAll.disabled = !canSend;
-    this.status.textContent = room ? this.notices.get(room.id) ?? "" : "";
+    this.status.textContent = key ? this.notices.get(key) ?? "" : "";
     this.list.replaceChildren(...items.map((item) => {
       const id = item.operation.id;
       const active = this.active?.id === id ? this.active : undefined;
@@ -118,14 +131,14 @@ export class AttachmentQueue {
       const state = document.createElement("span");
       state.className = "attachment-state";
       state.textContent = active
-        ? active.percent === undefined ? "In Übertragung" : `Upload ${active.percent} %`
-        : stateLabels[item.state];
+        ? active.percent === undefined ? t("composer.uploading") : t("composer.uploadPercent", { percent: active.percent })
+        : stateLabel(item.state);
       row.append(name, state);
       if (active && !active.committing) {
         const cancel = document.createElement("button");
         cancel.type = "button";
         cancel.disabled = active.abortController.signal.aborted;
-        cancel.textContent = "Übertragung abbrechen";
+        cancel.textContent = t("composer.cancelTransfer");
         cancel.onclick = () => { active.abortController.abort(); cancel.disabled = true; };
         row.append(cancel);
       }
@@ -134,7 +147,7 @@ export class AttachmentQueue {
           const editBtn = document.createElement("button");
           editBtn.type = "button";
           editBtn.disabled = this.busy;
-          editBtn.textContent = "Bild bearbeiten";
+          editBtn.textContent = t("composer.editImage");
           editBtn.onclick = async () => {
             try {
               const bytes = await this.platform.readAttachment(this.scope, id);
@@ -155,7 +168,7 @@ export class AttachmentQueue {
                 },
               );
             } catch {
-              this.notices.set(item.operation.room, "Bild konnte nicht zur Bearbeitung geöffnet werden.");
+              this.notices.set(item.operation.room, t("composer.imageOpenEditFailed"));
               this.render();
             }
           };
@@ -164,14 +177,14 @@ export class AttachmentQueue {
         const send = document.createElement("button");
         send.type = "button";
         send.disabled = !canSend;
-        send.textContent = item.state === "failed" ? "Datei erneut versuchen" : "Datei senden";
-        send.onclick = () => void this.transmit(item.operation.room, [item]);
+        send.textContent = item.state === "failed" ? t("composer.retryFile") : t("composer.sendFile");
+        send.onclick = () => { if (key) void this.transmit(key, [item]); };
         row.append(send);
       }
       const remove = document.createElement("button");
       remove.type = "button";
       remove.disabled = this.busy;
-      remove.textContent = "Eintrag entfernen";
+      remove.textContent = t("composer.removeEntry");
       remove.onclick = () => void this.remove(item);
       row.append(remove);
       return row;
@@ -179,8 +192,9 @@ export class AttachmentQueue {
     this.list.hidden = !items.length;
   }
 
-  private async addFiles(room: string, files: File[]) {
+  private async addFiles(conversation: Conversation, files: File[]) {
     if (this.busy) return;
+    const room = this.roomKey(conversation);
     this.storing = true;
     this.changed();
     const queue = this.drafts[room] ??= [];
@@ -203,7 +217,9 @@ export class AttachmentQueue {
         }
         const id = crypto.randomUUID();
         const attachment = { name: file.name, mime: file.type || "application/octet-stream", size: file.size };
-        const item: Item = { operation: { id, room, text: "", asFile: true, markdown: false, attachment }, state: "waiting" };
+        const item: Item = { operation: {
+          id, room: conversation.id, accountId: conversation.accountId, text: "", asFile: true, markdown: false, attachment,
+        }, state: "waiting" };
         try {
           await this.platform.storeAttachment(this.scope, id, new Uint8Array(await file.arrayBuffer()));
           queue.push(item);
@@ -217,8 +233,8 @@ export class AttachmentQueue {
           rejected++;
         }
       }
-      if (full) this.notices.set(room, "Die Warteschlange ist voll. Insgesamt sind 32 MiB und 64 wartende Dateien möglich.");
-      else if (rejected) this.notices.set(room, `${rejected} Datei(en) konnten nicht hinzugefügt werden. Dateien bis 25 MiB wählen.`);
+      if (full) this.notices.set(room, t("composer.queueFull"));
+      else if (rejected) this.notices.set(room, t("composer.rejectedFiles", { count: rejected }));
       else this.notices.delete(room);
     } finally {
       this.storing = false;
@@ -227,7 +243,7 @@ export class AttachmentQueue {
   }
 
   private async transmit(room: string, items: Item[]) {
-    if (this.busy || this.locked || this.room?.id !== room || !this.room.canSend || !items.length) return;
+    if (this.busy || this.locked || !this.room || this.roomKey(this.room) !== room || !this.room.canSend || !items.length) return;
     this.transferInProgress = true;
     this.notices.delete(room);
     this.changed();
@@ -258,12 +274,12 @@ export class AttachmentQueue {
           await this.persist();
         } catch {
           item.state = "failed";
-          if (abortController.signal.aborted) this.notices.set(room, "Übertragung abgebrochen. Die Datei kann erneut gesendet werden.");
-          await this.persist().catch(() => this.notices.set(room, "Der Dateistatus konnte nicht gespeichert werden."));
+          if (abortController.signal.aborted) this.notices.set(room, t("composer.transferCancelled"));
+          await this.persist().catch(() => this.notices.set(room, t("composer.statusSaveFailed")));
         }
         if (item.state === "sent") {
           await this.platform.discardAttachment(this.scope, operation.id)
-            .catch(() => this.notices.set(room, "Die lokale Dateikopie konnte nicht entfernt werden."));
+            .catch(() => this.notices.set(room, t("composer.localCopyDeleteFailed")));
         }
         this.active = undefined;
         this.render();
@@ -289,7 +305,7 @@ export class AttachmentQueue {
     } catch {
       queue.splice(index, 0, item);
       await this.persist().catch(() => {});
-      this.notices.set(room, "Der Eintrag konnte nicht entfernt werden.");
+      this.notices.set(room, t("composer.entryRemoveFailed"));
     } finally {
       this.storing = false;
       this.changed();

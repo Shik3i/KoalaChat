@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export const checklistStartType = "im.koalachat.checklist";
 export const checklistToggleType = "im.koalachat.checklist.toggle";
 export const scratchpadEventType = "im.koalachat.scratchpad";
@@ -30,9 +32,9 @@ export type RawCollabEvent = {
 };
 
 export function buildChecklistContent(title: string, items: string[]): Record<string, unknown> {
-  const cleanTitle = title.trim().slice(0, 200) || "Aufgabenliste";
+  const cleanTitle = title.trim().slice(0, 200) || t("timeline.checklistDefaultTitle");
   const cleanItems = items.map((t) => t.trim().slice(0, 200)).filter(Boolean).slice(0, 30);
-  if (!cleanItems.length) throw new Error("Mindestens ein Listenpunkt erforderlich.");
+  if (!cleanItems.length) throw new Error(t("timeline.checklistEmptyError"));
   const entries = cleanItems.map((text, idx) => ({ id: `item-${idx + 1}`, text }));
   return {
     title: cleanTitle,
@@ -61,7 +63,7 @@ export function aggregateChecklist(
   relations: RawCollabEvent[],
 ): ChecklistSummary | undefined {
   const title = typeof startContent.title === "string" && startContent.title.trim()
-    ? startContent.title.trim() : "Checkliste";
+    ? startContent.title.trim() : t("timeline.checklistFallbackTitle");
   const rawItems = Array.isArray(startContent.items) ? startContent.items : [];
   const validItems: ChecklistItem[] = [];
   const stateById = new Map<string, { checked: boolean; updatedBy?: string; order: { timestamp: number; id: string } }>();
@@ -103,7 +105,7 @@ export function aggregateChecklist(
 }
 
 export function buildScratchpadContent(title: string, content: string): Record<string, unknown> {
-  const cleanTitle = title.trim().slice(0, 120) || "Raum-Notizen";
+  const cleanTitle = title.trim().slice(0, 120) || t("common.notesDefaultTitle");
   const cleanBody = content.slice(0, 28_000);
   return {
     title: cleanTitle,
@@ -119,7 +121,8 @@ export function latestScratchpad(events: RawCollabEvent[]): ScratchpadState | un
     const ev = sorted[i];
     if (typeof ev.content.content !== "string") continue;
     return {
-      title: typeof ev.content.title === "string" && ev.content.title.trim() ? ev.content.title.trim() : "Raum-Notizen",
+      title: typeof ev.content.title === "string" && ev.content.title.trim()
+        ? ev.content.title.trim() : t("common.notesDefaultTitle"),
       content: ev.content.content,
       updatedBy: ev.sender,
       updatedAt: ev.timestamp,

@@ -3,29 +3,32 @@ import {
   VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type ShowQrCodeCallbacks, type ShowSasCallbacks, type VerificationRequest, type Verifier,
 } from "matrix-js-sdk/lib/crypto-api/index.js";
+import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 import { drawVerificationCode, readVerificationCode } from "./device-qr";
 
-export const verificationTemplate = `
+export function renderVerificationTemplate(): string {
+  return `
   <dialog id="device-verification" aria-labelledby="verification-title">
-    <h2 id="verification-title">Gerät verifizieren</h2>
+    <h2 id="verification-title" data-i18n="verification.title">${t("verification.title")}</h2>
     <p id="verification-device"></p>
     <p id="verification-status" role="status"></p>
-    <ul id="verification-emojis" aria-label="Vergleichssymbole" hidden></ul>
-    <p id="verification-numbers" aria-label="Vergleichszahlen" hidden></p>
-    <canvas id="verification-qr" role="img" aria-label="Matrix-Verifizierungscode" hidden></canvas>
+    <ul id="verification-emojis" data-i18n-aria-label="verification.emojisAria" aria-label="${t("verification.emojisAria")}" hidden></ul>
+    <p id="verification-numbers" data-i18n-aria-label="verification.numbersAria" aria-label="${t("verification.numbersAria")}" hidden></p>
+    <canvas id="verification-qr" role="img" data-i18n-aria-label="verification.qrAria" aria-label="${t("verification.qrAria")}" hidden></canvas>
     <input id="verification-qr-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
     <div class="verification-actions">
-      <button id="verification-accept" type="button" hidden>Anfrage annehmen</button>
-      <button id="verification-start" type="button" hidden>Schlüssel vergleichen</button>
-      <button id="verification-confirm" type="button" hidden>Stimmt überein</button>
-      <button id="verification-mismatch" type="button" hidden>Stimmt nicht überein</button>
-      <button id="verification-qr-show" type="button" hidden>QR-Code anzeigen</button>
-      <button id="verification-qr-read" type="button" hidden>QR-Bild auswählen</button>
-      <button id="verification-qr-confirm" type="button" hidden>Scan bestätigen</button>
-      <button id="verification-close" type="button">Abbrechen</button>
+      <button id="verification-accept" type="button" data-i18n="verification.acceptRequest" hidden>${t("verification.acceptRequest")}</button>
+      <button id="verification-start" type="button" data-i18n="verification.compareKeys" hidden>${t("verification.compareKeys")}</button>
+      <button id="verification-confirm" type="button" data-i18n="verification.matches" hidden>${t("verification.matches")}</button>
+      <button id="verification-mismatch" type="button" data-i18n="verification.mismatch" hidden>${t("verification.mismatch")}</button>
+      <button id="verification-qr-show" type="button" data-i18n="verification.showQr" hidden>${t("verification.showQr")}</button>
+      <button id="verification-qr-read" type="button" data-i18n="verification.readQr" hidden>${t("verification.readQr")}</button>
+      <button id="verification-qr-confirm" type="button" data-i18n="verification.confirmScan" hidden>${t("verification.confirmScan")}</button>
+      <button id="verification-close" type="button" data-i18n="common.cancel">${t("common.cancel")}</button>
     </div>
   </dialog>`;
+}
 
 export function bindDeviceVerification(connector: MatrixConnector) {
   const dialog = document.querySelector<HTMLDialogElement>("#device-verification")!;
@@ -71,13 +74,13 @@ export function bindDeviceVerification(connector: MatrixConnector) {
   function showScan(value: ShowQrCodeCallbacks) {
     qr = value;
     usingQr = true;
-    status.textContent = "Das andere Gerät hat den QR-Code gescannt. Bestätige den Scan auf diesem Gerät.";
+    status.textContent = t("verification.scannedByPeer");
     confirmScan.hidden = confirmed;
   }
 
   function showSas(value: ShowSasCallbacks) {
     sas = value;
-    status.textContent = "Vergleiche die Symbole oder Zahlen auf beiden Geräten.";
+    status.textContent = t("verification.comparePrompt");
     const symbols = value.sas.emoji ?? [];
     emojis.replaceChildren(...symbols.map(([mark, name]) => {
       const item = document.createElement("li");
@@ -96,7 +99,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     showCode.hidden = readCode.hidden = confirmScan.hidden = true;
     clearCode();
     status.textContent = message;
-    close.textContent = "Schließen";
+    close.textContent = t("common.close");
     detach();
   }
 
@@ -104,15 +107,15 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     const request = active;
     if (!request) return;
     if (request.phase === VerificationPhase.Done) {
-      finish(usingQr ? "QR-Verifizierung abgeschlossen." : "Schlüsselvergleich abgeschlossen.");
+      finish(usingQr ? t("verification.finishedQr") : t("verification.finishedSas"));
       return;
     }
     if (request.phase === VerificationPhase.Cancelled) {
-      finish(request.cancellationCode === "m.timeout" ? "Verifizierung abgelaufen." :
-        request.cancellationCode === "m.mismatched_sas" ? "Die Vergleichsdaten stimmen nicht überein." : "Verifizierung abgebrochen.");
+      finish(request.cancellationCode === "m.timeout" ? t("verification.timedOut") :
+        request.cancellationCode === "m.mismatched_sas" ? t("verification.mismatched") : t("verification.cancelled"));
       return;
     }
-    device.textContent = request.otherDeviceId ? "Gerät " + request.otherDeviceId : "Weitere Sitzung";
+    device.textContent = request.otherDeviceId ? t("verification.deviceLabel", { id: request.otherDeviceId }) : t("verification.otherSession");
     accept.hidden = request.initiatedByMe || request.phase !== VerificationPhase.Requested;
     compare.hidden = request.phase !== VerificationPhase.Ready || !request.initiatedByMe;
     const canCompare = request.phase === VerificationPhase.Ready && request.otherPartySupportsMethod(VerificationMethod.Sas);
@@ -125,11 +128,11 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     if (!sas && !qr && canvas.hidden) {
       if (ready) {
         status.textContent = canCompare || !showCode.hidden || !readCode.hidden ?
-          "Anfrage angenommen." : "Das andere Gerät unterstützt keine gemeinsame Verifizierungsmethode.";
+          t("verification.accepted") : t("verification.noCommonMethod");
       } else if (request.phase === VerificationPhase.Started) {
-        status.textContent = usingQr ? "Warte auf die Scan-Bestätigung des anderen Geräts." : "Vergleichsdaten werden bereitgestellt …";
+        status.textContent = usingQr ? t("verification.waitingForPeerScanConfirm") : t("verification.preparingSas");
       } else {
-        status.textContent = request.initiatedByMe ? "Warte auf das andere Gerät." : "Ein anderes Gerät möchte seine Schlüssel vergleichen.";
+        status.textContent = request.initiatedByMe ? t("verification.waitingForPeer") : t("verification.peerWantsCompare");
       }
     }
     const running = request.verifier;
@@ -144,7 +147,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
       void running.verify().catch(() => {
         if (active === request) {
           refresh();
-          if (active === request) finish("Verifizierung fehlgeschlagen.");
+          if (active === request) finish(t("verification.failed"));
         }
       });
     }
@@ -155,7 +158,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     accept.hidden = compare.hidden = confirm.hidden = mismatch.hidden = emojis.hidden = numbers.hidden = true;
     showCode.hidden = readCode.hidden = confirmScan.hidden = true;
     clearCode();
-    close.textContent = "Abbrechen";
+    close.textContent = t("common.cancel");
     dialog.showModal();
   }
 
@@ -172,7 +175,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     try {
       await operation();
     } catch {
-      status.textContent = "Aktion fehlgeschlagen. Verbindung prüfen.";
+      status.textContent = t("verification.actionFailed");
     } finally {
       sending = false;
       accept.disabled = confirm.disabled = mismatch.disabled = close.disabled = false;
@@ -190,7 +193,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
       await value.confirm();
       if (finished) return;
       confirmed = confirm.hidden = mismatch.hidden = true;
-      status.textContent = "Warte auf die Bestätigung des anderen Geräts.";
+      status.textContent = t("verification.waitOtherConfirm");
     });
   };
   mismatch.onclick = () => sas?.mismatch();
@@ -201,7 +204,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
       const data = await request.generateQRCode();
       if (active !== request || request.phase !== VerificationPhase.Ready) return;
       if (!data) {
-        status.textContent = "Für den QR-Code fehlen auf diesem Gerät Identitätsschlüssel. Der Symbolvergleich bleibt verfügbar.";
+        status.textContent = t("verification.qrMissingIdentity");
         return;
       }
       await drawVerificationCode(canvas, data);
@@ -210,7 +213,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
         return;
       }
       canvas.hidden = false;
-      status.textContent = "Lies diesen QR-Code auf dem anderen Gerät ein.";
+      status.textContent = t("verification.scanThisQr");
     });
   };
   readCode.onclick = () => file.click();
@@ -225,7 +228,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
         if (active === request && request.phase === VerificationPhase.Ready) await request.scanQRCode(bytes);
       } catch {
         if (active === request && request.phase === VerificationPhase.Ready) {
-          status.textContent = "Das Bild konnte nicht als QR-Code für diese Verifizierung verwendet werden.";
+          status.textContent = t("verification.invalidQrImage");
         }
       }
     });
@@ -234,7 +237,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     if (!qr) return;
     confirmed = confirmScan.hidden = true;
     qr.confirm();
-    if (!finished) status.textContent = "Warte auf den Abschluss der QR-Verifizierung.";
+    if (!finished) status.textContent = t("verification.waitQrFinish");
   };
   close.onclick = () => {
     if (finished) dialog.close();
@@ -252,12 +255,12 @@ export function bindDeviceVerification(connector: MatrixConnector) {
 
   return (id: string) => {
     if (dialog.open) return;
-    device.textContent = "Gerät " + id;
-    status.textContent = "Verifizierungsanfrage wird gesendet …";
+    device.textContent = t("verification.deviceLabel", { id });
+    status.textContent = t("verification.sendingRequest");
     open();
     void act(async () => {
       try { watch(await connector.requestDeviceVerification(id)); }
-      catch { finish("Verifizierungsanfrage konnte nicht gesendet werden."); }
+      catch { finish(t("verification.requestFailed")); }
     });
   };
 }

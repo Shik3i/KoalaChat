@@ -4,6 +4,7 @@ let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
 let openRoomHandler: ((roomId: string) => void) | undefined;
 let llmStreamHandler: ((event: unknown) => void) | undefined;
+let downloadProgress: ((id: "whisper" | "ocr", received: number, total: number) => void) | undefined;
 ipcRenderer.on("drafts:close-request", (_event, id: number) => {
   void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
     .then((saved) => ipcRenderer.invoke("drafts:close-result", id, saved)).catch(() => {});
@@ -15,8 +16,33 @@ ipcRenderer.on("notification:open-room", (_event, roomId: unknown) => {
 ipcRenderer.on("llm:stream-event", (_event, payload: unknown) => {
   llmStreamHandler?.(payload);
 });
+ipcRenderer.on("extensions:download-progress", (_event, id, received, total) => {
+  if ((id === "whisper" || id === "ocr") && Number.isFinite(received) && Number.isFinite(total)) {
+    downloadProgress?.(id, received, total);
+  }
+});
 
 contextBridge.exposeInMainWorld("koalaPlatform", {
+  whisperStatus: () => ipcRenderer.invoke("extensions:status"),
+  installWhisper: () => ipcRenderer.invoke("extensions:install"),
+  enableWhisper: (enabled: boolean) => ipcRenderer.invoke("extensions:enable", enabled),
+  transcribeWhisper: (bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt") =>
+    ipcRenderer.invoke("extensions:transcribe", bytes, language, format),
+  cancelWhisper: () => ipcRenderer.invoke("extensions:cancel"),
+  uninstallWhisper: () => ipcRenderer.invoke("extensions:uninstall"),
+  ocrStatus: () => ipcRenderer.invoke("extensions:ocr-status"),
+  installOcr: () => ipcRenderer.invoke("extensions:ocr-install"),
+  enableOcr: (enabled: boolean) => ipcRenderer.invoke("extensions:ocr-enable", enabled),
+  uninstallOcr: () => ipcRenderer.invoke("extensions:ocr-uninstall"),
+  canUpdateExtensions: () => ipcRenderer.invoke("extensions:update-available"),
+  updateExtensions: () => ipcRenderer.invoke("extensions:update"),
+  cancelExtensionInstall: (id: "whisper" | "ocr") => ipcRenderer.invoke("extensions:cancel-install", id),
+  onExtensionDownloadProgress: (handler: typeof downloadProgress) => { downloadProgress = handler; },
+  profileProtectionStatus: () => ipcRenderer.invoke("profile-protection:status"),
+  enableProfileProtection: (passphrase: string, recoveryCode: string) =>
+    ipcRenderer.invoke("profile-protection:enable", passphrase, recoveryCode),
+  unlockProfile: (credential: string, recovery: boolean) => ipcRenderer.invoke("profile-protection:unlock", credential, recovery),
+  lockProfile: () => ipcRenderer.invoke("profile-protection:lock"),
   load: (key: string) => ipcRenderer.invoke("vault:load", key),
   save: (key: string, value: string) => ipcRenderer.invoke("vault:save", key, value),
   login: (server: string, user: string, password: string) => ipcRenderer.invoke("session:login", server, user, password),
@@ -32,10 +58,11 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   copy: (value: string) => ipcRenderer.invoke("platform:copy", value),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
-  downloadMedia: (url: string) => ipcRenderer.invoke("session:download-media", url),
+  downloadMedia: (url: string, userId: string, deviceId: string) =>
+    ipcRenderer.invoke("session:download-media", url, userId, deviceId),
   notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
-  configureDesktop: (config: { closeToTray: boolean; launchAtLogin?: boolean; startMinimized?: boolean }) =>
+  configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }) =>
     ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
   loginFlows: (server: string) => ipcRenderer.invoke("session:login-flows", server),

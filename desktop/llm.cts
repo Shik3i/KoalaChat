@@ -1,3 +1,4 @@
+import { mt } from "./i18n.cjs";
 export type StoredLlmProfile = {
   id: string;
   name: string;
@@ -37,7 +38,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
     totalBytes += chunk.value.byteLength;
     if (totalBytes > maxBytes) {
       await reader.cancel().catch(() => {});
-      throw new Error("Antwort des KI-Endpunkts überschreitet das Größenlimit.");
+      throw new Error(mt("ai.invalidResponseSize"));
     }
     result += decoder.decode(chunk.value, { stream: true });
   }
@@ -46,12 +47,12 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 export function normalizeLlmBaseUrl(raw: unknown): string {
-  if (typeof raw !== "string") throw new Error("Ungültige KI-Endpunkt-URL");
+  if (typeof raw !== "string") throw new Error(mt("ai.invalidUrl"));
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) throw new Error("Ungültige KI-Endpunkt-URL");
+  if (!trimmed || trimmed.length > 2048) throw new Error(mt("ai.invalidUrl"));
   const parsed = new URL(trimmed);
   if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
-    throw new Error("Ungültige KI-Endpunkt-URL");
+    throw new Error(mt("ai.invalidUrl"));
   }
   let href = parsed.href.replace(/\/+$/u, "");
   for (const suffix of apiSuffixes) {
@@ -95,7 +96,7 @@ export function parseStoredLlmProfiles(raw: string | null): StoredLlmProfile[] {
         ? Math.max(64, Math.min(32768, Math.round(obj.maxTokens))) : 2048;
       result.push({
         id: obj.id.slice(0, 80),
-        name: (obj.name || "KI-Profil").trim().slice(0, 80),
+        name: (obj.name || mt("ai.defaultProfileName")).trim().slice(0, 80),
         baseUrl,
         apiKey: typeof obj.apiKey === "string" ? obj.apiKey.slice(0, 4096) : "",
         model: typeof obj.model === "string" ? obj.model.trim().slice(0, 200) : "",
@@ -123,7 +124,7 @@ export async function fetchLlmModels(rawBaseUrl: unknown, apiKey: string): Promi
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) {
-    throw new Error(`Modelle konnten nicht geladen werden (HTTP ${response.status}).`);
+    throw new Error(mt("ai.modelsHttpError", { status: response.status }));
   }
   const data = JSON.parse(await readBoundedText(response, maxJsonResponseBytes)) as {
     data?: Array<{ id?: unknown }>;
@@ -170,7 +171,7 @@ export async function streamLlmCompletion(opts: {
   });
   if (!response.ok) {
     const errText = await readBoundedText(response, 8192).catch(() => "");
-    throw new Error(`KI-Endpunkt Fehler (HTTP ${response.status})${errText ? ": " + errText.slice(0, 180) : ""}`);
+    throw new Error(mt("ai.httpError", { status: response.status, detail: errText ? ": " + errText.slice(0, 180) : "" }));
   }
   let totalChars = 0;
   let thinkingOpen = false;
@@ -238,7 +239,7 @@ export async function streamLlmCompletion(opts: {
     buffer += decoder.decode(chunk.value, { stream: true });
     if (buffer.length > maxSseLineBufferChars) {
       await reader.cancel().catch(() => {});
-      throw new Error("KI-Stream-Zeile überschreitet Sicherheitslimit.");
+      throw new Error(mt("ai.streamLineLimit"));
     }
     let newlineIndex = buffer.indexOf("\n");
     while (newlineIndex >= 0) {
@@ -250,7 +251,7 @@ export async function streamLlmCompletion(opts: {
       }
       if (totalChars > maxStreamTotalChars) {
         await reader.cancel().catch(() => {});
-        throw new Error("KI-Antwort überschreitet Größenlimit.");
+        throw new Error(mt("ai.streamSizeLimit"));
       }
       newlineIndex = buffer.indexOf("\n");
     }
@@ -267,9 +268,10 @@ export async function transcribeLlmAudio(opts: {
   audioBytes: Uint8Array;
   mimeType: string;
   fileName: string;
+  signal?: AbortSignal;
 }): Promise<string> {
   if (!opts.audioBytes.byteLength || opts.audioBytes.byteLength > 25 * 1024 * 1024) {
-    throw new Error("Ungültige Audio-Dateigröße für Transkription.");
+    throw new Error(mt("ai.transcribeInvalidSize"));
   }
   const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
   const form = new FormData();
@@ -284,10 +286,10 @@ export async function transcribeLlmAudio(opts: {
     redirect: "error",
     headers,
     body: form,
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(opts.signal ? [opts.signal] : [])]),
   });
   if (!response.ok) {
-    throw new Error(`Transkription fehlgeschlagen (HTTP ${response.status}).`);
+    throw new Error(mt("ai.transcribeFailed", { status: response.status }));
   }
   const ct = (response.headers.get("content-type") ?? "").toLowerCase();
   const bodyText = await readBoundedText(response, maxJsonResponseBytes);

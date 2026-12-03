@@ -1,0 +1,35 @@
+# Dokumentation
+
+Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente nach Zweck. Aktuelle Anleitungen beschreiben den heutigen Stand. Pläne beschreiben vorgesehene Arbeit. Berichte und Audits halten einen datierten Prüfstand fest. Ihre Messwerte und Befunde werden nicht nachträglich umgeschrieben. Spätere Korrekturen stehen in neueren Berichten oder in den aktuellen Anleitungen.
+
+## Aktuelle Anleitungen
+
+| Dokument | Inhalt |
+| --- | --- |
+| [Contributor-Einstieg](../CONTRIBUTING.md) | Voraussetzungen, Labor, Testkonten, Prüfbefehle, Paketierung und Beitragsablauf |
+| [Regeln für Coding-Agenten](../AGENTS.md) | Arbeitsbaum, Architekturgrenzen und Prüfungen |
+| [Architektur](architecture.md) | Electron Main, Preload, Renderer, Matrix, Tresor, Erweiterungen und Tests |
+| [Desktop-Funktionsübersicht](desktop-features.md) | Implementierter Desktop-Umfang und bekannte Grenzen |
+| [Matrix-Funktionsstand](matrix-api.md) | Implementierte Matrix-Abläufe und offene Gegenstellen, darunter eine historische Bestandsaufnahme vom 29. November 2026 |
+| [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 29. November 2026 |
+| [Erweiterungen](../extensions/README.md) | Whisper, OCR, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |
+| [Externe Testkonten](../lab/external-accounts/README.md) | Live-Tests gegen getrennte Konten auf einem externen Homeserver |
+| [Gestaltung der Desktop-Standardansicht](desktop-interface-design.md) | Interaktionsmodell und Sichtbarkeitsregeln der Oberfläche |
+| [Sicherheit](../SECURITY.md) | Schutzmaßnahmen und Meldeweg |
+
+## Pläne und Abnahme
+
+| Dokument | Stand |
+| --- | --- |
+| [Plattformparität und Abnahme](parity.md) | Abnahmematrix mit Labornachweis vom 29. November 2026 und geplanten Prüffällen |
+| [Implementierungsplan](implementation-plan.md) | Phasenplan ab dem Desktop-Audit vom 29. November 2026 mit Umsetzungsvermerken |
+| [Nächste Desktop-Meilensteine](desktop-next-roadmap.md) | Reihenfolge vor der Alpha und Status der Auditkorrekturen, Stand 3. Dezember 2026 |
+
+## Berichte und Audits
+
+| Dokument | Datum | Status |
+| --- | --- | --- |
+| [Benchmark-Messreihen](performance.md) | 29. November bis 2. Dezember 2026 | Messreihen. Spätere Messungen stehen in den Audits vom 3. Dezember. |
+| [Performance- und Sicherheitsaudit](desktop-performance-security-audit.md) | 3. Dezember 2026 | Erstaudit. Korrekturen siehe Folgeaudit und Meilensteine. |
+| [Folgeaudit](desktop-followup-audit.md) | 3. Dezember 2026 | Behobene Befunde und verbleibende Abnahmegrenzen |
+| [Repository-Hygiene](repository-cleanup-2026-12-03.md) | 3. Dezember 2026 | Bestand, Bereinigung, Einstieg und offene Repository-Entscheidungen |

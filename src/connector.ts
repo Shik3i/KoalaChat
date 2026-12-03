@@ -1,3 +1,4 @@
+import type { InboxItem } from "./inbox";
 import type { ChecklistSummary, ScratchpadState } from "./collab";
 import type { PollInfo } from "./polls";
 
@@ -71,6 +72,7 @@ export type Message = {
 };
 
 export type Conversation = {
+  inbox?: InboxItem[];
   id: string;
   name: string;
   topic?: string;
@@ -158,6 +160,7 @@ export type AttachmentTransfer = {
 export type MediaUpload = { url: string; encryption: string };
 
 export type Operation = {
+  accountId?: string;
   id: string;
   room: string;
   text: string;
@@ -189,6 +192,7 @@ export type ActiveCallState = {
   mutedVideo: boolean;
   screenSharing: boolean;
   participants: string[];
+  group?: boolean;
   error?: string;
 };
 

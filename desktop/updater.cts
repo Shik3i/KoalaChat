@@ -1,12 +1,29 @@
-import { createHash, timingSafeEqual, verify } from "node:crypto";
+import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 
 export type UpdateManifest = {
   version: string;
   url: string;
   sha512: string;
   releasedAt: string;
+  expiresAt: string;
+  keyId: string;
   signature: string;
 };
+
+/** Trusted update keys by key id. Rotation ships the next key alongside the current one; removal revokes it. */
+export type TrustedUpdateKeys = Readonly<Record<string, string>>;
+
+export const maxManifestLifetimeMs = 90 * 24 * 60 * 60 * 1000;
+
+export function updateKeyId(publicKeyPem: string): string {
+  const key = createPublicKey(publicKeyPem);
+  if (key.asymmetricKeyType !== "ed25519") throw new Error("Update keys must be Ed25519");
+  return createHash("sha256").update(key.export({ type: "spki", format: "der" })).digest("hex").slice(0, 16);
+}
+
+export function trustedUpdateKeys(publicKeyPems: readonly string[]): TrustedUpdateKeys {
+  return Object.fromEntries(publicKeyPems.map((pem) => [updateKeyId(pem), pem]));
+}
 
 const semver = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/u;
 
@@ -21,27 +38,47 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-export function canonicalManifest(manifest: Pick<UpdateManifest, "releasedAt" | "sha512" | "url" | "version">): string {
+export function canonicalManifest(
+  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version">,
+): string {
   return JSON.stringify({
-    releasedAt: manifest.releasedAt, sha512: manifest.sha512, url: manifest.url, version: manifest.version,
+    expiresAt: manifest.expiresAt, keyId: manifest.keyId, releasedAt: manifest.releasedAt,
+    sha512: manifest.sha512, url: manifest.url, version: manifest.version,
   });
 }
 
-export function verifySignedUpdateManifest(manifestJson: string, publicKeyPem: string, currentVersion: string): UpdateManifest {
+function timestamp(value: string): number {
+  const time = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value) ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time)) throw new Error("Invalid manifest time");
+  return time;
+}
+
+export function verifySignedUpdateManifest(
+  manifestJson: string, keys: TrustedUpdateKeys | string, currentVersion: string, now = Date.now(),
+): UpdateManifest {
   if (manifestJson.length > 16_384) throw new Error("Manifest too large");
   const parsed = JSON.parse(manifestJson) as Partial<UpdateManifest>;
   if (!parsed || typeof parsed !== "object") throw new Error("Invalid manifest");
-  const { version, url, sha512, releasedAt, signature } = parsed;
+  const { version, url, sha512, releasedAt, expiresAt, keyId, signature } = parsed;
   if (typeof version !== "string" || typeof url !== "string" || typeof sha512 !== "string" ||
-      typeof releasedAt !== "string" || typeof signature !== "string") throw new Error("Invalid manifest");
+      typeof releasedAt !== "string" || typeof expiresAt !== "string" || typeof keyId !== "string" ||
+      typeof signature !== "string") throw new Error("Invalid manifest");
   if (!/^[0-9a-f]{128}$/u.test(sha512)) throw new Error("Invalid checksum");
-  const target = new URL(url);
-  if (target.protocol !== "https:" || target.username || target.password) throw new Error("Update URL must be HTTPS");
-  if (compareSemver(version, currentVersion) <= 0) throw new Error("Update is not newer than the installed version");
-  const valid = verify(null, Buffer.from(canonicalManifest({ releasedAt, sha512, url, version }), "utf8"),
+  const trusted = typeof keys === "string" ? trustedUpdateKeys([keys]) : keys;
+  const publicKeyPem = Object.hasOwn(trusted, keyId) ? trusted[keyId] : undefined;
+  if (!publicKeyPem) throw new Error("Untrusted or revoked update key");
+  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version }), "utf8"),
     publicKeyPem, Buffer.from(signature, "base64"));
   if (!valid) throw new Error("Invalid update signature");
-  return { version, url, sha512, releasedAt, signature };
+  const target = new URL(url);
+  if (target.protocol !== "https:" || target.username || target.password) throw new Error("Update URL must be HTTPS");
+  const released = timestamp(releasedAt);
+  const expires = timestamp(expiresAt);
+  if (expires <= released || expires - released > maxManifestLifetimeMs) throw new Error("Invalid manifest lifetime");
+  if (released > now + 5 * 60 * 1000) throw new Error("Manifest is not yet valid");
+  if (expires <= now) throw new Error("Update manifest expired");
+  if (compareSemver(version, currentVersion) <= 0) throw new Error("Update is not newer than the installed version");
+  return { version, url, sha512, releasedAt, expiresAt, keyId, signature };
 }
 
 export function verifyArchiveSha512(bytes: Uint8Array, expectedHex: string): boolean {

@@ -1,12 +1,12 @@
 import type { Message } from "./connector";
+import { formatLongDay, getLocale, t } from "./i18n";
 
 type Anchor = { id: string; offset: number } | "end";
 type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; ready: boolean; dayKey: string; grouped: boolean };
 
-const virtualThreshold = 120;
+const virtualThreshold = 80;
 const estimatedHeight = 112;
 const emptyMessages: Message[] = [];
-const dayFormat = new Intl.DateTimeFormat("de", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
 
 function localDayKey(timestamp: number): string {
   const date = new Date(timestamp);
@@ -21,9 +21,9 @@ function formatDayLabel(timestamp: number): string {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const diffDays = Math.round((today - target) / 86_400_000);
-  if (diffDays === 0) return "Heute";
-  if (diffDays === 1) return "Gestern";
-  return dayFormat.format(date);
+  if (diffDays === 0) return t("common.today");
+  if (diffDays === 1) return t("common.yesterday");
+  return formatLongDay(date);
 }
 
 export class VirtualTimeline {
@@ -40,6 +40,8 @@ export class VirtualTimeline {
   private readPosition?: string;
   private ready = false;
   private scrollFrame?: number;
+  private renderedLocale = getLocale();
+  invalidate() { this.renderedLocale = ""; }
 
   constructor(private readonly scroller: HTMLElement,
     private readonly renderMessage: (room: string, message: Message, quoted?: Message, grouped?: boolean) => HTMLElement,
@@ -47,18 +49,18 @@ export class VirtualTimeline {
     scroller.append(this.before, this.after);
     this.observer = new ResizeObserver((entries) => {
       const anchor = this.capture();
-      let changed = false;
+      let firstChanged = this.messages.length;
       for (const { target, borderBoxSize } of entries) {
         const node = target as HTMLElement;
         const id = node.dataset.timelineEvent!;
         const height = borderBoxSize[0]?.blockSize ?? node.offsetHeight;
         if (height > 0 && this.nodes.get(id)?.node === node && this.heights.get(id) !== height) {
           this.heights.set(id, height);
-          changed = true;
+          firstChanged = Math.min(firstChanged, this.indices.get(id) ?? 0);
         }
       }
-      if (changed) {
-        this.measureOffsets();
+      if (firstChanged < this.messages.length) {
+        this.measureOffsets(firstChanged);
         this.restore(anchor);
       }
     });
@@ -78,27 +80,35 @@ export class VirtualTimeline {
   set(room: string | undefined, messages: Message[] | undefined, readPosition: string | undefined, ready: boolean) {
     const items = messages ?? emptyMessages;
     const sameRoom = this.room === room;
-    if (sameRoom && this.messages === items && this.readPosition === readPosition && this.ready === ready) return;
+    const sameItems = this.messages === items;
+    const locale = getLocale();
+    const sameLocale = this.renderedLocale === locale;
+    if (sameRoom && sameLocale && this.messages === items && this.readPosition === readPosition && this.ready === ready) return;
     let anchor = this.capture();
-    if (!sameRoom) {
-      if (this.room) {
+    if (!sameRoom || !sameLocale) {
+      if (!sameRoom && this.room) {
         this.roomPositions.delete(this.room);
         this.roomPositions.set(this.room, { anchor, heights: this.heights });
         if (this.roomPositions.size > 8) this.roomPositions.delete(this.roomPositions.keys().next().value!);
       }
-      const previous = room ? this.roomPositions.get(room) : undefined;
-      anchor = previous?.anchor ?? "end";
-      this.heights = previous?.heights ?? new Map();
+      if (!sameRoom) {
+        const previous = room ? this.roomPositions.get(room) : undefined;
+        anchor = previous?.anchor ?? "end";
+        this.heights = previous?.heights ?? new Map();
+      }
       for (const row of this.nodes.values()) this.remove(row.node);
       this.nodes.clear();
     }
+    this.renderedLocale = locale;
     this.room = room;
     this.messages = items;
     this.readPosition = readPosition;
     this.ready = ready;
-    this.indices = new Map(items.map((message, index) => [message.id, index]));
-    for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
-    this.measureOffsets();
+    if (!sameRoom || !sameItems) {
+      this.indices = new Map(items.map((message, index) => [message.id, index]));
+      for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
+      this.measureOffsets();
+    }
     this.restore(anchor);
   }
 
@@ -135,10 +145,11 @@ export class VirtualTimeline {
     return node;
   }
 
-  private measureOffsets() {
-    const offsets = [0];
-    for (const message of this.messages) offsets.push(offsets.at(-1)! + (this.heights.get(message.id) ?? estimatedHeight));
-    this.offsets = offsets;
+  private measureOffsets(start = 0) {
+    this.offsets.length = this.messages.length + 1;
+    for (let index = start; index < this.messages.length; index++) {
+      this.offsets[index + 1] = this.offsets[index] + (this.heights.get(this.messages[index].id) ?? estimatedHeight);
+    }
   }
 
   private indexAt(offset: number): number {
@@ -233,7 +244,7 @@ export class VirtualTimeline {
           if (marked && !marker) {
             const nextMarker = document.createElement("div");
             nextMarker.className = "read-position";
-            nextMarker.textContent = "Gespeicherte Leseposition";
+            nextMarker.textContent = t("timeline.savedReadPosition");
             row.node.append(nextMarker);
           } else if (!marked && marker) {
             marker.remove();
@@ -253,11 +264,14 @@ export class VirtualTimeline {
           node.append(separator);
         }
         const article = this.renderMessage(this.room!, message, quoted, grouped);
+        if (row && message.readBy?.length && message.readBy.join("\0") !== row.message.readBy?.join("\0")) {
+          article.querySelector(".read-receipt")?.classList.add("read-receipt-enter");
+        }
         node.append(article);
         if (marked) {
           const marker = document.createElement("div");
           marker.className = "read-position";
-          marker.textContent = "Gespeicherte Leseposition";
+          marker.textContent = t("timeline.savedReadPosition");
           node.append(marker);
         }
         this.scroller.insertBefore(node, row?.node ?? insertBefore);

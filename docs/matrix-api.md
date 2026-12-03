@@ -1,6 +1,21 @@
 # Matrix Client-Server API in KoalaChat
 
-Stand des Desktop-Clients. Ein SDK-Aufruf zählt als Unterstützung, wenn KoalaChat den Ablauf über seine Oberfläche auslöst oder das Ergebnis verarbeitet. Die Matrix-Spezifikation definiert weitere Client-Profile und Funktionen für Bridges, Bots und Serveradministration. Diese sind kein eigenes Desktop-Freigabekriterium. [Matrix Client-Server API](https://spec.matrix.org/latest/client-server-api/)
+Übersicht für den Desktop-Entwicklungsstand vom 3. Dezember 2026. Abnahme gilt jeweils für die ausgeführte Gegenstelle und den geprüften Ablauf. Details zu Oberfläche und Grenzen stehen in der [Desktop-Funktionsübersicht](desktop-features.md). Die [Abnahmematrix](parity.md) enthält die plattformspezifischen Prüffälle.
+
+| Bereich | Implementierter Desktop-Ablauf | Eigene Abnahme |
+| --- | --- | --- |
+| Anmeldung | Homeserver-URL, Discovery, Passwort, Browser-SSO, getrennte Profil- und Kontokontexte | MAS/OIDC und externe Discovery-Varianten |
+| Sync und Räume | SDK-Sync, DMs, Gruppen, Einladungen, Verzeichnis, Threads, Spaces, lokale Suche und begrenzter Offline-Cache | Element-Gegenstelle, Föderation und nicht geladener Verlauf |
+| Senden | Verschlüsselter Text mit Antworten, Bearbeiten, Redaction, Reaktionen und Anhängen, lokale Entwürfe und Warteschlange | Interoperabilität je Ereignistyp und Zustellfehler |
+| Geräte | Cross-Signing, SAS, QR-Bild, Widerruf, Secret Storage und Wiederherstellung | Recovery und Gerätewechsel mit Element |
+| Benachrichtigungen | Desktop-Benachrichtigungen, Mentions, Inbox und lokale Einstellungen | Betriebssystemzustände und plattformübergreifende Push-Regeln |
+| Anrufe | Verschlüsselte 1:1-Anrufe und KoalaChat-Gruppenanrufe | Physische Geräte, getrennte Netze und MatrixRTC-/Element-Call-Interoperabilität |
+
+[Matrix Client-Server API](https://spec.matrix.org/latest/client-server-api/)
+
+## Historische Bestandsaufnahme vom 29. November 2026
+
+Die folgende Tabelle und Arbeitsreihenfolge dokumentieren den damaligen Stand. Mehrere dort als fehlend geführte Funktionen sind inzwischen implementiert. Die Prüffälle bleiben als Referenz erhalten.
 
 | Bereich | KoalaChat heute | Fehlende Client-Abläufe und Prüfmöglichkeit |
 | --- | --- | --- |

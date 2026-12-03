@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { checkQrDimensions, checkQrImage, qrFileLimit } from "./qr-image-size";
 
 export async function drawVerificationCode(canvas: HTMLCanvasElement, bytes: Uint8ClampedArray) {
@@ -6,7 +7,7 @@ export async function drawVerificationCode(canvas: HTMLCanvasElement, bytes: Uin
 }
 
 export async function readVerificationCode(file: File): Promise<Uint8ClampedArray> {
-  if (file.size > qrFileLimit) throw new Error("Das Bild ist zu groß.");
+  if (file.size > qrFileLimit) throw new Error(t("verification.qrTooLarge"));
   checkQrImage(new DataView(await file.arrayBuffer()));
   const bitmap = await createImageBitmap(file);
   try {
@@ -17,7 +18,7 @@ export async function readVerificationCode(file: File): Promise<Uint8ClampedArra
     const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height);
     const { default: readQr } = await import("jsqr");
     const result = readQr(pixels.data, pixels.width, pixels.height);
-    if (!result?.binaryData.length) throw new Error("Kein QR-Code im Bild gefunden.");
+    if (!result?.binaryData.length) throw new Error(t("verification.noQrFound"));
     return new Uint8ClampedArray(result.binaryData);
   } finally {
     bitmap.close();

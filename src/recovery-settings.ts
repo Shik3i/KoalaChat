@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 
 export function bindRecoverySettings(connector: MatrixConnector) {
@@ -22,7 +23,7 @@ export function bindRecoverySettings(connector: MatrixConnector) {
     ++revision;
     generated.value = input.value = "";
     generated.type = "password";
-    show.textContent = "Schlüssel anzeigen";
+    show.textContent = t("recovery.showKey");
     show.setAttribute("aria-pressed", "false");
     saved.checked = false;
     activate.hidden = true;
@@ -33,21 +34,20 @@ export function bindRecoverySettings(connector: MatrixConnector) {
     clear();
     const current = revision;
     generate.hidden = restore.hidden = true;
-    status.textContent = "Schlüsselsicherung wird geprüft …";
+    status.textContent = t("recovery.checking");
     try {
       const { defaultKey, backupVersion, backupReady, localIdentity, canResume } = await connector.recoveryStatus();
       if (current !== revision) return;
       resume = canResume;
       generate.hidden = Boolean(defaultKey || backupVersion || !localIdentity);
       restore.hidden = !(backupReady || resume);
-      action.textContent = resume ? "Sicherung fertig einrichten" : "Sicherung wiederherstellen";
-      if (backupReady) status.textContent = "Eine Schlüsselsicherung ist vorhanden.";
-      else if (resume) status.textContent = "Der Schlüsselspeicher ist eingerichtet. Die Sicherung kann mit dem vorhandenen Schlüssel fortgesetzt werden.";
-      else if (backupVersion || defaultKey) status.textContent = "Die vorhandene Sicherung ist für diesen Vorgang unvollständig.";
-      else status.textContent = localIdentity ? "Für dieses Konto ist noch keine Schlüsselsicherung eingerichtet." :
-        "Richte zuerst unter Geräte eine Kontoidentität ein oder verifiziere diese Sitzung.";
+      action.textContent = resume ? t("recovery.finishSetup") : t("recovery.restoreBackup");
+      if (backupReady) status.textContent = t("recovery.present");
+      else if (resume) status.textContent = t("recovery.canResume");
+      else if (backupVersion || defaultKey) status.textContent = t("recovery.incomplete");
+      else status.textContent = localIdentity ? t("recovery.noneSetup") : t("recovery.needsIdentity");
     } catch {
-      if (current === revision) status.textContent = "Der Sicherungsstatus konnte nicht geladen werden.";
+      if (current === revision) status.textContent = t("recovery.loadFailed");
     }
   }
 
@@ -73,46 +73,46 @@ export function bindRecoverySettings(connector: MatrixConnector) {
       generated.value = key;
       generate.hidden = false;
       activate.hidden = false;
-      status.textContent = "Sichere den Wiederherstellungsschlüssel, bevor du die Sicherung aktivierst.";
-    }, "Der Wiederherstellungsschlüssel konnte nicht erzeugt werden.");
+      status.textContent = t("recovery.saveKeyPrompt");
+    }, t("recovery.generateFailed"));
   };
   activate.onsubmit = (event) => {
     event.preventDefault();
     const key = generated.value;
     if (!key || !saved.checked) return;
     void run(async () => {
-      status.textContent = "Schlüsselsicherung wird aktiviert …";
+      status.textContent = t("recovery.activating");
       await connector.setupRecovery(key, false);
       clear();
       generate.hidden = true;
       restore.hidden = false;
       resume = false;
-      action.textContent = "Sicherung wiederherstellen";
-      status.textContent = "Schlüsselsicherung wurde aktiviert.";
-    }, "Aktivierung fehlgeschlagen. Lade den Status erneut, um die Einrichtung fortzusetzen.");
+      action.textContent = t("recovery.restoreBackup");
+      status.textContent = t("recovery.activated");
+    }, t("recovery.activateFailed"));
   };
   restore.onsubmit = (event) => {
     event.preventDefault();
     const key = input.value;
     input.value = "";
     void run(async () => {
-      status.textContent = resume ? "Schlüsselsicherung wird aktiviert …" : "Schlüsselsicherung wird wiederhergestellt …";
+      status.textContent = resume ? t("recovery.activating") : t("recovery.restoring");
       if (resume) {
         await connector.setupRecovery(key, true);
         resume = false;
-        action.textContent = "Sicherung wiederherstellen";
-        status.textContent = "Schlüsselsicherung wurde aktiviert.";
+        action.textContent = t("recovery.restoreBackup");
+        status.textContent = t("recovery.activated");
       } else {
         const { imported, total } = await connector.restoreRecovery(key);
-        status.textContent = `Identität wiederhergestellt. ${imported} von ${total} Raumschlüsseln importiert.`;
+        status.textContent = t("recovery.restored", { imported, total });
       }
-    }, "Wiederherstellung fehlgeschlagen. Schlüssel und Verbindung prüfen.");
+    }, t("recovery.restoreFailed"));
   };
   refreshButton.onclick = () => void refresh();
   show.onclick = () => {
     const visible = generated.type === "password";
     generated.type = visible ? "text" : "password";
-    show.textContent = visible ? "Schlüssel verbergen" : "Schlüssel anzeigen";
+    show.textContent = visible ? t("recovery.hideKey") : t("recovery.showKey");
     show.setAttribute("aria-pressed", String(visible));
   };
   dialog.addEventListener("close", clear);

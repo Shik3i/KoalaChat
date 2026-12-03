@@ -6,7 +6,7 @@ const messagesPerRoom = 40;
 const encoder = new TextEncoder();
 
 function readOnly(room: Conversation): Conversation {
-  return { ...room, canSend: false, canLoadOlder: false,
+  return { ...room, canSend: false, canLoadOlder: false, inbox: room.inbox?.filter((item) => item.expiresAt === undefined),
     readTarget: undefined, privateReadTarget: undefined, readPositionTarget: undefined };
 }
 
@@ -33,6 +33,8 @@ function snapshot(rooms: Conversation[]): Conversation[] {
 export class TimelineCache {
   rooms: Conversation[] = [];
   private stored?: string;
+  private observed: Conversation[] = [];
+  private selected?: Conversation;
   private staged?: Conversation[];
   private timer?: number;
   private writes = Promise.resolve();
@@ -53,9 +55,16 @@ export class TimelineCache {
     }
   }
 
-  remember(rooms: Conversation[], selected?: string) {
-    this.rooms = rooms.map(readOnly);
-    const current = selected ? rooms.find((room) => room.id === selected) : undefined;
+  remember(rooms: Conversation[], selected?: string, accountId?: string) {
+    const current = selected ? rooms.find((room) => room.id === selected &&
+      (!accountId || room.accountId === accountId)) : undefined;
+    if (this.selected === current && this.observed.length === rooms.length &&
+        this.observed.every((room, index) => room === rooms[index])) return;
+    if (this.observed.length !== rooms.length || this.observed.some((room, index) => room !== rooms[index])) {
+      this.rooms = rooms.map(readOnly);
+    }
+    this.observed = rooms;
+    this.selected = current;
     this.staged = current ? [current, ...rooms.filter((room) => room !== current)] : rooms;
     if (this.timer !== undefined) return;
     this.timer = window.setTimeout(() => {
