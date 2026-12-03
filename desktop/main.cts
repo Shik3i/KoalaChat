@@ -33,6 +33,7 @@ const mime: Record<string, string> = {
   ".wasm": "application/wasm",
   ".png": "image/png",
   ".webp": "image/webp",
+  ".svg": "image/svg+xml",
 };
 const csp = [
   "default-src 'none'",

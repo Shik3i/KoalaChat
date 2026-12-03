@@ -462,7 +462,8 @@ export function createMessageArticle(
     react.type = "button";
     react.className = "message-action";
     react.setAttribute("aria-label", t("timeline.react"));
-    react.textContent = "☺";
+    react.dataset.icon = "smile";
+    react.title = t("timeline.react");
     react.onclick = () => context.openEmojiPicker(react, (emoji) => void context.toggleReaction(room, message.id, emoji));
     actions.push(react);
   }
@@ -470,6 +471,7 @@ export function createMessageArticle(
     const action = document.createElement("button");
     action.type = "button";
     action.className = "message-action";
+    action.dataset.icon = "reply";
     action.textContent = t("timeline.reply");
     action.onclick = () => context.reply(room, message);
     actions.push(action);
@@ -478,6 +480,7 @@ export function createMessageArticle(
     const action = document.createElement("button");
     action.type = "button";
     action.className = "message-action";
+    action.dataset.icon = "edit";
     action.textContent = t("common.edit");
     action.onclick = () => context.beginEdit(room, message);
     actions.push(action);
@@ -487,6 +490,7 @@ export function createMessageArticle(
     action.type = "button";
     action.className = "message-action danger";
     action.dataset.removal = JSON.stringify([room, message.id]);
+    action.dataset.icon = "trash";
     action.textContent = t("common.remove");
     action.onclick = () => void context.removeMessage(room, message);
     actions.push(action);

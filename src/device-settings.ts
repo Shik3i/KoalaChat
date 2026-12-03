@@ -1,5 +1,6 @@
 import { bindDeviceIdentity } from "./device-identity";
 import { compareText, formatDateTime, t } from "./i18n";
+import { confirmAction } from "./confirm-dialog";
 import type { MatrixConnector } from "./matrix";
 
 export function bindDeviceSettings(connector: MatrixConnector, currentDevice: string, startVerification: (id: string) => void) {
@@ -118,7 +119,8 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     }
 
     revoke.onclick = () => {
-      if (window.confirm(t("devices.confirmRevoke", { name: name || id }))) void revokeSession();
+      void confirmAction(t("devices.confirmRevoke", { name: name || id }), { confirmLabel: t("devices.revokeSession"), danger: true })
+        .then((confirmed) => { if (confirmed) void revokeSession(); });
     };
     form.onsubmit = (event) => {
       event.preventDefault();

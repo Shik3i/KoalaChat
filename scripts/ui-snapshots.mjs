@@ -1,0 +1,121 @@
+// Renders the desktop UI against a local fixture homeserver and saves screenshots of the
+// main surfaces in dark and light mode for design reviews. Nothing leaves this machine.
+//   node scripts/ui-snapshots.mjs [--out=.local/ui-snapshots]
+import { createServer } from "node:http";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { _electron } from "@playwright/test";
+
+const sizes = [100, 1000, 5000];
+const outDir = resolve(process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? ".local/ui-snapshots");
+const user = "@benchmark:koalachat.test";
+const roomId = (size) => `!benchmark-${size}:koalachat.test`;
+const timestamp = Date.UTC(2026, 10, 29, 8);
+const author = "@author:koalachat.test";
+const event = (size, id, type, content, state_key, sender = user) => ({
+  event_id: `$benchmark-${size}-${id}`, room_id: roomId(size),
+  sender, origin_server_ts: timestamp + (Number(id) || 0) * 6000,
+  type, state_key, content,
+});
+const fixtures = Object.fromEntries([0, ...sizes].map((size) => [roomId(size), {
+  state: { events: [
+    event(size, "c", "m.room.create", { creator: user, room_version: "10" }, ""),
+    event(size, "a", "m.room.member", { membership: "join", displayname: "Benchmark" }, user),
+    event(size, "b", "m.room.member", { membership: "join", displayname: "Author" }, author, author),
+    event(size, "n", "m.room.name", { name: size ? `Timeline ${size}` : "Timeline other" }, ""),
+  ] },
+  timeline: { limited: false, prev_batch: "previous", events: Array.from({ length: size }, (_, index) => {
+    const body = `Timeline message ${index + 1}. ` + "Different lengths and repeated words. ".repeat(index % 9);
+    return event(size, index, "m.room.message", {
+      msgtype: "m.text", body, ...(index % 4 ? {} : {
+        format: "org.matrix.custom.html",
+        formatted_body: `<p>${body}</p><pre><code class="language-javascript">const row = ${index};</code></pre>`,
+      }),
+      ...(index === size - 1 ? { "m.relates_to": { "m.in_reply_to": { event_id: `$benchmark-${size}-20` } } } : {}),
+    }, undefined, author);
+  }) },
+}]));
+const cors = {
+  "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type",
+  "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "content-type": "application/json",
+};
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url, "http://localhost");
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const reply = (body, status = 200) => {
+    if (!response.destroyed) response.writeHead(status, cors).end(JSON.stringify(body));
+  };
+  if (request.method === "OPTIONS") return reply(null, 204);
+  if (url.pathname.endsWith("/login")) return reply({ user_id: user, device_id: "BENCHMARK", access_token: "lab-benchmark-token" });
+  if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
+  if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
+  if (url.pathname.endsWith("/pushrules/") || url.pathname.endsWith("/pushrules")) return reply({ global: {} });
+  if (url.pathname.endsWith("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
+  if (url.pathname.endsWith("/keys/query")) {
+    const queried = Object.keys(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").device_keys ?? {});
+    return reply({ device_keys: Object.fromEntries(queried.map((id) => [id, {}])), failures: {} });
+  }
+  if (url.pathname.endsWith("/sync")) {
+    const since = url.searchParams.get("since");
+    if (since) {
+      const poll = setTimeout(() => reply({ next_batch: "benchmark" }), 1200);
+      response.on("close", () => clearTimeout(poll));
+    } else {
+      reply({ next_batch: "benchmark", rooms: { join: fixtures } });
+    }
+    return;
+  }
+  reply({ errcode: "M_NOT_FOUND", error: "Fixture endpoint unavailable" }, 404);
+});
+const temporary = resolve(tmpdir());
+const profile = await mkdtemp(join(temporary, "koalachat-ui-snapshots-"));
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+const baseUrl = "http://127.0.0.1:" + server.address().port;
+let desktop;
+try {
+  desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+  const page = await desktop.firstWindow();
+  await page.getByLabel("Homeserver").fill(baseUrl);
+  await page.getByLabel("Benutzername").fill("benchmark");
+  await page.getByLabel("Passwort").fill("local-fixture");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+
+  await page.getByText("Verbunden", { exact: true }).waitFor();
+  await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800));
+  await mkdir(outDir, { recursive: true });
+  let mode = "dark";
+  const shot = async (name) => {
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(outDir, `${mode}-${name}.png`) });
+  };
+  for (mode of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
+    await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
+    await shot("workspace");
+    const message = page.locator("#timeline article").last();
+    await message.hover();
+    await shot("message-actions");
+    await message.click({ button: "right" });
+    await shot("context-menu");
+    await page.keyboard.press("Escape");
+    await page.locator("#room-actions > summary").click();
+    await shot("room-actions");
+    await page.locator("#leave").click();
+    await shot("confirm-dialog");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator("#compose-room").click();
+    await shot("compose");
+    await page.keyboard.press("Escape");
+    await page.locator("#open-settings").click();
+    await shot("settings");
+    await page.keyboard.press("Escape");
+  }
+  console.log(`UI snapshots written to ${outDir}`);
+} finally {
+  await desktop?.close();
+  server.close();
+  await rm(profile, { recursive: true, force: true });
+}

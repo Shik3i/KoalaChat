@@ -20,6 +20,7 @@ const paths = {
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-3-3-4 4"/>',
   ai: '<path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3Z"/><path d="M5 18.5 6 21l2.5-1L6 19l-1-.5ZM18.5 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/>',
   note: '<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8m-8 4h5"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
   command: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9 3 3-3 3m5 0h3"/>',
 } as const;
 
@@ -299,7 +300,7 @@ export function renderWorkspaceTemplate(): string {
       </div>
       <div id="ai-room-assist-body" class="ai-summary-body message-body formatted"></div>
     </div>
-    <button id="jump-bottom" class="jump-bottom" type="button" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
+    <button id="jump-bottom" class="jump-bottom" type="button" data-icon="arrow-down" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
       <div id="composer-relation" class="composer-relation" hidden>
@@ -330,7 +331,7 @@ export function renderWorkspaceTemplate(): string {
       <div class="actions">
         <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
         <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
-        <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">☺</button>
+        <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">${icon("smile")}</button>
         <details id="composer-options" class="composer-options">
           <summary class="icon-button" data-i18n-aria-label="composer.moreOptions" data-i18n-title="composer.moreOptions" aria-label="${t("composer.moreOptions")}" title="${t("composer.moreOptions")}">${icon("more")}</summary>
           <div class="room-action-list">

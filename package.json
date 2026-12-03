@@ -16,7 +16,8 @@
     "test:lab": "playwright test",
     "test:external": "node scripts/test-external.mjs",
     "test:extensions": "node scripts/verify-extension-upstreams.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "ui:snapshots": "node scripts/ui-snapshots.mjs"
   },
   "dependencies": {
     "@matrix-org/matrix-sdk-crypto-wasm": "18.9.2",

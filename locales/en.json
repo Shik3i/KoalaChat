@@ -36,7 +36,9 @@
     "syncing": "Syncing…",
     "room": "Room",
     "aiShort": "AI",
-    "notesDefaultTitle": "Room notes"
+    "notesDefaultTitle": "Room notes",
+    "confirmTitle": "Are you sure?",
+    "continue": "Continue"
   },
   "login": {
     "homeserver": "Homeserver",
@@ -299,7 +301,7 @@
     "reportFailed": "Failed to submit report.",
     "openLinkFailed": "Could not open link.",
     "messagesRegion": "Messages",
-    "jumpBottom": "↓ Jump to bottom",
+    "jumpBottom": "Jump to bottom",
     "jumpBottomAria": "Jump to end",
     "jumpMessageMissing": "The referenced message could not be loaded."
   },

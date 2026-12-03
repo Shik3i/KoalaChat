@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
+import { autoConfirm } from "./helpers/confirm";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -474,12 +475,12 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
 
   try {
     const page = await desktop.firstWindow();
-    page.on("dialog", (dialog) => void dialog.accept());
     await page.getByLabel("Homeserver").fill(`http://127.0.0.1:${port}`);
     await page.getByLabel("Benutzername").fill("admin");
     await page.getByLabel("Passwort").fill("secret");
     await page.getByRole("button", { name: "Anmelden", exact: true }).click();
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+    await autoConfirm(page);
 
     await page.locator(`#rooms [data-room-id="${roomId}"]`).click();
     await page.locator("#unlock-plaintext").click();

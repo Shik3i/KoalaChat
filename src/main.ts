@@ -12,6 +12,7 @@ import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type Roo
 import { playCallTone } from "./call-settings";
 import { shortcutForKey, shortcutLabel } from "./shortcuts";
 import { bindProfileProtection, showVaultUnlock } from "./profile-protection";
+import { confirmAction } from "./confirm-dialog";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
@@ -430,7 +431,7 @@ async function open(session: Session) {
   const logout = element<HTMLButtonElement>("logout");
   const removeProfile = element<HTMLButtonElement>("remove-profile");
   logout.onclick = async () => {
-    if (!window.confirm(t("settings.confirmLogout"))) return;
+    if (!await confirmAction(t("settings.confirmLogout"), { confirmLabel: t("settings.logout") })) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();
@@ -442,7 +443,7 @@ async function open(session: Session) {
     }
   };
   removeProfile.onclick = async () => {
-    if (!window.confirm(t("settings.confirmRemoveProfile"))) return;
+    if (!await confirmAction(t("settings.confirmRemoveProfile"), { confirmLabel: t("settings.removeProfile"), danger: true })) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();
@@ -712,7 +713,7 @@ async function open(session: Session) {
   element("leave").onclick = async () => {
     const room = selected;
     if (!room || changingMembership.has(room.id)) return;
-    if (!room.invited && !window.confirm(t("chat.confirmLeave"))) return;
+    if (!room.invited && !await confirmAction(t("chat.confirmLeave"), { confirmLabel: t("chat.leaveRoom"), danger: true })) return;
     changingMembership.add(room.id);
     updateControls();
     try {
@@ -797,7 +798,7 @@ async function open(session: Session) {
   element("unlock-plaintext").onclick = async () => {
     const room = selected;
     if (!room || !room.unencrypted) return;
-    if (!window.confirm(t("chat.confirmUnlockPlaintext"))) {
+    if (!await confirmAction(t("chat.confirmUnlockPlaintext"), { danger: true })) {
       return;
     }
     const owner = registry.connectorForRoom(room.id, room.accountId);
@@ -1479,7 +1480,7 @@ function bindWorkspace() {
     const room = selected;
     if (!room?.canSend) return;
     const msgs = room.messages.filter((m) => selectedMessageIds.has(m.id) && m.canRemove);
-    if (!msgs.length || !window.confirm(tp("chat.confirmDeleteMessages", msgs.length))) return;
+    if (!msgs.length || !await confirmAction(tp("chat.confirmDeleteMessages", msgs.length), { confirmLabel: t("common.remove"), danger: true })) return;
     const owner = registry.connectorForRoom(room.id, room.accountId);
     for (const msg of msgs) {
       await owner.removeMessage(room.id, msg.id, crypto.randomUUID()).catch(() => {});
@@ -2327,7 +2328,7 @@ async function removeMessage(room: string, message: Message) {
   const key = JSON.stringify([room, message.id]);
   if (selected?.id !== room || !selected.canSend || !message.canRemove ||
       current?.pending || current?.editing || busy || removing.has(key)) return;
-  if (!window.confirm(t("chat.confirmRemoveMessage"))) return;
+  if (!await confirmAction(t("chat.confirmRemoveMessage"), { confirmLabel: t("common.remove"), danger: true })) return;
   const transactions = state.redactions ??= {};
   const transaction = transactions[key] ??= crypto.randomUUID();
   const owner = registry.connectorForRoom(room, selected.accountId);
@@ -2641,8 +2642,8 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     items.push({
       label: t("timeline.reportMessage"),
       danger: true,
-      run: () => {
-        if (!window.confirm(t("chat.reportConfirm"))) return;
+      run: async () => {
+        if (!await confirmAction(t("chat.reportConfirm"), { confirmLabel: t("timeline.reportMessage"), danger: true })) return;
         void owner.reportMessage?.(room, message.id, t("chat.reportReason"))
           .then(() => status(t("chat.reportedToast")))
           .catch(() => status(t("chat.reportFailed")));
@@ -2660,17 +2661,34 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
   if (message.canEdit) items.push({ label: t("common.edit"), run: () => beginEdit(room, message) });
   if (message.canRemove) items.push({ label: t("common.remove"), danger: true, run: () => void removeMessage(room, message) });
   if (!items.length) return;
-  menu.replaceChildren(...items.map(({ label, danger, run }) => {
+  const iconFor = new Map<string, string>([
+    [t("timeline.reply"), "reply"], [t("timeline.replyInThread"), "thread"], [t("timeline.react"), "smile"],
+    [t("timeline.pin"), "pin"], [t("timeline.unpin"), "pin"], [t("timeline.bookmarkAdd"), "bookmark"],
+    [t("timeline.bookmarkRemove"), "bookmark"], [t("chat.forward"), "forward"], [t("common.copy"), "copy"],
+    [t("timeline.aiExplain"), "sparkle"], [t("timeline.aiContinueInTab"), "sparkle"], [t("timeline.copyLink"), "link"],
+    [t("timeline.reportMessage"), "flag"], [t("timeline.selectMessage"), "check"], [t("timeline.deselectMessage"), "check"],
+    [t("common.edit"), "edit"], [t("common.remove"), "trash"],
+  ]);
+  // Group destructive entries below a divider so they are never the first thing under the pointer.
+  const firstDanger = items.findIndex((item) => item.danger);
+  menu.replaceChildren(...items.flatMap(({ label, danger, run }, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitem");
+    const glyph = iconFor.get(label);
+    if (glyph) button.dataset.icon = glyph;
     if (danger) button.className = "danger";
     button.textContent = label;
     button.onclick = () => {
       menu.hidden = true;
       run();
     };
-    return button;
+    if (index > 0 && index === firstDanger) {
+      const divider = document.createElement("hr");
+      divider.setAttribute("role", "separator");
+      return [divider, button];
+    }
+    return [button];
   }));
   menu.hidden = false;
   const menuRect = menu.getBoundingClientRect();
@@ -4051,7 +4069,7 @@ if (!platform) {
     <button id="recover-session" type="button">${t("login.resetLogin")}</button>
   </section>`;
   element("recover-session").onclick = async () => {
-    if (!window.confirm(t("login.confirmReset"))) return;
+    if (!await confirmAction(t("login.confirmReset"), { confirmLabel: t("login.resetLogin"), danger: true })) return;
     try {
       await forgetSession();
     } catch {

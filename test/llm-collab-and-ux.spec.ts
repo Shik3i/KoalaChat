@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { answerConfirm } from "./helpers/confirm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -445,12 +446,9 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#llm-settings-status")).toContainText("verschlüsselt gespeichert");
     await page.keyboard.press("Escape");
     await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
-    const confirmation = page.waitForEvent("dialog", { timeout: 15_000 });
-    const transcribing = page.locator("#timeline .voice-transcribe").click();
-    const dialog = await confirmation;
-    const message = dialog.message();
-    await dialog.dismiss();
-    await transcribing;
+    await page.locator("#timeline .voice-transcribe").click();
+    const message = await page.locator("#confirm-dialog[open] #confirm-dialog-message").textContent({ timeout: 15_000 }) ?? "";
+    await answerConfirm(page, false);
     expect(message).toContain("entschlüsselte Audiodatei an https://speech.example.invalid");
     await expect(page.locator("#timeline .voice-transcript")).toBeHidden();
   } finally {

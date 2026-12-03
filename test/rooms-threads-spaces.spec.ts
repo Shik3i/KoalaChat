@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
+import { autoConfirm } from "./helpers/confirm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -242,12 +243,12 @@ test("Spaces filter, mentions autocomplete, member roles/kick, pins, forwarding,
 
   try {
     const page = await desktop.firstWindow();
-    page.on("dialog", (dialog) => void dialog.accept());
     await page.getByLabel("Homeserver").fill(homeserver);
     await page.getByLabel("Benutzername").fill("admin");
     await page.getByLabel("Passwort").fill("secret");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+    await autoConfirm(page);
 
     // 1. Space filter hides Space room itself from room list and filters to child Alpha
     await expect(page.locator("#space-filter")).toBeVisible();

@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
+import { answerConfirm } from "./helpers/confirm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -174,8 +175,8 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
 
     // Note: in mock unencrypted timeline above, allow plaintext or verify typing + contextmenu copy
     // Enable plaintext unlock cleanly to test interactive reaction + typing
-    page.once("dialog", (d) => void d.accept());
     await page.locator("#unlock-plaintext").click();
+    await answerConfirm(page, true);
 
     // 1. Reaction picker + chip + untoggle
     await article.getByRole("button", { name: "Reagieren", exact: true }).click();

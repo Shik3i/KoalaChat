@@ -36,7 +36,9 @@
     "syncing": "Synchronisiere …",
     "room": "Raum",
     "aiShort": "KI",
-    "notesDefaultTitle": "Raum-Notizen"
+    "notesDefaultTitle": "Raum-Notizen",
+    "confirmTitle": "Bist du sicher?",
+    "continue": "Fortfahren"
   },
   "login": {
     "homeserver": "Homeserver",
@@ -299,7 +301,7 @@
     "reportFailed": "Meldung fehlgeschlagen.",
     "openLinkFailed": "Link konnte nicht geöffnet werden.",
     "messagesRegion": "Nachrichten",
-    "jumpBottom": "↓ Nach unten",
+    "jumpBottom": "Nach unten",
     "jumpBottomAria": "Zum Ende springen",
     "jumpMessageMissing": "Die Bezugsnachricht konnte nicht geladen werden."
   },

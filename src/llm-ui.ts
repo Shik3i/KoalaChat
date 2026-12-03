@@ -1,5 +1,6 @@
 import type { Connector, Conversation, Message } from "./connector";
 import { format, safeHtml } from "./format";
+import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
 import { forkLlmThread, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig } from "./llm";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
@@ -667,7 +668,7 @@ export function createLlmController(opts: {
       }
       const { hostname, origin } = new URL(profile.baseUrl);
       if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname) &&
-          !window.confirm(t("ai.confirmExternalTranscription", { origin }))) return;
+          !await confirmAction(t("ai.confirmExternalTranscription", { origin }))) return;
       const res = await opts.platform.llmTranscribe({
         profileId: profile.id,
         audioBytes: bytes,

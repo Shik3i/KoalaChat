@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
+import { answerConfirm } from "./helpers/confirm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -173,8 +174,8 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
 
     // Send slash command message in secondary account's room -> delivered to Server B
     await page.locator("#rooms .entry").filter({ hasText: "Beta Chat" }).click();
-    page.once("dialog", (d) => void d.accept());
     await page.locator("#unlock-plaintext").click();
+    await answerConfirm(page, true);
     await page.locator("#draft").fill("/gruss an Team");
     await page.locator("#draft").press("Enter");
     await expect.poll(() => mockB.sentBodies).toEqual(["Viele Grüße an Team"]);

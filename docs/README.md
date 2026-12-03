@@ -32,4 +32,5 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Benchmark-Messreihen](performance.md) | 29. November bis 2. Dezember 2026 | Messreihen. Spätere Messungen stehen in den Audits vom 3. Dezember. |
 | [Performance- und Sicherheitsaudit](desktop-performance-security-audit.md) | 3. Dezember 2026 | Erstaudit. Korrekturen siehe Folgeaudit und Meilensteine. |
 | [Folgeaudit](desktop-followup-audit.md) | 3. Dezember 2026 | Behobene Befunde und verbleibende Abnahmegrenzen |
+| [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code |
 | [Repository-Hygiene](repository-cleanup-2026-12-03.md) | 3. Dezember 2026 | Bestand, Bereinigung, Einstieg und offene Repository-Entscheidungen |

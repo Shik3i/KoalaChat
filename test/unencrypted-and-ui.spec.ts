@@ -1,4 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
+import { answerConfirm } from "./helpers/confirm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -123,8 +124,8 @@ test("Single-sidebar UI, HTML sanitization, unencrypted warning opt-in, Enter se
     await expect(page.locator("#send")).toBeDisabled();
 
     // 5. Explicit opt-in unlock enables plaintext sending while keeping warning visible
-    page.once("dialog", (dialog) => void dialog.accept());
     await page.locator("#unlock-plaintext").click();
+    await answerConfirm(page, true);
     await expect(warning).toBeVisible();
     await expect(page.locator("#lock-plaintext")).toBeVisible();
     await expect(page.locator("#encryption")).toHaveText("Unverschlüsselt · Klartext freigegeben");
