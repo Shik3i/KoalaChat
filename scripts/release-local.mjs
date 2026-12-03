@@ -54,7 +54,10 @@ if (publish) {
   if (remoteTag && localTag === git("rev-parse", "HEAD")) {
     throw new Error(`Remote tag ${tag} already exists; verify the existing release instead of republishing`);
   }
-  releaseTagActionForPublish = releaseTagAction({ head: git("rev-parse", "HEAD"), localTag, remoteTag });
+  const head = git("rev-parse", "HEAD");
+  const localTagIsAncestor = Boolean(localTag && localTag !== head &&
+    git("merge-base", "--is-ancestor", localTag, head));
+  releaseTagActionForPublish = releaseTagAction({ head, localTag, localTagIsAncestor, remoteTag });
   if (releaseTagActionForPublish === "reuse") {
     console.log(`Reusing local tag ${tag} at HEAD.`);
   }
@@ -83,6 +86,9 @@ if (!publish) {
 
 if (releaseTagActionForPublish === "reuse") {
   console.log(`Reusing verified local tag ${tag} at HEAD.`);
+} else if (releaseTagActionForPublish === "move") {
+  git("tag", "-d", tag);
+  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
 } else {
   git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
 }
