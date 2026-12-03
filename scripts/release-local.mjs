@@ -9,6 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { releaseTagAction } from "./release-tag.mjs";
 
 const root = process.cwd();
 const publish = process.argv.includes("--publish");
@@ -44,10 +45,19 @@ const requiredNode = readFileSync(".node-version", "utf8").trim();
 if (process.versions.node !== requiredNode) throw new Error(`Use Node ${requiredNode} (found ${process.versions.node})`);
 if (git("status", "--porcelain")) throw new Error("Commit or stash local changes first");
 if (git("rev-parse", "--abbrev-ref", "HEAD") !== "main") throw new Error("Release from main");
+let releaseTagActionForPublish = "create";
 if (publish) {
   git("fetch", "--quiet", "origin", "main", "--tags");
   if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) throw new Error("Push main first; HEAD must equal origin/main");
-  if (git("tag", "--list", tag)) throw new Error(`Tag ${tag} already exists`);
+  const localTag = git("tag", "--list", tag) ? git("rev-parse", `${tag}^{commit}`) : null;
+  const remoteTag = git("ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`) || null;
+  if (remoteTag && localTag === git("rev-parse", "HEAD")) {
+    throw new Error(`Remote tag ${tag} already exists; verify the existing release instead of republishing`);
+  }
+  releaseTagActionForPublish = releaseTagAction({ head: git("rev-parse", "HEAD"), localTag, remoteTag });
+  if (releaseTagActionForPublish === "reuse") {
+    console.log(`Reusing local tag ${tag} at HEAD.`);
+  }
   run("gh", ["auth", "status"], { capture: true });
 }
 
@@ -71,7 +81,11 @@ if (!publish) {
   process.exit(0);
 }
 
-git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
+if (releaseTagActionForPublish === "reuse") {
+  console.log(`Reusing verified local tag ${tag} at HEAD.`);
+} else {
+  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
+}
 run("git", ["push", "origin", tag]);
 run("gh", ["release", "create", tag, "--repo", repo, "--prerelease", "--verify-tag",
   "--title", `KoalaChat ${version} Alpha`, "--notes-file", notes, ...assets]);
