@@ -55,8 +55,7 @@ if (publish) {
     throw new Error(`Remote tag ${tag} already exists; verify the existing release instead of republishing`);
   }
   const head = git("rev-parse", "HEAD");
-  const localTagIsAncestor = Boolean(localTag && localTag !== head &&
-    git("merge-base", "--is-ancestor", localTag, head));
+  const localTagIsAncestor = Boolean(localTag && localTag !== head && git("merge-base", localTag, head) === localTag);
   releaseTagActionForPublish = releaseTagAction({ head, localTag, localTagIsAncestor, remoteTag });
   if (releaseTagActionForPublish === "reuse") {
     console.log(`Reusing local tag ${tag} at HEAD.`);
