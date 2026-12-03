@@ -2,7 +2,7 @@ import type { Connector, Conversation, Message } from "./connector";
 import { format, safeHtml } from "./format";
 import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
-import { forkLlmThread, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig } from "./llm";
+import { buildRoomAssistMessages, forkLlmThread, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
 type StreamTarget = {
@@ -35,7 +35,11 @@ export type LlmController = {
   transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined>;
   getRoomHostConfig(roomId: string): RoomAiHostConfig | undefined;
   setRoomHostConfig(roomId: string, config: RoomAiHostConfig): Promise<void>;
-  handleRoomHostTrigger(room: Conversation, triggerMsg: Message, owner: Connector): Promise<void>;
+  /** Personal assistant: answers the owner's own question about a room. Resolves false if nothing was sent. */
+  askRoom(
+    request: { roomId: string; roomName: string; question: string; transcript: RoomTranscriptLine[] },
+    onUpdate: (text: string, done: boolean, error?: string) => void,
+  ): Promise<boolean>;
   reset(): void;
 };
 
@@ -54,8 +58,7 @@ export function createLlmController(opts: {
   let renderedMessages: { list: HTMLElement; threadId: string; locale: string; entries: LlmMessage[] } | undefined;
   const activeStreams = new Map<string, StreamTarget>();
   let loadGeneration = 0;
-  const processedHostEvents = new Set<string>();
-  const lastRoomHostTrigger = new Map<string, number>();
+  const roomAsksInFlight = new Set<string>();
 
   opts.platform.onLlmStreamEvent?.((ev) => {
     const target = activeStreams.get(ev.requestId);
@@ -682,68 +685,47 @@ export function createLlmController(opts: {
       vaultData.hostRooms[roomId] = config;
       await persistVault();
     },
-    async handleRoomHostTrigger(room: Conversation, triggerMsg: Message, owner: Connector) {
-      const cfg = vaultData.hostRooms[room.id];
-      if (!cfg?.enabled || !room.canSend || room.unencrypted) return;
-      if (triggerMsg.sender === owner.account || triggerMsg.missingKeys || triggerMsg.encrypted === false) return;
-      if (owner.ignoredUsers?.().includes(triggerMsg.sender)) return;
-      if (processedHostEvents.has(triggerMsg.id)) return;
-      const body = triggerMsg.body.trim();
-      const match = /^(?:@(?:ki|ai)\b:?|\/(?:ki|ai)\b)\s*([\s\S]+)$/iu.exec(body);
-      if (!match) return;
-      const now = Date.now();
-      const last = lastRoomHostTrigger.get(room.id) ?? 0;
-      if (now - last < (cfg.cooldownSec || 5) * 1000) return;
-      const profile = resolveProfile(cfg.profileId);
-      if (!profile || !profile.model) return;
-      processedHostEvents.add(triggerMsg.id);
-      lastRoomHostTrigger.delete(room.id);
-      lastRoomHostTrigger.set(room.id, now);
-      if (lastRoomHostTrigger.size > 400) lastRoomHostTrigger.delete(lastRoomHostTrigger.keys().next().value!);
-      if (processedHostEvents.size > 400) processedHostEvents.delete(processedHostEvents.values().next().value!);
-
-      const recentContext = room.messages
-        .filter((m) => !m.missingKeys && m.body.trim() && m.id !== triggerMsg.id)
-        .slice(-10)
-        .map((m) => `${m.senderName || m.sender}: ${m.body.trim().slice(0, 500)}`)
-        .join("\n");
-      const messages: LlmChatMessage[] = [
-        {
-          role: "system",
-          content: (profile.systemPrompt ? profile.systemPrompt + "\n\n" : "") + t("ai.roomAssistantSystemPrompt"),
-        },
-        {
-          role: "user",
-          content: (recentContext ? t("ai.roomAssistantContextPrefix", { context: recentContext }) : "") +
-            t("ai.roomAssistantQuestionPrefix", {
-              sender: triggerMsg.senderName || triggerMsg.sender,
-              question: match[1].trim(),
-            }),
-        },
-      ];
-      await new Promise<void>((resolve) => {
-        streamProfile(profile, messages, {
-          onDelta: () => {},
-          onDone: (full) => {
-            const answer = (parseThinkBlocks(full).answer || full).trim().slice(0, 12_000);
-            const payload = `**🤖 ${profile.name} (${profile.model}):**\n\n${answer}`;
-            void owner.send({
-              id: crypto.randomUUID(),
-              room: room.id,
-              text: payload,
-              markdown: true,
-              asFile: false,
-              replyTo: triggerMsg.id,
-            }, async () => {}).finally(resolve);
-          },
-          onError: () => resolve(),
-        }, { maxTokens: Math.min(profile.maxTokens, 1536) });
+    async askRoom(request, onUpdate) {
+      const cfg = vaultData.hostRooms[request.roomId];
+      const profile = resolveProfile(cfg?.profileId);
+      if (!profile || !profile.model) {
+        onUpdate("", true, t("ai.noEndpointModelError"));
+        openSettingsDialog();
+        return false;
+      }
+      if (roomAsksInFlight.has(request.roomId)) {
+        onUpdate("", true, t("ai.assistantCooldown"));
+        return false;
+      }
+      if (!isLocalEndpoint(profile.baseUrl)) {
+        const origin = new URL(profile.baseUrl).origin;
+        if (cfg?.consentOrigin !== origin) {
+          if (!await confirmAction(t("ai.confirmRoomContext", { origin }), {
+            confirmLabel: t("ai.confirmRoomContextAllow"), danger: true,
+          })) return false;
+          vaultData.hostRooms[request.roomId] = {
+            enabled: cfg?.enabled ?? false, profileId: cfg?.profileId ?? profile.id,
+            cooldownSec: cfg?.cooldownSec ?? 5, consentOrigin: origin,
+          };
+          await persistVault();
+        }
+      }
+      roomAsksInFlight.add(request.roomId);
+      const finish = () => roomAsksInFlight.delete(request.roomId);
+      const messages = buildRoomAssistMessages({
+        systemPrompt: profile.systemPrompt, roomName: request.roomName,
+        question: request.question, transcript: request.transcript,
       });
+      streamProfile(profile, messages, {
+        onDelta: (full) => onUpdate(parseThinkBlocks(full).answer || full, false),
+        onDone: (full) => { finish(); onUpdate((parseThinkBlocks(full).answer || full).trim().slice(0, 12_000), true); },
+        onError: (err) => { finish(); onUpdate("", true, err); },
+      }, { maxTokens: Math.min(profile.maxTokens, 1536) });
+      return true;
     },
     reset() {
       loadGeneration++;
-      processedHostEvents.clear();
-      lastRoomHostTrigger.clear();
+      roomAsksInFlight.clear();
       for (const id of activeStreams.keys()) void opts.platform.llmAbort?.(id);
       activeStreams.clear();
       streamingThreadId = "";

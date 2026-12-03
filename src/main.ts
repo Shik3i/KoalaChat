@@ -13,6 +13,8 @@ import { playCallTone } from "./call-settings";
 import { shortcutForKey, shortcutLabel } from "./shortcuts";
 import { bindProfileProtection, showVaultUnlock } from "./profile-protection";
 import { confirmAction } from "./confirm-dialog";
+import { isLocalEndpoint, parseAssistantRequest, type RoomTranscriptLine } from "./llm";
+import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { splitLongMessage } from "./message-split";
 import type { Platform } from "./platform";
@@ -60,6 +62,7 @@ type State = {
   bookmarks?: BookmarkEntry[];
   dismissedInbox?: string[];
   outbox?: OutboxItem[];
+  onboarding?: { dismissed?: boolean; palette?: boolean; settings?: boolean };
 };
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -116,8 +119,6 @@ let transcriptionGeneration = 0;
 let failedPinAttempts = 0;
 let pinLockoutUntil = 0;
 let lastActivityAt = Date.now();
-const knownHostMessageIds = new Set<string>();
-const hostSeededRooms = new Set<string>();
 let imageZoom = 1;
 const voiceRecorder = new VoiceRecorder();
 let voiceTimerId: number | undefined;
@@ -207,20 +208,67 @@ function showLogin(prefillServer = "", prefillUser = "") {
     <section class="login">
       <img class="login-mascot" src="/brand/mascot.webp" alt="" width="110" height="110">
       <h1>${t("common.appName")}</h1>
-      <form id="login-form">
-        <label><span data-i18n="login.homeserver">${t("login.homeserver")}</span><input id="server" type="url" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${t("login.homeserverPlaceholder")}" required></label>
-        <label><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" required></label>
-        <label><span data-i18n="login.password">${t("login.password")}</span><input id="password" type="password" autocomplete="current-password" required></label>
+      <p class="login-intro" data-i18n="login.intro">${t("login.intro")}</p>
+      <form id="login-form" novalidate>
+        <label><span data-i18n="login.homeserver">${t("login.homeserver")}</span><input id="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="off" aria-describedby="server-check" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${t("login.homeserverPlaceholder")}" required></label>
+        <p id="server-check" class="field-hint" aria-live="polite" data-state="idle">${t("login.serverHint")}</p>
+        <label><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
+        <label id="password-field"><span data-i18n="login.password">${t("login.password")}</span><input id="password" type="password" autocomplete="current-password" aria-describedby="caps-hint" required></label>
+        <p id="caps-hint" class="field-hint" data-state="warn" hidden>${t("login.capsLock")}</p>
         <label><span data-i18n="login.language">${t("login.language")}</span><select id="login-language">${langOptions}</select></label>
-        <button data-i18n="login.signIn">${t("login.signIn")}</button>
+        <button id="password-login" class="primary" data-i18n="login.signIn">${t("login.signIn")}</button>
         ${platform.loginSso ? `<button id="sso-login" type="button" data-i18n="login.sso">${t("login.sso")}</button>` : ""}
       </form>
       <p id="login-status" class="login-status" role="status"></p>
+      <button id="what-is-matrix" class="link-button" type="button" data-i18n="login.whatIsMatrix">${t("login.whatIsMatrix")}</button>
     </section>`;
   const serverInput = element<HTMLInputElement>("server");
   const userInput = element<HTMLInputElement>("user");
+  const passwordInput = element<HTMLInputElement>("password");
+  const passwordField = element("password-field");
+  const passwordButton = element<HTMLButtonElement>("password-login");
+  const serverCheck = element("server-check");
+  const loginStatus = element("login-status");
   if (prefillServer) serverInput.value = prefillServer;
   if (prefillUser) userInput.value = prefillUser;
+  let checkState: HomeserverCheckState = { kind: "idle" };
+  const renderCheck = () => {
+    const state = checkState;
+    serverCheck.dataset.state = state.kind;
+    serverCheck.textContent = state.kind === "idle" ? t("login.serverHint")
+      : state.kind === "invalid" ? t("login.serverInvalid")
+      : state.kind === "checking" ? t("login.serverChecking", { host: state.host })
+      : state.kind === "unreachable" ? t("login.serverUnreachable", { host: state.host })
+      : state.kind === "paused" ? t("login.serverPaused", { seconds: state.seconds })
+      : hostOf(state.result.baseUrl) === state.host ? t("login.serverFound", { host: state.host })
+      : t("login.serverFoundAt", { host: state.host, target: hostOf(state.result.baseUrl) });
+    const ssoOnly = state.kind === "ok" && !state.result.password && state.result.sso;
+    passwordField.hidden = ssoOnly;
+    passwordButton.hidden = ssoOnly;
+    passwordInput.required = !ssoOnly;
+    const ssoButton = document.getElementById("sso-login");
+    if (ssoButton) ssoButton.hidden = state.kind === "ok" && !state.result.sso;
+    if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
+  };
+  const checker = platform.loginFlows
+    ? createHomeserverChecker((url) => platform.loginFlows!(url), (state) => { checkState = state; renderCheck(); })
+    : undefined;
+  serverInput.oninput = () => checker?.input(serverInput.value);
+  serverInput.onblur = () => checker?.flush(serverInput.value);
+  userInput.oninput = () => {
+    const server = serverFromUserId(userInput.value);
+    if (server && !serverInput.value.trim()) {
+      serverInput.value = server;
+      checker?.flush(server);
+    }
+  };
+  const capsHint = element("caps-hint");
+  const updateCaps = (event: KeyboardEvent) => { capsHint.hidden = !event.getModifierState?.("CapsLock"); };
+  passwordInput.addEventListener("keydown", updateCaps);
+  passwordInput.addEventListener("keyup", updateCaps);
+  passwordInput.addEventListener("blur", () => { capsHint.hidden = true; });
+  element("what-is-matrix").onclick = () => { void platform.openLink("https://matrix.org/try-matrix/").catch(() => {}); };
+  if (prefillServer) checker?.flush(prefillServer);
   const langSelect = element<HTMLSelectElement>("login-language");
   langSelect.value = preLoginSetting;
   langSelect.onchange = () => {
@@ -228,22 +276,39 @@ function showLogin(prefillServer = "", prefillUser = "") {
     const locale = setLocale(langSelect.value);
     translateDom(app);
     langSelect.options[0].textContent = t("login.languageSystem", { name: sysName });
+    renderCheck();
     void platform.configureDesktop?.({ locale });
+  };
+  const loginError = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    const rateMatch = /RATE_LIMIT:(\d+)/.exec(detail);
+    if (rateMatch) return t("login.rateLimit", { seconds: rateMatch[1] });
+    if (detail.includes("LOGIN_FORBIDDEN")) return t("login.wrongCredentials");
+    if (detail.includes("LOGIN_DEACTIVATED")) return t("login.deactivated");
+    if (detail.includes("LOGIN_UNREACHABLE")) return t("login.unreachable");
+    if (detail.includes("LOGIN_NOT_MATRIX")) return t("login.notMatrix");
+    if (detail.includes("Invalid homeserver URL")) return t("login.invalidServer");
+    return t("login.failed");
+  };
+  const serverUrl = () => {
+    const url = normalizeHomeserver(serverInput.value);
+    if (!url) {
+      loginStatus.textContent = serverInput.value.trim() ? t("login.invalidServer") : t("login.missingServer");
+      serverInput.focus();
+    }
+    return url;
   };
   const ssoBtn = document.getElementById("sso-login") as HTMLButtonElement | null;
   if (ssoBtn && platform.loginSso) {
     ssoBtn.onclick = async () => {
-      const serverUrl = serverInput.value.trim();
-      if (!serverUrl) {
-        element("login-status").textContent = t("login.missingServer");
-        return;
-      }
+      const url = serverUrl();
+      if (!url) return;
       ssoBtn.disabled = true;
-      element("login-status").textContent = t("login.ssoStarted");
+      loginStatus.textContent = t("login.ssoStarted");
       try {
-        await open(await platform.loginSso!(serverUrl));
+        await open(await platform.loginSso!(url));
       } catch {
-        element("login-status").textContent = t("login.ssoFailed");
+        loginStatus.textContent = t("login.ssoFailed");
       } finally {
         ssoBtn.disabled = false;
       }
@@ -251,21 +316,23 @@ function showLogin(prefillServer = "", prefillUser = "") {
   }
   element<HTMLFormElement>("login-form").onsubmit = async (event) => {
     event.preventDefault();
-    const submit = app.querySelector<HTMLButtonElement>("button")!;
-    submit.disabled = true;
+    if (passwordButton.hidden || passwordButton.disabled) return;
+    const url = serverUrl();
+    if (!url) return;
+    if (!userInput.value.trim()) { userInput.focus(); return; }
+    if (!passwordInput.value) { passwordInput.focus(); return; }
+    passwordButton.disabled = true;
+    loginStatus.textContent = t("login.signingIn");
     try {
-      const password = element<HTMLInputElement>("password");
-      const request = platform.login(serverInput.value, userInput.value, password.value);
-      password.value = "";
+      const request = platform.login(url, userInput.value.trim(), passwordInput.value);
+      passwordInput.value = "";
+      checker?.dispose();
       await open(await request);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      const rateMatch = /RATE_LIMIT:(\d+)/.exec(detail);
-      element("login-status").textContent = rateMatch
-        ? t("login.rateLimit", { seconds: rateMatch[1] })
-        : t("login.failed");
+      loginStatus.textContent = loginError(error);
+      passwordInput.focus();
     } finally {
-      submit.disabled = false;
+      passwordButton.disabled = false;
     }
   };
 }
@@ -609,7 +676,13 @@ async function open(session: Session) {
     }
     return items;
   }, status);
-  element("open-command-palette").onclick = () => commandPalette.open();
+  element("open-command-palette").onclick = () => { markOnboarding("palette"); commandPalette.open(); };
+  element("open-settings").addEventListener("click", () => markOnboarding("settings"));
+  element("onboarding-dismiss").onclick = () => {
+    (state.onboarding ??= {}).dismissed = true;
+    void persist().catch(() => {});
+    renderOnboarding();
+  };
   bindProfileProtection(platform, privateProfileEnabled, lockApp, async () => {
     if (!state.preferences?.autoLockMinutes) {
       state.preferences = { ...(state.preferences ?? defaultPreferences), autoLockMinutes: 5 };
@@ -967,14 +1040,7 @@ async function open(session: Session) {
   element("summarize-room").onclick = () => {
     const room = selected;
     if (!room || !room.messages.length) return;
-    const sample = room.messages
-      .filter((m) => !m.missingKeys && m.body.trim())
-      .slice(-25)
-      .map((m) => `${senderName(m)}: ${m.body.trim().slice(0, 400)}`)
-      .join("\n");
-    if (!sample) return;
-    showAiAssist(t("panels.aiSummaryPromptTitle", { room: room.name }), sample,
-      t("panels.aiSummaryPrompt", { sample }));
+    askRoomAssistant(room, t("ai.taskSummarize"), { title: t("panels.aiSummaryPromptTitle", { room: room.name }) });
   };
   element("export-chat").onclick = () => {
     const room = selected;
@@ -1617,6 +1683,7 @@ function bindWorkspace() {
     const shortcuts = (state.preferences ?? defaultPreferences).shortcuts;
     if (combo === shortcuts.palette) {
       event.preventDefault();
+      markOnboarding("palette");
       commandPalette.open();
     } else if (combo === shortcuts.lock && (privateProfileEnabled || state.preferences?.lockPinHash)) {
       event.preventDefault();
@@ -1757,6 +1824,59 @@ function setWorkspaceInert(inert: boolean) {
   }
 }
 
+function markOnboarding(step: "palette" | "settings") {
+  const progress = state.onboarding ??= {};
+  if (progress[step]) return;
+  progress[step] = true;
+  void persist().catch(() => {});
+  renderOnboarding();
+}
+
+let onboardingSignature = "";
+function renderOnboarding() {
+  const card = document.getElementById("onboarding");
+  if (!card) return;
+  const ready = registry?.anyReady();
+  const steps = [
+    { id: "verify", done: ready && !connector.deviceNeedsVerification,
+      run: () => element("device-trust-notice").querySelector("button")!.click() },
+    { id: "chat", done: roomList.some((room) => !room.invited),
+      run: () => element("empty-compose").click() },
+    { id: "palette", done: Boolean(state.onboarding?.palette),
+      run: () => { markOnboarding("palette"); commandPalette.open(); } },
+    { id: "appearance", done: Boolean(state.onboarding?.settings),
+      run: () => {
+        element("open-settings").click();
+        document.querySelector<HTMLButtonElement>('[data-settings-page="appearance"]')?.click();
+      } },
+  ] as const;
+  const done = steps.filter((step) => step.done).length;
+  card.hidden = !ready || Boolean(state.onboarding?.dismissed) || done === steps.length;
+  if (card.hidden) return;
+  const signature = JSON.stringify([getLocale(), steps.map((step) => step.done)]);
+  if (signature === onboardingSignature) return;
+  onboardingSignature = signature;
+  element("onboarding-bar").style.width = `${Math.round(done / steps.length * 100)}%`;
+  element("onboarding-count").textContent = t("onboarding.progress", { done, total: steps.length });
+  element("onboarding-steps").replaceChildren(...steps.map((step) => {
+    const item = document.createElement("li");
+    item.className = step.done ? "done" : "";
+    const text = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = t(`onboarding.${step.id}`);
+    const hint = document.createElement("span");
+    hint.textContent = t(`onboarding.${step.id}Hint`);
+    text.append(title, hint);
+    const action = document.createElement("button");
+    action.type = "button";
+    action.disabled = Boolean(step.done);
+    action.textContent = step.done ? t("onboarding.doneLabel") : t("onboarding.start");
+    action.onclick = step.run;
+    item.append(text, action);
+    return item;
+  }));
+}
+
 function lockApp() {
   if (appLocked || (!privateProfileEnabled && !state.preferences?.lockPinHash)) return;
   for (const openDialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
@@ -1800,7 +1920,27 @@ function lockApp() {
   element("app-lock-pin").focus();
 }
 
-function showAiAssist(title: string, _rawSource: string, prompt: string) {
+function roomTranscript(room: Conversation): RoomTranscriptLine[] {
+  const owner = registry.connectorForRoom(room.id, room.accountId);
+  const ignored = new Set(owner.ignoredUsers?.() ?? []);
+  return room.messages
+    // Unencrypted events injected into an encrypted room are untrusted and stay out of the context.
+    .filter((m) => !m.missingKeys && m.body.trim() && !ignored.has(m.sender) && !(m.encrypted === false && !room.unencrypted))
+    .map((m) => ({ time: formatClock(m.timestamp), from: m.senderName || m.sender, own: m.sender === owner.account, text: m.body }));
+}
+
+function askRoomAssistant(room: Conversation, question: string, options: { title?: string; shareQuestion?: string } = {}) {
+  const auto = Boolean(llmUi.getRoomHostConfig(room.id)?.enabled);
+  showAiAssist(options.title ?? t("ai.assistantTitle", { room: room.name }), (onUpdate) => llmUi.askRoom({
+    roomId: room.id, roomName: room.name, question, transcript: roomTranscript(room),
+  }, onUpdate), { roomId: room.id, autoShare: auto && Boolean(options.shareQuestion), shareQuestion: options.shareQuestion });
+}
+
+function showAiAssist(
+  title: string,
+  run: (onUpdate: (text: string, done: boolean, error?: string) => void) => Promise<unknown>,
+  options: { roomId?: string; autoShare?: boolean; shareQuestion?: string } = {},
+) {
   const card = element("ai-room-assist");
   const titleEl = element("ai-room-assist-title");
   const bodyEl = element("ai-room-assist-body");
@@ -1812,8 +1952,11 @@ function showAiAssist(title: string, _rawSource: string, prompt: string) {
   card.hidden = false;
   closeBtn.onclick = () => { card.hidden = true; };
   let latestText = "";
-  void llmUi.runQuickAssist(prompt, (text, done, err) => {
-    if (card.hidden) return;
+  const shareText = () => options.shareQuestion
+    ? `${t("ai.assistantSharePrefix", { question: options.shareQuestion.slice(0, 200) })}\n\n${latestText.trim()}`
+    : latestText.trim();
+  void run((text, done, err) => {
+    if (card.hidden || (options.roomId && selected?.id !== options.roomId)) return;
     if (err) {
       bodyEl.textContent = err;
       return;
@@ -1821,20 +1964,26 @@ function showAiAssist(title: string, _rawSource: string, prompt: string) {
     latestText = text;
     bodyEl.innerHTML = text ? safeHtml(format(text)) : "…";
     decorateCode(bodyEl);
-    if (done && latestText.trim() && selected?.canSend) {
-      postBtn.hidden = false;
-      postBtn.onclick = () => {
-        const d = draft();
-        if (d && !d.pending && !d.editing) {
-          d.text = latestText.trim();
-          card.hidden = true;
-          loadComposer(d);
-          updateControls();
-          element("draft").focus();
-        }
-      };
+    if (!done || !latestText.trim() || !selected?.canSend) return;
+    if (options.autoShare && options.roomId) {
+      const room = selected;
+      void registry.connectorForRoom(room.id, room.accountId).send({
+        id: crypto.randomUUID(), room: room.id, text: shareText(), markdown: true, asFile: false,
+      }, async () => {}).then(() => status(t("ai.assistantShared"))).catch(() => status(t("ai.requestFailed")));
+      return;
     }
-  });
+    postBtn.hidden = false;
+    postBtn.onclick = () => {
+      const d = draft();
+      if (d && !d.pending && !d.editing) {
+        d.text = shareText();
+        card.hidden = true;
+        loadComposer(d);
+        updateControls();
+        element("draft").focus();
+      }
+    };
+  }).then((started) => { if (started === false && !bodyEl.textContent?.trim()) card.hidden = true; });
 }
 
 function renderScratchpadPanel() {
@@ -2622,8 +2771,16 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     if (llmUi?.hasProfiles()) {
       items.push({
         label: t("timeline.aiExplain"),
-        run: () => showAiAssist(t("timeline.aiExplainTitle"), message.body,
-          t("timeline.aiExplainPrompt", { body: message.body })),
+        run: () => {
+          const target = roomList.find((item) => item.id === room);
+          if (!target) return;
+          const index = target.messages.findIndex((item) => item.id === message.id);
+          // Only the message and what led up to it, so later messages never reach the model.
+          showAiAssist(t("timeline.aiExplainTitle"), (onUpdate) => llmUi.askRoom({
+            roomId: target.id, roomName: target.name, question: t("ai.taskExplain"),
+            transcript: roomTranscript({ ...target, messages: target.messages.slice(0, index + 1) }).slice(-6),
+          }, onUpdate), { roomId: target.id });
+        },
       });
       items.push({
         label: t("timeline.aiContinueInTab"),
@@ -2755,24 +2912,6 @@ function render() {
   element("ai-workspace").hidden = !aiView;
   element("sync").textContent = fresh ? t("common.connected") : roomList.length ? t("common.offlineCached") : t("common.syncing");
   element("sync").dataset.connected = String(fresh);
-  if (fresh) {
-    for (const room of roomList) {
-      if (room.invited || room.unencrypted) continue;
-      if (!hostSeededRooms.has(room.id)) {
-        hostSeededRooms.add(room.id);
-        for (const msg of room.messages) knownHostMessageIds.add(msg.id);
-        continue;
-      }
-      const cfg = llmUi.getRoomHostConfig(room.id);
-      for (const msg of room.messages.slice(-5)) {
-        if (knownHostMessageIds.has(msg.id)) continue;
-        knownHostMessageIds.add(msg.id);
-        if (cfg?.enabled) {
-          void llmUi.handleRoomHostTrigger(room, msg, registry.connectorForRoom(room.id, room.accountId));
-        }
-      }
-    }
-  }
   if (aiView) {
     element("chat-head").hidden = true;
     element("chat-empty").hidden = true;
@@ -2790,6 +2929,7 @@ function render() {
   }
   element("chat-head").hidden = !selected;
   element("chat-empty").hidden = Boolean(selected || (state.selected && !fresh));
+  renderOnboarding();
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? t("sidebar.conversationsHeading");
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
@@ -3125,19 +3265,28 @@ function renderMemberPanel() {
     const cfg = llmUi.getRoomHostConfig(room.id);
     toggle.checked = Boolean(cfg?.enabled);
     if (cfg?.profileId && allProfiles.some((p) => p.id === cfg.profileId)) selectProfile.value = cfg.profileId;
-    const saveHost = () => {
-      if (toggle.checked) {
-        hostSeededRooms.add(room.id);
-        for (const m of room.messages) knownHostMessageIds.add(m.id);
-      }
+    const privacy = element("room-ai-host-privacy");
+    const revoke = element<HTMLButtonElement>("room-ai-host-revoke");
+    const renderPrivacy = () => {
+      const current = llmUi.getRoomHostConfig(room.id);
+      const profile = allProfiles.find((p) => p.id === (selectProfile.value || allProfiles[0].id));
+      const local = profile ? isLocalEndpoint(profile.baseUrl) : false;
+      privacy.textContent = local ? t("panels.roomAiHostLocal")
+        : current?.consentOrigin ? t("panels.roomAiHostConsent", { origin: current.consentOrigin }) : "";
+      revoke.hidden = local || !current?.consentOrigin;
+    };
+    const saveHost = (consentOrigin = llmUi.getRoomHostConfig(room.id)?.consentOrigin) => {
       void llmUi.setRoomHostConfig(room.id, {
         enabled: toggle.checked,
         profileId: selectProfile.value || allProfiles[0].id,
         cooldownSec: cfg?.cooldownSec ?? 5,
-      });
+        ...(consentOrigin ? { consentOrigin } : {}),
+      }).then(renderPrivacy);
     };
-    toggle.onchange = saveHost;
-    selectProfile.onchange = saveHost;
+    toggle.onchange = () => saveHost();
+    selectProfile.onchange = () => saveHost();
+    revoke.onclick = () => saveHost("");
+    renderPrivacy();
   }
 }
 
@@ -3523,6 +3672,21 @@ async function submit(asFile?: boolean, split?: boolean) {
   const owner = selectedRoomOwner(room);
   if (!current.pending && !asFile && !current.editing) {
     const trimmed = active.text.trim();
+    // "@ki …" is a private question to the owner's own assistant: it never goes to the room.
+    // This composer path is the only trigger; messages from the network never start the AI.
+    const assistantQuestion = parseAssistantRequest(trimmed);
+    if (assistantQuestion && selected?.id === room) {
+      if (!llmUi?.hasProfiles()) {
+        status(t("ai.noEndpointModelError"));
+        return;
+      }
+      current.text = "";
+      await persist().catch(() => {});
+      loadComposer(current);
+      renderSidebar();
+      askRoomAssistant(selected, assistantQuestion, { shareQuestion: assistantQuestion });
+      return;
+    }
     const locMatch = /^\/location\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+([\s\S]+))?$/iu.exec(trimmed);
     if (locMatch && owner.sendLocation && owner.ready) {
       try {

@@ -14,15 +14,18 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     const currentRequest = ++request;
     refreshButton.disabled = true;
     status.textContent = t("devices.loading");
+    const loading = status.textContent;
     try {
       const devices = await connector.devices();
       if (request !== currentRequest) return;
+      // A revocation waiting for the password keeps its row, form and message.
+      if (list.querySelector("form.revocation-form:not([hidden])")) return;
       devices.sort((a, b) => Number(b.id === currentDevice) - Number(a.id === currentDevice) ||
         (b.seen ?? 0) - (a.seen ?? 0) || compareText(a.id, b.id));
       list.replaceChildren(...devices.map(deviceRow));
-      status.textContent = devices.length ? "" : t("devices.noneReported");
+      if (status.textContent === loading) status.textContent = devices.length ? "" : t("devices.noneReported");
     } catch {
-      if (request === currentRequest) status.textContent = t("devices.loadFailed");
+      if (request === currentRequest && status.textContent === loading) status.textContent = t("devices.loadFailed");
     } finally {
       if (request === currentRequest) refreshButton.disabled = false;
     }
@@ -82,6 +85,7 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
     revoke.className = "danger";
     revoke.textContent = t("devices.revokeSession");
     const form = document.createElement("form");
+    form.className = "revocation-form";
     form.hidden = true;
     const password = document.createElement("input");
     password.type = "password";

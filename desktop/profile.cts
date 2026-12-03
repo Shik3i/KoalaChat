@@ -147,21 +147,31 @@ export async function login(server: unknown, user: unknown, password: unknown): 
   const baseUrl = await resolveHomeserver(homeserver(server));
   if (typeof user !== "string" || !user || user.length > 1024 || typeof password !== "string" ||
       !password || password.length > 8192) throw new Error("Invalid login details");
-  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      type: "m.login.password",
-      identifier: { type: "m.id.user", user },
-      password,
-      initial_device_display_name: "KoalaChat Desktop",
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(baseUrl + "/_matrix/client/v3/login", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "m.login.password",
+        identifier: { type: "m.id.user", user },
+        password,
+        initial_device_display_name: "KoalaChat Desktop",
+      }),
+    });
+  } catch {
+    throw new Error("LOGIN_UNREACHABLE");
+  }
+  if (response.status === 403) {
+    const data = await response.json().catch(() => ({})) as { errcode?: unknown };
+    throw new Error(data?.errcode === "M_USER_DEACTIVATED" ? "LOGIN_DEACTIVATED" : "LOGIN_FORBIDDEN");
+  }
   if (response.status === 429) {
     const data = await response.json().catch(() => ({})) as { retry_after_ms?: unknown };
     const waitSeconds = Math.max(1, Math.ceil((Number(data?.retry_after_ms) || 60_000) / 1000));
     throw new Error("RATE_LIMIT:" + waitSeconds);
   }
+  if (response.status === 404 || response.status === 405) throw new Error("LOGIN_NOT_MATRIX");
   if (!response.ok) throw new Error("Matrix login failed");
   const { user_id, device_id, access_token } = await response.json();
   return parseSession(JSON.stringify({

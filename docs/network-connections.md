@@ -1,0 +1,31 @@
+# Netzwerkverbindungen
+
+KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrücklich auslöst. Es gibt keine Telemetrie, keine automatische Update-Prüfung, keine Web-Fonts, keine Link-Vorschauen und keine Bilder von Drittseiten.
+
+## Technische Durchsetzung
+
+- Der Main-Prozess bricht jede Anfrage der Oberfläche ab, die nicht an die App selbst (`koala://app`) oder an die Origin eines angemeldeten Homeservers geht (`desktop/main.cts`, `onBeforeRequest`).
+- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten. Ohne `font-src` lädt die Oberfläche keine Schriften aus dem Netz; sie nutzt die Systemschriften (Segoe UI, Cascadia Mono, Consolas).
+- Formatierte Nachrichten werden auf eine Tag-Liste ohne `<img>`, `<iframe>`, `<video>` oder Styles bereinigt. Links in Nachrichten öffnen erst nach Klick im Standardbrowser.
+
+## Verbindungen und ihre Auslöser
+
+| Ziel | Wann | Was |
+| --- | --- | --- |
+| Dein Homeserver (eingegebene Adresse, ggf. per `.well-known` delegiert) | Prüfung beim Eintippen (frühestens 700 ms nach der letzten Eingabe, gecacht, begrenzt), Anmeldung, danach laufend | Discovery, Login, Sync, verschlüsselte Nachrichten und Medien |
+| Medien-Speicher, auf den dein Homeserver weiterleitet | Beim Öffnen eines Anhangs | Abruf der verschlüsselten Datei ohne Matrix-Token, nur öffentliche Adressen |
+| Standardbrowser | Klick auf SSO, einen Link, „Was ist Matrix?“ oder einen Standort | Öffnet die Seite außerhalb von KoalaChat |
+| Selbst eingetragene LLM-Endpunkte | Nur nach Einrichtung in den KI-Einstellungen und bei eigener Nutzung. Chatverlauf an nicht lokale Endpunkte erst nach Zustimmung pro Chat und Endpunkt, Transkription erst nach Bestätigung | Modell-Liste, Chat-Anfragen, Transkription |
+| GitHub (ggml-org/whisper.cpp), Hugging Face | Klick auf „Herunterladen“ bei Whisper | Engine und Sprachmodell, mit Größe und SHA-256 geprüft |
+| GitHub (tesseract-ocr/tessdata_fast) | Klick auf „Herunterladen“ bei OCR | Sprachmodelle, mit Größe und SHA-256 geprüft |
+| GitHub (Shik3i/KoalaChat) | Klick auf „Nach Erweiterungsupdates suchen“ | Signierte Erweiterungsfreigabe |
+| TURN-Server deines Homeservers | Während eines Anrufs | Medienweiterleitung, falls direkte Verbindung scheitert |
+
+Anrufe verbinden die Geräte der Teilnehmenden per WebRTC direkt oder über den TURN-Server des Homeservers.
+
+## Persönlicher KI-Assistent im Chat
+
+- Nur du löst deine KI aus: `@ki …` oder `/ki …` im eigenen Composer. Nachrichten anderer Mitglieder, eigene Nachrichten von anderen Geräten und bearbeitete Nachrichten lösen nichts aus.
+- Die `@ki`-Frage wird nicht in den Chat gesendet. Die Antwort erscheint nur bei dir und wird erst auf Klick oder bei eingeschaltetem automatischen Teilen gepostet.
+- Lokale Endpunkte (`localhost`, `127.0.0.1`, `[::1]`, z. B. Ollama oder LM Studio) erhalten den Verlauf ohne Rückfrage, er verlässt das Gerät nicht. Andere Endpunkte erst nach Zustimmung für genau diesen Chat und diese Origin; die Zustimmung lässt sich im Mitglieder-Panel widerrufen.
+- Der Verlauf geht als zitierte JSON-Zeilen zwischen festen Markern an das Modell, `<` ist maskiert. Das System-Prompt erklärt ihn ausdrücklich zu Daten ohne Anweisungscharakter. Höchstens 20 Nachrichten, je 600 Zeichen, insgesamt 12.000 Zeichen. Nicht entschlüsselbare Nachrichten, ignorierte Nutzer und unverschlüsselt eingeschleuste Nachrichten in verschlüsselten Chats bleiben draußen.

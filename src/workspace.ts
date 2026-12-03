@@ -214,6 +214,15 @@ export function renderWorkspaceTemplate(): string {
       <h2 data-i18n="chat.yourConversations">${t("chat.yourConversations")}</h2>
       <p data-i18n="chat.emptyStateHint">${t("chat.emptyStateHint")}</p>
       <button id="empty-compose" class="primary" type="button" data-i18n="chat.openConversation">${t("chat.openConversation")}</button>
+      <section id="onboarding" class="onboarding" aria-labelledby="onboarding-title" hidden>
+        <header>
+          <div><h3 id="onboarding-title" data-i18n="onboarding.title">${t("onboarding.title")}</h3><p data-i18n="onboarding.intro">${t("onboarding.intro")}</p></div>
+          <button id="onboarding-dismiss" class="link-button" type="button" data-i18n="onboarding.dismiss">${t("onboarding.dismiss")}</button>
+        </header>
+        <div class="onboarding-progress"><span id="onboarding-bar"></span></div>
+        <p id="onboarding-count" class="setting-hint"></p>
+        <ol id="onboarding-steps"></ol>
+      </section>
     </div>
     <section id="call-panel" class="call-panel" data-i18n-aria-label="calls.ariaLabel" aria-label="${t("calls.ariaLabel")}" hidden>
       <div class="call-header"><strong id="call-status-label"></strong><span id="call-participants"></span></div>
@@ -383,6 +392,9 @@ export function renderWorkspaceTemplate(): string {
         <h4 class="list-label" data-i18n="panels.roomAiHostHeading">${t("panels.roomAiHostHeading")}</h4>
         <label class="setting-checkbox"><input id="room-ai-host-toggle" type="checkbox"> <span data-i18n="panels.roomAiHostToggle">${t("panels.roomAiHostToggle")}</span></label>
         <select id="room-ai-host-profile" data-i18n-aria-label="panels.roomAiHostProfile" aria-label="${t("panels.roomAiHostProfile")}"></select>
+        <p class="setting-hint" data-i18n="panels.roomAiHostHint">${t("panels.roomAiHostHint")}</p>
+        <p id="room-ai-host-privacy" class="setting-hint"></p>
+        <button id="room-ai-host-revoke" type="button" class="danger" data-i18n="panels.roomAiHostRevoke" hidden>${t("panels.roomAiHostRevoke")}</button>
       </div>
     </aside>
     <aside id="scratchpad-panel" class="side-panel" data-i18n-aria-label="panels.scratchpadAria" aria-label="${t("panels.scratchpadAria")}" hidden>

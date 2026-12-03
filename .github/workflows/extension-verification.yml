@@ -1,9 +1,8 @@
 name: Extension verification
 
+# Runs only when started by hand; the same checks run locally in npm run verify
+# and npm run test:extensions.
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

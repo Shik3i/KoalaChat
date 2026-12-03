@@ -1,21 +1,30 @@
 # Desktop-Release
 
-## Ablauf
+## Ablauf (lokal)
 
-1. Version in `package.json` setzen (`X.Y.Z`) und `docs/release-notes/X.Y.Z.md` schreiben.
-2. Lokal `npm run verify` mit Node aus `.node-version`.
-3. Committen, pushen, dann taggen:
+Releases entstehen auf einem Windows-x64-Rechner des Maintainers. GitHub dient nur als Ablage für Tag und Release-Dateien; es laufen keine CI-Jobs.
+
+1. Version in `package.json` setzen (`X.Y.Z`) und `docs/release-notes/X.Y.Z.md` schreiben, committen und `main` pushen. Der Pre-Push-Hook führt dabei `npm run verify` aus.
+2. Probelauf mit Node aus `.node-version`:
    ```powershell
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
+   npm run release
    ```
-4. Der Workflow [Desktop release](../.github/workflows/release.yml) läuft in der GitHub-Umgebung `release`. Er prüft Tag und Version, baut das Windows-Paket mit `--production`, signiert das Update-Manifest, prüft Signatur, SHA-512 und Archivinhalt, führt den Manipulations-Selbsttest aus und veröffentlicht ein Vorab-Release mit ZIP, SHA-256-Datei, Manifest und öffentlichem Update-Schlüssel.
+   Prüft Arbeitsbaum und Version, führt `npm audit` und die Typprüfung aus, baut das Paket mit `--production`, signiert das Update-Manifest, prüft Signatur, SHA-512 und Archivinhalt und führt den Manipulations-Selbsttest aus. Die Dateien liegen danach unter `.local/release/`.
+3. Veröffentlichen:
+   ```powershell
+   npm run release -- --publish
+   ```
+   Setzt zusätzlich das annotierte Tag `vX.Y.Z`, pusht es (der Hook prüft erneut) und legt mit `gh` ein Vorab-Release mit ZIP, SHA-256-Datei, Manifest und öffentlichem Update-Schlüssel an.
+
+Der Update-Schlüssel wird aus `KOALA_UPDATE_KEY_FILE` gelesen, Standard `.local/release-keys/update-private.pem`, und nie ausgegeben.
+
+Die Workflows unter `.github/workflows/` starten nur noch von Hand (Actions → Workflow → Run workflow). [Desktop release](../.github/workflows/release.yml) ist die CI-Alternative für denselben Ablauf und nutzt das Secret der Umgebung `release`.
 
 ## Schlüssel
 
 | Schlüssel | Zweck | Privater Teil | Öffentlicher Teil |
 | --- | --- | --- | --- |
-| Update (Ed25519) | signiert `latest-manifest.json` | Umgebungs-Secret `KOALA_UPDATE_PRIVATE_KEY_PEM` in `release`, Offline-Backup beim Maintainer | [release/update-public.pem](../release/update-public.pem) |
+| Update (Ed25519) | signiert `latest-manifest.json` | lokal beim Maintainer (Passwort-Manager, für Releases als Datei), zusätzlich Umgebungs-Secret `KOALA_UPDATE_PRIVATE_KEY_PEM` in `release` für die CI-Alternative | [release/update-public.pem](../release/update-public.pem) |
 | Erweiterungskatalog (Ed25519) | signiert `extensions/extension-catalog.json` | nur offline beim Maintainer | [release/extension-catalog-public.pem](../release/extension-catalog-public.pem), im Paket als `extensions/catalog-public.pem` |
 
 - Die Umgebung `release` akzeptiert nur Tags `v*`. Pull Requests und Branches erhalten das Secret nicht.

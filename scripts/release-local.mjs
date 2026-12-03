@@ -1,0 +1,78 @@
+// Builds, signs and verifies a desktop release on this machine; with --publish it also
+// tags the release commit and creates the GitHub pre-release with `gh`. No CI involved.
+//
+//   node scripts/release-local.mjs            dry run: checks, package, sign, verify
+//   node scripts/release-local.mjs --publish  the same, then tag, push the tag, publish
+//
+// The update signing key is read from KOALA_UPDATE_KEY_FILE
+// (default .local/release-keys/update-private.pem) and never printed.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const root = process.cwd();
+const publish = process.argv.includes("--publish");
+const isWindows = process.platform === "win32";
+const repo = "Shik3i/KoalaChat";
+const keyFile = resolve(process.env.KOALA_UPDATE_KEY_FILE ?? ".local/release-keys/update-private.pem");
+
+function run(command, args, options = {}) {
+  console.log(`\n> ${[command, ...args].join(" ")}`);
+  const result = spawnSync(command, args, {
+    stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    // npm is a .cmd shim on Windows and needs a shell; its arguments here never contain spaces.
+    encoding: "utf8", shell: isWindows && command === "npm", env: options.env ?? process.env,
+  });
+  if (result.status !== 0) throw new Error(`${command} ${args[0]} failed with exit code ${result.status}`);
+  return (result.stdout ?? "").trim();
+}
+const git = (...args) => run("git", args, { capture: true });
+const npm = "npm";
+
+const version = JSON.parse(readFileSync("package.json", "utf8")).version;
+const tag = `v${version}`;
+const notes = `docs/release-notes/${version}.md`;
+const archive = ".local/release/KoalaChat-win32-x64.zip";
+const manifest = ".local/release/latest-manifest.json";
+const publicKey = "release/update-public.pem";
+
+console.log(`KoalaChat ${version} (${publish ? "publish" : "dry run"})`);
+if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Desktop releases are built on Windows x64");
+if (!existsSync(notes)) throw new Error(`Missing release notes ${notes}`);
+if (!existsSync(keyFile)) throw new Error(`Missing update signing key ${keyFile} (set KOALA_UPDATE_KEY_FILE)`);
+const requiredNode = readFileSync(".node-version", "utf8").trim();
+if (process.versions.node !== requiredNode) throw new Error(`Use Node ${requiredNode} (found ${process.versions.node})`);
+if (git("status", "--porcelain")) throw new Error("Commit or stash local changes first");
+if (git("rev-parse", "--abbrev-ref", "HEAD") !== "main") throw new Error("Release from main");
+if (publish) {
+  git("fetch", "--quiet", "origin", "main", "--tags");
+  if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) throw new Error("Push main first; HEAD must equal origin/main");
+  if (git("tag", "--list", tag)) throw new Error(`Tag ${tag} already exists`);
+  run("gh", ["auth", "status"], { capture: true });
+}
+
+run(npm, ["audit", "--audit-level=high"]);
+run(npm, ["run", "typecheck"]);
+run(process.execPath, ["scripts/package-desktop.mjs", "--production"], {
+  env: {
+    ...process.env,
+    KOALA_UPDATE_PRIVATE_KEY_PEM: readFileSync(keyFile, "utf8"),
+    KOALA_UPDATE_URL: `https://github.com/${repo}/releases/download/${tag}/KoalaChat-win32-x64.zip`,
+    KOALA_EXTENSION_PUBLIC_KEY_FILE: "release/extension-catalog-public.pem",
+  },
+});
+run(process.execPath, ["scripts/verify-release.mjs", "--archive", archive, "--manifest", manifest, "--public-key", publicKey]);
+run(process.execPath, ["scripts/verify-release.mjs", "--self-test"]);
+copyFileSync(publicKey, ".local/release/koalachat-update-public.pem");
+
+const assets = [archive, `${archive}.sha256`, manifest, ".local/release/koalachat-update-public.pem"];
+if (!publish) {
+  console.log(`\nDry run complete. Assets ready:\n  ${assets.join("\n  ")}\nRun again with --publish to tag ${tag} and publish the pre-release.`);
+  process.exit(0);
+}
+
+git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
+run("git", ["push", "origin", tag]);
+run("gh", ["release", "create", tag, "--repo", repo, "--prerelease", "--verify-tag",
+  "--title", `KoalaChat ${version} Alpha`, "--notes-file", notes, ...assets]);
+console.log(`\nPublished https://github.com/${repo}/releases/tag/${tag}`);

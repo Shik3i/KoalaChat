@@ -4,7 +4,7 @@ import type { Conversation } from "../src/connector";
 import { NotificationTracker } from "../src/notifications";
 import { defaultPreferences } from "../src/preferences";
 import { MatrixCallManager } from "../src/calls";
-import { createKeyQueryThrottle, type MatrixConnector, type Session } from "../src/matrix";
+import { createKeyQueryGuard, type MatrixConnector, type Session } from "../src/matrix";
 import { ProviderRegistry } from "../src/provider-registry";
 import { createLlmController } from "../src/llm-ui";
 import type { Platform, PublicLlmProfile } from "../src/platform";
@@ -203,25 +203,26 @@ test("call signalling outlasts the homeserver message rate limit", async () => {
   } finally { calls.stop(); }
 });
 
-test("device-key queries are throttled when a homeserver keeps users outdated", async () => {
+test("only a repeated identical device-key query is slowed down", async () => {
   let clock = 0;
-  const turn = createKeyQueryThrottle(3, 20, () => clock);
-  const started = performance.now();
-  for (let i = 0; i < 3; i++) await turn();
-  expect(performance.now() - started).toBeLessThan(40);
-  const waited = performance.now();
-  await turn();
-  await turn();
-  // Two calls beyond the burst wait about 1/20 s each instead of firing immediately.
-  expect(performance.now() - waited).toBeGreaterThanOrEqual(80);
-  clock += 10_000;
-  const refilled = performance.now();
-  await turn();
-  expect(performance.now() - refilled).toBeLessThan(40);
+  const guard = createKeyQueryGuard({ windowMs: 1_000, freeRepeats: 2, baseDelay: 60, maxDelay: 200, now: () => clock });
+  const timed = async (body: string) => { const start = performance.now(); await guard(body); return performance.now() - start; };
+  // Different queries never wait, however many arrive.
+  for (let i = 0; i < 30; i++) expect(await timed(JSON.stringify({ device_keys: { [`@u${i}:x`]: [] } }))).toBeLessThan(30);
+  // The same query: two free repeats, then a growing, capped delay.
+  const same = JSON.stringify({ device_keys: { "@stuck:x": [] } });
+  for (let i = 0; i < 3; i++) expect(await timed(same)).toBeLessThan(30);
+  expect(await timed(same)).toBeGreaterThanOrEqual(50);
+  expect(await timed(same)).toBeGreaterThanOrEqual(100);
+  const capped = await timed(same);
+  expect(capped).toBeGreaterThanOrEqual(180);
+  expect(capped).toBeLessThan(400);
+  // After a quiet window the query is free again.
+  clock += 5_000;
+  expect(await timed(same)).toBeLessThan(30);
   const aborted = new AbortController();
-  for (let i = 0; i < 2; i++) await turn();
-  const pending = turn(aborted.signal);
+  for (let i = 0; i < 3; i++) await guard(same);
+  const pending = guard(same, aborted.signal);
   aborted.abort(new Error("cancelled"));
   await expect(pending).rejects.toThrow("cancelled");
-  await turn();
 });

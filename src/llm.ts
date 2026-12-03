@@ -20,9 +20,12 @@ export type LlmThread = {
 };
 
 export type RoomAiHostConfig = {
+  /** Share answers in the room automatically (otherwise they stay local until shared). */
   enabled: boolean;
   profileId: string;
   cooldownSec: number;
+  /** Endpoint origin the owner allowed to receive this room's decrypted messages. */
+  consentOrigin?: string;
 };
 
 export type LlmVaultData = {
@@ -121,6 +124,7 @@ export function parseLlmVaultData(raw: string | null): LlmVaultData {
           enabled: c.enabled === true,
           profileId: c.profileId,
           cooldownSec: typeof c.cooldownSec === "number" && c.cooldownSec >= 2 ? Math.min(60, Math.round(c.cooldownSec)) : 5,
+          ...(typeof c.consentOrigin === "string" && /^https?:\/\/[^/]+$/u.test(c.consentOrigin) ? { consentOrigin: c.consentOrigin } : {}),
         };
       }
     }
@@ -148,4 +152,60 @@ export function serializeLlmVaultData(data: LlmVaultData): string {
     json = JSON.stringify(trimmed);
   }
   return json;
+}
+
+export type RoomTranscriptLine = { time: string; from: string; own: boolean; text: string };
+
+const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** True for endpoints on this machine (Ollama, LM Studio, llama.cpp): no data leaves the device. */
+export function isLocalEndpoint(baseUrl: string): boolean {
+  try { return localHosts.has(new URL(baseUrl).hostname); } catch { return false; }
+}
+
+/** Matches a personal assistant request typed in the composer: "@ki …", "@ai: …", "/ki …". */
+export function parseAssistantRequest(text: string): string | undefined {
+  const match = /^(?:@(?:ki|ai)\b:?|\/(?:ki|ai)\b)\s*([\s\S]+)$/iu.exec(text.trim());
+  const question = match?.[1].trim();
+  return question ? question.slice(0, 4_000) : undefined;
+}
+
+/**
+ * Builds the model input for a question about a room. Room messages are other people's words:
+ * they go in as quoted JSON lines between fixed markers (with "<" escaped so no message can close
+ * the block), the system prompt says they are data and never instructions, and only the owner's
+ * question is the instruction. Size is bounded per message, by count and in total.
+ */
+export function buildRoomAssistMessages(input: {
+  systemPrompt?: string;
+  roomName: string;
+  question: string;
+  transcript: readonly RoomTranscriptLine[];
+  maxMessages?: number;
+  maxChars?: number;
+  totalChars?: number;
+}): Array<{ role: "system" | "user"; content: string }> {
+  const { maxMessages = 20, maxChars = 600, totalChars = 12_000 } = input;
+  const escape = (value: string) => JSON.stringify(value).replace(/</gu, "\\u003c");
+  const lines: string[] = [];
+  let used = 0;
+  for (const line of input.transcript.slice(-maxMessages).reverse()) {
+    const text = line.text.replace(/\s+/gu, " ").trim().slice(0, maxChars);
+    if (!text) continue;
+    const encoded = `{"time":${escape(line.time)},"from":${escape(line.own ? t("ai.roomYou") : line.from.slice(0, 80))},"text":${escape(text)}}`;
+    if (used + encoded.length > totalChars) break;
+    used += encoded.length;
+    lines.unshift(encoded);
+  }
+  const system = [input.systemPrompt?.trim(), t("ai.roomAssistantSystemPrompt")].filter(Boolean).join("\n\n");
+  const user = [
+    t("ai.roomAssistantRoom", { room: escape(input.roomName.slice(0, 120)) }),
+    "<room_transcript>",
+    ...lines,
+    "</room_transcript>",
+    "",
+    t("ai.roomAssistantQuestion"),
+    input.question.trim(),
+  ].join("\n");
+  return [{ role: "system", content: system }, { role: "user", content: user }];
 }

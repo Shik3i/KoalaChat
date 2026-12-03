@@ -17,7 +17,8 @@
     "test:external": "node scripts/test-external.mjs",
     "test:extensions": "node scripts/verify-extension-upstreams.mjs",
     "verify": "node scripts/verify.mjs",
-    "ui:snapshots": "node scripts/ui-snapshots.mjs"
+    "ui:snapshots": "node scripts/ui-snapshots.mjs",
+    "release": "node scripts/release-local.mjs"
   },
   "dependencies": {
     "@matrix-org/matrix-sdk-crypto-wasm": "18.9.2",

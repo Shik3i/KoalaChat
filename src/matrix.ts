@@ -57,45 +57,46 @@ export type Session = {
   storagePassword: string;
 };
 
-// Enforce the wire invariant independently of the SDK's room-state decision.
 /**
- * Token bucket for device-key queries. A homeserver that omits the queried users from
- * `/keys/query` keeps them "outdated" in the crypto store, which otherwise re-queries in a
- * tight loop (hundreds of requests per second, with steadily growing renderer memory).
+ * Back-off for repeated device-key queries. A homeserver that omits the queried users from
+ * `/keys/query` keeps them "outdated" in the crypto store, which then re-sends the SAME query in
+ * a tight loop (hundreds per second, with steadily growing renderer memory). Normal queries pass
+ * straight through: delaying them would also hold up encryption, because the crypto layer sends
+ * its outgoing requests one after another. Only an identical query repeated within `windowMs`
+ * waits, from `baseDelay` doubling up to `maxDelay`.
  */
-export function createKeyQueryThrottle(burst = 10, perSecond = 2, now = () => performance.now()) {
-  let tokens = burst;
-  let refilledAt = now();
-  let queue = Promise.resolve();
-  return (signal?: AbortSignal | null): Promise<void> => {
-    const turn = queue.then(async () => {
-      signal?.throwIfAborted();
-      const current = now();
-      tokens = Math.min(burst, tokens + (current - refilledAt) * perSecond / 1000);
-      refilledAt = current;
-      if (tokens < 1) {
-        const wait = (1 - tokens) * 1000 / perSecond;
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, wait);
-          signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
-        });
-        tokens = 1;
-        refilledAt = now();
-      }
-      tokens -= 1;
+export function createKeyQueryGuard(
+  { windowMs = 1_000, freeRepeats = 8, baseDelay = 250, maxDelay = 5_000, now = () => performance.now() } = {},
+) {
+  const recent = new Map<string, { last: number; repeats: number }>();
+  return async (body: unknown, signal?: AbortSignal | null): Promise<void> => {
+    signal?.throwIfAborted();
+    const key = typeof body === "string" ? body : "";
+    const current = now();
+    const entry = recent.get(key);
+    const repeats = entry && current - entry.last < windowMs ? entry.repeats + 1 : 0;
+    recent.delete(key);
+    recent.set(key, { last: current, repeats });
+    if (recent.size > 64) recent.delete(recent.keys().next().value!);
+    if (repeats <= freeRepeats) return;
+    const wait = Math.min(baseDelay * 2 ** (repeats - freeRepeats - 1), maxDelay);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, wait);
+      signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
     });
-    queue = turn.catch(() => {});
-    return turn;
+    const latest = recent.get(key);
+    if (latest) latest.last = now();
   };
 }
 
+// Enforce the wire invariant independently of the SDK's room-state decision.
 function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean): typeof fetch {
-  const keyQueryTurn = createKeyQueryThrottle();
+  const keyQueryGuard = createKeyQueryGuard();
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     checkMatrixSend(url, init?.body, allowPlaintextRoom);
     checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
-    if (url.pathname.endsWith("/keys/query")) await keyQueryTurn(init?.signal);
+    if (url.pathname.endsWith("/keys/query")) await keyQueryGuard(init?.body, init?.signal);
     return fetch(input, { ...init, redirect: "error" });
   };
 }

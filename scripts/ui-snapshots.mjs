@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { _electron } from "@playwright/test";
 
 const sizes = [100, 1000, 5000];
+let discoveryRequests = 0;
 const outDir = resolve(process.argv.find((a) => a.startsWith("--out="))?.slice(6) ?? ".local/ui-snapshots");
 const user = "@benchmark:koalachat.test";
 const roomId = (size) => `!benchmark-${size}:koalachat.test`;
@@ -48,6 +49,10 @@ const server = createServer(async (request, response) => {
     if (!response.destroyed) response.writeHead(status, cors).end(JSON.stringify(body));
   };
   if (request.method === "OPTIONS") return reply(null, 204);
+  if (url.pathname.endsWith("/login") && request.method === "GET") {
+    discoveryRequests++;
+    return reply({ flows: [{ type: "m.login.password" }, { type: "m.login.sso" }] });
+  }
   if (url.pathname.endsWith("/login")) return reply({ user_id: user, device_id: "BENCHMARK", access_token: "lab-benchmark-token" });
   if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
   if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
@@ -77,12 +82,6 @@ let desktop;
 try {
   desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
   const page = await desktop.firstWindow();
-  await page.getByLabel("Homeserver").fill(baseUrl);
-  await page.getByLabel("Benutzername").fill("benchmark");
-  await page.getByLabel("Passwort").fill("local-fixture");
-  await page.getByRole("button", { name: "Anmelden" }).click();
-
-  await page.getByText("Verbunden", { exact: true }).waitFor();
   await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800));
   await mkdir(outDir, { recursive: true });
   let mode = "dark";
@@ -90,6 +89,21 @@ try {
     await page.waitForTimeout(300);
     await page.screenshot({ path: join(outDir, `${mode}-${name}.png`) });
   };
+  await page.getByLabel("Homeserver").waitFor();
+  await shot("login");
+  // Typing the address character by character must not query the server per keystroke.
+  await page.getByLabel("Homeserver").pressSequentially(baseUrl, { delay: 45 });
+  await page.waitForTimeout(1500);
+  await page.getByLabel("Homeserver").blur();
+  await page.waitForTimeout(500);
+  console.log(`Discovery requests while typing ${baseUrl.length} characters: ${discoveryRequests}`);
+  if (discoveryRequests > 2) throw new Error("Homeserver check is not debounced");
+  await page.getByLabel("Benutzername").fill("benchmark");
+  await shot("login-checked");
+  await page.getByLabel("Passwort").fill("local-fixture");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await page.getByText("Verbunden", { exact: true }).waitFor();
+  await shot("onboarding");
   for (mode of ["dark", "light"]) {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();

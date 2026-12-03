@@ -64,7 +64,7 @@ Gemessen nach Einführung von `vite.config.ts` Vendor-Code-Splitting (`index` Ma
 
 Stand 3. Dezember 2026, Electron 45.6.1, Windows x64. Frühere Serien zeigten wachsende private Renderer- und Browser-Bytes bei flachem JS-Heap, auch im Leerlauf. Die Gegenprobe mit gehaltenem Long-Poll (`--sync=off`) wuchs genauso, eine Probe ganz ohne CDP-Sitzung ebenfalls (bis etwa 590 MiB nach 90 s). Ursache war eine Abfrageschleife: Der Benchmark-Server beantwortete `/keys/query` ohne die angefragten Nutzer. Die Krypto-Schicht hielt sie dadurch für veraltet und fragte rund 440-mal pro Sekunde erneut.
 
-- `src/matrix.ts` drosselt `/keys/query` je Konto auf einen Burst von 10 und danach 2 Anfragen pro Sekunde. Wartende Anfragen bleiben abbrechbar. Ein fehlerhafter Homeserver erzeugt dadurch keine Lastschleife mehr. Mit dem alten Fixture blieb der Renderer bei rund 168 MiB.
+- `src/matrix.ts` drosselt `/keys/query` je Konto auf einen Burst von 20 und danach 5 Anfragen pro Sekunde. Wartende Anfragen bleiben abbrechbar. Ein fehlerhafter Homeserver erzeugt dadurch keine Lastschleife mehr. Mit dem alten Fixture blieb der Renderer bei rund 168 MiB.
 - Der Benchmark-Server antwortet jetzt für jeden angefragten Nutzer.
 - `--sync=off` hält den Long-Poll nach der ersten Synchronisierung offen. `--cooldown=<s>` misst danach alle 5 s weiter.
 

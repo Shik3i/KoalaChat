@@ -595,8 +595,17 @@ async function open() {
       loggingIn = false;
     }
   });
+  // The login form checks the homeserver while people type. The renderer debounces and caches;
+  // this bucket bounds discovery traffic even if the renderer misbehaves (burst 6, then 1 per 4 s).
+  let discoveryTokens = 6;
+  let discoveryRefilled = Date.now();
   ipcMain.handle("session:login-flows", (event, server: unknown) => {
     validateSender(event);
+    const now = Date.now();
+    discoveryTokens = Math.min(6, discoveryTokens + (now - discoveryRefilled) / 4_000);
+    discoveryRefilled = now;
+    if (discoveryTokens < 1) throw new Error("RATE_LIMIT:" + Math.ceil((1 - discoveryTokens) * 4));
+    discoveryTokens -= 1;
     return discoverLoginFlows(server);
   });
   ipcMain.handle("session:login-sso", async (event, server: unknown) => {

@@ -289,9 +289,11 @@ export function renderSettingsTemplate(): string {
         <button id="settings-open-ai" type="button" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button>
         <button id="extension-update" type="button" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
         <p id="extension-update-status" role="status"></p>
+        <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
         <section id="whisper-extension" hidden>
           <h3>Whisper</h3>
           <p id="whisper-status" role="status"></p>
+          <p class="setting-hint" data-i18n="extensions.whisperSource">${t("extensions.whisperSource")}</p>
           <button type="button" id="whisper-install" data-i18n="extensions.install">${t("extensions.install")}</button>
           <button type="button" id="whisper-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
           <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
@@ -322,6 +324,7 @@ export function renderSettingsTemplate(): string {
         <section id="ocr-extension" hidden>
           <h3 data-i18n="extensions.ocrTitle">${t("extensions.ocrTitle")}</h3>
           <p id="ocr-status" role="status"></p>
+          <p class="setting-hint" data-i18n="extensions.ocrSource">${t("extensions.ocrSource")}</p>
           <button type="button" id="ocr-install" data-i18n="extensions.install">${t("extensions.install")}</button>
           <button type="button" id="ocr-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
           <progress id="ocr-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>

@@ -1,11 +1,11 @@
 name: Desktop release
 
-# A tag vX.Y.Z builds the Windows package, signs its update manifest and publishes a
-# pre-release. The signing key lives only in the "release" environment, which accepts
-# tag refs matching v* and nothing else.
+# Releases are normally built locally with `npm run release` (scripts/release-local.mjs).
+# This workflow is the CI fallback and only runs when started by hand on a vX.Y.Z tag:
+# it builds the Windows package, signs the update manifest and publishes a pre-release.
+# The signing key lives only in the "release" environment, which accepts v* tags only.
 on:
-  push:
-    tags: ["v*.*.*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
