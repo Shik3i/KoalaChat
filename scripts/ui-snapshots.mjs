@@ -134,6 +134,11 @@ try {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
     await shot("workspace");
+    await page.locator("#composer-options > summary").click();
+    await page.locator("#toggle-ephemeral").click();
+    await shot("composer-menu");
+    await page.keyboard.press("Escape");
+    await page.locator("#composer-options").evaluate((menu) => { menu.open = false; });
     const message = page.locator("#timeline article").last();
     await message.hover();
     await shot("message-actions");

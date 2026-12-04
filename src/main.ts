@@ -47,6 +47,7 @@ import {
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
 import { createTrustChip, type TrustChip } from "./trust-chip";
+import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
@@ -1678,10 +1679,28 @@ function bindWorkspace() {
     element<HTMLInputElement>("filter").focus();
   };
   element("ephemeral-ttl").onchange = updateComposerTimer;
+  const ttlChips = element("ttl-chips");
+  const showTtlChips = (open: boolean) => {
+    ttlChips.hidden = !open;
+    element("toggle-ephemeral").setAttribute("aria-expanded", String(open));
+  };
+  element("toggle-ephemeral").onclick = () => showTtlChips(ttlChips.hidden === true);
+  ttlChips.onclick = (event) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-ttl]");
+    if (!chip) return;
+    const select = element<HTMLSelectElement>("ephemeral-ttl");
+    select.value = chip.dataset.ttl!;
+    select.dispatchEvent(new Event("change"));
+  };
+  element("composer-options").addEventListener("toggle", () => {
+    if (!element<HTMLDetailsElement>("composer-options").open) showTtlChips(false);
+  });
   element("composer-timer-state").onclick = () => {
     element<HTMLDetailsElement>("composer-options").open = true;
-    element<HTMLSelectElement>("ephemeral-ttl").focus();
+    showTtlChips(true);
+    ttlChips.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
+  bindFormatBar(element("format-bar"), element<HTMLTextAreaElement>("draft"), element<HTMLInputElement>("markdown"));
   for (const id of ["open-poll", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
     element(id).addEventListener("click", () => {
       const menu = element<HTMLDetailsElement>("composer-options");
@@ -3259,6 +3278,8 @@ function render() {
   renderOnboarding();
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? t("sidebar.conversationsHeading");
+  const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");
+  if (draftPlaceholder() !== placeholder) element<HTMLTextAreaElement>("draft").placeholder = placeholder;
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
   element("toggle-ai-panel").hidden = !selected || Boolean(selected.invited) || !llmUi.hasProfiles();
   element("toggle-scratchpad").hidden = !selected || selected.invited || Boolean(selected.unencrypted);
@@ -3840,12 +3861,22 @@ function syncVoiceRecorderUi() {
   }
 }
 
+function draftPlaceholder() {
+  return element<HTMLTextAreaElement>("draft").placeholder;
+}
+
 function updateComposerTimer() {
   const timer = element<HTMLSelectElement>("ephemeral-ttl");
   const state = element("composer-timer-state");
   state.hidden = timer.value === "0";
   const label = timer.selectedOptions[0]?.textContent ?? "";
   if (state.textContent !== label) state.textContent = label;
+  const current = timer.value === "0" ? t("composer.ephemeralOff") : label;
+  const value = element("ephemeral-current");
+  if (value.textContent !== current) value.textContent = current;
+  for (const chip of element("ttl-chips").querySelectorAll<HTMLButtonElement>("[data-ttl]")) {
+    chip.setAttribute("aria-pressed", String(chip.dataset.ttl === timer.value));
+  }
 }
 
 function updateControls() {

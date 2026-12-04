@@ -1818,3 +1818,52 @@ article.keyword-match {
 .typing-dots { gap: 3px; }
 .typing-dots i { width: 5px; height: 5px; background: var(--muted); animation: typing-hop 1.1s infinite ease-in-out; }
 @keyframes typing-hop { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
+
+/* ---------------------------------------------------------------------------------------------
+   Redesign 2026-12, task 5: composer with formatting toolbar, "more" menu, outline send. */
+#composer { padding: 0 0 8px; background: var(--page); gap: 0; }
+:root[data-chat-style] #composer { width: min(calc(100% - 48px), var(--reading)); }
+.format-bar { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; flex-wrap: wrap; }
+.format-button {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted);
+}
+.format-button svg { width: 16px; height: 16px; }
+.format-button:hover { background: var(--hover); color: var(--ink); }
+.format-button:active { transform: scale(.94); }
+.format-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+#composer:has(#draft[readonly]) .format-bar { opacity: .5; pointer-events: none; }
+#draft { min-height: 44px; padding: 8px 14px; }
+#composer > .actions { padding: 0 8px; }
+#composer > :is(#preview, #file-caption-label, #attachment-queue, #voice-recorder-bar, #outbox-bar, #smart-strip, #composer-relation) { margin: 6px 8px 0; }
+
+.composer-options > .room-action-list { min-width: 300px; width: max-content; max-width: min(400px, 90vw); padding: 6px; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow-popover); }
+.composer-options .menu-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px;
+  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); font-size: 13px; text-align: left;
+}
+.composer-options .menu-row:hover, .composer-options .menu-row:focus-visible { background: var(--hover); }
+.composer-options .menu-row[data-icon="poll"] { --icon: url("/icons/poll.svg"); }
+.composer-options .menu-row[data-icon="checklist"] { --icon: url("/icons/checklist.svg"); }
+.composer-options .menu-row[data-icon="timer"] { --icon: url("/icons/timer.svg"); }
+.menu-row-value { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ttl-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px 38px; }
+.ttl-chip { min-height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: var(--muted); font-size: 12px; font-weight: 500; }
+.ttl-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
+.menu-sep { margin: 6px 4px; border: 0; border-top: 1px solid var(--line); }
+.composer-options label.menu-check { padding: 0 10px; color: var(--ink); cursor: pointer; }
+.menu-check input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.menu-check-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line-strong); border-radius: var(--radius-xs); color: transparent; }
+.menu-check-mark svg { width: 14px; height: 14px; }
+.menu-check input:checked + .menu-check-mark { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.menu-check input:focus-visible + .menu-check-mark { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#send.send-outline {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 14px;
+  border: 1px solid var(--accent); border-radius: var(--radius-md); background: transparent; color: var(--accent-text); font-weight: 500;
+}
+#send.send-outline:not(:disabled):hover { background: var(--selected); }
+#send.send-outline:disabled { border-color: var(--line); color: var(--muted); }
+#composer.plaintext-active #send.send-outline:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+#composer > .actions .icon-button, #composer-options > summary.icon-button { border-color: transparent; background: transparent; color: var(--muted); }
+#composer > .actions .icon-button:hover, #composer-options > summary.icon-button:hover { background: var(--hover); color: var(--ink); }

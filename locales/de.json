@@ -425,7 +425,21 @@
     "discard": "Verwerfen",
     "emojiPickerAria": "Emoji auswählen",
     "fileQueueAria": "Dateiübertragungen",
-    "kbBadge": "{kb} KB"
+    "kbBadge": "{kb} KB",
+    "format": {
+      "toolbar": "Formatierung",
+      "bold": "Fett (Strg+B)",
+      "italic": "Kursiv (Strg+I)",
+      "strike": "Durchgestrichen",
+      "spoiler": "Spoiler",
+      "code": "Code (Strg+E)",
+      "codeblock": "Codeblock",
+      "list": "Liste",
+      "quote": "Zitat",
+      "link": "Link"
+    },
+    "placeholderRoom": "Nachricht an {room} … (/ für Befehle, @ für Erwähnungen)",
+    "ephemeralOff": "Aus"
   },
   "timeline": {
     "edited": "Bearbeitet",
