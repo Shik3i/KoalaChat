@@ -9,6 +9,7 @@ import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matri
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
 import { ReceiptType } from "matrix-js-sdk/lib/@types/read_receipts.js";
 import type { Logger } from "matrix-js-sdk/lib/logger.js";
+import type { CryptoBackend } from "matrix-js-sdk/lib/common-crypto/CryptoBackend.js";
 import {
   AllDevicesIsolationMode, CryptoEvent, DecryptionFailureCode, OnlySignedDevicesIsolationMode, type VerificationRequest,
 } from "matrix-js-sdk/lib/crypto-api/index.js";
@@ -479,8 +480,28 @@ export class MatrixConnector implements ChatProvider {
         throw new Error(t("errors.publishedIdentityRestoreBlocked"));
       } });
       await crypto.loadSessionBackupPrivateKeyFromSecretStorage();
-      return crypto.restoreKeyBackup();
+      const result = await crypto.restoreKeyBackup();
+      await this.retryUndecryptedEvents();
+      return result;
     });
+  }
+
+  /**
+   * After keys arrive from the backup, the SDK only retries events it had queued as waiting for that
+   * session. Events whose failed attempt raced the import stay "undecryptable" until restart, so every
+   * loaded event that still failed gets one explicit retry; success emits Decrypted and the UI updates.
+   */
+  private async retryUndecryptedEvents() {
+    const backend = this.client.getCrypto() as CryptoBackend | undefined;
+    if (!backend) return;
+    const failed = this.client.getRooms().flatMap((room) => [
+      ...room.getLiveTimeline().getEvents(),
+      ...room.getThreads().flatMap((thread) => thread.liveTimeline.getEvents()),
+    ]).filter((event) => event.isDecryptionFailure());
+    for (let index = 0; index < failed.length; index += 20) {
+      await Promise.all(failed.slice(index, index + 20).map((event) =>
+        event.attemptDecryption(backend, { isRetry: true }).catch(() => {})));
+    }
   }
 
   async setupDeviceIdentity(requestPassword: () => Promise<string>): Promise<void> {
