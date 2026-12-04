@@ -1,13 +1,45 @@
 /**
- * KoalaChat's pixel koala. The sprite sheet (public/koala/koala-sprites.png) is drawn by
- * scripts/build-koala-sprites.mjs; src/koala.css maps each state to its row and frame count and
- * steps through the frames. With reduced motion the CSS shows the first frame only and the pet
- * stops reacting.
+ * KoalaChat's pixel koala: the public entry for the app. The art is baked into sprite atlases by
+ * scripts/build-koala-sprites.mjs from the rig in src/koala/engine.ts; src/koala/sprite.ts draws it,
+ * src/koala/animator.ts is the animation state machine and src/koala/walker.ts the sign-in koala.
+ * Markup stays `span.koala[data-koala]` (decorative, aria-hidden); a canvas inside does the drawing.
  */
 import type { ActiveCallState } from "./connector";
 import { prefersReducedMotion } from "./motion";
+import { KoalaAnimator, type KoalaMode } from "./koala/animator";
+import { KoalaSprite, type SpriteOptions } from "./koala/sprite";
+import { KoalaWalker, type WalkerOptions } from "./koala/walker";
 
 export type KoalaState = "idle" | "sleep" | "happy" | "wave" | "calling" | "ringing" | "talking" | "ended";
+
+const actors = new WeakMap<HTMLElement, KoalaAnimator>();
+
+function spriteOptions(koala: HTMLElement): SpriteOptions {
+  if (koala.closest(".call-koala")) return { scale: "fit", maxScale: 3 };
+  if (koala.classList.contains("koala-large")) return { scale: 3 };
+  if (koala.classList.contains("koala-small")) return { scale: 1 };
+  return { scale: 2 };
+}
+
+/** Attaches the canvas and animator to a `span.koala` (also static markup); idempotent. */
+export function upgradeKoala(koala: HTMLElement): KoalaAnimator {
+  let actor = actors.get(koala);
+  if (!actor) {
+    koala.classList.add("koala-live");
+    actor = new KoalaAnimator(new KoalaSprite(koala, spriteOptions(koala)), { fidget: true });
+    actors.set(koala, actor);
+    apply(actor, (koala.dataset.koala as KoalaState) || "idle");
+  }
+  return actor;
+}
+
+function apply(actor: KoalaAnimator, state: KoalaState) {
+  if (state === "happy") {
+    actor.trigger("happy");
+    return;
+  }
+  actor.set({ mode: state === "idle" ? undefined : (state as KoalaMode) });
+}
 
 /** A decorative koala sprite; the surrounding control or status text carries the meaning. */
 export function createKoala(state: KoalaState, className = ""): HTMLSpanElement {
@@ -15,11 +47,14 @@ export function createKoala(state: KoalaState, className = ""): HTMLSpanElement 
   koala.className = className ? `koala ${className}` : "koala";
   koala.dataset.koala = state;
   koala.setAttribute("aria-hidden", "true");
+  queueMicrotask(() => upgradeKoala(koala));
   return koala;
 }
 
 export function setKoalaState(koala: HTMLElement, state: KoalaState) {
-  if (koala.dataset.koala !== state) koala.dataset.koala = state;
+  if (koala.dataset.koala === state && actors.has(koala)) return;
+  koala.dataset.koala = state;
+  apply(upgradeKoala(koala), state);
 }
 
 /** Which animation the call panel shows while there is no video picture. */
@@ -38,82 +73,71 @@ export function hasLiveVideo(stream: MediaStream | null | undefined): boolean {
 export type KoalaPet = {
   /** Pet switched on in Settings → Appearance; CSS hides it via `data-koala-pet` on the root. */
   setEnabled(enabled: boolean): void;
-  /** Short happy hop, e.g. for a new message. */
+  /** Happy jump, e.g. for a new message. */
   react(): void;
-  /** Feed the total unread count; the pet hops when it grows. */
+  /** Feed the total unread count; the pet jumps when it grows. */
   noticeUnread(total: number): void;
   dispose(): void;
 };
 
 const sleepAfterMs = 60_000;
-const reactMs = 1_400;
 
 /**
- * Binds the pet button: idles and blinks, falls asleep after a minute without input, wakes on
- * activity and hops when clicked or when new messages arrive.
+ * Binds the pet button: idles, looks around and waves now and then, sits down and falls asleep
+ * after a minute without input, wakes on activity and jumps for joy when clicked or when new
+ * messages arrive.
  */
 export function bindKoalaPet(button: HTMLButtonElement): KoalaPet {
   const sprite = button.querySelector<HTMLElement>(".koala") ?? button.appendChild(createKoala("idle"));
+  const actor = upgradeKoala(sprite);
   let enabled = true;
-  let asleep = false;
-  let reactTimer: number | undefined;
   let sleepTimer: number | undefined;
   let lastUnread = -1;
 
-  const rest = () => setKoalaState(sprite, asleep ? "sleep" : "idle");
+  const setAsleep = (asleep: boolean) => {
+    sprite.dataset.koala = asleep ? "sleep" : "idle";
+    actor.set({ mode: asleep ? "sleep" : undefined });
+  };
   const scheduleSleep = () => {
     clearTimeout(sleepTimer);
-    sleepTimer = window.setTimeout(() => {
-      asleep = true;
-      if (reactTimer === undefined) rest();
-    }, sleepAfterMs);
+    sleepTimer = window.setTimeout(() => setAsleep(true), sleepAfterMs);
   };
-  const play = (state: KoalaState) => {
+  const play = () => {
     if (!enabled || prefersReducedMotion()) return;
-    clearTimeout(reactTimer);
-    setKoalaState(sprite, state);
-    reactTimer = window.setTimeout(() => {
-      reactTimer = undefined;
-      rest();
-    }, reactMs);
+    setAsleep(false);
+    actor.trigger("happy");
   };
   const activity = () => {
-    if (asleep) {
-      asleep = false;
-      if (reactTimer === undefined) rest();
-    }
+    if (actor.params.mode === "sleep") setAsleep(false);
     scheduleSleep();
   };
   const events = ["pointerdown", "keydown", "wheel"] as const;
   for (const name of events) window.addEventListener(name, activity, { passive: true });
-  button.addEventListener("click", () => {
-    asleep = false;
+  const click = () => {
     scheduleSleep();
-    play("happy");
-  });
+    play();
+  };
+  button.addEventListener("click", click);
   scheduleSleep();
 
   return {
     setEnabled(next) {
-      if (enabled === next) return;
       enabled = next;
-      if (!next) {
-        clearTimeout(reactTimer);
-        reactTimer = undefined;
-        rest();
-      }
     },
-    react() {
-      play("happy");
-    },
+    react: play,
     noticeUnread(total) {
-      if (lastUnread >= 0 && total > lastUnread) play("happy");
+      if (lastUnread >= 0 && total > lastUnread) play();
       lastUnread = total;
     },
     dispose() {
-      clearTimeout(reactTimer);
       clearTimeout(sleepTimer);
       for (const name of events) window.removeEventListener(name, activity);
+      button.removeEventListener("click", click);
     },
   };
+}
+
+/** The roaming koala of the sign-in screen; dispose when leaving the screen. */
+export function mountLoginKoala(options: WalkerOptions): { dispose(): void } {
+  return new KoalaWalker(options);
 }

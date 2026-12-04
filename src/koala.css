@@ -1,42 +1,29 @@
-/* Pixel koala (src/koala.ts). The sheet is 8 columns × 8 rows of 32 px frames; one row per state.
-   Sizes stay whole multiples of 32 px so every sprite pixel maps to a square of screen pixels.
-   Linked from index.html so the start screen can use it before the app bundle runs. */
+/* Pixel koala (src/koala.ts, src/koala/). A canvas at sprite resolution does the drawing; JS sizes it
+   to whole device pixels per sprite pixel, CSS keeps the upscale crisp. Before the app bundle runs
+   (start screen) a still frame stands in. Linked from index.html. */
 .koala {
-  --koala-size: 96px;
-  --koala-row: 0;
-  --koala-frames: 8;
-  --koala-duration: 2400ms;
-  display: inline-block;
+  --koala-scale: 2;
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  width: var(--koala-size);
-  height: var(--koala-size);
-  background-image: url("/koala/koala-sprites.png");
-  background-repeat: no-repeat;
-  background-size: calc(var(--koala-size) * 8) calc(var(--koala-size) * 8);
-  background-position: 0 calc(var(--koala-row) * var(--koala-size) * -1);
-  image-rendering: pixelated;
-  animation: koala-frames var(--koala-duration) steps(var(--koala-frames)) infinite;
+  line-height: 0;
   pointer-events: none;
 }
-@keyframes koala-frames {
-  from { background-position-x: 0; }
-  to { background-position-x: calc(var(--koala-frames) * var(--koala-size) * -1); }
+.koala-small { --koala-scale: 1; }
+.koala-large { --koala-scale: 3; }
+.koala:not(.koala-live) {
+  width: calc(72px * var(--koala-scale));
+  height: calc(72px * var(--koala-scale));
+  background: url("/koala/koala-still.png") center / contain no-repeat;
+  image-rendering: pixelated;
 }
-.koala[data-koala="sleep"] { --koala-row: 1; --koala-frames: 4; --koala-duration: 2800ms; }
-.koala[data-koala="happy"] { --koala-row: 2; --koala-frames: 4; --koala-duration: 700ms; }
-.koala[data-koala="wave"] { --koala-row: 3; --koala-frames: 6; --koala-duration: 1100ms; }
-.koala[data-koala="calling"] { --koala-row: 4; --koala-frames: 4; --koala-duration: 1000ms; }
-.koala[data-koala="ringing"] { --koala-row: 5; --koala-frames: 4; --koala-duration: 480ms; }
-.koala[data-koala="talking"] { --koala-row: 6; --koala-frames: 4; --koala-duration: 900ms; }
-.koala[data-koala="ended"] { --koala-row: 7; --koala-frames: 4; --koala-duration: 2400ms; }
-.koala-small { --koala-size: 64px; }
-.koala-large { --koala-size: 128px; }
+.koala-canvas {
+  display: block;
+  image-rendering: pixelated;
+}
 
-/* Reduced motion: a still first frame, overriding the global "near-zero duration" rule. */
-@media (prefers-reduced-motion: reduce) {
-  .koala { animation: none !important; }
-}
-:root[data-reduce-motion="true"] .koala { animation: none !important; }
+/* Call tiles: the koala fills the tile and scales in whole steps. */
+.call-koala .koala { width: 100%; height: 100%; }
 
 /* Start screen, replaced by the login form or the workspace as soon as the app is ready. */
 .koala-splash {
@@ -64,3 +51,26 @@
 .koala-pet:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 :root:not([data-koala-pet="false"]) .chat-empty .empty-icon,
 :root[data-koala-pet="false"] .koala-pet { display: none; }
+
+/* Sign-in koala: above the page; over the sign-in card it turns translucent and lets clicks through. */
+.koala-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  user-select: none;
+}
+.koala-walker .koala-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  transition: opacity 200ms ease-out;
+}
+.koala-stage[data-air] .koala-canvas { cursor: grabbing; }
+.koala-stage[data-over] .koala-canvas { pointer-events: none; opacity: .55; }

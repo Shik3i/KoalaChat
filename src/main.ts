@@ -17,7 +17,7 @@ import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywor
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { dissolveMessage, replay, restoreMessage } from "./motion";
-import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, setKoalaState, type KoalaPet } from "./koala";
+import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -279,6 +279,7 @@ function scheduleDraftWrite() {
 }
 
 let koalaPet: KoalaPet | undefined;
+let loginKoala: { dispose(): void } | undefined;
 let callDeviceMenuBound = false;
 
 function showLogin(prefillServer = "", prefillUser = "") {
@@ -314,6 +315,8 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const serverInput = element<HTMLInputElement>("server");
   const userInput = element<HTMLInputElement>("user");
   const passwordInput = element<HTMLInputElement>("password");
+  loginKoala?.dispose();
+  loginKoala = mountLoginKoala({ password: passwordInput, onWindowMove: platform.onWindowMove?.bind(platform) });
   const passwordField = element("password-field");
   const userField = element("user-field");
   const passwordButton = element<HTMLButtonElement>("password-login");
@@ -538,6 +541,8 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  loginKoala?.dispose();
+  loginKoala = undefined;
   koalaPet?.dispose();
   koalaPet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"));
   app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
@@ -4824,6 +4829,8 @@ async function forgetSession() {
 
 setLocale(detectPreLoginLanguageSetting());
 app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"));
+const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
+if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
