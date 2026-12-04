@@ -470,8 +470,6 @@
     "transcriptionFailed": "Transkription fehlgeschlagen.",
     "playVideo": "Video abspielen",
     "threadChip": "Thread ({count})",
-    "readBySingle": "✓✓ Gelesen",
-    "readByMulti": "✓✓ Gelesen · {count}",
     "readByTitle": "Gelesen von {names}",
     "react": "Reagieren",
     "reply": "Antworten",
@@ -498,7 +496,12 @@
     "codeLines_other": "{lang} · {count} Zeilen",
     "copyCode": "Code kopieren",
     "reactionFailed": "Reaktion konnte nicht gesendet werden.",
-    "transcribeShort": "Transkript"
+    "transcribeShort": "Transkript",
+    "stateSent": "Gesendet",
+    "stateRead": "Gelesen",
+    "stateSending": "Wird gesendet …",
+    "notSent": "Nicht gesendet",
+    "resend": "Erneut senden"
   },
   "panels": {
     "membersTitle": "Mitglieder & Raum",

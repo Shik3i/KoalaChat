@@ -612,8 +612,7 @@ details[open] > .room-action-list {
 .read-position { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: .75rem; margin: .3rem 0; }
 .read-position::before, .read-position::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
-.message-meta time, .message-edited, .read-receipt, .delivery-mark { color: var(--muted); }
-.read-receipt, .delivery-mark { display: block; margin-top: .25rem; font-size: .74rem; }
+.message-meta time, .message-edited { color: var(--muted); }
 .message-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1721,3 +1720,101 @@ article.keyword-match {
   border-radius: var(--radius-md); background: color-mix(in srgb, var(--danger) 10%, var(--popover)); color: var(--danger); font-size: 12px;
 }
 .trust-mode-note .trust-action { justify-self: start; }
+
+/* ---------------------------------------------------------------------------------------------
+   Redesign 2026-12, task 3/5: bubbles, time and checks in the bubble, send states, read markers.
+   "Bubble styles" are bubbles and bubbles-left; flat and one-line (IRC) keep their own layout. */
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article {
+  max-width: min(88%, 520px);
+  margin-bottom: 6px;
+  padding: calc(10px * var(--density)) 14px;
+  border-color: var(--line);
+  background: var(--other-bubble, var(--panel));
+}
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) .timeline-row + .timeline-row > article:not(.grouped) { margin-top: 8px; }
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article.outgoing,
+.pending-bubble {
+  --ink: var(--bubble-own-ink);
+  --muted: color-mix(in srgb, var(--bubble-own-ink) 72%, transparent);
+  --accent: var(--bubble-own-ink);
+  --line: color-mix(in srgb, var(--bubble-own-ink) 22%, transparent);
+  --surface: color-mix(in srgb, var(--bubble-own-ink) 10%, transparent);
+  border-color: transparent;
+  background: var(--own-bubble, var(--bubble-own));
+  color: var(--ink);
+}
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article.outgoing .message-meta > strong { display: none; }
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article.outgoing .message-meta:not(:has(> :not(strong):not(.meta-time))) { display: none; }
+#timeline article.outgoing .message-body a { color: inherit; text-decoration: underline; }
+/* Header time only in the one-line style; the foot carries it everywhere else. */
+:root:not([data-chat-style="irc"]) .message-meta .meta-time { display: none; }
+:root[data-chat-style="irc"] .message-foot { display: none !important; }
+
+.message-foot {
+  float: right; position: relative; top: 5px;
+  display: inline-flex; align-items: flex-end; gap: 4px;
+  max-width: 0; margin-left: 0; overflow: hidden; opacity: 0;
+  color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap;
+  transition: max-width .35s ease, margin .35s ease, opacity .35s ease;
+}
+.message-foot.block { float: none; display: flex; justify-content: flex-end; top: 0; max-width: none; max-height: 0; margin-top: 0; transition: max-height .35s ease, margin .35s ease, opacity .35s ease; }
+.message-foot .foot-label { display: none; }
+#timeline article:hover .message-foot, #timeline article:focus-within .message-foot,
+.timeline-row.newest > article .message-foot, .pending-send .message-foot { max-width: 320px; margin-left: 10px; opacity: 1; }
+#timeline article:hover .message-foot.block, #timeline article:focus-within .message-foot.block,
+.timeline-row.newest > article .message-foot.block { max-height: 20px; margin-top: 4px; margin-left: 0; }
+#timeline article:hover .message-foot .foot-label, #timeline article:focus-within .message-foot .foot-label { display: inline; }
+
+/* Send state: one 21 x 16 box, three stacked 15 px symbols. */
+.send-state-icon { position: relative; display: inline-block; width: 21px; height: 16px; flex: none; }
+.send-state-icon svg { position: absolute; left: 0; top: .5px; width: 15px; height: 15px; opacity: 0; }
+.message-foot[data-state="sending"] .ring { opacity: 1; animation: trust-spin .9s linear infinite; }
+.message-foot[data-state="sent"] .tick-1, .message-foot[data-state="read"] .tick-1 { opacity: 1; animation: tick-in .45s var(--ease-spring); }
+.message-foot[data-state="read"] .tick-2 { opacity: 1; transform: translateX(6px); animation: tick-slide .45s var(--ease-spring) .12s backwards; }
+.message-foot[data-state="read"] .send-state-icon { color: var(--bubble-own-ink); }
+@keyframes tick-in { from { opacity: 0; transform: rotate(-30deg) scale(.3); } }
+@keyframes tick-slide { from { opacity: 0; transform: translateX(0); } }
+
+/* Pending or failed own message under the timeline. */
+.pending-send {
+  display: flex; justify-content: flex-end;
+  width: min(100%, var(--reading)); margin: 0 auto; padding: 0 clamp(.8rem, 2.6vw, 2rem) 6px;
+  box-sizing: border-box;
+}
+.pending-bubble {
+  max-width: min(88%, 520px); padding: 10px 14px; border: 1px solid transparent; border-radius: var(--round);
+  animation: bubble-in var(--dur-med) var(--ease-out);
+}
+.pending-bubble .message-body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.pending-send[data-state="sending"] .pending-bubble { opacity: .82; }
+.pending-send[data-state="failed"] .pending-bubble { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.pending-send[data-state="failed"] .message-body { display: block; }
+.pending-send .message-foot[data-state="failed"] { float: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; top: 0; }
+.foot-warning { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--popover); color: var(--danger); font-weight: 500; }
+.foot-warning::before { content: "!"; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--danger); color: var(--popover); font-size: 10px; font-weight: 700; }
+.foot-retry { min-height: 24px; padding: 0 10px; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--popover); color: var(--danger); font-size: 12px; font-weight: 500; }
+.foot-retry:hover { background: color-mix(in srgb, var(--danger) 12%, var(--popover)); }
+@keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } }
+
+/* Read marker: readers' avatars right-aligned under the newest own message they read. */
+#timeline article:has(> .read-receipt) { margin-bottom: 28px; }
+.read-receipt {
+  position: absolute; right: 0; bottom: -23px;
+  display: flex; align-items: center; justify-content: flex-end;
+  transform-origin: right center; animation: receipt-grow var(--dur-slow) var(--ease-spring);
+}
+:root[data-chat-style="bubbles-left"] .read-receipt { right: auto; left: 0; }
+.read-receipt .avatar {
+  width: 18px; height: 18px; margin-left: -5px; box-shadow: 0 0 0 2px var(--page);
+  font-size: 9px; font-weight: 600; line-height: 18px; overflow: hidden;
+}
+.read-receipt .avatar:first-child { margin-left: 0; }
+.read-receipt .avatar-img { width: 100%; height: 100%; }
+.read-more { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 500; }
+@keyframes receipt-grow { from { opacity: 0; transform: scale(.4); } }
+
+/* "Mara schreibt": a quiet row above the composer with three hopping 5 px dots. */
+.typing-indicator { font-size: 12px; font-style: normal; color: var(--muted); gap: 6px; }
+.typing-dots { gap: 3px; }
+.typing-dots i { width: 5px; height: 5px; background: var(--muted); animation: typing-hop 1.1s infinite ease-in-out; }
+@keyframes typing-hop { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }

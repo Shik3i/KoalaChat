@@ -33,7 +33,7 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
-import { createMessageArticle, quickEmojis } from "./timeline-item";
+import { createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
 import { createVoicePlayer, createWaveform, formatVoiceTime, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
@@ -3955,6 +3955,7 @@ function updateControls() {
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
+  renderPendingSend(current?.pending, sending);
   element<HTMLButtonElement>("send-split").disabled = sending || !room?.canSend || Boolean(current?.pending);
   element("send-split").hidden = !allowFile;
   element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending || room?.unencrypted);
@@ -4188,6 +4189,53 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
   }
 }
 
+/**
+ * The message being sent as an own bubble under the timeline: a spinning ring while it goes out,
+ * red with "Erneut senden" when it failed. The draft keeps the text until the server accepted it.
+ */
+function renderPendingSend(pending: Operation | undefined, sending: boolean) {
+  const node = element("pending-send");
+  const show = Boolean(pending && !pending.editOf);
+  node.hidden = !show;
+  if (!pending || !show) {
+    node.replaceChildren();
+    delete node.dataset.key;
+    return;
+  }
+  const failed = !sending;
+  const key = JSON.stringify([pending.id, failed]);
+  if (node.dataset.key === key) return;
+  node.dataset.key = key;
+  node.dataset.state = failed ? "failed" : "sending";
+  const bubble = document.createElement("article");
+  bubble.className = "outgoing pending-bubble";
+  const body = document.createElement("div");
+  body.className = "message-body";
+  body.textContent = pending.asFile ? pending.caption || t("composer.sendFile") : pending.text;
+  const foot = document.createElement("span");
+  foot.className = "message-foot";
+  foot.dataset.state = failed ? "failed" : "sending";
+  if (failed) {
+    const warn = document.createElement("span");
+    warn.className = "foot-warning";
+    warn.textContent = t("timeline.notSent");
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "foot-retry";
+    retry.textContent = t("timeline.resend");
+    retry.onclick = () => element<HTMLButtonElement>("retry").click();
+    foot.append(warn, retry);
+  } else {
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = t("timeline.stateSending");
+    foot.append(label, sendStateIcon());
+  }
+  body.append(foot);
+  bubble.append(body);
+  node.replaceChildren(bubble);
+}
+
 function decorateCode(parent: HTMLElement) {
   for (const code of parent.querySelectorAll<HTMLElement>("pre > code")) {
     const pre = code.parentElement;
@@ -4332,6 +4380,11 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     openExternalLink: (url) => {
       void platform.openLink(url).catch(() => status(t("chat.openLinkFailed")));
     },
+    member: (targetRoom, userId) => {
+      const info = roomList.find((r) => r.id === targetRoom)?.members?.find((m) => m.userId === userId);
+      return info ? { name: info.displayName || userId, avatarUrl: info.avatarUrl } : undefined;
+    },
+    loadAvatar: (url) => loadAvatar(url, accountId),
   }, room, message, quoted, grouped);
 }
 

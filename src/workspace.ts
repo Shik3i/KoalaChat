@@ -311,6 +311,7 @@ export function renderWorkspaceTemplate(): string {
       </form>
     </section>
     <button id="jump-bottom" class="jump-bottom" type="button" data-icon="arrow-down" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
+    <div id="pending-send" class="pending-send" role="status" hidden></div>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
       <div id="composer-relation" class="composer-relation" hidden>

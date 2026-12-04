@@ -34,8 +34,12 @@ const fixtures = Object.fromEntries([0, ...sizes].map((size) => [roomId(size), {
         formatted_body: `<p>${body}</p><pre><code class="language-javascript">const row = ${index};</code></pre>`,
       }),
       ...(index === size - 1 ? { "m.relates_to": { "m.in_reply_to": { event_id: `$benchmark-${size}-20` } } } : {}),
-    }, undefined, author);
+    }, undefined, index >= size - 3 && index < size - 1 ? user : author);
   }) },
+  // The author read the newest own message: shows the read marker and the double check.
+  ...(size ? { ephemeral: { events: [{ type: "m.receipt", content: {
+    [`$benchmark-${size}-${size - 2}`]: { "m.read": { [author]: { ts: timestamp + size * 6000 } } },
+  } }] } } : {}),
 }]));
 const cors = {
   "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type",
