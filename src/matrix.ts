@@ -247,6 +247,10 @@ export class MatrixConnector implements ChatProvider {
     }
     await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
+    // Every start is an initial sync (no persisted sync token), which carries no device-list changes.
+    // Devices that contacts added while KoalaChat was closed would never get room keys (they see
+    // "Unable to decrypt" and calls do not ring there), so re-query every tracked user once.
+    await (crypto as unknown as CryptoBackend).markAllTrackedUsersAsDirty();
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
     let deviceStatusRequest = 0;
     const refreshCurrentDevice = async () => {
@@ -444,6 +448,15 @@ export class MatrixConnector implements ChatProvider {
     this.client.on(CryptoEvent.VerificationRequestReceived, (request) => {
       if (request.isSelfVerification && !request.roomId) receive(request);
     });
+    // A request that arrived before this listener (e.g. a new Element login waiting while this
+    // app started and ran its first sync) would otherwise be lost until it times out.
+    const offerPending = () => {
+      for (const request of this.client.getCrypto()?.getVerificationRequestsToDeviceInProgress(this.account) ?? []) {
+        if (request.isSelfVerification && !request.roomId && !request.initiatedByMe && request.pending) receive(request);
+      }
+    };
+    offerPending();
+    this.client.once(ClientEvent.Sync, () => offerPending());
   }
 
   async requestDeviceVerification(id: string): Promise<VerificationRequest> {

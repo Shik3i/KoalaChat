@@ -115,7 +115,7 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     await page.locator("#sso-login").click();
     await expect(page.locator("#sync")).toHaveText("Connected", { timeout: 30_000 });
     await expect(page.locator("#account")).toHaveText(user);
-    await expect.poll(() => callbackPage).toContain('<html lang="en"><h1>Sign-in successful</h1>');
+    await expect.poll(() => callbackPage).toContain('<html lang="en"><meta charset="utf-8"><h1>Sign-in successful</h1>');
 
     await page.locator("#open-settings").click();
     await page.locator('[data-settings-page="behavior"]').click();

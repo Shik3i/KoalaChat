@@ -117,7 +117,9 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     }
     device.textContent = request.otherDeviceId ? t("verification.deviceLabel", { id: request.otherDeviceId }) : t("verification.otherSession");
     accept.hidden = request.initiatedByMe || request.phase !== VerificationPhase.Requested;
-    compare.hidden = request.phase !== VerificationPhase.Ready || !request.initiatedByMe;
+    // Either side may start the emoji comparison once the request is ready (Element, for example,
+    // shows its QR code and waits when it asked for verification).
+    compare.hidden = request.phase !== VerificationPhase.Ready || !request.otherPartySupportsMethod(VerificationMethod.Sas);
     const canCompare = request.phase === VerificationPhase.Ready && request.otherPartySupportsMethod(VerificationMethod.Sas);
     const ready = request.phase === VerificationPhase.Ready;
     showCode.hidden = !ready || !request.otherPartySupportsMethod(VerificationMethod.ScanQrCode);
