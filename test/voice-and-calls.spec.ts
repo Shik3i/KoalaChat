@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { supportedAudioType } from "../src/connector";
 import { checkMatrixSend } from "../src/matrix-wire";
 import { formatAudioDuration } from "../src/voice-recorder";
+import { formatVoiceTime, fromMatrixWaveform, normalizePeaks, toMatrixWaveform } from "../src/voice-ui";
 
 test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE constraints", () => {
   expect(supportedAudioType("audio/ogg;codecs=opus")).toBe("audio/ogg");
@@ -29,7 +30,7 @@ test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE const
   )).toThrow("Unverschlüsseltes Nachrichten-Event blockiert.");
 });
 
-test("Voice recording, encrypted voice upload/playback, microphone denial, and encrypted calls work in Electron", async () => {
+test("Voice recording, encrypted voice upload/playback, microphone denial, and encrypted calls work in Electron", async ({}, testInfo) => {
   const user = "@caller:koalachat.test";
   const deviceId = "VOICEDEV1";
   const encRoom = "!enc-voice:koalachat.test";
@@ -232,14 +233,20 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.locator("#record-voice").click();
     await expect(page.locator("#voice-recorder-bar")).toBeVisible();
     await page.waitForTimeout(350);
+    await page.locator("#composer").screenshot({ path: testInfo.outputPath("voice-recording.png") });
     await page.locator("#voice-pause").click();
-    await expect(page.locator("#voice-pause")).toHaveText("Fortsetzen");
+    await expect(page.locator("#voice-pause")).toHaveAttribute("aria-label", "Fortsetzen");
+    await expect(page.locator("#voice-recorder-bar")).toHaveAttribute("data-state", "paused");
     await page.locator("#voice-pause").click();
     await page.waitForTimeout(350);
     await page.locator("#voice-stop").click();
-    await expect(page.locator("#voice-preview")).toBeVisible();
+    await expect(page.locator("#voice-review .voice-player")).toBeVisible();
+    await expect(page.locator("#voice-review .voice-wave span")).not.toHaveCount(0);
+    await expect(page.locator("#draft")).toBeHidden();
+    await page.locator("#composer").screenshot({ path: testInfo.outputPath("voice-review.png") });
     await page.locator("#voice-send").click();
     await expect(page.locator("#voice-recorder-bar")).toBeHidden();
+    await expect(page.locator("#draft")).toBeVisible();
 
     // Verify encrypted wire payload and inline audio player in timeline
     await expect(page.locator("#timeline .voice-player")).toBeVisible({ timeout: 20_000 });
@@ -248,7 +255,10 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     expect(uploadedRawPayloads.length).toBe(1);
     expect(uploadedRawPayloads[0].subarray(0, 4).toString("utf8")).not.toBe("OggS");
     await page.locator("#timeline .voice-play").click();
-    await expect(page.locator("#timeline .voice-player audio")).toBeVisible();
+    await expect(page.locator("#timeline .voice-player audio")).toHaveAttribute("src", /^blob:/u);
+    await expect(page.locator("#timeline .voice-player .voice-wave[role=slider]")).toBeVisible();
+    await page.waitForTimeout(400);
+    await page.locator("#timeline .voice-player").last().screenshot({ path: testInfo.outputPath("voice-timeline.png") });
 
     // 4. Outgoing encrypted audio call uses the selected devices.
     await page.evaluate(() => {
@@ -308,4 +318,18 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(profile, { force: true, recursive: true });
   }
+});
+
+test("voice waveforms resample, keep silence low in live mode and round-trip the Matrix format", () => {
+  expect(normalizePeaks([], 4)).toEqual([0.18, 0.18, 0.18, 0.18]);
+  expect(normalizePeaks([0, 0.5, 0.25, 1], 2)).toEqual([0.5, 1]);
+  expect(normalizePeaks([0.01, 0.02], 2, false)).toEqual([0.08, 0.08]);
+  const wire = toMatrixWaveform([0, 0.2, 0.4, 0.8, 0.4, 0.1], 6);
+  expect(wire.every((value) => Number.isInteger(value) && value >= 0 && value <= 1024)).toBe(true);
+  expect(Math.max(...wire)).toBe(1024);
+  expect(fromMatrixWaveform(wire)!.at(3)).toBe(1);
+  expect(fromMatrixWaveform([1, 2])).toBeUndefined();
+  expect(fromMatrixWaveform(["x", null, -5, 5000])).toEqual([0, 0, 0, 1]);
+  expect(formatVoiceTime(7.9)).toBe("0:07");
+  expect(formatVoiceTime(754)).toBe("12:34");
 });

@@ -14,6 +14,9 @@ import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog } f
 import {
   fetchLlmModels,
   normalizeLlmBaseUrl,
+  embedLlmTexts,
+  normalizeLlmAlias,
+  normalizeLlmKind,
   parseStoredLlmProfiles,
   streamLlmCompletion,
   toPublicLlmProfile,
@@ -963,8 +966,13 @@ async function open() {
       ? Math.max(0, Math.min(2, input.temperature)) : 0.7;
     const maxTokens = typeof input.maxTokens === "number" && Number.isFinite(input.maxTokens)
       ? Math.max(64, Math.min(32768, Math.round(input.maxTokens))) : 2048;
+    const alias = normalizeLlmAlias(input.alias);
+    if (typeof input.alias === "string" && input.alias.trim() && !alias) throw new Error(mt("ai.aliasInvalid"));
+    if (alias && llmProfiles.some((p) => p.id !== id && p.alias === alias)) throw new Error(mt("ai.aliasTaken", { alias }));
+    const kind = normalizeLlmKind(input.kind);
+    const embeddingModel = typeof input.embeddingModel === "string" ? input.embeddingModel.trim().slice(0, 200) : "";
     const updated: StoredLlmProfile = {
-      id, name, baseUrl, apiKey, model, transcriptionModel, systemPrompt, temperature, maxTokens,
+      id, name, baseUrl, apiKey, model, transcriptionModel, systemPrompt, temperature, maxTokens, alias, kind, embeddingModel,
     };
     const next = existing ? llmProfiles.map((p) => (p.id === id ? updated : p)) : [...llmProfiles, updated];
     if (next.length > 16) throw new Error(mt("ai.maxProfiles"));
@@ -1048,6 +1056,24 @@ async function open() {
       }
     }).finally(() => {
       llmStreams.delete(requestId);
+    });
+  });
+  ipcMain.handle("llm:embed", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error(mt("ai.invalidEmbeddingRequest"));
+    }
+    const opts = rawOpts as { profileId?: unknown; inputs?: unknown };
+    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    if (!profile || !Array.isArray(opts.inputs) || !opts.inputs.every((input) => typeof input === "string")) {
+      throw new Error(mt("ai.invalidEmbeddingRequest"));
+    }
+    return embedLlmTexts({
+      baseUrl: profile.baseUrl,
+      apiKey: profile.apiKey,
+      model: profile.embeddingModel,
+      inputs: opts.inputs as string[],
+      signal: profileAbort.signal,
     });
   });
   ipcMain.handle("llm:abort", (event, requestId: unknown) => {

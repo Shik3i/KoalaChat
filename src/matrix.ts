@@ -33,6 +33,7 @@ import { directChats } from "./direct-chats";
 import { encryptAndUpload } from "./encrypted-upload";
 import { checkBackupRequest, checkMatrixSend } from "./matrix-wire";
 import { compareText, t } from "./i18n";
+import { fromMatrixWaveform } from "./voice-ui";
 import type { Platform } from "./platform";
 
 const silent = () => {};
@@ -779,6 +780,11 @@ export class MatrixConnector implements ChatProvider {
               ? (supportedVideoType(info.mimetype) ?? "video/mp4")
               : undefined;
             const durationMs = typeof info.duration === "number" && info.duration >= 0 ? Math.round(info.duration) : undefined;
+            // MSC3245 marks voice messages; MSC1767 carries their waveform (integers 0–1024).
+            const extensibleAudio = (content as Record<string, unknown>)["org.matrix.msc1767.audio"];
+            const voice = audioType && (content as Record<string, unknown>)["org.matrix.msc3245.voice"] !== undefined ? true : undefined;
+            const waveform = audioType && extensibleAudio && typeof extensibleAudio === "object"
+              ? fromMatrixWaveform((extensibleAudio as Record<string, unknown>).waveform) : undefined;
             message.attachment = {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
               imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
@@ -786,6 +792,8 @@ export class MatrixConnector implements ChatProvider {
               audioType,
               videoType,
               durationMs,
+              ...(voice ? { voice } : {}),
+              ...(waveform ? { waveform } : {}),
               width: typeof info.w === "number" && info.w > 0 ? info.w : undefined,
               height: typeof info.h === "number" && info.h > 0 ? info.h : undefined,
               previewWidth: typeof thumbInfo?.w === "number" && thumbInfo.w > 0 ? thumbInfo.w :
@@ -1198,7 +1206,15 @@ export class MatrixConnector implements ChatProvider {
         content = {
           ...media,
           msgtype: MsgType.Audio,
-          ...(operation.isVoice ? { "org.matrix.msc3245.voice": {} } : {}),
+          ...(operation.isVoice ? {
+            "org.matrix.msc3245.voice": {},
+            ...(operation.waveform?.length ? {
+              "org.matrix.msc1767.audio": {
+                ...(typeof operation.durationMs === "number" && operation.durationMs > 0 ? { duration: Math.round(operation.durationMs) } : {}),
+                waveform: operation.waveform.slice(0, 256).map((value) => Math.max(0, Math.min(1024, Math.round(value)))),
+              },
+            } : {}),
+          } : {}),
         } as RoomMessageEventContent;
       } else if (video) {
         content = { ...media, msgtype: MsgType.Video };

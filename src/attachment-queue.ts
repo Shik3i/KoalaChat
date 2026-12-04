@@ -1,5 +1,6 @@
 import { attachmentLimit, type Connector, type Conversation, type Operation, type SelectedAttachment } from "./connector";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
+import { formatVoiceTime } from "./voice-ui";
 import type { Platform } from "./platform";
 
 type Item = {
@@ -28,6 +29,8 @@ export class AttachmentQueue {
   private transferInProgress = false;
   private pickingFor?: Conversation;
   private readonly notices = new Map<string, string>();
+  /** Last rendered rows; `update()` runs on every app render, so unchanged rows keep their DOM and focus. */
+  private rendered?: { signature: string; items: readonly Item[] };
 
   constructor(private readonly platform: Platform, private readonly connector: Connector,
     private readonly scope: string, private readonly drafts: AttachmentDrafts,
@@ -66,7 +69,8 @@ export class AttachmentQueue {
     await this.addFiles(this.room, files);
   }
 
-  async sendVoice(room: string, file: File, durationMs: number): Promise<void> {
+  /** Stores the recording and starts the upload; resolves once it is safely queued, not when it is sent. */
+  async sendVoice(room: string, file: File, durationMs: number, waveform?: number[]): Promise<void> {
     if (this.busy || this.locked || this.room?.id !== room || !this.room.canSend) {
       throw new Error(t("composer.voiceNotReady"));
     }
@@ -85,6 +89,7 @@ export class AttachmentQueue {
       operation: {
         id, room, accountId: activeRoom.accountId, text: "", asFile: true, markdown: false, attachment,
         durationMs: Math.max(0, Math.round(durationMs)), isVoice: true,
+        ...(waveform?.length ? { waveform: waveform.slice(0, 256) } : {}),
       },
       state: "waiting",
     };
@@ -103,7 +108,8 @@ export class AttachmentQueue {
       this.storing = false;
       this.changed();
     }
-    await this.transmit(key, [item]);
+    // Upload continues in the background; failures show on the queued row with a retry button.
+    void this.transmit(key, [item]).catch(() => {});
   }
 
   update(room: Conversation | undefined, locked: boolean) {
@@ -121,13 +127,30 @@ export class AttachmentQueue {
     this.sendAll.hidden = !items.some((item) => item.state === "waiting");
     this.sendAll.disabled = !canSend;
     this.status.textContent = key ? this.notices.get(key) ?? "" : "";
+    const active = this.active;
+    const signature = JSON.stringify([
+      key, canSend, this.busy, getLocale(), Boolean(this.onEditImage),
+      items.map((item) => [item.operation.id, item.state, item.operation.attachment.name, item.operation.attachment.mime]),
+      active ? [active.id, active.percent, active.committing, active.abortController.signal.aborted] : null,
+    ]);
+    if (this.rendered?.signature === signature && this.rendered.items.length === items.length &&
+        this.rendered.items.every((item, index) => item === items[index])) {
+      this.list.hidden = !items.length;
+      return;
+    }
+    this.rendered = { signature, items: items.slice() };
     this.list.replaceChildren(...items.map((item) => {
       const id = item.operation.id;
       const active = this.active?.id === id ? this.active : undefined;
       const row = document.createElement("li");
       const name = document.createElement("strong");
-      name.textContent = item.operation.attachment.name;
-      name.title = name.textContent;
+      if (item.operation.isVoice) {
+        row.classList.add("voice-queue-row");
+        name.textContent = t("voice.queueLabel", { duration: formatVoiceTime((item.operation.durationMs ?? 0) / 1000) });
+      } else {
+        name.textContent = item.operation.attachment.name;
+        name.title = name.textContent;
+      }
       const state = document.createElement("span");
       state.className = "attachment-state";
       state.textContent = active
@@ -176,6 +199,7 @@ export class AttachmentQueue {
         }
         const send = document.createElement("button");
         send.type = "button";
+        send.hidden = Boolean(item.operation.isVoice && item.state !== "failed");
         send.disabled = !canSend;
         send.textContent = item.state === "failed" ? t("composer.retryFile") : t("composer.sendFile");
         send.onclick = () => { if (key) void this.transmit(key, [item]); };

@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   llmStream: (opts: unknown) => ipcRenderer.invoke("llm:stream", opts),
   llmAbort: (requestId: unknown) => ipcRenderer.invoke("llm:abort", requestId),
   llmTranscribe: (opts: unknown) => ipcRenderer.invoke("llm:transcribe", opts),
+  llmEmbed: (opts: unknown) => ipcRenderer.invoke("llm:embed", opts),
   onLlmStreamEvent: (handler: (event: unknown) => void) => { llmStreamHandler = handler; },
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
   readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),

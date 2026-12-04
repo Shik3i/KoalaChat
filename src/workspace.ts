@@ -3,7 +3,7 @@ import { formatClock, formatShortDay, getLocale, t, tp } from "./i18n";
 
 const paths = {
   direct: '<path d="M4 5h16v11h-6l-4 3v-3H4z"/><path d="M8 9h8m-8 3h5"/>',
-  recent: '<path d="M3 8a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2Z"/><path d="M8 10h8m-8 4h5"/>',
+  recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   group: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-15a3 3 0 0 1 0 6m4 9v-2a4 4 0 0 0-3-4"/>',
   contacts: '<rect x="5" y="3" width="15" height="18" rx="3"/><path d="M3 8h4m-4 4h4m-4 4h4"/><circle cx="13" cy="9" r="2"/><path d="M10 16a3 3 0 0 1 6 0"/>',
   settings: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6"/>',
@@ -119,7 +119,11 @@ export function renderWorkspaceTemplate(): string {
       <div id="contact-list" hidden></div>
       <div id="history-search-results" data-i18n-aria-label="sidebar.resultsAria" aria-label="${t("sidebar.resultsAria")}" hidden></div>
       <p id="directory-status" class="list-feedback" role="status" hidden></p>
-      <p id="sidebar-empty" class="list-feedback" hidden></p>
+      <div id="sidebar-empty" class="list-feedback empty-state" role="status" hidden>
+        <span id="sidebar-empty-icon" class="empty-state-icon" aria-hidden="true"></span>
+        <p id="sidebar-empty-text"></p>
+        <button id="sidebar-empty-action" type="button" hidden></button>
+      </div>
     </div>
     <footer class="account-footer">
       <span id="account-avatar" class="avatar" aria-hidden="true"></span>
@@ -145,6 +149,7 @@ export function renderWorkspaceTemplate(): string {
       <button id="start-audio-call" class="icon-button" type="button" data-i18n-aria-label="chat.startAudioCall" data-i18n-title="chat.startAudioCall" aria-label="${t("chat.startAudioCall")}" title="${t("chat.startAudioCall")}" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" data-i18n-aria-label="chat.startVideoCall" data-i18n-title="chat.startVideoCall" aria-label="${t("chat.startVideoCall")}" title="${t("chat.startVideoCall")}" hidden>${icon("video")}</button>
       <button id="join-group-call" type="button" data-i18n="calls.joinGroup" hidden>${t("calls.joinGroup")}</button>
+      <button id="toggle-ai-panel" class="icon-button" type="button" data-i18n-aria-label="assistant.openPanel" data-i18n-title="assistant.openPanel" aria-label="${t("assistant.openPanel")}" title="${t("assistant.openPanel")}" aria-expanded="false" aria-controls="ai-panel" hidden>${icon("ai")}</button>
       <button id="toggle-members" class="icon-button" type="button" data-i18n-aria-label="chat.membersInfoBtn" data-i18n-title="chat.membersInfoBtn" aria-label="${t("chat.membersInfoBtn")}" title="${t("chat.membersInfoBtn")}" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" data-i18n="chat.join" hidden>${t("chat.join")}</button>
       <details id="room-actions" class="room-actions">
@@ -210,7 +215,7 @@ export function renderWorkspaceTemplate(): string {
       </details>
     </header>
     <div id="chat-empty" class="chat-empty">
-      <div class="empty-icon">${icon("recent")}</div>
+      <div class="empty-icon">${icon("direct")}</div>
       <h2 data-i18n="chat.yourConversations">${t("chat.yourConversations")}</h2>
       <p data-i18n="chat.emptyStateHint">${t("chat.emptyStateHint")}</p>
       <button id="empty-compose" class="primary" type="button" data-i18n="chat.openConversation">${t("chat.openConversation")}</button>
@@ -299,16 +304,6 @@ export function renderWorkspaceTemplate(): string {
         </div>
       </form>
     </section>
-    <div id="ai-room-assist" class="ai-summary-card" hidden>
-      <div class="ai-summary-head">
-        <strong id="ai-room-assist-title" data-i18n="panels.aiSummaryTitle">${t("panels.aiSummaryTitle")}</strong>
-        <div>
-          <button id="ai-room-assist-post" type="button" data-i18n="panels.aiSummaryPost" hidden>${t("panels.aiSummaryPost")}</button>
-          <button id="ai-room-assist-close" type="button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button>
-        </div>
-      </div>
-      <div id="ai-room-assist-body" class="ai-summary-body message-body formatted"></div>
-    </div>
     <button id="jump-bottom" class="jump-bottom" type="button" data-icon="arrow-down" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
@@ -327,13 +322,18 @@ export function renderWorkspaceTemplate(): string {
       <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
       <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
       <p id="attachment-queue-status" role="status"></p>
-      <div id="voice-recorder-bar" class="voice-recorder-bar" hidden>
-        <span id="voice-timer" class="voice-timer">00:00</span>
-        <audio id="voice-preview" controls hidden></audio>
-        <button type="button" id="voice-pause">${t("voice.pause")}</button>
-        <button type="button" id="voice-stop" data-i18n="voice.preview">${t("voice.preview")}</button>
-        <button type="button" id="voice-send" class="primary" data-i18n="voice.send" hidden>${t("voice.send")}</button>
-        <button type="button" id="voice-cancel" class="danger" data-i18n="voice.discard">${t("voice.discard")}</button>
+      <div id="voice-recorder-bar" class="voice-bar" data-state="recording" role="group" data-i18n-aria-label="voice.barAria" aria-label="${t("voice.barAria")}" hidden>
+        <button type="button" id="voice-cancel" class="icon-button voice-discard" data-i18n-aria-label="voice.discard" data-i18n-title="voice.discard" aria-label="${t("voice.discard")}" title="${t("voice.discard")}" data-icon="trash"></button>
+        <div class="voice-live">
+          <span class="voice-rec-dot" aria-hidden="true"></span>
+          <span id="voice-timer" class="voice-timer" role="timer" aria-live="off">0:00</span>
+          <div id="voice-live-wave" class="voice-wave live" aria-hidden="true"></div>
+        </div>
+        <div id="voice-review" class="voice-review" hidden></div>
+        <audio id="voice-preview" hidden></audio>
+        <button type="button" id="voice-pause" class="icon-button" data-i18n-aria-label="voice.pause" aria-label="${t("voice.pause")}" title="${t("voice.pause")}"></button>
+        <button type="button" id="voice-stop" class="icon-button" data-i18n-aria-label="voice.preview" data-i18n-title="voice.preview" aria-label="${t("voice.preview")}" title="${t("voice.preview")}"></button>
+        <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
       </div>
       <div id="outbox-bar" class="pinned-bar" hidden></div>
       <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
@@ -388,14 +388,6 @@ export function renderWorkspaceTemplate(): string {
         <h4 class="list-label" data-i18n="panels.bannedHeading">${t("panels.bannedHeading")}</h4>
         <ul id="banned-list" class="member-list"></ul>
       </div>
-      <div id="room-ai-host-section" class="dialog-form" hidden>
-        <h4 class="list-label" data-i18n="panels.roomAiHostHeading">${t("panels.roomAiHostHeading")}</h4>
-        <label class="setting-checkbox"><input id="room-ai-host-toggle" type="checkbox"> <span data-i18n="panels.roomAiHostToggle">${t("panels.roomAiHostToggle")}</span></label>
-        <select id="room-ai-host-profile" data-i18n-aria-label="panels.roomAiHostProfile" aria-label="${t("panels.roomAiHostProfile")}"></select>
-        <p class="setting-hint" data-i18n="panels.roomAiHostHint">${t("panels.roomAiHostHint")}</p>
-        <p id="room-ai-host-privacy" class="setting-hint"></p>
-        <button id="room-ai-host-revoke" type="button" class="danger" data-i18n="panels.roomAiHostRevoke" hidden>${t("panels.roomAiHostRevoke")}</button>
-      </div>
     </aside>
     <aside id="scratchpad-panel" class="side-panel" data-i18n-aria-label="panels.scratchpadAria" aria-label="${t("panels.scratchpadAria")}" hidden>
       <header class="dialog-head"><h3 data-i18n="panels.scratchpadHeading">${t("panels.scratchpadHeading")}</h3><button id="close-scratchpad" type="button" class="icon-button" data-i18n-aria-label="panels.closeScratchpad" aria-label="${t("panels.closeScratchpad")}">${icon("close")}</button></header>
@@ -426,6 +418,34 @@ export function renderWorkspaceTemplate(): string {
         <button class="primary" data-i18n="common.send">${t("common.send")}</button>
       </form>
     </aside>
+    <aside id="ai-panel" class="side-panel ai-panel" data-i18n-aria-label="assistant.panelAria" aria-label="${t("assistant.panelAria")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="assistant.panelTitle">${t("assistant.panelTitle")}</h3><button id="close-ai-panel" type="button" class="icon-button" data-i18n-aria-label="assistant.closePanel" aria-label="${t("assistant.closePanel")}">${icon("close")}</button></header>
+      <div class="ai-panel-settings">
+        <label><span data-i18n="assistant.profileLabel">${t("assistant.profileLabel")}</span><select id="ai-panel-profile"></select></label>
+        <label><span data-i18n="assistant.scopeLabel">${t("assistant.scopeLabel")}</span><select id="ai-panel-scope">
+          <option value="related" data-i18n="assistant.scopeRelated">${t("assistant.scopeRelated")}</option>
+          <option value="recent" data-i18n="assistant.scopeRecent">${t("assistant.scopeRecent")}</option>
+          <option value="none" data-i18n="assistant.scopeNone">${t("assistant.scopeNone")}</option>
+        </select></label>
+      </div>
+      <p id="ai-panel-privacy" class="setting-hint"></p>
+      <div id="ai-panel-entries" class="ai-panel-entries" aria-live="polite"></div>
+      <form id="ai-panel-form" class="thread-form">
+        <label class="sr-only" for="ai-panel-input" data-i18n="assistant.inputLabel">${t("assistant.inputLabel")}</label>
+        <input id="ai-panel-input" maxlength="4000" autocomplete="off" data-i18n-placeholder="assistant.inputPlaceholder" placeholder="${t("assistant.inputPlaceholder")}" required>
+        <button id="ai-panel-ask" class="primary" data-i18n="assistant.ask">${t("assistant.ask")}</button>
+        <button id="ai-panel-stop" type="button" class="danger" data-i18n="ai.stop" hidden>${t("ai.stop")}</button>
+      </form>
+      <details class="ai-panel-more">
+        <summary data-i18n="assistant.moreOptions">${t("assistant.moreOptions")}</summary>
+        <label class="setting-checkbox"><input id="ai-panel-label-shared" type="checkbox"> <span data-i18n="assistant.labelShared">${t("assistant.labelShared")}</span></label>
+        <div id="ai-panel-semantic" class="dialog-form">
+          <label class="setting-checkbox"><input id="ai-panel-semantic-toggle" type="checkbox"> <span data-i18n="assistant.semanticToggle">${t("assistant.semanticToggle")}</span></label>
+          <p id="ai-panel-semantic-status" class="setting-hint"></p>
+        </div>
+        <div id="ai-panel-consents" class="dialog-form"></div>
+      </details>
+    </aside>
     <div id="emoji-picker" class="emoji-picker" role="dialog" data-i18n-aria-label="composer.emojiPickerAria" aria-label="${t("composer.emojiPickerAria")}" hidden></div>
     <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
   </section>
@@ -455,12 +475,8 @@ export function renderWorkspaceTemplate(): string {
   </dialog>
   <dialog id="llm-settings-dialog" aria-labelledby="llm-settings-title">
     <header class="dialog-head"><h2 id="llm-settings-title" data-i18n="ai.settingsTitle">${t("ai.settingsTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
-    <div class="preset-list" style="margin-bottom:.75rem">
-      <button type="button" data-llm-preset="hermes" data-i18n="ai.presetHermes">${t("ai.presetHermes")}</button>
-      <button type="button" data-llm-preset="ollama" data-i18n="ai.presetOllama">${t("ai.presetOllama")}</button>
-      <button type="button" data-llm-preset="lmstudio" data-i18n="ai.presetLmStudio">${t("ai.presetLmStudio")}</button>
-      <button type="button" data-llm-preset="custom" data-i18n="ai.presetCustom">${t("ai.presetCustom")}</button>
-    </div>
+    <p class="setting-hint" data-i18n="ai.presetIntro">${t("ai.presetIntro")}</p>
+    <div id="llm-presets" class="preset-list" style="margin-bottom:.75rem"></div>
     <ul id="llm-profile-list" class="snippet-list"></ul>
     <form id="llm-profile-form" class="dialog-form">
       <input id="llm-id" type="hidden">
@@ -479,6 +495,13 @@ export function renderWorkspaceTemplate(): string {
         <label><span data-i18n="ai.whisperModel">${t("ai.whisperModel")}</span><input id="llm-whisper-model" maxlength="120" data-i18n-placeholder="ai.whisperPlaceholder" placeholder="${t("ai.whisperPlaceholder")}"></label>
         <label><span data-i18n="ai.temperature">${t("ai.temperature")}</span><input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
       </div>
+      <div class="custom-appearance-grid">
+        <label><span data-i18n="ai.aliasLabel">${t("ai.aliasLabel")}</span><input id="llm-alias" maxlength="25" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.aliasPlaceholder" placeholder="${t("ai.aliasPlaceholder")}"></label>
+        <label><span data-i18n="ai.kindLabel">${t("ai.kindLabel")}</span><select id="llm-kind"><option value="model" data-i18n="ai.kindModelOption">${t("ai.kindModelOption")}</option><option value="agent" data-i18n="ai.kindAgentOption">${t("ai.kindAgentOption")}</option></select></label>
+      </div>
+      <p class="setting-hint" data-i18n="ai.aliasHint">${t("ai.aliasHint")}</p>
+      <label><span data-i18n="ai.embeddingModelLabel">${t("ai.embeddingModelLabel")}</span><input id="llm-embedding-model" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.embeddingModelPlaceholder" placeholder="${t("ai.embeddingModelPlaceholder")}"></label>
+      <p class="setting-hint" data-i18n="ai.embeddingModelHint">${t("ai.embeddingModelHint")}</p>
       <label><span data-i18n="ai.maxTokens">${t("ai.maxTokens")}</span><input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
       <label><span data-i18n="ai.systemPrompt">${t("ai.systemPrompt")}</span><textarea id="llm-system-prompt" rows="2" maxlength="8000" data-i18n-placeholder="ai.systemPromptPlaceholder" placeholder="${t("ai.systemPromptPlaceholder")}"></textarea></label>
       <button class="primary" data-i18n="ai.saveEndpoint">${t("ai.saveEndpoint")}</button>

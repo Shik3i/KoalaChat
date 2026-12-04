@@ -13,7 +13,11 @@ import { playCallTone } from "./call-settings";
 import { shortcutForKey, shortcutLabel } from "./shortcuts";
 import { bindProfileProtection, showVaultUnlock } from "./profile-protection";
 import { confirmAction } from "./confirm-dialog";
-import { isLocalEndpoint, parseAssistantRequest, type RoomTranscriptLine } from "./llm";
+import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
+import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
+import { SemanticIndex, type SemanticHit } from "./semantic-index";
+import { dissolveMessage, replay, restoreMessage } from "./motion";
+import { bindTooltips } from "./tooltips";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { splitLongMessage } from "./message-split";
@@ -28,6 +32,7 @@ import { TimelineCache } from "./timeline-cache";
 import { createMessageArticle, quickEmojis } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
+import { createVoicePlayer, createWaveform, formatVoiceTime, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
 import { dueOutboxItems, enqueueOutbox, type OutboxItem } from "./outbox";
 import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-platform";
 import {
@@ -39,7 +44,7 @@ import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
-import { contactRow, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type View } from "./workspace";
+import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -78,6 +83,13 @@ let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
 let timelineCache: TimelineCache;
 let searchIndex: SearchIndex;
+let semanticIndex: SemanticIndex | undefined;
+let assistantPanel: AssistantPanel | undefined;
+/** Set once AI profiles are loaded, so an empty profile list during startup never drops vectors. */
+let llmProfilesLoaded = false;
+let semanticSearch: { key: string; hits: SemanticHit[] } | undefined;
+let semanticSearchPending = "";
+let semanticSearchTimer: ReturnType<typeof setTimeout> | undefined;
 let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
@@ -130,6 +142,21 @@ const changingMembership = new Set<string>();
 const changingFavorite = new Set<string>();
 const changingUnread = new Set<string>();
 const removing = new Set<string>();
+/** Messages the owner removed: hidden right away, also when the timeline re-renders before the redaction arrives. */
+const dissolvedMessages = new Set<string>();
+
+function dissolveById(id: string): Promise<void> {
+  dissolvedMessages.add(id);
+  setTimeout(() => dissolvedMessages.delete(id), 120_000);
+  const article = element("timeline").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(id)}"]`);
+  return article ? dissolveMessage(article) : Promise.resolve();
+}
+
+function restoreById(id: string) {
+  dissolvedMessages.delete(id);
+  const article = element("timeline").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(id)}"]`);
+  if (article) restoreMessage(article);
+}
 const selectedMessageIds = new Set<string>();
 
 app.addEventListener("click", (event) => {
@@ -343,11 +370,22 @@ async function open(session: Session) {
   const draftsKey = "drafts-" + accountKey;
   timelineCache = new TimelineCache(platform, "cache-" + deviceKey);
   searchIndex = new SearchIndex(platform, "index-" + deviceKey);
+  semanticIndex?.reset();
+  llmProfilesLoaded = false;
+  semanticSearch = undefined;
+  semanticIndex = new SemanticIndex(platform, "semantic-" + deviceKey, () => {
+    assistantPanel?.render();
+    if (view === "search") {
+      semanticSearch = undefined;
+      renderSidebar();
+    }
+  });
   const [saved, restored] = await Promise.all([
     platform.load(stateKey),
     platform.load(draftsKey),
     timelineCache.load(),
     searchIndex.load(),
+    semanticIndex.load(),
   ]);
   if (saved) state = JSON.parse(saved);
   const savedLanguage = state.preferences?.language;
@@ -401,7 +439,11 @@ async function open(session: Session) {
   connector = sessionConnector;
   registry = new ProviderRegistry(sessionConnector, session);
   const extraSessions = await platform.listExtraSessions?.().catch(() => undefined);
-  if (extraSessions) searchIndex.retainAccounts(new Set([session.userId, ...extraSessions.map((extra) => extra.userId)]));
+  if (extraSessions) {
+    const accounts = new Set([session.userId, ...extraSessions.map((extra) => extra.userId)]);
+    searchIndex.retainAccounts(accounts);
+    semanticIndex?.retainAccounts(accounts);
+  }
   for (const extraSession of extraSessions ?? []) {
     void registry.addSession(
       extraSession,
@@ -411,6 +453,7 @@ async function open(session: Session) {
       (expiredId) => {
         registry.removeAccount(expiredId);
         searchIndex.removeAccount(expiredId);
+        semanticIndex?.removeAccount(expiredId);
         render();
       },
       platform,
@@ -455,12 +498,59 @@ async function open(session: Session) {
     status,
   });
   await llmUi.load("llm-" + deviceKey);
+  llmProfilesLoaded = true;
+  assistantPanel ??= createAssistantPanel({
+    llm: () => llmUi,
+    semantic: () => semanticIndex,
+    selected: () => selected,
+    roomKey: (room) => roomStateKey(room.id, room.accountId),
+    transcript: roomTranscript,
+    related: assistantRelated,
+    insertDraft: (text) => {
+      const d = draft();
+      if (!d || d.pending || d.editing) {
+        status(t("assistant.draftBusy"));
+        return;
+      }
+      d.text = d.text.trim() ? `${d.text.trimEnd()}\n\n${text}` : text;
+      loadComposer(d);
+      updateControls();
+      element("draft").focus();
+      void persist().catch(() => {});
+    },
+    sendText: async (text) => {
+      const d = draft();
+      if (!selected?.canSend || !d || d.pending || d.editing || d.text.trim() || busy || attachmentQueue.busy) {
+        status(t("assistant.sendBusy"));
+        return false;
+      }
+      d.text = text;
+      loadComposer(d);
+      await submit(false, false, true);
+      return !draft()?.text.trim();
+    },
+    copy: (text) => platform.copy(text),
+    decorateCode,
+    status,
+    onToggle: (open) => {
+      if (!open) return;
+      element("member-panel").hidden = true;
+      element("media-panel").hidden = true;
+      element("scratchpad-panel").hidden = true;
+      element("thread-panel").hidden = true;
+      element("toggle-members").setAttribute("aria-expanded", "false");
+      element("toggle-media").setAttribute("aria-expanded", "false");
+      element("toggle-scratchpad").setAttribute("aria-expanded", "false");
+      activeThread = undefined;
+    },
+  });
   platform.beforeClose(async () => {
     app.inert = true;
     try {
       await writeQueue.catch(() => {});
       if (draftRevision !== persistedDraftRevision) await persist();
       await searchIndex.flush().catch(() => {});
+      await semanticIndex?.flush().catch(() => {});
       return true;
     } catch {
       app.inert = false;
@@ -594,6 +684,7 @@ async function open(session: Session) {
           (expiredId) => {
             registry.removeAccount(expiredId);
             searchIndex.removeAccount(expiredId);
+            semanticIndex?.removeAccount(expiredId);
             render();
           },
           platform,
@@ -604,6 +695,7 @@ async function open(session: Session) {
         await registry.connectorForAccount(userId).logout().catch(() => {});
         registry.removeAccount(userId);
         searchIndex.removeAccount(userId);
+        semanticIndex?.removeAccount(userId);
         render();
         await platform.removeExtraSession?.(userId);
         await searchIndex.flush();
@@ -617,6 +709,9 @@ async function open(session: Session) {
     const nextLoc = locales[(curIdx + 1) % locales.length] ?? locales[0];
     const items: CommandItem[] = [
       { id: "cmd:ai", label: t("commands.openAiWorkspace"), hint: t("commands.aiTabHint"), keywords: "llm hermes", run: () => { changeView("ai"); render(); } },
+      ...(selected && !selected.invited && llmUi.hasProfiles()
+        ? [{ id: "cmd:ai-panel", label: t("commands.openAssistantPanel"), hint: t("commands.assistantPanelHint"), keywords: "ki ai hermes assistant", run: () => assistantPanel?.open() }]
+        : []),
       { id: "cmd:llm-cfg", label: t("commands.manageAiEndpoints"), hint: t("commands.aiPresetsHint"), keywords: "api key", run: () => llmUi.openSettingsDialog() },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
       { id: "cmd:settings", label: t("commands.openSettings"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.settings), run: () => element("open-settings").click() },
@@ -798,6 +893,7 @@ async function open(session: Session) {
           folder.rooms = folder.rooms.filter((id) => id !== room.id);
         }
         searchIndex.removeRoom(room.id, room.accountId);
+        semanticIndex?.setEnabled(room.id, room.accountId, false);
       }
       if (state.selected === room.id) {
         delete state.selected;
@@ -975,6 +1071,7 @@ async function open(session: Session) {
     const open = panel.hidden;
     panel.hidden = !open;
     if (open) {
+      assistantPanel?.hide();
       element("thread-panel").hidden = true;
       element("media-panel").hidden = true;
       element("scratchpad-panel").hidden = true;
@@ -991,6 +1088,7 @@ async function open(session: Session) {
     const open = panel.hidden;
     panel.hidden = !open;
     if (open) {
+      assistantPanel?.hide();
       element("member-panel").hidden = true;
       element("thread-panel").hidden = true;
       element("scratchpad-panel").hidden = true;
@@ -1007,6 +1105,7 @@ async function open(session: Session) {
     const open = panel.hidden;
     panel.hidden = !open;
     if (open) {
+      assistantPanel?.hide();
       element("member-panel").hidden = true;
       element("media-panel").hidden = true;
       element("thread-panel").hidden = true;
@@ -1274,10 +1373,12 @@ async function open(session: Session) {
       await voiceRecorder.start();
       syncVoiceRecorderUi();
       voiceTimerId = window.setInterval(() => {
-        if (voiceRecorder.status === "recording") {
-          element("voice-timer").textContent = formatAudioDuration(voiceRecorder.currentDurationMs());
-        }
-      }, 250);
+        if (voiceRecorder.status !== "recording") return;
+        voiceRecorder.sampleLevel();
+        element("voice-timer").textContent = formatVoiceTime(voiceRecorder.currentDurationMs() / 1000);
+        const recent = voiceRecorder.recordedLevels().slice(-44);
+        liveWave?.setPeaks([...Array<number>(44 - recent.length).fill(0), ...recent], false);
+      }, 100);
     } catch (error) {
       resetVoiceRecorder();
       status(error instanceof Error ? error.message : t("voice.micDenied"));
@@ -1302,19 +1403,24 @@ async function open(session: Session) {
     if (!room) return;
     const sendBtn = element<HTMLButtonElement>("voice-send");
     sendBtn.disabled = true;
+    sendBtn.setAttribute("aria-busy", "true");
     try {
       const result = voiceRecorder.status === "recorded" && voiceRecorder.recordingResult()
         ? voiceRecorder.recordingResult()!
         : await voiceRecorder.finishPreview();
-      await attachmentQueue.sendVoice(room, result.file, result.durationMs);
+      reviewPlayer?.stop();
+      await attachmentQueue.sendVoice(room, result.file, result.durationMs, toMatrixWaveform(result.levels));
       resetVoiceRecorder();
     } catch (error) {
       status(error instanceof Error ? error.message : t("voice.sendFailed"));
       sendBtn.disabled = false;
+    } finally {
+      sendBtn.removeAttribute("aria-busy");
     }
   };
   element("voice-cancel").onclick = () => {
     resetVoiceRecorder();
+    element("record-voice").focus();
   };
   element("open-poll").onclick = () => {
     if (!selected?.canSend || selected.unencrypted) return;
@@ -1548,8 +1654,9 @@ function bindWorkspace() {
     const msgs = room.messages.filter((m) => selectedMessageIds.has(m.id) && m.canRemove);
     if (!msgs.length || !await confirmAction(tp("chat.confirmDeleteMessages", msgs.length), { confirmLabel: t("common.remove"), danger: true })) return;
     const owner = registry.connectorForRoom(room.id, room.accountId);
+    for (const msg of msgs) void dissolveById(msg.id);
     for (const msg of msgs) {
-      await owner.removeMessage(room.id, msg.id, crypto.randomUUID()).catch(() => {});
+      await owner.removeMessage(room.id, msg.id, crypto.randomUUID()).catch(() => restoreById(msg.id));
     }
     selectedMessageIds.clear();
     syncMultiSelectBar();
@@ -1557,6 +1664,7 @@ function bindWorkspace() {
   };
   element("search-reindex").onclick = async () => {
     searchIndex.rebuild(roomList);
+    semanticSearch = undefined;
     await searchIndex.flush().catch(() => {});
     renderSidebar();
     status(t("sidebar.searchReindexed", { count: searchIndex.size }));
@@ -1896,11 +2004,12 @@ function lockApp() {
     void (async () => {
       registry.stopAll();
       llmUi?.reset();
+      assistantPanel?.reset();
       clearMediaCache();
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
-          Promise.allSettled([Promise.resolve().then(persist), searchIndex.flush()]),
+          Promise.allSettled([Promise.resolve().then(persist), searchIndex.flush(), semanticIndex?.flush()]),
           new Promise<void>((resolve) => { timeout = setTimeout(resolve, 750); }),
         ]);
       } finally {
@@ -1926,64 +2035,45 @@ function roomTranscript(room: Conversation): RoomTranscriptLine[] {
   return room.messages
     // Unencrypted events injected into an encrypted room are untrusted and stay out of the context.
     .filter((m) => !m.missingKeys && m.body.trim() && !ignored.has(m.sender) && !(m.encrypted === false && !room.unencrypted))
-    .map((m) => ({ time: formatClock(m.timestamp), from: m.senderName || m.sender, own: m.sender === owner.account, text: m.body }));
+    .map((m) => ({ time: formatContextTime(m.timestamp, getLocale()), from: m.senderName || m.sender, own: m.sender === owner.account, text: m.body }));
 }
 
-function askRoomAssistant(room: Conversation, question: string, options: { title?: string; shareQuestion?: string } = {}) {
-  const auto = Boolean(llmUi.getRoomHostConfig(room.id)?.enabled);
-  showAiAssist(options.title ?? t("ai.assistantTitle", { room: room.name }), (onUpdate) => llmUi.askRoom({
-    roomId: room.id, roomName: room.name, question, transcript: roomTranscript(room),
-  }, onUpdate), { roomId: room.id, autoShare: auto && Boolean(options.shareQuestion), shareQuestion: options.shareQuestion });
+function askRoomAssistant(room: Conversation, question: string, options: { title?: string; profileId?: string; transcript?: RoomTranscriptLine[] } = {}) {
+  void assistantPanel?.ask(room, question, options);
 }
 
-function showAiAssist(
-  title: string,
-  run: (onUpdate: (text: string, done: boolean, error?: string) => void) => Promise<unknown>,
-  options: { roomId?: string; autoShare?: boolean; shareQuestion?: string } = {},
-) {
-  const card = element("ai-room-assist");
-  const titleEl = element("ai-room-assist-title");
-  const bodyEl = element("ai-room-assist-body");
-  const postBtn = element<HTMLButtonElement>("ai-room-assist-post");
-  const closeBtn = element("ai-room-assist-close");
-  titleEl.textContent = title;
-  bodyEl.textContent = t("panels.aiSummaryRunning");
-  postBtn.hidden = true;
-  card.hidden = false;
-  closeBtn.onclick = () => { card.hidden = true; };
-  let latestText = "";
-  const shareText = () => options.shareQuestion
-    ? `${t("ai.assistantSharePrefix", { question: options.shareQuestion.slice(0, 200) })}\n\n${latestText.trim()}`
-    : latestText.trim();
-  void run((text, done, err) => {
-    if (card.hidden || (options.roomId && selected?.id !== options.roomId)) return;
-    if (err) {
-      bodyEl.textContent = err;
-      return;
+/**
+ * Older messages for an assistant question: keyword matches from the local search index and, when the
+ * owner switched it on for this chat, nearest neighbours from the local semantic index. Ignored users
+ * and unencrypted events injected into an encrypted room stay out, as in the recent transcript.
+ */
+async function assistantRelated(room: Conversation, question: string): Promise<RoomTranscriptLine[]> {
+  const owner = registry.connectorForRoom(room.id, room.accountId);
+  const ignored = new Set(owner.ignoredUsers?.() ?? []);
+  const recent = new Set(room.messages.slice(-20).map((message) => message.id));
+  const docs = new Map(searchIndex.roomDocs(room.id, room.accountId)
+    .filter((doc) => !doc.untrusted && !ignored.has(doc.sender) && doc.body.trim())
+    .map((doc) => [doc.eventId, doc]));
+  const picked = new Set<string>();
+  if (semanticIndex?.isEnabled(room.id, room.accountId)) {
+    const query = await semanticIndex.embedQuery(question).catch(() => undefined);
+    for (const hit of query ? semanticIndex.search(query, { roomId: room.id, accountId: room.accountId }, 8) : []) {
+      if (!recent.has(hit.eventId) && docs.has(hit.eventId) && picked.size < 5) picked.add(hit.eventId);
     }
-    latestText = text;
-    bodyEl.innerHTML = text ? safeHtml(format(text)) : "…";
-    decorateCode(bodyEl);
-    if (!done || !latestText.trim() || !selected?.canSend) return;
-    if (options.autoShare && options.roomId) {
-      const room = selected;
-      void registry.connectorForRoom(room.id, room.accountId).send({
-        id: crypto.randomUUID(), room: room.id, text: shareText(), markdown: true, asFile: false,
-      }, async () => {}).then(() => status(t("ai.assistantShared"))).catch(() => status(t("ai.requestFailed")));
-      return;
-    }
-    postBtn.hidden = false;
-    postBtn.onclick = () => {
-      const d = draft();
-      if (d && !d.pending && !d.editing) {
-        d.text = shareText();
-        card.hidden = true;
-        loadComposer(d);
-        updateControls();
-        element("draft").focus();
-      }
-    };
-  }).then((started) => { if (started === false && !bodyEl.textContent?.trim()) card.hidden = true; });
+  }
+  const keyword = selectKeywordMatches(question,
+    Array.from(docs.values(), (doc) => ({ id: doc.eventId, text: doc.body, timestamp: doc.timestamp })), recent, 8);
+  for (const match of keyword) if (picked.size < 8) picked.add(match.id);
+  return Array.from(picked, (id) => docs.get(id)!)
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map((doc) => ({ time: formatContextTime(doc.timestamp, getLocale()), from: doc.senderName || doc.sender, own: doc.sender === owner.account, text: doc.body }));
+}
+
+function syncSemanticIndex() {
+  if (!semanticIndex || !llmProfilesLoaded) return;
+  const profile = llmUi.embeddingProfile();
+  semanticIndex.setEngine(profile ? { profileId: profile.id, model: profile.embeddingModel } : undefined);
+  semanticIndex.ingest(roomList);
 }
 
 function renderScratchpadPanel() {
@@ -2163,11 +2253,20 @@ function renderSidebar() {
   heading.textContent = contactsView ? (directory.length ? t("sidebar.contactsAndHitsHeading") : t("sidebar.directContactsHeading")) :
     view === "group" ? t("sidebar.groupRoomsHeading") : t("sidebar.conversationsHeading");
   empty.hidden = length > 0;
-  empty.textContent = term ? t("sidebar.emptySearch") : contactsView ?
-    t("sidebar.emptyContacts") : view === "group" ?
-      t("sidebar.emptyGroups") : activityFilter === "invites" ? t("sidebar.emptyInvites") :
-        activityFilter === "archived" ? t("sidebar.emptyArchive") :
-          activityFilter === "unread" ? t("sidebar.emptyUnread") : t("sidebar.emptyConversations");
+  const clearFilter = { label: t("sidebar.emptyActionClearFilter"), run: () => {
+    element<HTMLInputElement>("filter").value = "";
+    renderSidebar();
+    element("filter").focus();
+  } };
+  const createChat = (label: string) => ({ label, run: () => element("compose-room").click() });
+  const showAll = { label: t("sidebar.emptyActionShowAll"), run: () => document.querySelector<HTMLButtonElement>('[data-activity="all"]')?.click() };
+  if (term) showSidebarEmpty(t("sidebar.emptySearch"), "search", clearFilter);
+  else if (contactsView) showSidebarEmpty(t("sidebar.emptyContacts"), "contacts", createChat(t("sidebar.emptyActionDirect")));
+  else if (view === "group") showSidebarEmpty(t("sidebar.emptyGroups"), "group", createChat(t("sidebar.emptyActionGroup")));
+  else if (activityFilter === "invites") showSidebarEmpty(t("sidebar.emptyInvites"), "recent", showAll);
+  else if (activityFilter === "archived") showSidebarEmpty(t("sidebar.emptyArchive"), "recent", showAll);
+  else if (activityFilter === "unread") showSidebarEmpty(t("sidebar.emptyUnread"), "recent", showAll);
+  else showSidebarEmpty(t("sidebar.emptyConversations"), "direct", createChat(t("sidebar.emptyActionCreate")));
 
   const signature = contactsView ? JSON.stringify([getLocale(), view, registry.accountFilter, matched]) : JSON.stringify([
     getLocale(), view, activityFilter, activeSpaceId, state.activeFolder ?? "", registry.accountFilter, state.selected, state.selectedAccount,
@@ -2229,6 +2328,22 @@ function renderSidebar() {
   restoreFocus?.focus({ preventScroll: true });
 }
 
+/** Sidebar empty state: icon, explanation and an optional next step. */
+function showSidebarEmpty(text: string, iconName: Parameters<typeof icon>[0], action?: { label: string; run: () => void }) {
+  element("sidebar-empty-text").textContent = text;
+  const iconHost = element("sidebar-empty-icon");
+  if (iconHost.dataset.emptyIcon !== iconName) {
+    iconHost.dataset.emptyIcon = iconName;
+    iconHost.innerHTML = icon(iconName);
+  }
+  const button = element<HTMLButtonElement>("sidebar-empty-action");
+  button.hidden = !action;
+  if (action) {
+    button.textContent = action.label;
+    button.onclick = action.run;
+  }
+}
+
 function renderHistorySearch(term: string) {
   const roomSelect = element<HTMLSelectElement>("search-room");
   const allRooms = t("sidebar.allRooms");
@@ -2267,15 +2382,36 @@ function renderHistorySearch(term: string) {
     dateFrom: dateFrom && Number.isFinite(dateFrom) ? dateFrom : undefined,
     dateTo: dateTo && Number.isFinite(dateTo) ? dateTo : undefined,
   }, 80);
+  // Local semantic matches only for plain text queries over chats the owner made semantically searchable.
+  const semanticFilters = { roomId: roomSelect.value || undefined, accountId };
+  const semanticKey = JSON.stringify([term.trim(), semanticFilters.roomId, accountId]);
+  const plainQuery = term.trim().length >= 3 && !senderFilter.trim() && !mediaOnly && !dateFromVal && !dateToVal;
+  // Embed what the owner typed (case and accents intact); the keyword search above uses the folded term.
+  const typedQuery = element<HTMLInputElement>("filter").value.trim() || term.trim();
+  if (plainQuery && semanticIndex?.available && semanticIndex.enabledRoomCount()) requestSemanticSearch(typedQuery, semanticKey, semanticFilters);
+  const keywordIds = new Set(results.map((match) => `${match.accountId ?? ""}\u0000${match.roomId}\u0000${match.eventId}`));
+  const semanticMatches = plainQuery && semanticSearch?.key === semanticKey
+    ? semanticSearch.hits.flatMap((hit) => {
+      const doc = searchIndex.getDoc(hit.roomId, hit.eventId, hit.accountId);
+      return doc && !keywordIds.has(`${doc.accountId ?? ""}\u0000${doc.roomId}\u0000${doc.eventId}`) ? [{ doc, score: hit.score }] : [];
+    })
+    : [];
   element("rooms").hidden = element("contact-list").hidden = true;
   element("rooms-label").hidden = true;
   const empty = element("sidebar-empty");
-  empty.hidden = results.length > 0;
-  empty.textContent = (term || senderFilter || roomSelect.value || mediaOnly || dateFromVal || dateToVal)
-    ? t("sidebar.emptySearchHits")
-    : t("sidebar.emptySearchHint");
+  empty.hidden = results.length > 0 || semanticMatches.length > 0;
+  if (senderFilter || roomSelect.value || mediaOnly || dateFromVal || dateToVal) {
+    showSidebarEmpty(t("sidebar.emptySearchHits"), "search", { label: t("sidebar.emptyActionResetFilters"), run: () => element("search-reset-filters").click() });
+  } else if (term) {
+    showSidebarEmpty(t("sidebar.emptySearchHits"), "search",
+      !semanticIndex?.enabledRoomCount() && selected && llmUi.hasProfiles()
+        ? { label: t("sidebar.emptyActionSemantic"), run: () => assistantPanel?.open() }
+        : undefined);
+  } else {
+    showSidebarEmpty(t("sidebar.emptySearchHint"), "search");
+  }
   const signature = JSON.stringify([getLocale(), view, accountId, term, roomSelect.value, senderFilter, mediaOnly, dateFromVal, dateToVal,
-    searchIndex.size, results.map((m) => [m.roomId, m.eventId, m.snippet])]);
+    searchIndex.size, results.map((m) => [m.roomId, m.eventId, m.snippet]), semanticMatches.map((m) => [m.doc.roomId, m.doc.eventId])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
   const chips = element("search-active-filters");
@@ -2317,6 +2453,44 @@ function renderHistorySearch(term: string) {
     };
     return button;
   }));
+  if (!semanticMatches.length) return;
+  const heading = document.createElement("p");
+  heading.className = "list-label search-semantic-label";
+  heading.textContent = t("sidebar.semanticHeading");
+  element("history-search-results").append(heading, ...semanticMatches.map(({ doc }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "entry search-result semantic-result";
+    const label = document.createElement("strong");
+    label.textContent = `${doc.roomName} · ${doc.senderName || doc.sender}`;
+    const sample = document.createElement("span");
+    sample.className = "result-preview";
+    const text = doc.body.replace(/\s+/gu, " ").trim();
+    sample.textContent = text.length > 120 ? `${text.slice(0, 120)}…` : text;
+    button.append(label, sample);
+    button.onclick = () => {
+      void select(doc.roomId, doc.accountId).then(() => jumpToMessage(doc.eventId)).catch(() => status(t("sidebar.roomSelectFailed")));
+    };
+    return button;
+  }));
+}
+
+/** Embeds the query on the local endpoint after a short pause and re-renders the search list. */
+function requestSemanticSearch(term: string, key: string, filters: { roomId?: string; accountId?: string }) {
+  if (semanticSearch?.key === key || semanticSearchPending === key) return;
+  semanticSearchPending = key;
+  if (semanticSearchTimer !== undefined) clearTimeout(semanticSearchTimer);
+  semanticSearchTimer = setTimeout(() => {
+    semanticSearchTimer = undefined;
+    const index = semanticIndex;
+    if (!index) return;
+    void index.embedQuery(term).catch(() => undefined).then((query) => {
+      if (semanticSearchPending !== key || index !== semanticIndex) return;
+      semanticSearchPending = "";
+      semanticSearch = { key, hits: query ? index.search(query, filters, 12) : [] };
+      if (view === "search") renderSidebar();
+    });
+  }, 450);
 }
 
 function renderInbox(term: string) {
@@ -2332,7 +2506,7 @@ function renderInbox(term: string) {
   element("rooms").hidden = element("contact-list").hidden = element("rooms-label").hidden = true;
   const empty = element("sidebar-empty");
   empty.hidden = rows.length > 0;
-  empty.textContent = t("sidebar.inboxEmpty");
+  showSidebarEmpty(t("sidebar.inboxEmpty"), "recent");
   const signature = JSON.stringify([getLocale(), "inbox", rows.map(({ room, item, sender, key }) => [room.name, item, sender, key])]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
@@ -2392,7 +2566,7 @@ function renderBookmarksList(term: string) {
   element("rooms-label").textContent = t("sidebar.bookmarksHeading");
   const empty = element("sidebar-empty");
   empty.hidden = list.length > 0;
-  empty.textContent = t("sidebar.emptyBookmarks");
+  showSidebarEmpty(t("sidebar.emptyBookmarks"), "note");
   const signature = JSON.stringify([getLocale(), "bookmarks", term, list]);
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
@@ -2482,8 +2656,8 @@ async function removeMessage(room: string, message: Message) {
   const transaction = transactions[key] ??= crypto.randomUUID();
   const owner = registry.connectorForRoom(room, selected.accountId);
   removing.add(key);
-  const article = element("timeline").querySelector(`article[data-event-id="${CSS.escape(message.id)}"]`);
-  article?.classList.add("message-removing");
+  // Optimistic: the message dissolves while the redaction is on its way and comes back if it fails.
+  const animation = dissolveById(message.id);
   status(t("chat.removingMessage"));
   updateControls();
   try {
@@ -2494,10 +2668,11 @@ async function removeMessage(room: string, message: Message) {
     if (state.selected === room) status(t("chat.removedMessage"));
   } catch {
     transactions[key] = transaction;
+    await animation;
+    restoreById(message.id);
     if (state.selected === room) status(t("chat.removeFailed"));
   } finally {
     removing.delete(key);
-    article?.classList.remove("message-removing");
     updateControls();
   }
 }
@@ -2776,10 +2951,10 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
           if (!target) return;
           const index = target.messages.findIndex((item) => item.id === message.id);
           // Only the message and what led up to it, so later messages never reach the model.
-          showAiAssist(t("timeline.aiExplainTitle"), (onUpdate) => llmUi.askRoom({
-            roomId: target.id, roomName: target.name, question: t("ai.taskExplain"),
+          void assistantPanel?.ask(target, t("ai.taskExplain"), {
+            title: t("timeline.aiExplainTitle"),
             transcript: roomTranscript({ ...target, messages: target.messages.slice(0, index + 1) }).slice(-6),
-          }, onUpdate), { roomId: target.id });
+          });
         },
       });
       items.push({
@@ -2898,6 +3073,7 @@ function render() {
     Number(b.invited) - Number(a.invited) || b.updatedAt - a.updatedAt || compareText(a.name, b.name));
   if (fresh) timelineCache.remember(roomList, state.selected, state.selectedAccount);
   searchIndex.ingest(roomList, fresh);
+  syncSemanticIndex();
   selected = roomList.find((room) => room.id === state.selected &&
     (!state.selectedAccount || (room.accountId ?? registry.primary.account) === state.selectedAccount));
   const roomOwner = selected ? registry.connectorForRoom(selected.id, selected.accountId) : connector;
@@ -2922,7 +3098,7 @@ function render() {
     element("history-bar").hidden = true;
     element("missing-room-keys").hidden = true;
     element("unencrypted-room-warning").hidden = true;
-    element("ai-room-assist").hidden = true;
+    assistantPanel?.hide();
     renderCallPanel(fresh);
     llmUi.renderWorkspace();
     return;
@@ -2933,6 +3109,7 @@ function render() {
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? t("sidebar.conversationsHeading");
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
+  element("toggle-ai-panel").hidden = !selected || Boolean(selected.invited) || !llmUi.hasProfiles();
   element("toggle-scratchpad").hidden = !selected || selected.invited || Boolean(selected.unencrypted);
   if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, (u) => loadAvatar(u, selected?.accountId));
   const typing = selected?.typingNames ?? [];
@@ -2989,8 +3166,11 @@ function render() {
     element("toggle-media").setAttribute("aria-expanded", "false");
     element("scratchpad-panel").hidden = true;
     element("toggle-scratchpad").setAttribute("aria-expanded", "false");
-    element("ai-room-assist").hidden = true;
     element("thread-panel").hidden = true;
+    if (assistantPanel?.isOpen()) {
+      if (selected && !selected.invited) assistantPanel.render();
+      else assistantPanel.hide();
+    }
     element<HTMLDetailsElement>("room-actions").open = false;
     element<HTMLDetailsElement>("folder-assign").open = false;
     element<HTMLDetailsElement>("invite-member").open = false;
@@ -3255,39 +3435,6 @@ function renderMemberPanel() {
       return li;
     }));
   }
-  const hostSection = element("room-ai-host-section");
-  const allProfiles = llmUi.profiles();
-  hostSection.hidden = room.invited || Boolean(room.unencrypted) || !allProfiles.length;
-  if (!hostSection.hidden) {
-    const toggle = element<HTMLInputElement>("room-ai-host-toggle");
-    const selectProfile = element<HTMLSelectElement>("room-ai-host-profile");
-    selectProfile.replaceChildren(...allProfiles.map((p) => new Option(`${p.name} (${p.model || "?"})`, p.id)));
-    const cfg = llmUi.getRoomHostConfig(room.id);
-    toggle.checked = Boolean(cfg?.enabled);
-    if (cfg?.profileId && allProfiles.some((p) => p.id === cfg.profileId)) selectProfile.value = cfg.profileId;
-    const privacy = element("room-ai-host-privacy");
-    const revoke = element<HTMLButtonElement>("room-ai-host-revoke");
-    const renderPrivacy = () => {
-      const current = llmUi.getRoomHostConfig(room.id);
-      const profile = allProfiles.find((p) => p.id === (selectProfile.value || allProfiles[0].id));
-      const local = profile ? isLocalEndpoint(profile.baseUrl) : false;
-      privacy.textContent = local ? t("panels.roomAiHostLocal")
-        : current?.consentOrigin ? t("panels.roomAiHostConsent", { origin: current.consentOrigin }) : "";
-      revoke.hidden = local || !current?.consentOrigin;
-    };
-    const saveHost = (consentOrigin = llmUi.getRoomHostConfig(room.id)?.consentOrigin) => {
-      void llmUi.setRoomHostConfig(room.id, {
-        enabled: toggle.checked,
-        profileId: selectProfile.value || allProfiles[0].id,
-        cooldownSec: cfg?.cooldownSec ?? 5,
-        ...(consentOrigin ? { consentOrigin } : {}),
-      }).then(renderPrivacy);
-    };
-    toggle.onchange = () => saveHost();
-    selectProfile.onchange = () => saveHost();
-    revoke.onclick = () => saveHost("");
-    renderPrivacy();
-  }
 }
 
 function renderMediaPanel() {
@@ -3471,50 +3618,72 @@ function renderDirectHistories() {
   }));
 }
 
+let liveWave: Waveform | undefined;
+let reviewPlayer: VoicePlayer | undefined;
+
 function resetVoiceRecorder() {
   if (voiceTimerId !== undefined) {
     clearInterval(voiceTimerId);
     voiceTimerId = undefined;
   }
   voiceRecorder.cancel();
+  reviewPlayer?.stop();
+  reviewPlayer = undefined;
+  liveWave = undefined;
+  document.getElementById("voice-review")?.replaceChildren();
+  document.getElementById("voice-live-wave")?.replaceChildren();
+  document.getElementById("composer")?.classList.remove("voice-mode");
   const bar = document.getElementById("voice-recorder-bar");
-  const preview = document.getElementById("voice-preview") as HTMLAudioElement | null;
-  if (preview) {
-    preview.pause();
-    preview.removeAttribute("src");
-    preview.hidden = true;
-  }
   if (bar) bar.hidden = true;
 }
 
+/**
+ * One bar replaces the composer while a voice message is made: discard, live level waveform with
+ * timer, pause and "listen"; after stopping, a player with seekable waveform. Send is always the
+ * round button on the right, as in other messengers.
+ */
 function syncVoiceRecorderUi() {
   const bar = element("voice-recorder-bar");
-  const preview = element<HTMLAudioElement>("voice-preview");
   const pauseBtn = element<HTMLButtonElement>("voice-pause");
   const stopBtn = element<HTMLButtonElement>("voice-stop");
   const sendBtn = element<HTMLButtonElement>("voice-send");
-  const timer = element("voice-timer");
   const mode = voiceRecorder.status;
   bar.hidden = mode === "idle";
+  element("composer").classList.toggle("voice-mode", mode !== "idle");
   if (mode === "idle") return;
-  timer.textContent = formatAudioDuration(voiceRecorder.currentDurationMs());
+  bar.dataset.state = mode;
+  sendBtn.disabled = false;
   if (mode === "recording" || mode === "paused") {
-    preview.hidden = true;
+    if (!liveWave) {
+      liveWave = createWaveform([]);
+      liveWave.element.classList.add("live");
+      element("voice-live-wave").replaceWith(Object.assign(liveWave.element, { id: "voice-live-wave" }));
+    }
+    element("voice-timer").textContent = formatVoiceTime(voiceRecorder.currentDurationMs() / 1000);
+    element("voice-review").hidden = true;
     pauseBtn.hidden = false;
-    pauseBtn.textContent = mode === "paused" ? t("voice.resume") : t("voice.pause");
+    const label = mode === "paused" ? t("voice.resume") : t("voice.pause");
+    pauseBtn.innerHTML = mode === "paused" ? icon("mic") : voiceIcons.pause;
+    pauseBtn.setAttribute("aria-label", label);
+    pauseBtn.title = label;
     stopBtn.hidden = false;
-    sendBtn.hidden = false;
-    sendBtn.disabled = false;
+    stopBtn.innerHTML = voiceIcons.stop;
   } else if (mode === "recorded") {
     const result = voiceRecorder.recordingResult();
-    if (result) {
-      preview.src = result.previewUrl;
-      preview.hidden = false;
-    }
     pauseBtn.hidden = true;
     stopBtn.hidden = true;
-    sendBtn.hidden = false;
-    sendBtn.disabled = false;
+    const review = element("voice-review");
+    review.hidden = false;
+    if (result && !reviewPlayer) {
+      reviewPlayer = createVoicePlayer({
+        key: "voice-review",
+        durationMs: result.durationMs,
+        waveform: result.levels,
+        load: async () => result.previewUrl,
+      });
+      review.replaceChildren(reviewPlayer.element);
+      reviewPlayer.element.querySelector<HTMLButtonElement>(".voice-play")?.focus();
+    }
   }
 }
 
@@ -3626,7 +3795,10 @@ function updateControls() {
   polishBtn.disabled = sending || !active?.text.trim() || !room?.canSend;
   element("export-chat").hidden = !room?.messages.length;
   element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
-  element<HTMLButtonElement>("send").disabled = sending || (!room?.canSend && !offlineQueueable) || !active?.text.trim() || Boolean(current?.pending);
+  const sendButton = element<HTMLButtonElement>("send");
+  const sendDisabled = sending || (!room?.canSend && !offlineQueueable) || !active?.text.trim() || Boolean(current?.pending);
+  if (sendButton.disabled && !sendDisabled) replay(sendButton, "ready-pulse");
+  sendButton.disabled = sendDisabled;
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
@@ -3664,18 +3836,19 @@ function updateMessageActions() {
   updateJumpBottom();
 }
 
-async function submit(asFile?: boolean, split?: boolean) {
+/** `fromAssistant`: text the owner sends from the AI panel; it is sent verbatim, never parsed as a command. */
+async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) {
   const current = draft();
   const room = state.selected;
   const active = current?.editing ?? current;
   if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
   const owner = selectedRoomOwner(room);
-  if (!current.pending && !asFile && !current.editing) {
+  if (!current.pending && !asFile && !current.editing && !fromAssistant) {
     const trimmed = active.text.trim();
-    // "@ki …" is a private question to the owner's own assistant: it never goes to the room.
-    // This composer path is the only trigger; messages from the network never start the AI.
-    const assistantQuestion = parseAssistantRequest(trimmed);
-    if (assistantQuestion && selected?.id === room) {
+    // "@ki …" or "@<alias> …" is a private question to the owner's own assistant: it never goes to
+    // the room. This composer path is the only trigger; messages from the network never start the AI.
+    const assistant = parseAssistantCommand(trimmed, llmUi?.aliases() ?? []);
+    if (assistant && selected?.id === room) {
       if (!llmUi?.hasProfiles()) {
         status(t("ai.noEndpointModelError"));
         return;
@@ -3684,7 +3857,7 @@ async function submit(asFile?: boolean, split?: boolean) {
       await persist().catch(() => {});
       loadComposer(current);
       renderSidebar();
-      askRoomAssistant(selected, assistantQuestion, { shareQuestion: assistantQuestion });
+      askRoomAssistant(selected, assistant.question, { profileId: assistant.alias ? llmUi.profileForAlias(assistant.alias)?.id : undefined });
       return;
     }
     const locMatch = /^\/location\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+([\s\S]+))?$/iu.exec(trimmed);
@@ -3914,6 +4087,12 @@ function decorateCode(parent: HTMLElement) {
 }
 
 function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
+  const article = renderMessageArticle(room, message, quoted, grouped);
+  if (dissolvedMessages.has(message.id)) article.classList.add("message-dissolved");
+  return article;
+}
+
+function renderMessageArticle(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
   const kwTerms = parseKeywordTerms(state.preferences?.keywordHighlights ?? "");
   const accountId = selected?.id === room ? selected.accountId : undefined;
   const owner = (targetRoom: string) => registry.connectorForRoom(targetRoom, accountId);
@@ -4213,6 +4392,7 @@ async function forgetSession() {
 }
 
 setLocale(detectPreLoginLanguageSetting());
+bindTooltips();
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
     <p>${t("login.insecureContext")}</p></section>`;
