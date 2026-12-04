@@ -1,4 +1,4 @@
-import catalog from "../extensions/catalog.json";
+import catalog from "../extensions/catalog.json" with { type: "json" };
 import type { ExtensionCapability, KoalaExtension } from "./extension-host";
 import { onLocaleChange, t } from "./i18n";
 

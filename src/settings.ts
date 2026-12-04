@@ -717,12 +717,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (saveTimer === undefined) return;
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    const appearance = draft;
-    const prefs = prefDraft;
+    // Apply right away (state, locale, shortcuts); persist() serialises the writes itself. The chain
+    // only keeps the confirmations in order.
+    const pending = save(draft, prefDraft);
+    pending.catch(() => {});
     saveChain = saveChain.then(async () => {
       saving = true;
       try {
-        await save(appearance, prefs);
+        await pending;
         // A quiet confirmation next to the hint; #settings-status stays for messages of actions.
         const note = $("#settings-autosave");
         note.textContent = t("settings.saved");
@@ -1019,14 +1021,21 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     dialog.showModal();
     $("#settings-pages").scrollTop = 0;
   };
-  dialog.onclose = () => {
+  // The dialog's "close" event arrives a task later; apply on the close button and on Escape right
+  // away so a shortcut pressed directly afterwards already sees the new preferences.
+  function finishClose() {
     flushSave();
-    callTests.stop();
-    importRequest++;
     // Changes are saved already (or are being saved): keep showing what the owner chose.
     setLocale(prefDraft.language);
     applyAppearance(draft);
     applyPreferences(prefDraft);
+  }
+  $("#settings-close").addEventListener("click", finishClose);
+  dialog.addEventListener("cancel", finishClose);
+  dialog.onclose = () => {
+    finishClose();
+    callTests.stop();
+    importRequest++;
   };
   for (const button of navigation) button.onclick = () => {
     const page = button.dataset.settingsPage!;
