@@ -20,8 +20,8 @@ Stand 4. Dezember 2026, Branch `feat/oidc-calls-hardening`, Grundlage für 0.3.0
 | Fall | Ergebnis |
 | --- | --- |
 | Live-Suite `npm run test:external -- --calls --all-accounts` (verschlüsselter Direktchat, Bilder, Audio- und Videoanruf, verpasster Anruf, Gruppe mit vier Konten, Dreier-Gruppenanruf mit Wiederbeitritt) | bestanden |
-| KoalaChat ↔ Element Web live: Emoji-Verifizierung, Audioanruf KoalaChat → Element, Auflegen in KoalaChat, Videoanruf Element → KoalaChat | bestanden |
-| Auflegen in Element live | Skriptfehler (Element zeigt die Knöpfe erst beim Überfahren), Skript korrigiert |
+| KoalaChat ↔ Element Web live: Emoji-Verifizierung, Audioanruf KoalaChat → Element, Auflegen in KoalaChat, Videoanruf Element → KoalaChat, Auflegen in Element | bestanden |
+| Gruppe mit vier Konten, erster Lauf | einmal fehlgeschlagen ohne sichtbaren Grund, Wiederholung bestanden. Der Dialog zeigt jetzt den Matrix-Fehlercode und bei `M_LIMIT_EXCEEDED` einen eigenen Hinweis. |
 
 ## Grenzen
 

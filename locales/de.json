@@ -219,6 +219,7 @@
     "groupInviteesPlaceholder": "@name:server, @name:server",
     "createGroup": "Gruppe erstellen",
     "createGroupError": "Gruppe konnte nicht erstellt werden. Gruppenname, Matrix-IDs und Verbindung prüfen.",
+    "createGroupRateLimited": "Der Server lässt gerade keine weiteren Räume zu. Bitte in einigen Minuten erneut versuchen.",
     "joinAliasOrId": "Raum-Alias oder ID",
     "joinTargetPlaceholder": "#raum:server oder !id:server",
     "join": "Beitreten",

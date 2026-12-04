@@ -219,6 +219,7 @@
     "groupInviteesPlaceholder": "@name:server, @name:server",
     "createGroup": "Create group",
     "createGroupError": "Could not create group. Check group name, Matrix IDs, and connection.",
+    "createGroupRateLimited": "The server is not accepting more rooms right now. Try again in a few minutes.",
     "joinAliasOrId": "Room alias or ID",
     "joinTargetPlaceholder": "#room:server or !id:server",
     "join": "Join",

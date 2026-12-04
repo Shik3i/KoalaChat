@@ -959,8 +959,11 @@ async function open(session: Session) {
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
       status(t("chat.createGroup") + " · " + t("chat.inviteSent"));
-    } catch {
-      element("create-status").textContent = t("chat.createGroupError");
+    } catch (error) {
+      const code = (error as { errcode?: unknown })?.errcode;
+      console.warn("Group creation failed", code ?? error);
+      element("create-status").textContent = code === "M_LIMIT_EXCEEDED" ? t("chat.createGroupRateLimited")
+        : t("chat.createGroupError") + (typeof code === "string" && /^M_[A-Z_]{1,40}$/u.test(code) ? ` (${code})` : "");
     } finally {
       submit.disabled = false;
     }
