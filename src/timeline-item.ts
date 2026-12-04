@@ -4,7 +4,7 @@ import { safeHtml } from "./format";
 import { formatDateTime, t, tp } from "./i18n";
 import { getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl } from "./media-cache";
 import { formatAudioDuration } from "./voice-recorder";
-import { clockLabel } from "./workspace";
+import { clockLabel, setAvatar, type AvatarLoader } from "./workspace";
 
 const audioPositions = new Map<string, number>();
 
@@ -35,7 +35,21 @@ export type TimelineItemContext = {
   matchesKeyword?: (message: Message) => boolean;
   isRoomEncrypted?: (room: string) => boolean;
   openExternalLink(url: string): void;
+  /** Display name and avatar of a room member, for read markers. */
+  member?: (room: string, userId: string) => { name: string; avatarUrl?: string } | undefined;
+  loadAvatar?: AvatarLoader;
 };
+
+/** Send state icons: three stacked symbols in one 21 x 16 box (ring, first and second check). */
+export function sendStateIcon(): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "send-state-icon";
+  box.setAttribute("aria-hidden", "true");
+  box.innerHTML = '<svg class="ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="22 12" stroke-linecap="round"/></svg>' +
+    '<svg class="tick tick-1" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+    '<svg class="tick tick-2" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return box;
+}
 
 export function createMessageArticle(
   context: TimelineItemContext,
@@ -86,6 +100,7 @@ export function createMessageArticle(
   const date = new Date(message.timestamp);
   if (Number.isFinite(date.getTime())) {
     const time = document.createElement("time");
+    time.className = "meta-time";
     time.dateTime = date.toISOString();
     time.textContent = clockLabel.format(date);
     meta.append(time);
@@ -411,21 +426,69 @@ export function createMessageArticle(
     item.append(threadBtn);
   }
 
+  // Time and send state live in the bubble, bottom right. Visible on the newest message or on hover.
+  const foot = document.createElement("span");
+  foot.className = "message-foot";
+  const read = Boolean(message.readBy?.length);
+  const tracked = mine && !message.missingKeys && connector.ready;
+  if (tracked) {
+    const sentLabel = document.createElement("span");
+    sentLabel.className = "foot-label";
+    sentLabel.dataset.text = t("timeline.stateSent") + " ";
+    foot.append(sentLabel);
+  }
+  if (Number.isFinite(date.getTime())) {
+    const time = document.createElement("time");
+    time.dateTime = date.toISOString();
+    time.dataset.text = clockLabel.format(date);
+    foot.append(time);
+  }
+  if (tracked) {
+    foot.dataset.state = read ? "read" : "sent";
+    if (read) {
+      const readLabel = document.createElement("span");
+      readLabel.className = "foot-label";
+      readLabel.dataset.text = " · " + t("timeline.stateRead");
+      foot.append(readLabel);
+    }
+    const icon = sendStateIcon();
+    foot.append(icon);
+    foot.title = read ? t("timeline.stateRead") : t("timeline.stateSent");
+  }
+  // The foot sits inside the message text but adds none: copy, search and tests see only the message.
+  foot.setAttribute("aria-hidden", "true");
+  if (foot.childElementCount) {
+    // Inline at the end of the last text line when the message is plain text, else its own row.
+    const textOnly = body.parentElement === item && !message.attachment && !message.poll && !message.checklist;
+    const last = body.lastElementChild;
+    const host = !textOnly ? item : !last ? body : /^(P|LI)$/u.test(last.tagName) ? last : item;
+    if (host === item) foot.classList.add("block");
+    host.append(foot);
+  }
+
   if (message.readBy?.length) {
-    const seen = document.createElement("small");
+    // Read marker as in Matrix clients: the readers' avatars under the newest message they read.
+    // Up to three avatars plus a count; the full list is in the tooltip.
+    const names = message.readBy.map((id) => context.member?.(room, id)?.name || id);
+    const seen = document.createElement("div");
     seen.className = "read-receipt";
     seen.title = t("timeline.readByTitle", { names: message.readBy.join(", ") });
     seen.setAttribute("aria-label", seen.title);
-    seen.textContent = message.readBy.length === 1
-      ? t("timeline.readBySingle")
-      : t("timeline.readByMulti", { count: message.readBy.length });
+    seen.setAttribute("role", "img");
+    message.readBy.slice(0, 3).forEach((id, index) => {
+      const avatar = document.createElement("span");
+      avatar.className = "avatar read-avatar";
+      setAvatar(avatar, names[index], id, context.member?.(room, id)?.avatarUrl, context.loadAvatar);
+      seen.append(avatar);
+    });
+    if (message.readBy.length > 3) {
+      const more = document.createElement("span");
+      more.className = "read-more";
+      more.textContent = "+" + (message.readBy.length - 3);
+      seen.append(more);
+    }
+    seen.dataset.names = names.join(", ");
     item.append(seen);
-  } else if (mine && !message.missingKeys && connector.ready) {
-    const sent = document.createElement("small");
-    sent.className = "delivery-mark";
-    sent.setAttribute("aria-hidden", "true");
-    sent.textContent = "✓";
-    item.append(sent);
   }
 
   const actions: HTMLButtonElement[] = [];

@@ -110,11 +110,11 @@ try {
   await page.getByRole("button", { name: "Anmelden", exact: true }).click();
   await page.locator("#sync").getByText("Verbunden", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-  await page.getByRole("button", { name: "Schlüsselsicherung", exact: true }).click();
+  await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
   await page.getByLabel("Wiederherstellungsschlüssel", { exact: true }).fill(recovery.encodedPrivateKey);
   await page.getByRole("button", { name: "Sicherung wiederherstellen", exact: true }).click();
   await page.getByText(/^Identität wiederhergestellt/).waitFor();
-  await page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+  await page.locator("#settings-close").click();
   await page.locator(`#rooms button[data-room-id="${roomId}"]`).click();
   const room = sender.getRoom(roomId);
   const seed = "Actual encrypted room-key handshake";

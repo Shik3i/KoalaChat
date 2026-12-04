@@ -209,7 +209,7 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
     await page.locator("#profile-save").click();
     await expect(page.locator("#settings-status")).toHaveText("Profil aktualisiert.");
     expect(currentDisplayName).toBe("Koala Tester Neu");
-    await page.locator("#settings").getByRole("button", { name: "Abbrechen" }).click();
+    await page.locator("#settings-close").click();
   } finally {
     await desktop.close();
     await new Promise<void>((done) => server.close(() => done()));

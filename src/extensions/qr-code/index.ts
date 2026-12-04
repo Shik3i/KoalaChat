@@ -113,6 +113,8 @@ export const qrCodeExtension: KoalaExtension = {
   id: "qr-code",
   name: () => t("extQr.name"),
   description: () => t("extQr.description"),
+  summary: () => t("extQr.summary"),
+  capabilities: ["no-network", "no-send", "no-keys"],
   docsUrl: "https://github.com/Shik3i/KoalaChat/blob/main/src/extensions/qr-code/README.md",
   enabledByDefault: true,
   messageActions: [

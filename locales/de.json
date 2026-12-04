@@ -176,7 +176,19 @@
     "emptyActionGroup": "Gruppe erstellen",
     "emptyActionCreate": "Unterhaltung starten",
     "emptyActionResetFilters": "Suchfilter zurücksetzen",
-    "emptyActionSemantic": "Nach Bedeutung suchen einrichten"
+    "emptyActionSemantic": "Nach Bedeutung suchen einrichten",
+    "chatsTitle": "Chats",
+    "chips": {
+      "all": "Alle",
+      "unread": "Ungelesen",
+      "direct": "Direkt",
+      "group": "Gruppen",
+      "invites": "Einladungen",
+      "archived": "Archiv",
+      "unreadChats": "Chats",
+      "directChats": "Chats",
+      "messages": "Nachrichten"
+    }
   },
   "chat": {
     "roomNotificationEffective": "Aktueller Modus: {mode}",
@@ -413,7 +425,21 @@
     "discard": "Verwerfen",
     "emojiPickerAria": "Emoji auswählen",
     "fileQueueAria": "Dateiübertragungen",
-    "kbBadge": "{kb} KB"
+    "kbBadge": "{kb} KB",
+    "format": {
+      "toolbar": "Formatierung",
+      "bold": "Fett (Strg+B)",
+      "italic": "Kursiv (Strg+I)",
+      "strike": "Durchgestrichen",
+      "spoiler": "Spoiler",
+      "code": "Code (Strg+E)",
+      "codeblock": "Codeblock",
+      "list": "Liste",
+      "quote": "Zitat",
+      "link": "Link"
+    },
+    "placeholderRoom": "Nachricht an {room} … (/ für Befehle, @ für Erwähnungen)",
+    "ephemeralOff": "Aus"
   },
   "timeline": {
     "edited": "Bearbeitet",
@@ -458,8 +484,6 @@
     "transcriptionFailed": "Transkription fehlgeschlagen.",
     "playVideo": "Video abspielen",
     "threadChip": "Thread ({count})",
-    "readBySingle": "✓✓ Gelesen",
-    "readByMulti": "✓✓ Gelesen · {count}",
     "readByTitle": "Gelesen von {names}",
     "react": "Reagieren",
     "reply": "Antworten",
@@ -486,7 +510,12 @@
     "codeLines_other": "{lang} · {count} Zeilen",
     "copyCode": "Code kopieren",
     "reactionFailed": "Reaktion konnte nicht gesendet werden.",
-    "transcribeShort": "Transkript"
+    "transcribeShort": "Transkript",
+    "stateSent": "Gesendet",
+    "stateRead": "Gelesen",
+    "stateSending": "Wird gesendet …",
+    "notSent": "Nicht gesendet",
+    "resend": "Erneut senden"
   },
   "panels": {
     "membersTitle": "Mitglieder & Raum",
@@ -1017,7 +1046,28 @@
     "removeProfile": "Lokale Profildaten entfernen",
     "confirmRemoveProfile": "Lokale Profildaten dieses Geräts löschen und abmelden? Entwürfe, gespeicherte Verläufe und lokale Raumschlüssel werden gelöscht.",
     "removeProfileFailed": "Profildaten konnten nicht entfernt werden. Verbindung und lokalen Speicher prüfen.",
-    "localSessionRemoveFailed": "Die lokale Sitzung konnte nicht entfernt werden."
+    "localSessionRemoveFailed": "Die lokale Sitzung konnte nicht entfernt werden.",
+    "groups": {
+      "appearance": "Darstellung",
+      "behavior": "Benachrichtigungen",
+      "calls": "Sprache & Video",
+      "security": "Sicherheit & Geräte",
+      "account": "Konten",
+      "extensions": "Erweiterungen & KI"
+    },
+    "appliesImmediately": "Änderungen gelten sofort.",
+    "saved": "Gespeichert.",
+    "ownBubble": "Eigene Blase",
+    "ownBubbleAccent": "Akzent",
+    "ownBubbleNeutral": "Neutral",
+    "metaPlacement": "Zeit und Haken",
+    "metaIn": "In der Blase",
+    "metaOut": "Außerhalb",
+    "thisDevice": "Dieses Gerät",
+    "thisDeviceChecking": "Wird geprüft …",
+    "thisDeviceVerified": "Bestätigt",
+    "thisDeviceUnverified": "Nicht bestätigt",
+    "thisDeviceId": "Geräte-ID {id}"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -1344,7 +1394,80 @@
     "desktopOnly": "Das geht nur in der Desktop-App.",
     "linkBlocked": "Nur http- und https-Links lassen sich öffnen.",
     "confirmOpenLink": "Diesen Link im Browser öffnen?\n\n{url}",
-    "openLink": "Öffnen"
+    "openLink": "Öffnen",
+    "tabInstalled": "Installiert",
+    "tabOfficial": "Offiziell",
+    "tabOwn": "Eigene",
+    "search": "Erweiterungen suchen",
+    "noMatch": "Keine Erweiterung passt.",
+    "ownTitle": "Eigene Erweiterung aus Datei laden",
+    "ownText": "Vor dem Aktivieren würdest du Herkunft, Prüfsumme und Rechte sehen. Eigene Erweiterungen sind noch nicht freigegeben, bis die Rechtegrenze abgenommen ist.",
+    "ownChoose": "Datei wählen",
+    "kindOfficial": "Offiziell",
+    "kindBundled": "Mitgeliefert",
+    "version": "Version {version}",
+    "platformWindows": "Windows x64",
+    "sizeMib": "{size} MiB",
+    "loading": "Lädt …",
+    "installShort": "Installieren",
+    "switchLabel": "{name} aktivieren",
+    "rightsTitle": "Rechte",
+    "originTitle": "Herkunft und Prüfung",
+    "rights": {
+      "no-network": "Kein Netzwerk",
+      "no-send": "Kein Senden",
+      "no-keys": "Keine Schlüssel",
+      "local": "Läuft lokal",
+      "no-network-after-install": "Kein Netzwerk nach Installation",
+      "own-endpoint": "Endpunkt deiner Wahl",
+      "key-vault": "Schlüssel im Tresor",
+      "consent-per-chat": "Zustimmung je Chat"
+    },
+    "hooks": {
+      "messageMenu": "Nachrichtenmenü",
+      "paste": "Einfügen",
+      "palette": "Befehlspalette"
+    },
+    "facts": {
+      "source": "Quelle",
+      "included": "In KoalaChat enthalten",
+      "hooks": "Andockpunkte",
+      "processing": "Verarbeitung",
+      "local": "Lokal auf diesem Gerät",
+      "runtime": "Laufzeit",
+      "size": "Größe",
+      "runtimePart": "Laufzeit",
+      "modelPart": "Modell",
+      "check": "Prüfung",
+      "checkBeforeInstall": "SHA-256 je Datei, vor der Installation",
+      "checkEachFile": "SHA-256 je Datei",
+      "platform": "Plattform",
+      "storage": "Speicherort",
+      "storageProfile": "Einstellungen dieses Profils",
+      "templates": "Vorlagen",
+      "localOnly": "Nur lokal",
+      "semanticLocal": "Bedeutungssuche nur mit lokalem Endpunkt"
+    },
+    "cards": {
+      "whisper": {
+        "short": "Sprachnachrichten lokal transkribieren",
+        "description": "Wandelt Sprachnachrichten auf diesem Rechner in Text um. Das Audio verlässt das Gerät nicht."
+      },
+      "ocr": {
+        "short": "Text aus Bildern lesen · Deutsch, Englisch",
+        "description": "Liest Text aus Bildern und Screenshots mit Tesseract. Sprachdaten für Deutsch und Englisch."
+      },
+      "snippets": {
+        "name": "Textbausteine",
+        "short": "Eigene /-Befehle mit Vorlagentext",
+        "description": "Lege eigene Befehle wie /gruss an, die einen Text in den Entwurf einfügen. Die eingebauten Befehle stehen darunter."
+      },
+      "ai": {
+        "name": "KI-Assistent",
+        "short": "Eigener Endpunkt: Ollama, LM Studio, OpenRouter …",
+        "description": "Verbinde einen OpenAI-kompatiblen Endpunkt. Fragen gehen nie in den Chat, Antworten bleiben im Panel, bis du sie übernimmst."
+      }
+    }
   },
   "vault": {
     "title": "Privater Profiltresor",
@@ -1470,7 +1593,8 @@
     "commandCreateHint": "Text oder Link eingeben, Code kopieren oder speichern",
     "commandRead": "QR-Code aus der Zwischenablage lesen",
     "commandReadHint": "Screenshot mit QR-Code kopieren, dann hier lesen",
-    "inputPlaceholder": "Text oder Link"
+    "inputPlaceholder": "Text oder Link",
+    "summary": "QR-Codes erzeugen und aus Bildern lesen"
   },
   "smart": {
     "suggestLabel": "Vorschläge:",
@@ -1504,5 +1628,61 @@
     "sensitivityHigh": "Hoch (auch Randfälle)",
     "veil": "Ausgeblendet: {topic} · Anzeigen",
     "veilAria": "Nachricht zum Thema {topic} ausgeblendet. Anzeigen"
+  },
+  "trust": {
+    "chipUnverified": "Gerät nicht bestätigt",
+    "chipVerifying": "Wird bestätigt …",
+    "chipVerified": "Gerät bestätigt",
+    "chipIdentity": "Identität geändert",
+    "chipUnverifiedMode": "Unbestätigte Geräte erlaubt",
+    "unverifiedTitle": "Dieses Gerät ist noch nicht bestätigt",
+    "unverifiedText": "Bestätige es, damit du ältere verschlüsselte Nachrichten lesen kannst.",
+    "verifyingText": "Schließe die Bestätigung im Dialog ab. Danach erhält dieses Gerät die Raumschlüssel.",
+    "verifyNow": "Jetzt bestätigen",
+    "remindLater": "Später erinnern",
+    "methodsTitle": "Wie möchtest du bestätigen?",
+    "methodsText": "Mit einem anderen angemeldeten Gerät (QR-Code oder Emoji-Vergleich) oder mit deinem Wiederherstellungsschlüssel.",
+    "loadingDevices": "Geräte werden geladen …",
+    "noOtherDevices": "Kein anderes Gerät angemeldet. Nutze den Wiederherstellungsschlüssel.",
+    "devicesFailed": "Geräte konnten nicht geladen werden.",
+    "verifyWithDevice": "Damit bestätigen",
+    "recoveryLabel": "Wiederherstellungsschlüssel oder Passphrase",
+    "verifyWithKey": "Mit Schlüssel bestätigen",
+    "restored": "Gerät bestätigt. Ältere Nachrichten werden entschlüsselt.",
+    "restoreFailed": "Wiederherstellung fehlgeschlagen.",
+    "back": "Zurück",
+    "openSettings": "In den Einstellungen",
+    "identityTitle": "Identität hat sich geändert",
+    "checkDevices": "Geräte prüfen",
+    "verifiedTitle": "Dieses Gerät ist bestätigt",
+    "verifiedText": "Es erhält neue Raumschlüssel und kann ältere Nachrichten aus der Sicherung lesen.",
+    "manageDevices": "Geräte verwalten"
+  },
+  "person": {
+    "pageAria": "Personenseite",
+    "breadcrumb": "Navigation",
+    "chats": "Chats",
+    "message": "Nachricht",
+    "call": "Anruf",
+    "video": "Video",
+    "noSharedRooms": "Keine weiteren gemeinsamen Räume.",
+    "directHistories": "Direktchats",
+    "open": "Öffnen",
+    "ignore": "Person ignorieren",
+    "identityChangedTitle": "Identität hat sich geändert",
+    "identityChangedText": "{name} hat eine neue Identität. Das kann ein neues Gerät nach einer Neuinstallation sein, aber auch ein Angriff. Prüfe das am besten über einen anderen Weg, bevor du Vertrauliches schreibst.",
+    "acceptIdentity": "Neue Identität akzeptieren",
+    "identityAccepted": "Neue Identität akzeptiert.",
+    "identityAcceptFailed": "Identität konnte nicht akzeptiert werden.",
+    "devices": "Geräte",
+    "trustHint": "Geräte und Identität stammen aus dem Schlüsselspeicher dieses Profils. Ändert sich die Identität, siehst du hier und im Chat eine Warnung.",
+    "verified": "Verifiziert",
+    "notVerified": "Nicht verifiziert",
+    "identityChanged": "Identität geändert",
+    "trustUnknown": "Unbekannt",
+    "loadingDevices": "Geräte werden geladen …",
+    "noDevices": "Keine Geräte bekannt.",
+    "devicesFailed": "Geräte konnten nicht geladen werden.",
+    "openProfile": "Profil ansehen"
   }
 }

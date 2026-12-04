@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+<template id="__bundler_thumbnail"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#232532"/><rect x="38" y="40" width="44" height="30" rx="8" fill="none" stroke="#9184d9" stroke-width="5"/><path d="M52 70v12l12-12" fill="none" stroke="#9184d9" stroke-width="5" stroke-linejoin="round"/></svg></template>
+</head>
+<body>
+<x-dc>
+<helmet data-dc-atomics><meta name="design_doc_mode" content="canvas"><link rel="stylesheet" href="_ds/nocturne-8ab4e1aa-3692-4c7c-b3fb-b4e45c5b3999/styles.css"><script src="_ds/nocturne-8ab4e1aa-3692-4c7c-b3fb-b4e45c5b3999/_ds_bundle.js"></script><link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css"><link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css"><style>@keyframes dvSpin{to{transform:rotate(360deg)}}@keyframes dvPop{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}@keyframes dvRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}@keyframes dvRiseA{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes dvRiseB{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes dvBar{from{width:0}to{width:100%}}@keyframes dvDot{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-3px);opacity:1}}@keyframes dvPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}@keyframes dvMeter{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}@keyframes dvFade{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}button,[role=switch],input{transition:background-color .18s ease,border-color .18s ease,color .18s ease,opacity .2s ease,transform .15s ease,box-shadow .18s ease}button:not([data-sw]):hover{background-color:var(--hov)!important}button:active{transform:scale(.96)}@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}body{margin:0;background:#0e1019}a{color:#b5abfc}.dv-turn{padding:40px 44px 32px}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px;color:#e9e9ed;font:600 13px system-ui}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#e9e9ed;color:#161826;border-radius:4px;text-decoration:none}.dv-opts{display:flex;flex-wrap:wrap;gap:40px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 12px system-ui;color:#b2b6ca}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:#3f424d;color:#e9e9ed;border-radius:5px;text-decoration:none}.dv-next{margin:22px 0 0;font:12px/1.5 system-ui;color:#9397ab}</style></helmet>
+<section class="dv-turn" id="redesign">
+<div class="dv-thd"><a class="dv-tid" href="#redesign">KC</a><span>KoalaChat Desktop · Redesign (Stand: Informationsarchitektur, Gerätevertrauen, KI-Leiste, Einstellungen, Erweiterungen)</span></div>
+<div class="dv-opts">
+<sc-for list="{{ chatBoards }}" as="b" hint-placeholder-count="2">
+<div class="dv-opt" id="{{ b.id }}">
+<div class="dv-olabel"><a class="dv-oid" href="{{ b.href }}">{{ b.id }}</a>{{ b.label }}<sc-if value="{{ b.sim }}" hint-placeholder-val="{{ false }}"><button onClick="{{ b.simulate }}" style="margin-left:8px;height:24px;padding:0 10px;border-radius:12px;border:1px solid #796cbf;background:transparent;color:#d2cefd;font:500 12px Inter,system-ui,sans-serif;cursor:pointer">Neue Nachricht simulieren</button><button onClick="{{ b.simulateFail }}" style="margin-left:6px;height:24px;padding:0 10px;border-radius:12px;border:1px solid #796cbf;background:transparent;color:#d2cefd;font:500 12px Inter,system-ui,sans-serif;cursor:pointer">Fehler simulieren</button></sc-if></div>
+<div style="{{ b.vars }}">
+<div style="width:1440px;height:900px;display:flex;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.4;position:relative;overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px var(--ln)">
+<aside style="width:360px;flex:none;background:var(--pn);border-right:1px solid var(--ln);display:flex;flex-direction:column">
+<div style="display:flex;align-items:center;gap:8px;padding:16px 16px 8px 20px">
+<img src="public/brand/icon.png" alt="" width="28" height="28" style="border-radius:8px;display:block">
+<h4 style="margin:0;font-size:20px;flex:1;color:var(--tx)">Chats</h4>
+<button aria-label="Chats durchsuchen" title="Chats durchsuchen" style="width:32px;min-height:32px;border-radius:8px;border:0;background:transparent;color:var(--mu);display:grid;place-items:center;cursor:pointer"><i class="ph ph-magnifying-glass" style="font-size:18px"></i></button>
+<button aria-label="Neue Unterhaltung" title="Neue Unterhaltung" style="width:32px;min-height:32px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);display:grid;place-items:center;cursor:pointer"><i class="ph ph-plus" style="font-size:18px"></i></button>
+</div>
+<div style="display:flex;gap:4px;padding:8px 16px 12px">
+<sc-for list="{{ b.chips }}" as="c" hint-placeholder-count="6">
+<button onClick="{{ c.pick }}" title="{{ c.name }}" aria-label="{{ c.name }}" style="{{ c.style }}"><i class="{{ c.icon }}" style="font-size:16px"></i><span style="{{ c.labelStyle }}">{{ c.name }}</span><sc-if value="{{ c.count }}" hint-placeholder-val="{{ false }}"><span style="{{ c.dotStyle }}"></span></sc-if></button>
+</sc-for>
+</div>
+<div style="flex:1;overflow:hidden;padding:0 8px;display:flex;flex-direction:column;gap:2px">
+<sc-for list="{{ b.chats }}" as="r" hint-placeholder-count="9">
+<div onClick="{{ r.pick }}" style-hover="background-color:var(--hov)" style="{{ r.style }}">
+<div style="width:36px;min-height:36px;border-radius:50%;flex:none;background:var(--av);color:var(--act);display:grid;place-items:center;font-weight:500;font-size:13px">{{ r.ini }}</div>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column">
+<div style="display:flex;align-items:center;gap:6px"><span style="font-weight:500;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span><i class="{{ r.icon }}" style="font-size:13px;color:var(--mu)"></i></div>
+<span style="color:var(--mu);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.pre }}</span>
+</div>
+<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none">
+<span style="font-size:12px;color:var(--mu)">{{ r.time }}</span>
+<sc-if value="{{ r.unread }}" hint-placeholder-val="{{ false }}"><span style="min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ac);color:var(--onac);font-size:11px;font-weight:600;line-height:18px;text-align:center">{{ r.unread }}</span></sc-if>
+</div>
+</div>
+</sc-for>
+<div style="{{ b.emptyStyle }}"><i class="ph ph-archive" style="font-size:28px"></i><span>Hier ist nichts abgelegt.</span></div>
+</div>
+<footer style="flex:none;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-top:1px solid var(--ln)">
+<div style="width:32px;min-height:32px;border-radius:50%;background:var(--av);color:var(--act);display:grid;place-items:center;font-weight:500;font-size:12px">TS</div>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column"><span style="font-weight:500;color:var(--tx)">Timo</span><span style="font-size:12px;color:var(--mu)">Synchronisiert</span></div>
+<button aria-label="Befehlspalette (Strg+P)" title="Befehlspalette (Strg+P)" style="width:32px;min-height:32px;border-radius:8px;border:0;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-command" style="font-size:18px"></i></button>
+<button aria-label="Einstellungen" title="Einstellungen (Strg+,)" style="width:32px;min-height:32px;border-radius:8px;border:0;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-gear-six" style="font-size:20px"></i></button>
+</footer>
+</aside>
+<main style="flex:1;display:flex;flex-direction:column;min-width:0;position:relative">
+<header style="height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--ln)">
+<div style="width:36px;min-height:36px;border-radius:50%;background:var(--av);color:var(--act);display:grid;place-items:center;font-weight:500;font-size:13px">MK</div>
+<div style="display:flex;flex-direction:column;flex:1;min-width:0"><span style="font-weight:500;font-size:16px;color:var(--tx)">Mara Köhler</span><span style="font-size:13px;color:var(--mu);display:flex;align-items:center;gap:4px"><i class="ph ph-lock-simple" style="font-size:13px"></i>Verschlüsselt · online</span></div>
+<button onClick="{{ b.togglePop }}" aria-haspopup="dialog" aria-expanded="{{ b.pop }}" style="{{ b.chipStyle }}"><span style="position:relative;display:inline-block;width:16px;height:16px"><i class="ph-fill ph-shield-warning" style="{{ b.warnIcon }}"></i><i class="ph-fill ph-shield-check" style="{{ b.okIcon }}"></i></span><span>{{ b.chipText }}</span><i class="ph ph-caret-down" style="{{ b.chipCaret }}"></i></button>
+<button aria-label="Sprachanruf" style="width:32px;min-height:32px;border-radius:8px;border:0;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-phone" style="font-size:18px"></i></button>
+<button onClick="{{ b.toggleAi }}" aria-label="KI-Assistent ein- oder ausblenden" title="KI-Assistent" aria-expanded="{{ b.ai }}" style="{{ b.aiBtn }}"><i class="ph ph-sparkle" style="font-size:18px"></i></button>
+<button aria-label="Mehr" style="width:32px;min-height:32px;border-radius:8px;border:0;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-dots-three-vertical" style="font-size:18px"></i></button>
+</header>
+<div style="flex:1;display:flex;min-height:0">
+<div style="flex:1;display:flex;flex-direction:column;min-width:0;position:relative">
+<div style="flex:1;padding:20px 24px 0;display:flex;flex-direction:column;gap:{{ b.rowGap }};overflow:hidden">
+<div style="align-self:center;font-size:12px;color:var(--mu);margin-bottom:6px">Heute</div>
+<sc-for list="{{ b.msgs }}" as="m" hint-placeholder-count="5">
+<div onMouseEnter="{{ m.enter }}" onMouseLeave="{{ m.leave }}" style="{{ m.wrap }}">
+<div style="{{ m.row }}"><div style="{{ m.bubble }}"><span style="{{ m.textStyle }}">{{ m.text }}</span><span style="{{ m.metaStyle }}">{{ m.metaText }}<sc-if value="{{ m.mine }}" hint-placeholder-val="{{ false }}"><span style="{{ m.tickBox }}"><i class="ph ph-circle-notch" style="{{ m.spin }}"></i><i class="ph ph-check" style="{{ m.c1 }}"></i><i class="ph ph-check" style="{{ m.c2 }}"></i></span></sc-if><sc-if value="{{ m.failed }}" hint-placeholder-val="{{ false }}"><i class="ph-fill ph-warning-circle" style="font-size:16px"></i><button onClick="{{ m.retry }}" style="{{ m.retryStyle }}">Erneut senden</button></sc-if></span></div></div>
+<sc-if value="{{ m.mine }}" hint-placeholder-val="{{ false }}"><div style="{{ m.rcWrap }}"><div title="Mara hat bis hier gelesen" style="{{ m.rcAv }}">MK</div></div></sc-if>
+</div>
+</sc-for>
+</div>
+<div style="flex:none;padding:0 24px 20px;position:relative"><div style="{{ b.typingStyle }}"><span style="display:inline-flex;gap:3px"><sc-for list="{{ b.dots }}" as="d" hint-placeholder-count="3"><i style="{{ d.style }}"></i></sc-for></span>Mara schreibt</div>
+<div role="menu" aria-label="Mehr Optionen" style="{{ b.menuStyle }}">
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-chart-bar-horizontal" style="font-size:18px;color:var(--mu)"></i>Umfrage erstellen</div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-list-checks" style="font-size:18px;color:var(--mu)"></i>Checkliste<span style="margin-left:auto;font-size:12px;color:var(--mu)">/todo</span></div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-sparkle" style="font-size:18px;color:var(--mu)"></i>KI: Entwurf verbessern</div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-clock-countdown" style="font-size:18px;color:var(--mu)"></i>Senden planen</div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;background:var(--hov);color:var(--tx)"><i class="ph ph-timer" style="font-size:18px;color:var(--act)"></i>Selbstlöschend<i class="ph ph-caret-up" style="margin-left:auto;font-size:14px;color:var(--mu)"></i></div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;padding:4px 10px 8px 38px"><span style="min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--ac);background:var(--sel);color:var(--act);font-size:13px;font-weight:500;display:inline-flex;align-items:center;white-space:nowrap">Aus</span><span style="min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--ln);font-size:13px;display:inline-flex;align-items:center;white-space:nowrap">1 Min.</span><span style="min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--ln);font-size:13px;display:inline-flex;align-items:center;white-space:nowrap">1 Std.</span><span style="min-height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--ln);font-size:13px;display:inline-flex;align-items:center;white-space:nowrap">24 Std.</span></div>
+<div style="height:1px;background:var(--ln);margin:2px 6px"></div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-markdown-logo" style="font-size:18px;color:var(--mu)"></i>Markdown<i class="ph-fill ph-check-circle" style="margin-left:auto;font-size:18px;color:var(--act)"></i></div>
+<div style="display:flex;align-items:center;gap:10px;min-height:36px;padding:0 10px;border-radius:8px;color:var(--tx)"><i class="ph ph-eye" style="font-size:18px;color:var(--mu)"></i>Vorschau</div>
+</div>
+<div style="border-radius:12px;border:1px solid var(--ln);background:var(--bg);display:flex;flex-direction:column">
+<div style="display:flex;align-items:center;gap:2px;padding:6px 8px 0">
+<button aria-label="Fett" title="Fett (Strg+B)" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-text-b" style="font-size:18px"></i></button>
+<button aria-label="Kursiv" title="Kursiv (Strg+I)" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-text-italic" style="font-size:18px"></i></button>
+<button aria-label="Durchgestrichen" title="Durchgestrichen" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-text-strikethrough" style="font-size:18px"></i></button>
+<button aria-label="Spoiler" title="Spoiler" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-eye-slash" style="font-size:18px"></i></button>
+<span style="width:1px;height:16px;background:var(--ln);margin:0 4px"></span>
+<button aria-label="Code" title="Code" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-code" style="font-size:18px"></i></button>
+<button aria-label="Codeblock" title="Codeblock" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-brackets-curly" style="font-size:18px"></i></button>
+<button aria-label="Liste" title="Liste" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-list-bullets" style="font-size:18px"></i></button>
+<button aria-label="Zitat" title="Zitat" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-quotes" style="font-size:18px"></i></button>
+<button aria-label="Link" title="Link" style="width:32px;min-height:32px;border:0;border-radius:6px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-link" style="font-size:18px"></i></button>
+</div>
+<div style="padding:6px 14px 8px;min-height:44px;color:var(--mu)">Nachricht an Mara Köhler …  <span style="font-size:12px">(/ für Befehle, @ für Erwähnungen)</span></div>
+<div style="display:flex;align-items:center;gap:2px;padding:0 8px 8px">
+<button aria-label="Datei anhängen" title="Datei anhängen" style="width:32px;min-height:32px;border:0;border-radius:8px;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-paperclip" style="font-size:20px"></i></button>
+<button aria-label="Sprachnachricht" title="Sprachnachricht" style="width:32px;min-height:32px;border:0;border-radius:8px;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-microphone" style="font-size:20px"></i></button>
+<button aria-label="Emoji" title="Emoji" style="width:32px;min-height:32px;border:0;border-radius:8px;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-smiley" style="font-size:20px"></i></button>
+<button onClick="{{ b.toggleMenu }}" aria-label="Mehr Optionen" aria-expanded="{{ b.menu }}" title="Mehr Optionen" style="{{ b.moreBtn }}"><i class="ph ph-dots-three" style="font-size:20px"></i></button>
+<button title="Strg+Enter" style="margin-left:auto;min-height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 14px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px">Senden<i class="ph ph-paper-plane-right" style="font-size:16px"></i></button>
+</div>
+</div>
+</div>
+</div>
+<aside aria-label="KI-Assistent" style="{{ b.aiStyle }}"><div style="width:340px;flex:none;height:100%;display:flex;flex-direction:column">
+<div style="height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--ln)"><i class="ph ph-sparkle" style="font-size:18px;color:var(--act)"></i><span style="font-weight:500;font-size:15px;color:var(--tx);flex:1">KI-Assistent</span><button onClick="{{ b.toggleAi }}" aria-label="KI-Leiste schließen" style="width:32px;min-height:32px;border:0;border-radius:8px;background:transparent;color:var(--mu);display:grid;place-items:center"><i class="ph ph-x" style="font-size:18px"></i></button></div>
+<div style="padding:12px 16px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--ln)">
+<div style="display:flex;align-items:center;gap:8px"><span style="font-size:13px;color:var(--mu);width:56px">Profil</span><div style="flex:1;min-height:32px;border-radius:8px;border:1px solid var(--ln);display:flex;align-items:center;gap:6px;padding:0 10px;color:var(--tx)">Ollama<span style="margin-left:4px;height:20px;padding:0 8px;border-radius:10px;background:var(--sel);color:var(--act);font-size:12px;display:inline-flex;align-items:center;white-space:nowrap">lokal</span><i class="ph ph-caret-down" style="margin-left:auto;font-size:12px;color:var(--mu)"></i></div></div>
+<div style="display:flex;align-items:center;gap:8px"><span style="font-size:13px;color:var(--mu);width:56px">Kontext</span><div style="flex:1;min-height:32px;border-radius:8px;border:1px solid var(--ln);display:flex;align-items:center;padding:0 10px;color:var(--tx)">Letzte 20 Nachrichten<i class="ph ph-caret-down" style="margin-left:auto;font-size:12px;color:var(--mu)"></i></div></div>
+<div style="font-size:12px;color:var(--mu);display:flex;gap:6px;align-items:flex-start"><i class="ph ph-lock-simple" style="font-size:14px;margin-top:1px"></i><span>Geht an deinen eigenen Rechner. Gesendet werden 20 Nachrichten, rund 1.240 Zeichen.</span></div>
+</div>
+<div style="flex:1;overflow:hidden;padding:14px 16px;display:flex;flex-direction:column;gap:12px">
+<div style="align-self:flex-end;max-width:240px;background:var(--sel);color:var(--act);border-radius:12px;padding:8px 12px">Fasse den Chat kurz zusammen.</div>
+<div style="border:1px solid var(--ln);background:var(--bg);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px">
+<div style="color:var(--tx)">Mara fragt nach den Unterlagen für Donnerstag. Du liest sie heute Nachmittag und meldest dich. Mara ist bis 15 Uhr erreichbar.</div>
+<div style="font-size:12px;color:var(--mu)">Nur für dich sichtbar, bis du sie übernimmst.</div>
+<div style="display:flex;gap:8px"><button style="min-height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 13px Inter,system-ui,sans-serif">In Entwurf</button><button style="min-height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--ln);background:transparent;color:var(--tx);font:500 13px Inter,system-ui,sans-serif">Senden</button></div>
+</div>
+</div>
+<div style="flex:none;padding:12px 16px;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;gap:8px"><div style="flex:1;min-height:36px;border-radius:8px;border:1px solid var(--ln);display:flex;align-items:center;padding:0 10px;color:var(--mu)">Frage stellen …</div><button aria-label="Fragen" style="width:36px;min-height:36px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);display:grid;place-items:center"><i class="ph ph-arrow-up" style="font-size:18px"></i></button></div>
+<div style="display:flex;align-items:center;gap:6px;color:var(--mu);font-size:13px"><i class="ph ph-caret-right" style="font-size:12px"></i>Weitere Optionen</div>
+</div>
+</div></aside>
+</div>
+<div role="dialog" aria-label="Gerätevertrauen" style="{{ b.popStyle }}">
+<div style="display:flex;gap:10px;align-items:flex-start"><i class="ph-fill ph-shield-warning" style="font-size:24px;color:var(--wn)"></i><div><div style="font-weight:500;font-size:15px;color:var(--tx)">Dieses Gerät ist noch nicht bestätigt</div><div style="font-size:13px;color:var(--mu);margin-top:2px">Bestätige es, damit du ältere verschlüsselte Nachrichten lesen kannst.</div></div></div>
+<div style="display:flex;gap:8px;align-items:center"><button onClick="{{ b.confirm }}" style="min-height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 14px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;cursor:pointer"><i class="ph ph-circle-notch" style="{{ b.confirmSpin }}"></i>{{ b.confirmText }}</button><button style="min-height:32px;padding:0 12px;border-radius:8px;border:0;background:transparent;color:var(--mu);font:500 14px Inter,system-ui,sans-serif">Später erinnern</button></div>
+</div>
+</main>
+</div>
+</div>
+</div>
+</sc-for>
+<sc-for list="{{ setBoards }}" as="s" hint-placeholder-count="4">
+<div class="dv-opt" id="{{ s.id }}">
+<div class="dv-olabel"><a class="dv-oid" href="{{ s.href }}">{{ s.id }}</a>{{ s.label }}</div>
+<div style="{{ s.vars }}">
+<div style="width:1440px;height:900px;display:flex;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.4;position:relative;overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px var(--ln)">
+<aside style="width:280px;flex:none;background:var(--pn);border-right:1px solid var(--ln);display:flex;flex-direction:column;padding:16px 12px;gap:12px">
+<div style="display:flex;align-items:center;gap:8px;padding:0 4px"><button aria-label="Zurück zu den Chats" style="width:32px;min-height:32px;border:0;border-radius:8px;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-arrow-left" style="font-size:18px"></i></button><h4 style="margin:0;font-size:20px;color:var(--tx)">Einstellungen</h4></div>
+<div style="min-height:36px;border-radius:8px;border:1px solid var(--ln);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--mu)"><i class="ph ph-magnifying-glass" style="font-size:16px"></i>Suchen</div>
+<nav style="display:flex;flex-direction:column;gap:2px">
+<sc-for list="{{ s.nav }}" as="n" hint-placeholder-count="6"><div style-hover="background-color:var(--hov)" style="{{ n.style }}"><i class="{{ n.icon }}" style="font-size:18px"></i>{{ n.name }}</div></sc-for>
+</nav>
+<div style="margin-top:auto;font-size:12px;color:var(--mu);padding:0 8px">Änderungen gelten sofort. Kein „Übernehmen“.</div>
+</aside>
+<main style="flex:1;min-width:0;display:flex;flex-direction:column">
+<sc-if value="{{ s.isGeneric }}" hint-placeholder-val="{{ false }}">
+<header style="min-height:72px;flex:none;display:flex;align-items:center;padding:0 32px;border-bottom:1px solid var(--ln)"><h3 style="margin:0;font-size:24px;color:var(--tx)">{{ s.pageTitle }}</h3></header>
+<div style="flex:1;display:flex;min-height:0">
+<div style="flex:1;min-width:0;max-width:840px;overflow-y:auto;padding:8px 32px 24px;display:flex;flex-direction:column">
+<sc-for list="{{ s.sections }}" as="sec" hint-placeholder-count="3">
+<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding:18px 0 4px">{{ sec.title }}</div>
+<sc-for list="{{ sec.rows }}" as="r" hint-placeholder-count="3">
+<div style="min-height:52px;display:flex;align-items:center;gap:14px;padding:8px 0;border-bottom:1px solid var(--ln)">
+<sc-if value="{{ r.icon }}" hint-placeholder-val="{{ false }}"><div style="width:36px;height:36px;border-radius:8px;flex:none;background:var(--av);color:var(--act);display:grid;place-items:center"><i class="{{ r.icon }}" style="font-size:20px"></i></div></sc-if>
+<div style="flex:1;min-width:0"><div style="color:var(--tx);font-weight:{{ r.weight }}">{{ r.label }}</div><sc-if value="{{ r.hint }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;color:var(--mu)">{{ r.hint }}</div></sc-if></div>
+<sc-if value="{{ r.isToggle }}" hint-placeholder-val="{{ false }}"><button role="switch" aria-checked="{{ r.on }}" aria-label="{{ r.label }}" onClick="{{ r.flip }}" style="{{ r.sw }}"><span style="{{ r.knob }}"></span></button></sc-if>
+<sc-if value="{{ r.isSeg }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end"><sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="3"><button onClick="{{ o.pick }}" style="{{ o.style }}">{{ o.name }}</button></sc-for></div></sc-if>
+<sc-if value="{{ r.value }}" hint-placeholder-val="{{ false }}"><span style="font-size:13px;color:var(--mu);white-space:nowrap">{{ r.value }}</span></sc-if>
+<sc-if value="{{ r.isMeter }}" hint-placeholder-val="{{ false }}"><div style="display:flex;align-items:flex-end;gap:3px;height:24px"><sc-for list="{{ r.bars }}" as="bar" hint-placeholder-count="12"><span style="{{ bar.style }}"></span></sc-for></div></sc-if>
+<sc-if value="{{ r.chip }}" hint-placeholder-val="{{ false }}"><span style="{{ r.chipStyle }}">{{ r.chip }}</span></sc-if>
+<sc-if value="{{ r.btn }}" hint-placeholder-val="{{ false }}"><button style="{{ r.btnStyle }}">{{ r.btn }}</button></sc-if>
+</div>
+</sc-for>
+</sc-for>
+</div>
+<sc-if value="{{ s.isNotif }}" hint-placeholder-val="{{ false }}"><div style="flex:1;border-left:1px solid var(--ln);padding:24px 32px;display:flex;flex-direction:column;gap:12px"><div style="display:flex;align-items:center;gap:8px;color:var(--mu);font-size:13px"><i class="ph ph-eye" style="font-size:16px"></i>Vorschau</div>
+<div style="{{ s.toast }}"><img src="public/brand/icon.png" alt="" width="36" height="36" style="border-radius:8px;flex:none"><div style="flex:1;min-width:0"><div style="display:flex;gap:8px;align-items:baseline"><span style="font-weight:500;color:var(--tx)">Mara Köhler</span><span style="font-size:12px;color:var(--mu)">jetzt</span></div><div style="color:var(--tx)">{{ s.toastBody }}</div></div></div>
+<div style="font-size:13px;color:var(--mu)">{{ s.toastNote }}</div>
+<div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div style="position:relative;width:40px;height:40px;border-radius:10px;background:var(--av);display:grid;place-items:center"><img src="public/brand/icon.png" alt="" width="28" height="28" style="border-radius:6px"><span style="{{ s.badge }}">3</span></div><span style="font-size:13px;color:var(--mu)">Symbol in der Taskleiste</span></div></div></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ s.isDesign }}" hint-placeholder-val="{{ false }}">
+<header style="height:72px;flex:none;display:flex;align-items:center;gap:12px;padding:0 32px;border-bottom:1px solid var(--ln)"><div style="flex:1"><h3 style="margin:0;font-size:24px;color:var(--tx)">Darstellung</h3></div>
+<button style="min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--ln);background:transparent;color:var(--tx);font:500 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px"><i class="ph ph-upload-simple" style="font-size:16px"></i>Theme importieren</button>
+<button style="min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--ln);background:transparent;color:var(--tx);font:500 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px"><i class="ph ph-download-simple" style="font-size:16px"></i>Exportieren</button>
+<button onClick="{{ s.reset }}" style="min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px"><i class="ph ph-arrow-counter-clockwise" style="font-size:16px"></i>Zurücksetzen</button></header>
+<div style="flex:1;display:flex;min-height:0">
+<div style="width:520px;flex:none;overflow:hidden;padding:16px 32px;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--ln)">
+<sc-for list="{{ s.groups }}" as="g" hint-placeholder-count="6">
+<div style="border-bottom:1px solid var(--ln)">
+<button onClick="{{ g.toggle }}" aria-expanded="{{ g.open }}" style="width:100%;min-height:40px;display:flex;align-items:center;gap:10px;border:0;background:transparent;color:var(--tx);font:500 14px Inter,system-ui,sans-serif;cursor:pointer;padding:0;text-align:left"><i class="{{ g.icon }}" style="font-size:18px;color:var(--mu)"></i><span style="flex:1">{{ g.title }}</span><i class="{{ g.caret }}" style="{{ g.caretStyle }}"></i></button>
+<sc-if value="{{ g.open }}" hint-placeholder-val="{{ false }}">
+<div style="animation:dvFade .2s ease-out;display:flex;flex-direction:column;gap:10px;padding:2px 0 14px 28px">
+<sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="2">
+<div style="display:flex;align-items:center;gap:12px;min-height:32px"><span style="width:96px;flex:none;font-size:13px;color:var(--mu)">{{ r.label }}</span>
+<sc-if value="{{ r.isSeg }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-wrap:wrap;gap:4px;flex:1"><sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="3"><button onClick="{{ o.pick }}" style="{{ o.style }}">{{ o.name }}</button></sc-for></div></sc-if>
+<sc-if value="{{ r.isSwatch }}" hint-placeholder-val="{{ false }}"><div style="display:flex;gap:8px;flex:1"><sc-for list="{{ r.opts }}" as="o" hint-placeholder-count="5"><button data-sw="1" onClick="{{ o.pick }}" aria-label="{{ o.name }}" title="{{ o.name }}" style="{{ o.style }}"></button></sc-for></div></sc-if>
+<sc-if value="{{ r.isSlider }}" hint-placeholder-val="{{ false }}"><input type="range" min="{{ r.min }}" max="{{ r.max }}" value="{{ r.value }}" onInput="{{ r.input }}" aria-label="{{ r.label }}" style="flex:1;accent-color:#9184d9;height:24px"><span style="width:44px;text-align:right;font-size:13px;color:var(--tx);font-variant-numeric:tabular-nums">{{ r.shown }}</span></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<div style="flex:1;min-width:0;padding:24px 32px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:center;gap:8px;color:var(--mu);font-size:13px"><i class="ph ph-eye" style="font-size:16px"></i>Live-Vorschau</div>
+<div style="{{ s.pvFrame }}">
+<div style="{{ s.pvBg }}"></div>
+<div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column">
+<div style="flex:1;min-height:0;overflow-y:auto;padding:20px 24px 8px;display:flex;flex-direction:column;gap:{{ s.pvGap }}">
+<div style="align-self:center;font-size:12px;color:{{ s.pvMuted }}">Heute</div>
+<sc-for list="{{ s.pvMsgs }}" as="m" hint-placeholder-count="6">
+<div style="{{ m.row }}">
+<sc-if value="{{ m.showAvatar }}" hint-placeholder-val="{{ false }}"><div style="{{ m.avatar }}">{{ m.ini }}</div></sc-if>
+<sc-if value="{{ m.inline }}" hint-placeholder-val="{{ false }}"><span style="{{ m.irc }}">{{ m.ircText }}</span></sc-if>
+<sc-if value="{{ m.outMeta }}" hint-placeholder-val="{{ false }}"><span style="{{ m.outStyle }}">{{ m.time }}<i class="ph ph-checks" style="font-size:15px"></i></span></sc-if>
+<sc-if value="{{ m.stacked }}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;min-width:0;{{ m.stackWidth }}">
+<sc-if value="{{ m.showHead }}" hint-placeholder-val="{{ false }}"><div style="display:flex;gap:8px;align-items:baseline;font-size:12px;color:{{ s.pvMuted }};margin-bottom:2px"><span style="font-weight:500;color:{{ s.pvText }};font-size:13px">{{ m.who }}</span>{{ m.time }}</div></sc-if>
+<div style="{{ m.bubble }}">
+<sc-for list="{{ m.parts }}" as="p" hint-placeholder-count="2">
+<sc-if value="{{ p.isText }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><sc-for list="{{ p.runs }}" as="u" hint-placeholder-count="2"><span style="{{ u.style }}">{{ u.t }}</span></sc-for></div></sc-if>
+<sc-if value="{{ p.isImage }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><i class="ph ph-image" style="font-size:28px"></i><span style="font-size:12px">{{ p.label }}</span></div></sc-if>
+<sc-if value="{{ p.isAudio }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><span style="{{ p.playStyle }}"><i class="ph-fill ph-play" style="font-size:14px"></i></span><div style="display:flex;align-items:center;gap:2px;min-height:28px;flex:1"><sc-for list="{{ p.bars }}" as="bar" hint-placeholder-count="20"><span style="{{ bar.style }}"></span></sc-for></div><span style="font-size:12px;font-variant-numeric:tabular-nums">{{ p.dur }}</span><span style="{{ p.speedStyle }}">1×</span></div></sc-if>
+<sc-if value="{{ p.isTranscript }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><div style="display:flex;align-items:center;gap:6px;font-size:12px;opacity:.85"><i class="ph ph-text-align-left" style="font-size:14px"></i>Transkription · Whisper, lokal</div><div>{{ p.text }}</div></div></sc-if>
+<sc-if value="{{ p.isFile }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><i class="ph ph-file-pdf" style="font-size:24px"></i><div style="display:flex;flex-direction:column;flex:1;min-width:0"><span style="font-weight:500">{{ p.name }}</span><span style="font-size:12px;opacity:.85">{{ p.size }}</span></div><i class="ph ph-download-simple" style="font-size:18px"></i></div></sc-if>
+<sc-if value="{{ p.isQuote }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><div style="display:flex;align-items:center;gap:6px;font-size:12px;opacity:.85"><i class="ph ph-arrow-bend-up-left" style="font-size:14px"></i>{{ p.who }}</div><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ p.text }}</div></div></sc-if>
+<sc-if value="{{ p.isCode }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}">{{ p.text }}</div></sc-if>
+<sc-if value="{{ p.isPoll }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}"><div style="font-weight:500;display:flex;align-items:center;gap:6px"><i class="ph ph-chart-bar-horizontal" style="font-size:16px"></i>{{ p.q }}</div><sc-for list="{{ p.opts }}" as="o" hint-placeholder-count="3"><div style="{{ o.style }}"><div style="{{ o.bar }}"></div><span style="position:relative">{{ o.name }}</span><span style="position:relative;margin-left:auto">{{ o.n }}</span></div></sc-for></div></sc-if>
+<sc-if value="{{ p.isReactions }}" hint-placeholder-val="{{ false }}"><div style="display:flex;gap:6px"><sc-for list="{{ p.items }}" as="x" hint-placeholder-count="2"><span style="{{ x.style }}"><i class="{{ x.icon }}" style="font-size:14px"></i>{{ x.n }}</span></sc-for></div></sc-if>
+<sc-if value="{{ p.isReceipt }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}">M</div></sc-if>
+<sc-if value="{{ p.isStatus }}" hint-placeholder-val="{{ false }}"><div style="{{ p.style }}">{{ p.time }}<i class="ph ph-checks" style="font-size:15px"></i></div></sc-if>
+</sc-for>
+</div>
+</div></sc-if>
+</div>
+</sc-for>
+</div>
+<div style="flex:none;margin:0 24px 20px;border-radius:{{ s.pvComposerR }};border:1px solid {{ s.pvLine }};background:{{ s.pvBgSolid }};padding:8px 8px 8px 14px;display:flex;align-items:center;gap:6px;color:{{ s.pvMuted }};font-family:{{ s.pvFont }};font-size:{{ s.pvSize }}"><span style="flex:1">Nachricht schreiben …</span><i class="ph ph-paperclip" style="font-size:20px"></i><i class="ph ph-microphone" style="font-size:20px"></i><i class="ph ph-smiley" style="font-size:20px"></i><span style="width:32px;min-height:32px;border-radius:8px;border:1px solid {{ s.pvAccent }};color:{{ s.pvAccent }};display:grid;place-items:center"><i class="ph ph-paper-plane-right" style="font-size:18px"></i></span></div>
+</div>
+</div>
+<div style="font-size:12px;color:var(--mu)">Die Vorschau zeigt Schrift, Blasen, Abstände, Farben und Hintergrund so, wie sie im Chat erscheinen.</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ s.isExt }}" hint-placeholder-val="{{ false }}">
+<header style="height:72px;flex:none;display:flex;align-items:center;gap:12px;padding:0 32px;border-bottom:1px solid var(--ln)"><div style="flex:1"><h3 style="margin:0;font-size:24px;color:var(--tx)">Erweiterungen &amp; KI</h3></div>
+<button style="min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 13px Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px"><i class="ph ph-arrows-clockwise" style="font-size:16px"></i>Nach Updates suchen</button></header>
+<div style="flex:1;display:flex;min-height:0">
+<div style="width:560px;flex:none;border-right:1px solid var(--ln);display:flex;flex-direction:column;padding:16px 24px 16px 32px;gap:12px">
+<div style="display:flex;gap:4px;border-bottom:1px solid var(--ln)">
+<sc-for list="{{ s.tabs }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.name }}<span style="font-size:12px;color:var(--mu)">{{ t.count }}</span></button></sc-for>
+</div>
+<div style="min-height:36px;border-radius:8px;border:1px solid var(--ln);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--mu)"><i class="ph ph-magnifying-glass" style="font-size:16px"></i>Erweiterungen suchen</div>
+<div style="flex:1;overflow:hidden;display:flex;flex-direction:column;gap:6px">
+<sc-for list="{{ s.items }}" as="e" hint-placeholder-count="4">
+<div onClick="{{ e.pick }}" style-hover="background-color:var(--hov)" style="{{ e.card }}">
+<div style="width:36px;min-height:36px;border-radius:8px;flex:none;background:var(--av);color:var(--act);display:grid;place-items:center"><i class="{{ e.icon }}" style="font-size:20px"></i></div>
+<div style="flex:1;min-width:0;display:flex;flex-direction:column"><div style="display:flex;align-items:center;gap:8px"><span style="font-weight:500;color:var(--tx)">{{ e.name }}</span><span style="height:18px;padding:0 6px;border-radius:9px;border:1px solid var(--ln);font-size:11px;color:var(--mu);display:inline-flex;align-items:center;white-space:nowrap">{{ e.kindLabel }}</span></div><span style="font-size:13px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ e.short }}</span></div>
+<sc-if value="{{ e.installed }}" hint-placeholder-val="{{ false }}"><button role="switch" aria-checked="{{ e.on }}" aria-label="{{ e.name }} aktivieren" onClick="{{ e.toggle }}" style="{{ e.sw }}"><span style="{{ e.knob }}"></span></button></sc-if>
+$1
+<sc-if value="{{ e.installing }}" hint-placeholder-val="{{ false }}"><div style="width:96px;display:flex;flex-direction:column;gap:4px;align-items:flex-end"><span style="font-size:12px;color:var(--mu)">Lädt …</span><div style="width:96px;height:4px;border-radius:2px;background:var(--ln);overflow:hidden"><div style="height:100%;background:var(--ac);animation:dvBar 1.6s ease-in-out both"></div></div></div></sc-if>
+</div>
+</sc-for>
+<sc-if value="{{ s.ownTab }}" hint-placeholder-val="{{ false }}"><div style="border:1px dashed var(--ln2);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:8px;align-items:flex-start"><i class="ph ph-file-arrow-up" style="font-size:24px;color:var(--act)"></i><div style="font-weight:500;color:var(--tx)">Eigene Erweiterung aus Datei laden</div><div style="font-size:13px;color:var(--mu)">Ziehe eine Erweiterungsdatei hierher. Vor dem Aktivieren siehst du Herkunft, Prüfsumme und Rechte. Unsignierte Erweiterungen bleiben aus, bis du sie freigibst.</div><button style="min-height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 14px Inter,system-ui,sans-serif">Datei wählen</button></div></sc-if>
+</div>
+</div>
+<div style="flex:1;min-width:0;padding:24px 32px;display:flex;flex-direction:column;gap:16px;overflow:hidden">
+<sc-if value="{{ s.hasSel }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;gap:14px;align-items:center"><div style="width:48px;height:48px;border-radius:12px;background:var(--av);color:var(--act);display:grid;place-items:center"><i class="{{ s.sel.icon }}" style="font-size:26px"></i></div><div style="flex:1"><h4 style="margin:0;font-size:20px;color:var(--tx)">{{ s.sel.name }}</h4><div style="font-size:13px;color:var(--mu)">{{ s.sel.meta }}</div></div>
+<sc-if value="{{ s.sel.installed }}" hint-placeholder-val="{{ false }}"><button role="switch" aria-checked="{{ s.sel.on }}" aria-label="Aktiv" onClick="{{ s.sel.toggle }}" style="{{ s.sel.sw }}"><span style="{{ s.sel.knob }}"></span></button></sc-if></div>
+<div style="color:var(--tx);max-width:520px">{{ s.sel.desc }}</div>
+<div style="display:flex;flex-direction:column;gap:8px"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu)">Rechte</div><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ s.sel.caps }}" as="c" hint-placeholder-count="3"><span style="height:26px;padding:0 10px;border-radius:13px;border:1px solid var(--ln);font-size:13px;color:var(--tx);display:inline-flex;align-items:center;gap:6px"><i class="ph ph-check" style="font-size:14px;color:var(--act)"></i>{{ c }}</span></sc-for></div></div>
+<div style="display:flex;flex-direction:column;gap:8px"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu)">Herkunft und Prüfung</div>
+<div style="border:1px solid var(--ln);border-radius:12px;display:flex;flex-direction:column"><sc-for list="{{ s.sel.facts }}" as="f" hint-placeholder-count="4"><div style="display:flex;gap:12px;padding:10px 14px;border-bottom:1px solid var(--ln)"><span style="width:110px;flex:none;color:var(--mu);font-size:13px">{{ f.k }}</span><span style="flex:1;font-size:13px;color:var(--tx);word-break:break-word">{{ f.v }}</span></div></sc-for></div></div>
+<div style="display:flex;gap:8px"><sc-if value="{{ s.sel.installed }}" hint-placeholder-val="{{ false }}"><button style="min-height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--ln);background:transparent;color:var(--tx);font:500 14px Inter,system-ui,sans-serif">{{ s.sel.secondary }}</button></sc-if><sc-if value="{{ s.sel.notInstalled }}" hint-placeholder-val="{{ false }}"><button onClick="{{ s.sel.install }}" style="min-height:32px;padding:0 14px;border-radius:8px;border:1px solid var(--ac);background:transparent;color:var(--act);font:500 14px Inter,system-ui,sans-serif;cursor:pointer">Installieren</button></sc-if></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</main>
+</div>
+</div>
+</div>
+</sc-for>
+<sc-for list="{{ personBoards }}" as="p" hint-placeholder-count="2">
+<div class="dv-opt" id="{{ p.id }}">
+<div class="dv-olabel"><a class="dv-oid" href="{{ p.href }}">{{ p.id }}</a>{{ p.label }}</div>
+<div style="{{ p.vars }}">
+<div style="width:1440px;height:900px;display:flex;flex-direction:column;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,sans-serif;font-size:14px;line-height:1.4;position:relative;overflow:hidden;border-radius:10px;box-shadow:0 0 0 1px var(--ln)">
+<header style="min-height:64px;flex:none;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid var(--ln)"><button aria-label="Zurück zum Chat" style="width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--tx);display:grid;place-items:center"><i class="ph ph-arrow-left" style="font-size:18px"></i></button><span style="color:var(--mu)">Chats</span><i class="ph ph-caret-right" style="font-size:12px;color:var(--mu)"></i><span style="font-weight:500">Mara Köhler</span></header>
+<div style="flex:1;display:flex;min-height:0">
+<div style="width:480px;flex:none;border-right:1px solid var(--ln);padding:32px;display:flex;flex-direction:column;gap:20px;overflow:hidden">
+<div style="display:flex;gap:16px;align-items:center"><div style="width:72px;height:72px;border-radius:50%;background:var(--av);color:var(--act);display:grid;place-items:center;font-size:24px;font-weight:500">MK</div><div style="display:flex;flex-direction:column;gap:4px"><h3 style="margin:0;font-size:24px;color:var(--tx)">Mara Köhler</h3><span style="color:var(--mu)">@mara:matrix.org</span><span style="{{ p.okChip }}"><i class="ph-fill ph-seal-check" style="font-size:14px"></i>Verifiziert</span></div></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button style="{{ p.pri }}"><i class="ph ph-chat-circle" style="font-size:16px"></i>Nachricht</button><button style="{{ p.sec }}"><i class="ph ph-phone" style="font-size:16px"></i>Anruf</button><button style="{{ p.sec }}"><i class="ph ph-video-camera" style="font-size:16px"></i>Video</button></div>
+<div style="display:flex;flex-direction:column"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding-bottom:6px">Gemeinsame Räume</div>
+<div style="display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--ln)"><div style="width:32px;height:32px;border-radius:50%;background:var(--av);color:var(--act);display:grid;place-items:center;font-size:12px;font-weight:500">PT</div><span style="flex:1">Projektteam Herbst</span><span style="font-size:13px;color:var(--mu)">6 Personen</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--ln)"><div style="width:32px;height:32px;border-radius:50%;background:var(--av);color:var(--act);display:grid;place-items:center;font-size:12px;font-weight:500">LR</div><span style="flex:1">Laufgruppe Spree</span><span style="font-size:13px;color:var(--mu)">8 Personen</span></div></div>
+<div style="display:flex;flex-direction:column"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding-bottom:6px">Direktchat-Verläufe</div>
+<div style="display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--ln)"><i class="ph ph-lock-simple" style="font-size:18px;color:var(--mu)"></i><span style="flex:1">Aktueller Chat</span><span style="font-size:13px;color:var(--mu)">seit März 2026</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:48px;border-top:1px solid var(--ln)"><i class="ph ph-clock-counter-clockwise" style="font-size:18px;color:var(--mu)"></i><span style="flex:1">Älterer Raum</span><button style="{{ p.sec }}">Öffnen</button></div></div>
+<button style="{{ p.ghost }}"><i class="ph ph-prohibit" style="font-size:16px"></i>Person ignorieren</button>
+</div>
+<div style="flex:1;min-width:0;padding:32px;display:flex;flex-direction:column;gap:20px;overflow:hidden">
+<div style="{{ p.warnBox }}"><i class="ph-fill ph-shield-warning" style="font-size:24px;flex:none"></i><div style="flex:1"><div style="font-weight:500">Neues Gerät seit gestern, 18:32</div><div style="font-size:13px;color:var(--tx)">Mara hat sich auf einem weiteren Gerät angemeldet. Bestätige es, bevor du ihm vertraust.</div></div><button style="{{ p.warnBtn }}">Gerät prüfen</button></div>
+<div style="display:flex;flex-direction:column"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding-bottom:6px">Geräte von Mara</div>
+<div style="display:flex;align-items:center;gap:12px;min-height:56px;border-top:1px solid var(--ln)"><i class="ph ph-device-mobile" style="font-size:22px;color:var(--mu)"></i><div style="flex:1"><div>Pixel 8</div><div style="font-size:13px;color:var(--mu)">Zuletzt aktiv heute, 09:46</div></div><span style="{{ p.okChip }}">Bestätigt</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:56px;border-top:1px solid var(--ln)"><i class="ph ph-desktop" style="font-size:22px;color:var(--mu)"></i><div style="flex:1"><div>Windows-PC · Büro</div><div style="font-size:13px;color:var(--mu)">Zuletzt aktiv gestern</div></div><span style="{{ p.okChip }}">Bestätigt</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:56px;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)"><i class="ph ph-globe" style="font-size:22px;color:var(--mu)"></i><div style="flex:1"><div>Browser · Firefox</div><div style="font-size:13px;color:var(--mu)">Neu, gestern 18:32</div></div><span style="{{ p.warnChip }}">Nicht bestätigt</span></div></div>
+<div style="display:flex;flex-direction:column"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding-bottom:6px">Identitätsschlüssel</div><div style="font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:.06em;padding:12px 14px;border:1px solid var(--ln);border-radius:8px;color:var(--tx)">8F3A 21C0 D94B 77E1 5A06 BC32 4E19 90FD</div><div style="font-size:13px;color:var(--mu);padding-top:6px">Unverändert seit der Verifizierung am 12. März 2026. Eine Änderung zeigt KoalaChat hier mit Zeitpunkt an.</div></div>
+<div style="display:flex;flex-direction:column"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);padding-bottom:6px">Letzte Anrufe</div>
+<div style="display:flex;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--ln)"><i class="ph ph-phone-incoming" style="font-size:18px;color:var(--act)"></i><span style="flex:1">Eingehend</span><span style="font-size:13px;color:var(--mu)">Heute, 12:31 · 14 Min.</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--ln)"><i class="ph ph-phone-outgoing" style="font-size:18px;color:var(--act)"></i><span style="flex:1">Ausgehend · Video</span><span style="font-size:13px;color:var(--mu)">Gestern, 18:05 · 32 Min.</span></div>
+<div style="display:flex;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)"><i class="ph ph-phone-x" style="font-size:18px;color:var(--wn)"></i><span style="flex:1">Verpasst</span><span style="font-size:13px;color:var(--mu)">Mo, 08:12</span></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="margin-top:48px;max-width:1440px"><div style="font:500 20px Inter,system-ui,sans-serif;color:#e9e9ed;margin-bottom:6px">Bewegungs-Spezifikation</div><div style="font:13px system-ui;color:#b2b6ca;margin-bottom:12px">Alle Bewegungen nutzen nur opacity, transform, max-width/height oder width/height-Übergänge. Bei „Bewegung reduzieren“ (System oder App) entfallen alle Animationen.</div>
+<div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:8px 0;border-bottom:1px solid #595d6c;font:600 11px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#9397ab"><span>Element</span><span>Auslöser und Ablauf</span><span>Dauer · Easing</span><span>Eigenschaften</span></div>
+<div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Sendehaken</b><span>Senden: Ring dreht sich. Gesendet: Ring blendet aus, Haken dreht und skaliert 0,3 → 1.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,45 s · Spring (.34,1.56,.64,1)</span><span style="color:#b2b6ca">opacity, transform</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Lesehaken</b><span>Gelesen: Zweiter Haken löst sich vom ersten und gleitet 6 px nach rechts. Erster Haken wechselt in die Hervorhebung.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,45 s, 0,12 s Versatz · Spring</span><span style="color:#b2b6ca">transform, opacity, color</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Zeit und Haken</b><span>Nur bei der neuesten Nachricht oder bei Hover. Klappt seitlich in die Blase auf und zu.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,35 s · ease</span><span style="color:#b2b6ca">max-width, padding-left, opacity</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Lesemarke</b><span>Avatar der Person unter der zuletzt gelesenen Nachricht. Wandert beim Weiterlesen: alte Stelle schrumpft, neue wächst.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s Höhe, 0,4 s Spring</span><span style="color:#b2b6ca">height, transform, opacity</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Neue Nachricht</b><span>Steigt 10 px von unten ein. Zeit der vorigen Nachricht blendet aus.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s · ease-out</span><span style="color:#b2b6ca">transform, opacity</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Popover und Menü</b><span>Gerätevertrauen und Mehr-Menü: 6 px Versatz, Skalierung 0,97 → 1. Schließen läuft rückwärts.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,18 s · ease</span><span style="color:#b2b6ca">opacity, transform, visibility</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">KI-Leiste</b><span>Zieht von rechts auf 340 px auf. Inhalt behält feste Breite und bricht beim Animieren nicht um.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s · ease</span><span style="color:#b2b6ca">width, border-color</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Chips der Chatliste</b><span>Aktiver Chip zeigt sein Label, das seitlich aufklappt. Punkt für Ungelesenes poppt ein.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s · ease, Punkt 0,35 s</span><span style="color:#b2b6ca">max-width, opacity, margin</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Chatliste</b><span>Filterwechsel lässt die Zeilen gestaffelt (25 ms) von unten einblenden. Aktive Zeile färbt sich weich ein.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s · ease-out</span><span style="color:#b2b6ca">transform, opacity, background</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Gerätestatus</b><span>Schild pulsiert langsam. Bestätigen: Ring im Button, dann wechselt Schild zu Haken und der Chip wird grün.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">2,4 s Puls, 0,3 bis 0,45 s Wechsel</span><span style="color:#b2b6ca">transform, opacity, color</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Tippt gerade</b><span>Drei Punkte hüpfen versetzt. Die Zeile klappt auf und zu.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">1,2 s, 0,15 s Versatz · 0,25 s</span><span style="color:#b2b6ca">transform, opacity, height</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Akkordeon</b><span>Pfeil dreht um 180°. Inhalt blendet von oben ein.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,25 s / 0,2 s</span><span style="color:#b2b6ca">transform, opacity</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Erweiterung installieren</b><span>Fortschrittsbalken läuft, dann erscheint der Schalter. Schalterknopf gleitet.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">1,6 s ease-in-out, Knopf 0,15 s</span><span style="color:#b2b6ca">width, left</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Live-Vorschau</b><span>Rundung, Abstand, Farbe, Schrift und Hintergrund ändern sich weich.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,25 bis 0,4 s</span><span style="color:#b2b6ca">all, background</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Schaltflächen</b><span>Hover tönt den Hintergrund. Drücken skaliert auf 0,96.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,15 bis 0,2 s</span><span style="color:#b2b6ca">background-color, transform</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Senden fehlgeschlagen</b><span>Blase wechselt zu roter Umrandung, Warnsymbol und „Erneut senden“ erscheinen. Wiederholen startet den Haken-Ablauf neu.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,3 s · ease</span><span style="color:#b2b6ca">background-color, border-color, opacity</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Pegelanzeige</b><span>Zwölf Balken pulsieren versetzt, solange das Mikrofon getestet wird.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">1 s, 0,07 s Versatz · ease</span><span style="color:#b2b6ca">transform</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Schalter und Auswahl</b><span>Schalterknopf gleitet, Hintergrund färbt ein. Auswahlchips wechseln Rand und Füllung.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">0,15 bis 0,2 s</span><span style="color:#b2b6ca">left, background-color, border-color</span></div><div style="display:grid;grid-template-columns:220px 1fr 220px 1fr;gap:16px;padding:10px 0;border-bottom:1px solid #3f424d;font:13px/1.45 system-ui;color:#e9e9ed"><b style="font-weight:500">Bewegung reduzieren</b><span>Alle Animationen und Übergänge entfallen, Zustände wechseln sofort.</span><span style="font-family:ui-monospace,Menlo,monospace;color:#b2b6ca">—</span><span style="color:#b2b6ca">animation, transition: none</span></div></div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    hover: null, extra: false, m6: 'sending', chip: 0, row: 0, tg: { sound: true, banner: true, badge: true, night: true, nc: true, ec: true, ring: true, readrec: true, typing: true, share: false, pin: false, proof: true }, sg: { prof: 'Alle', tone: 'Sanft', q: 'Auto', lock: '5 Min.', theme: 'System' }, trust: 'no', pop: { '2a': false, '2b': true }, menu: { '2a': true, '2b': false }, ai: { '2a': true, '2b': false }, extTab: 'installed', extSel: 'whisper',
+    ds: { theme: 'dark', accent: 0, style: 'bubbles', mine: 'accent', radius: 16, corners: 'tail', gap: 6, pad: 10, font: 'Inter', size: 15, bg: 'aurora', meta: 'in' },
+    open: { theme: true, chat: true, bubble: true, type: false, bg: false },
+    ext: { qr: { i: true, on: true }, whisper: { i: false, on: false }, ocr: { i: true, on: true }, snip: { i: true, on: true }, ai: { i: true, on: true } }
+  };
+  v2(Dv, Lv) {
+    const S = this.state, setDs = (p) => this.setState(s => ({ ds: { ...s.ds, ...p } }));
+    const toVars = (v) => { const o = {}; Object.keys(v).forEach(k => o['--' + k] = v[k]); return o; };
+    const chipN = [['Alle', 0], ['Ungelesen', 4], ['Direkt', 0], ['Gruppen', 0], ['Einladungen', 2], ['Archiv', 0]];
+    const icons = ['ph ph-chats-circle', 'ph ph-chat-circle-dots', 'ph ph-user', 'ph ph-users-three', 'ph ph-envelope-simple', 'ph ph-archive'];
+    const chatsD = [['MK', 'Mara Köhler', 'Super, bis später.', '09:50', 'ph ph-user', 0, 1], ['PT', 'Projektteam Herbst', 'Jonas: Der Entwurf liegt im Ordner.', '09:12', 'ph ph-users-three', 3, 0], ['LS', 'Lena Schmidt', 'Klingt gut, bis morgen!', 'Gestern', 'ph ph-user', 0, 0], ['FA', 'Familie Arslan', 'Ayşe: Wer bringt den Kuchen mit?', 'Gestern', 'ph ph-users-three', 1, 0], ['TW', 'Tobias Weber', 'Du: Ich schicke dir die Datei gleich.', 'Mo', 'ph ph-user', 0, 0], ['LR', 'Laufgruppe Spree', 'Sofie: Samstag um 8 Uhr?', 'Mo', 'ph ph-users-three', 0, 0], ['NH', 'Nina Hoffmann', 'Danke für die Einladung!', 'So', 'ph ph-user', 0, 0], ['EV', 'Einladung: Nachbarschaft', 'Du wurdest eingeladen.', 'So', 'ph ph-envelope-simple', 0, 0]];
+    const M = [
+      { id: 'm1', mine: false, text: 'Hast du die Unterlagen für Donnerstag schon gesehen?', t: '09:41' },
+      { id: 'm2', mine: false, text: 'Ich habe sie gestern Abend noch ergänzt.', t: '09:41' },
+      { id: 'm3', mine: true, text: 'Ja, ich lese sie heute Nachmittag durch und melde mich dann.', sent: '09:44', rt: '09:47' },
+      { id: 'm4', mine: false, text: 'Perfekt, danke dir! Ich bin bis 15 Uhr erreichbar.', t: '09:48' },
+      { id: 'm5', mine: true, text: 'Super, bis später.', sent: '09:49', rt: '09:53' }
+    ];
+    if (S.extra) M.push({ id: 'm6', mine: true, text: 'Ich schicke dir gleich noch die Datei.', sent: '09:51', rt: '09:53' });
+    const reveal = (open, origin, base) => ({ ...base, opacity: open ? 1 : 0, transform: open ? 'none' : 'translateY(6px) scale(.97)', visibility: open ? 'visible' : 'hidden', pointerEvents: open ? 'auto' : 'none', transformOrigin: origin, transition: 'opacity .18s ease, transform .18s ease, visibility .18s' });
+    const flip = (k, id) => () => this.setState(s => ({ [k]: { ...s[k], [id]: !s[k][id] } }));
+    const done = S.trust === 'done', ver = S.trust === 'verifying';
+    const chatBoard = (id, label, v, f) => ({
+      id, label, href: '#' + id, vars: toVars(v), sim: f.sim, ai: S.ai[id], menu: S.menu[id], pop: S.pop[id], rowGap: '6px',
+      toggleAi: flip('ai', id), toggleMenu: flip('menu', id),
+      togglePop: () => { if (done) this.setState(s => ({ trust: 'no', pop: { ...s.pop, [id]: true } })); else flip('pop', id)(); },
+      confirm: () => { if (S.trust !== 'no') return; this.setState({ trust: 'verifying' }); setTimeout(() => this.setState(s => ({ trust: 'done', pop: { '2a': false, '2b': false } })), 1400); },
+      confirmText: ver ? 'Wird bestätigt …' : 'Jetzt bestätigen',
+      confirmSpin: { fontSize: '16px', width: ver ? '16px' : '0px', opacity: ver ? 1 : 0, overflow: 'hidden', animation: 'dvSpin .9s linear infinite', transition: 'width .2s ease, opacity .2s ease' },
+      chipText: done ? 'Gerät bestätigt' : ver ? 'Wird bestätigt …' : 'Gerät nicht bestätigt',
+      chipStyle: { minHeight: '28px', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '0 10px 0 8px', borderRadius: '14px', border: '1px solid ' + (done ? v.ok : v.wn), background: done ? v.okbg : v.wnbg, color: done ? v.ok : v.wn, font: '500 13px Inter,system-ui,sans-serif', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'background-color .3s ease, border-color .3s ease, color .3s ease' },
+      chipCaret: { fontSize: '12px', transform: S.pop[id] ? 'rotate(180deg)' : 'none', transition: 'transform .2s ease' },
+      warnIcon: { position: 'absolute', left: 0, top: 0, fontSize: '16px', opacity: done ? 0 : 1, transform: done ? 'scale(.3) rotate(-90deg)' : 'scale(1)', animation: done ? 'none' : 'dvPulse 2.4s ease-in-out infinite', transition: 'opacity .25s ease, transform .35s cubic-bezier(.34,1.56,.64,1)' },
+      okIcon: { position: 'absolute', left: 0, top: 0, fontSize: '16px', opacity: done ? 1 : 0, transform: done ? 'scale(1) rotate(0)' : 'scale(.3) rotate(90deg)', transition: 'opacity .25s ease .1s, transform .45s cubic-bezier(.34,1.56,.64,1) .1s' },
+      popStyle: reveal(S.pop[id], 'top right', { position: 'absolute', top: '60px', right: '96px', width: '340px', background: v.pp, borderRadius: '12px', boxShadow: '0 0 0 1px ' + v.ln2 + ',0 16px 40px ' + v.shd, padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', zIndex: 3 }),
+      menuStyle: reveal(S.menu[id], 'bottom left', { position: 'absolute', left: '24px', bottom: 'calc(100% - 4px)', minWidth: '300px', width: 'max-content', maxWidth: '400px', background: v.pp, borderRadius: '12px', boxShadow: '0 0 0 1px ' + v.ln2 + ',0 16px 40px ' + v.shd, padding: '6px', display: 'flex', flexDirection: 'column', gap: '2px', zIndex: 2 }),
+      aiStyle: { width: S.ai[id] ? '340px' : '0px', flex: 'none', overflow: 'hidden', borderLeft: '1px solid ' + (S.ai[id] ? v.ln : 'transparent'), background: v.pn, display: 'flex', flexDirection: 'column', transition: 'width .3s ease, border-color .3s ease' },
+      typingStyle: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: v.mu, overflow: 'hidden', height: f.typing ? '24px' : '0px', opacity: f.typing ? 1 : 0, transition: 'height .25s ease, opacity .25s ease' },
+      dots: [0, 1, 2].map(k => ({ style: { width: '5px', height: '5px', borderRadius: '50%', background: v.mu, animation: 'dvDot 1.2s ease-in-out ' + (k * 0.15) + 's infinite' } })),
+      empty: S.chip === 5, emptyStyle: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', padding: S.chip === 5 ? '40px 16px' : '0 16px', color: v.mu, opacity: S.chip === 5 ? 1 : 0, height: S.chip === 5 ? 'auto' : '0px', overflow: 'hidden', transition: 'opacity .3s ease' },
+      simulateFail: () => { this.setState({ extra: true, m6: 'failed' }); },
+      simulate: () => { if (this.state.extra) { this.setState({ extra: false, m6: 'sending' }); return; } this.setState({ extra: true, m6: 'sending' }); setTimeout(() => this.setState({ m6: 'sent' }), 1100); setTimeout(() => this.setState({ m6: 'read' }), 2800); },
+      aiBtn: { width: '32px', minHeight: '32px', borderRadius: '8px', border: '1px solid ' + (S.ai[id] ? v.ac : 'transparent'), background: S.ai[id] ? v.sel : 'transparent', color: S.ai[id] ? v.act : v.tx, display: 'grid', placeItems: 'center', cursor: 'pointer' },
+      moreBtn: { width: '32px', minHeight: '32px', borderRadius: '8px', border: '1px solid ' + (S.menu[id] ? v.ac : 'transparent'), background: S.menu[id] ? v.sel : 'transparent', color: S.menu[id] ? v.act : v.tx, display: 'grid', placeItems: 'center' },
+      chips: chipN.map(([n, c], i) => ({ name: n, count: c || '', sel: i === S.chip, icon: icons[i], pick: () => this.setState({ chip: i }), labelStyle: { display: 'inline-block', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: i === S.chip ? '90px' : '0px', opacity: i === S.chip ? 1 : 0, marginLeft: i === S.chip ? '0px' : '-6px', transition: 'max-width .3s ease, opacity .25s ease, margin .3s ease' }, dotStyle: { position: 'absolute', top: '2px', right: '2px', width: '8px', height: '8px', borderRadius: '4px', background: v.ac, boxShadow: '0 0 0 2px ' + v.pn, animation: 'dvPop .35s ease-out' }, style: { position: 'relative', minHeight: '32px', minWidth: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: i === S.chip ? '0 12px 0 10px' : '0', borderRadius: '16px', cursor: 'pointer', font: '500 13px Inter,system-ui,sans-serif', border: '1px solid ' + (i === S.chip ? v.ac : 'transparent'), background: i === S.chip ? v.sel : 'transparent', color: i === S.chip ? v.act : v.mu } })),
+      chats: chatsD.map((row, k) => [row, k]).filter(([row]) => S.chip === 0 || (S.chip === 1 && row[5] > 0) || (S.chip === 2 && row[4] === 'ph ph-user') || (S.chip === 3 && row[4] === 'ph ph-users-three') || (S.chip === 4 && row[4] === 'ph ph-envelope-simple')).map(([[ini, name, pre, time, icon, un], k], j) => ({ ini, name, pre, time, icon, unread: un || '', pick: () => this.setState({ row: k }), style: { display: 'flex', alignItems: 'center', gap: '12px', minHeight: '56px', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', background: S.row === k ? v.sel : 'transparent', transition: 'background-color .18s ease', animation: 'dvRise' + (S.chip % 2 ? 'B' : 'A') + ' .3s ease-out ' + (j * 25) + 'ms both' } })),
+      msgs: M.map((m, i) => {
+        const nx = M[i + 1], prev = M[i - 1], first = !prev || prev.mine !== m.mine;
+        const latest = i === M.length - 1, hov = S.hover === m.id, show = latest || hov;
+        const retryFn = () => { this.setState({ m6: 'sending' }); setTimeout(() => this.setState({ m6: 'sent' }), 1100); setTimeout(() => this.setState({ m6: 'read' }), 2800); };
+        const lastRead = S.extra ? (S.m6 === 'read' ? 5 : 2) : 2;
+        const readIdx = M.map((x, k) => x.mine && k <= lastRead ? k : -1).filter(k => k >= 0).pop();
+        const st = m.id === 'm6' ? S.m6 : (i <= lastRead ? 'read' : 'sent');
+        const sending = st === 'sending', read = st === 'read', failed = st === 'failed';
+        const metaText = failed ? 'Nicht gesendet' : m.mine ? (hov ? (read ? 'Gesendet ' + m.sent + ' · Gelesen ' + m.rt : 'Gesendet ' + m.sent) : m.sent) : m.t;
+        const ink = failed ? v.er : m.mine ? v.mbt : v.mu, ease = 'cubic-bezier(.34,1.56,.64,1)';
+        const tk = { position: 'absolute', left: 0, top: 0, fontSize: '15px', lineHeight: '16px' };
+        return {
+          mine: m.mine, text: m.text, metaText,
+          wrap: { display: 'flex', flexDirection: 'column', marginTop: first ? '8px' : '0', animation: m.id === 'm6' ? 'dvRise .3s ease-out' : 'none' },
+          row: { display: 'flex', justifyContent: m.mine ? 'flex-end' : 'flex-start' },
+          bubble: { display: 'flex', alignItems: 'flex-end', maxWidth: '520px', background: m.mine && !failed ? v.mb : v.pn, color: m.mine && !failed ? v.mbt : v.tx, border: failed ? '1px solid ' + v.er : m.mine ? '1px solid transparent' : '1px solid ' + v.ln, borderRadius: '12px', padding: '10px 14px', transition: 'background-color .3s ease, border-color .3s ease' },
+          failed, retry: retryFn, retryStyle: { minHeight: '24px', padding: '0 8px', borderRadius: '12px', border: '1px solid ' + v.er, background: 'transparent', color: v.er, font: '500 12px Inter,system-ui,sans-serif', cursor: 'pointer' },
+          textStyle: { minWidth: 0, overflowWrap: 'anywhere' },
+          metaStyle: { alignSelf: 'flex-end', display: 'inline-flex', alignItems: 'center', gap: '4px', overflow: 'hidden', whiteSpace: 'nowrap', fontSize: '12px', lineHeight: '16px', color: ink, opacity: show ? (m.mine ? 0.9 : 1) : 0, maxWidth: show ? '320px' : '0px', paddingLeft: show ? '10px' : '0px', transition: 'max-width .35s ease, padding-left .35s ease, opacity .3s ease' },
+          tickBox: { position: 'relative', display: 'inline-block', width: '21px', height: '16px', flex: 'none' },
+          spin: { ...tk, color: ink, opacity: sending ? 0.9 : 0, animation: 'dvSpin .9s linear infinite', transition: 'opacity .2s ease' },
+          c1: { ...tk, color: read ? v.mbt : ink, opacity: sending || failed ? 0 : (read ? 1 : 0.8), transform: sending ? 'scale(.3) rotate(-120deg)' : 'scale(1) rotate(0deg)', transition: 'transform .45s ' + ease + ', opacity .25s ease, color .25s ease' },
+          c2: { ...tk, color: v.mbt, opacity: read ? 1 : 0, transform: read ? 'translateX(6px) scale(1)' : 'translateX(0) scale(.5)', transition: 'transform .45s ' + ease + ' .12s, opacity .25s ease .1s' },
+          rcWrap: { alignSelf: 'flex-end', height: i === readIdx ? '22px' : '0px', overflow: 'hidden', transition: 'height .3s ease', paddingTop: i === readIdx ? '4px' : '0' },
+          rcAv: { width: '18px', height: '18px', borderRadius: '50%', background: v.av, color: v.act, fontSize: '9px', fontWeight: 600, display: 'grid', placeItems: 'center', opacity: i === readIdx ? 1 : 0, transform: i === readIdx ? 'scale(1)' : 'scale(.4)', transition: 'opacity .3s ease, transform .4s ' + ease },
+          enter: () => this.setState({ hover: m.id }), leave: () => this.setState({ hover: null })
+        };
+      })
+    });
+    const chatBoards = [
+      chatBoard('2a', 'Chat dunkel · KI-Leiste offen, Mehr-Menü offen', Dv, { sim: true, typing: true }),
+      chatBoard('2b', 'Chat hell · Geräte-Popover offen, KI-Leiste zu', Lv, { sim: false, typing: false })
+    ];
+    const ds = S.ds, dark = ds.theme === 'dark', pv = dark ? Dv : Lv;
+    const ACC = [{ n: 'Blurple', d: '#9184d9', l: '#5d5294' }, { n: 'Blau', d: '#7aa2e8', l: '#2f5f9e' }, { n: 'Grün', d: '#6fbf9a', l: '#2a6f50' }, { n: 'Rosa', d: '#d98aa8', l: '#9a3f64' }, { n: 'Amber', d: '#d9a85a', l: '#7a4a00' }];
+    const acc = dark ? ACC[ds.accent].d : ACC[ds.accent].l;
+    const FONTS = { Inter: 'Inter,system-ui,sans-serif', System: 'system-ui,sans-serif', Serif: 'Georgia,serif', Mono: 'ui-monospace,Menlo,monospace' };
+    const mineBg = ds.mine === 'accent' ? (dark ? 'color-mix(in srgb,' + acc + ' 45%,#161826)' : acc) : (dark ? '#3f424d' : '#cfd3e5');
+    const mineTx = ds.mine === 'accent' ? '#f5f4ff' : (dark ? '#e9e9ed' : '#292b31');
+    const r = ds.radius;
+    const bR = (mine) => ds.corners === 'square' ? '4px' : ds.corners === 'round' ? r + 'px' : (mine ? r + 'px ' + r + 'px 4px ' + r + 'px' : r + 'px ' + r + 'px ' + r + 'px 4px');
+    const BG = { none: 'none', aurora: 'radial-gradient(60% 50% at 20% 0%,' + acc + '55,transparent),radial-gradient(50% 40% at 90% 100%,' + acc + '33,transparent)', dots: 'radial-gradient(' + acc + '66 1px,transparent 1px) 0 0/18px 18px', grid: 'linear-gradient(' + acc + '22 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,' + acc + '22 1px,transparent 1px) 0 0/28px 28px', mesh: 'radial-gradient(40% 40% at 15% 20%,' + acc + '44,transparent),radial-gradient(35% 35% at 85% 30%,#7aa2e844,transparent),radial-gradient(45% 40% at 50% 95%,#d98aa844,transparent)', warm: 'radial-gradient(70% 60% at 80% 10%,#e8b95f33,transparent),radial-gradient(60% 50% at 10% 90%,#d98aa833,transparent)' };
+    const fg = (mine) => ds.style === 'bubbles' && mine ? mineTx : pv.tx;
+    const inner = (mine) => ds.style === 'bubbles' ? (mine ? { background: 'rgba(245,244,255,.16)' } : { background: pv.bg, border: '1px solid ' + pv.ln }) : { background: pv.pn, border: '1px solid ' + pv.ln };
+    const ac2 = (mine) => ds.style === 'bubbles' && mine ? mineTx : acc;
+    const ir = Math.min(r, 14) + 'px';
+    const run = (t, k, mine) => ({ t, style: k === 'bold' ? { fontWeight: 600 } : k === 'code' ? { fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '0.88em', padding: '1px 5px', borderRadius: '4px', background: mine && ds.style === 'bubbles' ? 'rgba(245,244,255,.18)' : pv.pn, border: mine && ds.style === 'bubbles' ? '0' : '1px solid ' + pv.ln } : k === 'mention' ? { color: ac2(mine), fontWeight: 500, background: 'rgba(127,127,160,.18)', borderRadius: '4px', padding: '0 3px' } : k === 'link' ? { color: ac2(mine), textDecoration: 'underline', textUnderlineOffset: '3px' } : k === 'spoiler' ? { background: fg(mine), color: 'transparent', borderRadius: '4px', padding: '0 4px', userSelect: 'none' } : {} });
+    const txt = (runs, mine) => ({ isText: true, style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: fg(mine) }, runs: runs.map(([t, k]) => run(t, k, mine)) });
+    const bars = (mine, n, played) => Array.from({ length: n }, (_, i) => ({ style: { width: '3px', flex: 'none', borderRadius: '2px', height: (6 + Math.round(Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)) * 20)) + 'px', background: ds.style === 'bubbles' && mine ? mineTx : (i < played ? acc : pv.mu), opacity: i < played ? 1 : 0.7 } }));
+    const img = (mine, label) => ({ isImage: true, label, style: { width: '100%', maxWidth: '300px', height: '180px', borderRadius: ir, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '6px', color: fg(mine), background: 'repeating-linear-gradient(135deg,rgba(127,127,160,.16) 0 10px,rgba(127,127,160,.06) 10px 20px)', border: '1px dashed ' + pv.ln2 } });
+    const audio = (mine, dur) => ({ isAudio: true, dur, bars: bars(mine, 34, 12), style: { ...inner(mine), borderRadius: ir, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '10px', width: '300px', maxWidth: '100%', color: fg(mine) }, playStyle: { width: '28px', minHeight: '28px', borderRadius: '50%', flex: 'none', display: 'grid', placeItems: 'center', background: ds.style === 'bubbles' && mine ? mineTx : acc, color: ds.style === 'bubbles' && mine ? mineBg : pv.bg }, speedStyle: { height: '20px', padding: '0 6px', borderRadius: '10px', border: '1px solid ' + (ds.style === 'bubbles' && mine ? mineTx : pv.ln2), fontSize: '11px', display: 'inline-flex', alignItems: 'center' } });
+    const trans = (mine, text) => ({ isTranscript: true, text, style: { ...inner(mine), borderRadius: ir, padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '4px', maxWidth: '360px', color: fg(mine) } });
+    const file = (mine, name, size) => ({ isFile: true, name, size, style: { ...inner(mine), borderRadius: ir, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '10px', width: '300px', maxWidth: '100%', color: fg(mine) } });
+    const quote = (mine, who, text) => ({ isQuote: true, who, text, style: { ...inner(mine), borderRadius: ir, padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: '2px', maxWidth: '320px', fontSize: '0.9em', color: fg(mine) } });
+    const code = (mine, text) => ({ isCode: true, text, style: { ...inner(mine), borderRadius: ir, padding: '8px 12px', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '0.88em', whiteSpace: 'pre', color: fg(mine) } });
+    const poll = (mine) => ({ isPoll: true, q: 'Wann passt dir das Treffen?', style: { ...inner(mine), borderRadius: ir, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '6px', width: '300px', maxWidth: '100%', color: fg(mine) }, opts: [['Do 10:00', 3, 75], ['Do 14:00', 1, 25], ['Fr 09:30', 0, 0]].map(([name, n, pct]) => ({ name, n, style: { position: 'relative', display: 'flex', alignItems: 'center', padding: '5px 8px', borderRadius: '6px', overflow: 'hidden', border: '1px solid ' + (ds.style === 'bubbles' && mine ? 'rgba(245,244,255,.35)' : pv.ln) }, bar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: pct + '%', background: ds.style === 'bubbles' && mine ? 'rgba(245,244,255,.22)' : acc + '44' } })) });
+    const react = (items) => ({ isReactions: true, items: items.map(([icon, n]) => ({ icon, n, style: { height: '24px', padding: '0 8px', borderRadius: '12px', border: '1px solid ' + pv.ln2, color: pv.tx, background: pv.pn, display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' } })) });
+    const rcpt = () => ({ isReceipt: true, style: { alignSelf: 'flex-end', width: '18px', height: '18px', borderRadius: '50%', background: pv.av, color: acc, fontSize: '9px', fontWeight: 600, display: 'grid', placeItems: 'center' } });
+    const stat = (mine, time) => ({ isStatus: true, time, style: { alignSelf: 'flex-end', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', marginTop: '2px', color: fg(mine), opacity: 0.85 } });
+    const P = [
+      { who: 'Mara', mine: false, time: '09:41', parts: m => [txt([['Hast du die Unterlagen für Donnerstag schon gesehen? Ich habe sie gestern Abend noch ergänzt, vor allem den Abschnitt zur Terminplanung.', '']], m), img(m, 'Whiteboard.jpg · 1600 × 1066')], sum: 'Hast du die Unterlagen für Donnerstag schon gesehen? [Bild: Whiteboard.jpg]' },
+      { who: 'Mara', mine: false, time: '09:42', parts: m => [audio(m, '0:23'), trans(m, 'Ach, und noch kurz: Die Besprechung beginnt schon um halb zehn, nicht um zehn. Bring bitte die ausgedruckte Version mit, falls der Beamer wieder nicht geht.')], sum: '[Sprachnachricht 0:23] „Die Besprechung beginnt schon um halb zehn …“' },
+      { who: 'Du', mine: true, time: '09:44', parts: m => [quote(m, 'Mara', 'Die Besprechung beginnt schon um halb zehn …'), txt([['Danke für den Hinweis, ', ''], ['@Mara', 'mention'], ['! Ich lese heute Nachmittag alles durch und markiere offene Punkte in ', ''], ['plan-v3.pdf', 'code'], ['.', '']], m), file(m, 'plan-v3.pdf', '2,4 MiB'), ...(ds.meta === 'in' && ds.style === 'bubbles' ? [stat(m, '09:44')] : []), rcpt()], sum: 'Danke für den Hinweis, @Mara! [Datei: plan-v3.pdf 2,4 MiB]' },
+      { who: 'Mara', mine: false, time: '09:48', parts: m => [txt([['Perfekt! Hier die Zahlen als ', ''], ['Block', 'bold'], [':', '']], m), code(m, 'Q3  42 %\nQ4  57 %'), txt([['Mehr dazu: ', ''], ['https://example.org/bericht', 'link']], m), react([['ph ph-thumbs-up', 2], ['ph ph-heart', 1]])], sum: 'Perfekt! Hier die Zahlen als Block: Q3 42 % · Q4 57 %' },
+      { who: 'Mara', mine: false, time: '09:49', parts: m => [poll(m)], sum: '[Umfrage] Wann passt dir das Treffen?' },
+      { who: 'Du', mine: true, time: '09:51', parts: m => [txt([['Donnerstag 10 Uhr passt. Ach ja: ', ''], ['das Geschenk', 'spoiler'], [' ist schon bestellt.', '']], m), ...(ds.meta === 'in' && ds.style === 'bubbles' ? [stat(m, '09:51')] : [])], sum: 'Donnerstag 10 Uhr passt. Ach ja: ||das Geschenk|| ist schon bestellt.' }
+    ];
+    const pvMsgs = P.map((p, i) => {
+      const prevSame = i > 0 && P[i - 1].mine === p.mine;
+      const out = ds.meta === 'out' && ds.style === 'bubbles' && p.mine;
+      const base = { outMeta: out, outStyle: { alignSelf: 'flex-end', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: pv.mu, marginRight: '8px' }, who: p.who, time: p.time, ini: p.who.slice(0, 1), showAvatar: false, inline: false, stacked: true, showHead: false, stackWidth: 'max-width:82%', irc: {}, ircText: '', parts: p.parts(p.mine) };
+      if (ds.style === 'bubbles') return { ...base, row: { display: 'flex', justifyContent: p.mine ? 'flex-end' : 'flex-start', marginTop: prevSame ? 0 : '6px' }, bubble: { background: p.mine ? mineBg : pv.pn, color: p.mine ? mineTx : pv.tx, border: p.mine ? 'none' : '1px solid ' + pv.ln, borderRadius: bR(p.mine), padding: ds.pad + 'px ' + (ds.pad + 4) + 'px', display: 'flex', flexDirection: 'column', gap: '8px', transition: 'all .25s ease' } };
+      if (ds.style === 'compact') return { ...base, showAvatar: true, showHead: true, stackWidth: '', avatar: { width: '32px', minHeight: '32px', borderRadius: '50%', flex: 'none', background: p.mine ? mineBg : pv.av, color: p.mine ? mineTx : acc, display: 'grid', placeItems: 'center', fontWeight: 500, fontSize: '13px' }, row: { display: 'flex', gap: '10px', alignItems: 'flex-start' }, bubble: { color: pv.tx, display: 'flex', flexDirection: 'column', gap: '6px' } };
+      return { ...base, stacked: false, inline: true, row: { display: 'block' }, irc: { color: p.mine ? acc : pv.tx, fontFamily: 'ui-monospace,Menlo,monospace', fontSize: Math.max(12, ds.size - 2) + 'px', overflowWrap: 'anywhere' }, ircText: '[' + p.time + '] <' + p.who.toLowerCase() + '> ' + p.sum, bubble: {} };
+    });
+    const seg = (key, opts) => opts.map(([val, name]) => { const sel = ds[key] === val; return { name, pick: () => setDs({ [key]: val }), style: { minHeight: '28px', padding: '0 10px', borderRadius: '14px', border: '1px solid ' + (sel ? 'var(--ac)' : 'var(--ln)'), background: sel ? 'var(--sel)' : 'transparent', color: sel ? 'var(--act)' : 'var(--tx)', font: '500 13px Inter,system-ui,sans-serif', cursor: 'pointer' } }; });
+    const slider = (key, label, min, max, unit) => ({ label, isSlider: true, min, max, value: ds[key], shown: ds[key] + unit, input: (e) => setDs({ [key]: +e.target.value }) });
+    const toggle = (k) => () => this.setState(s => ({ open: { ...s.open, [k]: !s.open[k] } }));
+    const G = [
+      ['theme', 'Design', 'ph ph-circle-half', [{ label: 'Theme', isSeg: true, opts: seg('theme', [['dark', 'Dunkel'], ['light', 'Hell']]) }, { label: 'Akzent', isSwatch: true, opts: ACC.map((a, i) => ({ name: a.n, pick: () => setDs({ accent: i }), style: { width: '28px', minHeight: '28px', borderRadius: '50%', border: '1px solid var(--ln)', background: dark ? a.d : a.l, cursor: 'pointer', padding: 0, boxShadow: ds.accent === i ? '0 0 0 2px var(--bg),0 0 0 4px var(--tx)' : 'none' } })) }]],
+      ['chat', 'Chat-Stil', 'ph ph-chats', [{ label: 'Stil', isSeg: true, opts: seg('style', [['bubbles', 'Sprechblasen'], ['compact', 'Kompakt'], ['irc', 'Einzeilig']]) }, { label: 'Eigene Blase', isSeg: true, opts: seg('mine', [['accent', 'Akzent'], ['neutral', 'Neutral']]) }, { label: 'Zeit und Haken', isSeg: true, opts: seg('meta', [['in', 'In der Blase'], ['out', 'Außerhalb']]) }]],
+      ['bubble', 'Blasen und Abstände', 'ph ph-chat-teardrop', [slider('radius', 'Rundung', 0, 24, ' px'), { label: 'Ecken', isSeg: true, opts: seg('corners', [['round', 'Rund'], ['tail', 'Sprechblase'], ['square', 'Eckig']]) }, slider('gap', 'Abstand', 2, 20, ' px'), slider('pad', 'Innenabstand', 6, 18, ' px')]],
+      ['type', 'Schrift', 'ph ph-text-aa', [{ label: 'Schrift', isSeg: true, opts: seg('font', [['Inter', 'Inter'], ['System', 'System'], ['Serif', 'Serif'], ['Mono', 'Mono']]) }, slider('size', 'Größe', 13, 18, ' px')]],
+      ['bg', 'Hintergrund', 'ph ph-image', [{ label: 'Muster', isSeg: true, opts: seg('bg', [['none', 'Keiner'], ['aurora', 'Aurora'], ['dots', 'Dots'], ['grid', 'Grid'], ['mesh', 'Mesh'], ['warm', 'Warm']]) }]]
+    ].map(([k, title, icon, rows]) => ({ title, icon, rows, open: S.open[k], caret: 'ph ph-caret-down', caretStyle: { fontSize: '14px', color: 'var(--mu)', transform: S.open[k] ? 'rotate(180deg)' : 'none', transition: 'transform .25s ease' }, toggle: toggle(k) }));
+    const EXT = [
+      { id: 'qr', name: 'QR-Codes', icon: 'ph ph-qr-code', kind: 'bundled', short: 'QR-Codes erzeugen und aus Bildern lesen', meta: 'Mitgeliefert', desc: 'Erzeugt QR-Codes aus Nachrichten und Text (als Bild kopieren, PNG speichern) und liest sie aus Bildnachrichten, eingefügten Bildern und der Zwischenablage.', caps: ['Kein Netzwerk', 'Kein Senden', 'Keine Schlüssel'], facts: [['Quelle', 'In KoalaChat enthalten'], ['Andockpunkte', 'Nachrichtenmenü, Einfügen, Befehlspalette'], ['Verarbeitung', 'Lokal auf diesem Gerät']], secondary: 'Einstellungen öffnen' },
+      { id: 'whisper', name: 'Whisper', icon: 'ph ph-waveform', kind: 'official', short: 'Sprachnachrichten lokal transkribieren', meta: 'Offiziell · Version 1.1.0 · Windows x64', desc: 'Wandelt Sprachnachrichten auf diesem Rechner in Text um. Das Audio verlässt das Gerät nicht.', caps: ['Läuft lokal', 'Kein Netzwerk nach Installation', 'Kein Senden'], facts: [['Laufzeit', 'whisper.cpp b5454 (ggml-org)'], ['Größe', 'Laufzeit 8,5 MiB · Modell 56,9 MiB'], ['Prüfung', 'SHA-256 je Datei, vor der Installation'], ['Plattform', 'Windows x64']], secondary: 'Deinstallieren' },
+      { id: 'ocr', name: 'Texterkennung (OCR)', icon: 'ph ph-scan', kind: 'official', short: 'Text aus Bildern lesen · Deutsch, Englisch', meta: 'Offiziell · Version 1.0.0', desc: 'Liest Text aus Bildern und Screenshots mit Tesseract. Sprachdaten für Deutsch und Englisch.', caps: ['Läuft lokal', 'Kein Senden'], facts: [['Quelle', 'tesseract-ocr/tessdata_fast'], ['Größe', 'deu 1,5 MiB · eng 3,9 MiB'], ['Prüfung', 'SHA-256 je Datei']], secondary: 'Deinstallieren' },
+      { id: 'snip', name: 'Textbausteine', icon: 'ph ph-lightning', kind: 'bundled', short: 'Eigene /-Befehle mit Vorlagentext', meta: 'Mitgeliefert', desc: 'Lege eigene Befehle wie /gruss an, die einen Text in den Entwurf einfügen. Eingebaut sind /shrug, /spoiler, /me, /code, /table, /location, /poll und /todo.', caps: ['Kein Netzwerk', 'Kein Senden'], facts: [['Quelle', 'In KoalaChat enthalten'], ['Limit', 'Bis zu 32 Bausteine']], secondary: 'Bausteine bearbeiten' },
+      { id: 'ai', name: 'KI-Assistent', icon: 'ph ph-sparkle', kind: 'bundled', short: 'Eigener Endpunkt: Ollama, LM Studio, OpenRouter …', meta: 'Mitgeliefert', desc: 'Verbinde einen OpenAI-kompatiblen Endpunkt. Fragen gehen nie in den Chat, Antworten bleiben im Panel, bis du sie übernimmst.', caps: ['Endpunkt deiner Wahl', 'Schlüssel im Tresor', 'Zustimmung je Chat'], facts: [['Vorlagen', 'Hermes Agent, Ollama, LM Studio, DeepSeek, OpenRouter, OpenAI, Mistral'], ['Lokal', 'Bedeutungssuche nur mit lokalem Endpunkt']], secondary: 'Endpunkte verwalten' }
+    ];
+    const setExt = (id, p) => this.setState(s => ({ ext: { ...s.ext, [id]: { ...s.ext[id], ...p } } }));
+    const dec = (e) => { const x = S.ext[e.id]; const sel = S.extSel === e.id; return { ...e, installed: x.i, installing: !!x.ins, notInstalled: !x.i && !x.ins, on: x.on, kindLabel: e.kind === 'official' ? 'Offiziell' : 'Mitgeliefert',
+      pick: () => this.setState({ extSel: e.id }), toggle: (ev) => { ev.stopPropagation(); setExt(e.id, { on: !x.on }); }, install: (ev) => { ev && ev.stopPropagation && ev.stopPropagation(); setExt(e.id, { ins: true }); setTimeout(() => setExt(e.id, { i: true, on: true, ins: false }), 1700); },
+      card: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', borderRadius: '10px', border: '1px solid ' + (sel ? 'var(--ac)' : 'var(--ln)'), background: sel ? 'var(--sel)' : 'transparent', cursor: 'pointer' },
+      sw: { width: '40px', height: '24px', borderRadius: '12px', border: '1px solid ' + (x.on ? 'var(--ac)' : 'var(--ln2)'), background: x.on ? 'var(--sel)' : 'transparent', position: 'relative', padding: 0, cursor: 'pointer', flex: 'none' },
+      knob: { position: 'absolute', top: '3px', left: x.on ? '19px' : '3px', width: '16px', height: '16px', borderRadius: '8px', background: x.on ? 'var(--act)' : 'var(--mu)', transition: 'left .15s' },
+      facts: e.facts.map(([k, v]) => ({ k, v })) }; };
+    const all = EXT.map(dec);
+    const tabs = [['installed', 'Installiert', all.filter(e => e.installed).length], ['official', 'Offiziell', all.filter(e => e.kind === 'official').length], ['own', 'Eigene', 0]];
+    const items = S.extTab === 'installed' ? all.filter(e => e.installed) : S.extTab === 'official' ? all.filter(e => e.kind === 'official') : [];
+    const sel = items.find(e => e.id === S.extSel) || items[0];
+    const setBoard = (id, label, v, page) => ({
+      id, label, href: '#' + id, vars: toVars(v), isDesign: page === 'design', isExt: page === 'ext',
+      isGeneric: ['notif', 'voice', 'sec', 'acc'].includes(page), isNotif: page === 'notif',
+      pageTitle: { notif: 'Benachrichtigungen', voice: 'Sprache & Video', sec: 'Sicherheit & Geräte', acc: 'Konten' }[page] || '',
+      sections: ['notif', 'voice', 'sec', 'acc'].includes(page) ? genPage(page, v) : [],
+      toast: { display: 'flex', gap: '12px', alignItems: 'flex-start', padding: '14px', borderRadius: '12px', background: v.pp, boxShadow: '0 0 0 1px ' + v.ln2 + ',0 12px 32px ' + v.shd, maxWidth: '380px', opacity: S.sg.prof === 'Ruhe' ? 0.45 : 1, transition: 'opacity .3s ease' },
+      toastBody: S.tg.banner ? 'Perfekt, danke dir! Ich bin bis 15 Uhr erreichbar.' : 'Neue Nachricht',
+      toastNote: S.sg.prof === 'Ruhe' ? 'Profil Ruhe: Es erscheint keine Benachrichtigung.' : S.sg.prof === 'Fokus' ? 'Profil Fokus: Nur Direktnachrichten und Erwähnungen.' : S.sg.prof === 'Erwähnungen' ? 'Profil Erwähnungen: Nur wenn du genannt wirst.' : 'Profil Alle: Jede neue Nachricht.',
+      badge: { position: 'absolute', top: '-6px', right: '-6px', minWidth: '18px', height: '18px', padding: '0 5px', borderRadius: '9px', background: v.ac, color: v.onac, fontSize: '11px', fontWeight: 600, lineHeight: '18px', textAlign: 'center', transform: S.tg.badge ? 'scale(1)' : 'scale(0)', transition: 'transform .3s cubic-bezier(.34,1.56,.64,1)' },
+      nav: [['Darstellung', 'ph ph-palette', 'design'], ['Benachrichtigungen', 'ph ph-bell', 'notif'], ['Sprache & Video', 'ph ph-microphone', 'voice'], ['Sicherheit & Geräte', 'ph ph-shield-check', 'sec'], ['Konten', 'ph ph-users', 'acc'], ['Erweiterungen & KI', 'ph ph-puzzle-piece', 'ext']].map(([name, icon, p]) => { const a = p === page; return { name, icon, style: { minHeight: '36px', display: 'flex', alignItems: 'center', gap: '10px', padding: '0 10px', borderRadius: '8px', background: a ? v.sel : 'transparent', color: a ? v.act : v.tx, fontWeight: a ? 500 : 400, cursor: 'pointer', transition: 'background-color .18s ease, color .18s ease' } }; }),
+      reset: () => this.setState({ ds: { theme: 'dark', accent: 0, style: 'bubbles', mine: 'accent', radius: 16, corners: 'tail', gap: 6, pad: 10, font: 'Inter', size: 15, bg: 'aurora', meta: 'in' } }),
+      groups: G,
+      pvFrame: { position: 'relative', flex: 1, borderRadius: '12px', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: pv.bg, border: '1px solid ' + pv.ln, color: pv.tx, fontFamily: FONTS[ds.font], fontSize: ds.size + 'px', lineHeight: 1.4, transition: 'background-color .3s ease, border-color .3s ease, color .3s ease' },
+      pvBg: { position: 'absolute', inset: 0, background: BG[ds.bg], transition: 'opacity .4s ease' },
+      pvGap: (ds.style === 'bubbles' ? ds.gap : ds.style === 'compact' ? 12 : 2) + 'px', pvMsgs, pvMuted: pv.mu, pvText: pv.tx, pvLine: pv.ln, pvBgSolid: pv.bg, pvFont: FONTS[ds.font], pvSize: ds.size + 'px', pvComposerR: Math.min(r, 14) + 'px', pvAccent: acc,
+      tabs: tabs.map(([k, name, count]) => ({ name, count, pick: () => this.setState({ extTab: k }), style: { minHeight: '36px', padding: '0 12px', display: 'flex', alignItems: 'center', gap: '6px', border: 0, borderBottom: '2px solid ' + (S.extTab === k ? v.ac : 'transparent'), background: 'transparent', color: S.extTab === k ? v.act : v.tx, font: '500 14px Inter,system-ui,sans-serif', cursor: 'pointer', marginBottom: '-1px' } })),
+      items, ownTab: S.extTab === 'own', hasSel: !!sel, sel: sel || {}
+    });
+    const flipT = (k) => () => this.setState(s => ({ tg: { ...s.tg, [k]: !s.tg[k] } }));
+    const setG = (k, val) => () => this.setState(s => ({ sg: { ...s.sg, [k]: val } }));
+    const genPage = (page, v) => {
+      const sw = (on) => ({ width: '40px', height: '24px', borderRadius: '12px', border: '1px solid ' + (on ? v.ac : v.ln2), background: on ? v.sel : 'transparent', position: 'relative', padding: 0, cursor: 'pointer', flex: 'none' });
+      const kn = (on) => ({ position: 'absolute', top: '3px', left: on ? '19px' : '3px', width: '16px', height: '16px', borderRadius: '8px', background: on ? v.act : v.mu, transition: 'left .15s' });
+      const T = (label, hint, key) => ({ label, hint, isToggle: true, on: S.tg[key], flip: flipT(key), sw: sw(S.tg[key]), knob: kn(S.tg[key]), weight: 400 });
+      const G = (label, hint, key, opts) => ({ label, hint, isSeg: true, weight: 400, opts: opts.map(o => { const sel = S.sg[key] === o; return { name: o, pick: setG(key, o), style: { minHeight: '28px', padding: '0 10px', borderRadius: '14px', border: '1px solid ' + (sel ? v.ac : v.ln), background: sel ? v.sel : 'transparent', color: sel ? v.act : v.tx, font: '500 13px Inter,system-ui,sans-serif', cursor: 'pointer', whiteSpace: 'nowrap' } }; }) });
+      const btn = { minHeight: '28px', padding: '0 12px', borderRadius: '8px', border: '1px solid ' + v.ac, background: 'transparent', color: v.act, font: '500 13px Inter,system-ui,sans-serif', cursor: 'pointer', whiteSpace: 'nowrap' };
+      const btn2 = { ...btn, border: '1px solid ' + v.ln, color: v.tx };
+      const chip = (kind) => ({ minHeight: '24px', padding: '0 10px', borderRadius: '12px', display: 'inline-flex', alignItems: 'center', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', border: '1px solid ' + (kind === 'ok' ? v.ok : kind === 'warn' ? v.wn : v.ln2), background: kind === 'ok' ? v.okbg : kind === 'warn' ? v.wnbg : 'transparent', color: kind === 'ok' ? v.ok : kind === 'warn' ? v.wn : v.mu });
+      const V = (label, hint, value, b, primary) => ({ label, hint, value, btn: b, btnStyle: primary ? btn : btn2, weight: 400 });
+      const I = (icon, label, hint, c, kind, b, primary) => ({ icon, label, hint, chip: c, chipStyle: chip(kind), btn: b, btnStyle: primary ? btn : btn2, weight: 500 });
+      const meter = { label: 'Pegel', hint: 'Sprich, um das Mikrofon zu testen', isMeter: true, weight: 400, bars: Array.from({ length: 12 }, (_, i) => ({ style: { width: '4px', height: '24px', borderRadius: '2px', background: v.ac, transformOrigin: 'bottom', animation: 'dvMeter 1s ease-in-out ' + (i * 0.07) + 's infinite' } })) };
+      if (page === 'notif') return [
+        { title: 'Profil', rows: [G('Benachrichtigungsprofil', 'Gilt für alle Chats ohne eigene Regel', 'prof', ['Alle', 'Erwähnungen', 'Fokus', 'Ruhe'])] },
+        { title: 'Anzeige und Ton', rows: [T('Ton abspielen', '', 'sound'), G('Ton', '', 'tone', ['Sanft', 'Klar']), T('Nachrichtenvorschau im Banner', 'Zeigt den Text statt „Neue Nachricht“', 'banner'), T('Zähler am Symbol in der Taskleiste', '', 'badge')] },
+        { title: 'Ruhezeiten', rows: [T('Nachts stumm', 'Gilt täglich', 'night'), V('Zeitraum', '', '22:00 bis 07:00', 'Ändern', false)] },
+        { title: 'Pro Chat', rows: [I('ph ph-users-three', 'Projektteam Herbst', 'Nur Erwähnungen', '', '', 'Ändern', false), I('ph ph-users-three', 'Familie Arslan', 'Alle Nachrichten', '', '', 'Ändern', false), I('ph ph-bell-slash', 'Laufgruppe Spree', 'Stumm bis morgen, 08:00', '', '', 'Aufheben', false)] }
+      ];
+      if (page === 'voice') return [
+        { title: 'Geräte', rows: [V('Mikrofon', 'Internes Mikrofon-Array', '', 'Testen', true), meter, V('Lautsprecher', 'Lautsprecher (Realtek)', '', 'Testton', false), V('Kamera', 'Integrierte Webcam', '', 'Vorschau', false)] },
+        { title: 'Anrufe', rows: [T('Rauschunterdrückung', '', 'nc'), T('Echounterdrückung', '', 'ec'), T('Eingehende Anrufe klingeln lassen', '', 'ring'), G('Videoqualität', 'Auto passt sich der Verbindung an', 'q', ['Auto', '720p', '1080p'])] },
+        { title: 'Gruppenanrufe', rows: [V('Verschlüsselte Gruppenanrufe', 'In Räumen mit bis zu acht Mitgliedern', 'Aktiv', '', false)] }
+      ];
+      if (page === 'sec') return [
+        { title: 'Dieses Gerät', rows: [I('ph ph-laptop', 'MacBook Pro · Berlin', 'Ohne Bestätigung kannst du ältere verschlüsselte Nachrichten nicht lesen', 'Nicht bestätigt', 'warn', 'Jetzt bestätigen', true)] },
+        { title: 'Schlüsselsicherung', rows: [I('ph ph-key', 'Sicherung aktiv', 'Zuletzt geprüft vor 3 Tagen', 'Aktiv', 'ok', 'Wiederherstellung testen', false), V('Recovery-Key', 'Bewahre ihn getrennt von diesem Gerät auf', '', 'Anzeigen', false)] },
+        { title: 'Meine Geräte', rows: [I('ph ph-desktop', 'Windows-PC · Zuhause', 'Zuletzt aktiv heute', 'Bestätigt', 'ok', 'Abmelden', false), I('ph ph-device-mobile', 'Pixel 9', 'Zuletzt aktiv vor 12 Tagen', 'Nicht bestätigt', 'warn', 'Abmelden', false)] },
+        { title: 'Privatsphäre', rows: [T('Lesebestätigungen senden', 'Gilt global statt pro Chat', 'readrec'), T('Schreibanzeige senden', '', 'typing'), T('Schlüssel an unbestätigte Geräte teilen', 'Bleibt mit dauerhafter Warnung sichtbar', 'share'), T('PIN-Sperre', 'Sperrt die App mit Strg+L', 'pin'), G('Automatisch sperren nach', '', 'lock', ['5 Min.', '15 Min.', '1 Std.'])] },
+        { title: 'Klartext', rows: [V('Unverschlüsselte Räume', 'Standardmäßig nur lesbar. Senden nur nach Freigabe je Raum.', 'Gesperrt', '', false)] }
+      ];
+      return [
+        { title: 'Angemeldete Konten', rows: [I('ph ph-user-circle', 'Timo · @timo:matrix.org', 'Synchronisiert · 4 ungelesen', 'Aktiv', 'ok', 'Abmelden', false), I('ph ph-user-circle', 'Zweitkonto · @timo:example.org', 'Pausiert', '', '', 'Aktivieren', false)] },
+        { title: 'Konto hinzufügen', rows: [V('Anmelden', 'Mit Passwort oder Single Sign-On', '', 'Konto hinzufügen', true), V('Noch kein Konto?', 'Wähle einen Server, lies seine Bedingungen und kehre hierher zurück', '', 'Konto erstellen', false)] },
+        { title: 'Speicher und Diagnose', rows: [V('Medien-Cache', 'Bilder, Videos und Dateien auf diesem Gerät', '184 MiB', 'Leeren', false), V('Diagnosebericht', 'Ohne Nachrichten, Namen und Schlüssel', '', 'Exportieren', false)] }
+      ];
+    };
+    const setBoards = [setBoard('2c', 'Einstellungen · Darstellung (dunkel, live)', Dv, 'design'), setBoard('2d', 'Einstellungen · Darstellung (hell, live)', Lv, 'design'), setBoard('2e', 'Einstellungen · Erweiterungen & KI (dunkel)', Dv, 'ext'), setBoard('2f', 'Einstellungen · Erweiterungen & KI (hell)', Lv, 'ext'), setBoard('2g', 'Einstellungen · Benachrichtigungen (dunkel, live)', Dv, 'notif'), setBoard('2h', 'Einstellungen · Benachrichtigungen (hell)', Lv, 'notif'), setBoard('2i', 'Einstellungen · Sprache & Video (dunkel)', Dv, 'voice'), setBoard('2j', 'Einstellungen · Sprache & Video (hell)', Lv, 'voice'), setBoard('2k', 'Einstellungen · Sicherheit & Geräte (dunkel)', Dv, 'sec'), setBoard('2l', 'Einstellungen · Sicherheit & Geräte (hell)', Lv, 'sec'), setBoard('2m', 'Einstellungen · Konten (dunkel)', Dv, 'acc'), setBoard('2n', 'Einstellungen · Konten (hell)', Lv, 'acc')];
+    const personBoard = (id, label, v) => { const b1 = { minHeight: '32px', padding: '0 14px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', font: '500 14px Inter,system-ui,sans-serif', cursor: 'pointer', whiteSpace: 'nowrap' }; const chip = (c, bg, fg) => ({ minHeight: '24px', padding: '0 10px', borderRadius: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px', alignSelf: 'flex-start', fontSize: '12px', fontWeight: 500, whiteSpace: 'nowrap', border: '1px solid ' + c, background: bg, color: fg }); return { id, label, href: '#' + id, vars: toVars(v), pri: { ...b1, border: '1px solid ' + v.ac, background: 'transparent', color: v.act }, sec: { ...b1, minHeight: '28px', padding: '0 12px', border: '1px solid ' + v.ln, background: 'transparent', color: v.tx }, ghost: { ...b1, alignSelf: 'flex-start', border: '1px solid transparent', background: 'transparent', color: v.er }, okChip: chip(v.ok, v.okbg, v.ok), warnChip: chip(v.wn, v.wnbg, v.wn), warnBox: { display: 'flex', gap: '14px', alignItems: 'center', padding: '14px 16px', borderRadius: '12px', border: '1px solid ' + v.wn, background: v.wnbg, color: v.wn }, warnBtn: { ...b1, minHeight: '28px', padding: '0 12px', border: '1px solid ' + v.wn, background: 'transparent', color: v.wn, flex: 'none' } }; };
+    const personBoards = [personBoard('2o', 'Personenseite · Gerätevertrauen, Anrufe (dunkel)', Dv), personBoard('2p', 'Personenseite (hell)', Lv)];
+    return { chatBoards, setBoards, personBoards };
+  }
+  renderVals() {
+    const DV = { bg:'#161826', pn:'#1d1f2e', tx:'#e9e9ed', mu:'#b2b6ca', ln:'#3f424d', ln2:'#595d6c', ac:'#9184d9', act:'#b5abfc', onac:'#161826', av:'#2b2741', wn:'#e8b95f', wnbg:'#2e2718', pp:'#232532', shd:'rgba(0,0,0,.65)', mb:'#423a6a', mbt:'#f5f4ff', sel:'#2b2741', hov:'#232532' , ok:'#7fcf9f', okbg:'#16301f', er:'#f2958c' };
+    const LV = { bg:'#f3f5fe', pn:'#e4e7f5', tx:'#292b31', mu:'#4b4f5e', ln:'#b2b6ca', ln2:'#9397ab', ac:'#5d5294', act:'#423a6a', onac:'#f5f4ff', av:'#d2cefd', wn:'#7a4a00', wnbg:'#fbefd5', pp:'#f3f5fe', shd:'rgba(41,43,49,.28)', mb:'#5d5294', mbt:'#f5f4ff', sel:'#d2cefd', hov:'#d9dcee' , ok:'#1f6b44', okbg:'#dff3e6', er:'#a3261b' };
+    return this.v2(DV, LV);
+  }
+}
+</script>
+</body>
+</html>

@@ -33,7 +33,7 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
-import { createMessageArticle, quickEmojis } from "./timeline-item";
+import { createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
 import { createVoicePlayer, createWaveform, formatVoiceTime, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
@@ -46,9 +46,12 @@ import {
 } from "./i18n";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
+import { createTrustChip, type TrustChip } from "./trust-chip";
+import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
+import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
-import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type View } from "./workspace";
+import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -82,6 +85,8 @@ function resolvePlatform(): Platform | undefined {
 const platform = resolvePlatform() as Platform;
 const formattedCache = new WeakMap<Message, string>();
 const notificationTracker = new NotificationTracker();
+let trustChip: TrustChip | undefined;
+let personPage: PersonPage | undefined;
 let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
@@ -113,6 +118,8 @@ let roomList: Conversation[] = [];
 let view: View = "recent";
 type ActivityFilter = "all" | "unread" | "invites" | "archived" | "bookmarks" | "inbox";
 let activityFilter: ActivityFilter = "all";
+/** Room-name filter field opened with Ctrl+K in list views. */
+let filterOpen = false;
 let directory: Contact[] = [];
 let directoryRequest = 0;
 let sidebarRevision = "";
@@ -515,6 +522,7 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
     sidebarRevision = "";
@@ -619,11 +627,6 @@ async function open(session: Session) {
   timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
     if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
   });
-  const trustNotice = element("device-trust-notice");
-  trustNotice.querySelector("button")!.onclick = () => {
-    element("open-settings").click();
-    document.querySelector<HTMLButtonElement>('[data-settings-page="devices"]')!.click();
-  };
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
       ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
@@ -687,6 +690,33 @@ async function open(session: Session) {
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector);
+  trustChip = createTrustChip({
+    connector: () => sessionConnector,
+    currentDevice: () => session.deviceId,
+    startVerification,
+    openDeviceSettings: () => {
+      openSettingsAt("devices");
+    },
+    restoreStrict: async () => {
+      state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
+      registry.setAllowUnverifiedDevices(false);
+      await persist();
+      render();
+    },
+    status,
+  });
+  personPage = bindPersonPage({
+    rooms: () => roomList,
+    connector: (accountId) => registry.connectorForAccount(accountId),
+    select: (roomId, accountId) => select(roomId, accountId),
+    call: (_room, kind) => element(kind === "audio" ? "start-audio-call" : "start-video-call").click(),
+    describe: (room) => {
+      const time = room.updatedAt > 0 ? formatDateTime(room.updatedAt) + " · " : "";
+      return time + roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text));
+    },
+    loadAvatar: (url) => loadAvatar(url),
+    status,
+  });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
@@ -1020,8 +1050,7 @@ async function open(session: Session) {
     }
   };
   element("open-room-recovery").onclick = () => {
-    element<HTMLButtonElement>("open-settings").click();
-    app.querySelector<HTMLButtonElement>('[data-settings-page="recovery"]')!.click();
+    openSettingsAt("recovery");
   };
   element("unlock-plaintext").onclick = async () => {
     const room = selected;
@@ -1044,12 +1073,6 @@ async function open(session: Session) {
     const rooms = plaintextRooms(owner.account, registry.primary.account).filter((id) => id !== room.id);
     (state.plaintextRoomsByAccount ??= {})[owner.account] = rooms;
     owner.setUnlockedPlaintextRooms(rooms);
-    await persist();
-    render();
-  };
-  element("restore-strict-devices").onclick = async () => {
-    state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
-    registry.setAllowUnverifiedDevices(false);
     await persist();
     render();
   };
@@ -1255,6 +1278,12 @@ async function open(session: Session) {
     } catch {
       status(t("panels.roomSaveFailed"));
     }
+  };
+  const heading = element("room-title").parentElement!;
+  const openPersonFromHead = () => { if (selected?.direct) personPage?.open(selected.direct, selected.accountId); };
+  heading.onclick = openPersonFromHead;
+  heading.onkeydown = (event) => {
+    if ((event.key === "Enter" || event.key === " ") && selected?.direct) { event.preventDefault(); openPersonFromHead(); }
   };
   element("start-audio-call").onclick = () => {
     if (!selected) return;
@@ -1619,23 +1648,20 @@ function bindWorkspace() {
     element<HTMLDialogElement>("settings").close();
     changeView("ai");
   };
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-    button.onclick = () => {
-      const next = button.dataset.view as View;
-      if (next !== view) changeView(next);
-    };
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-chip]")) {
+    button.onclick = () => selectChip(button.dataset.chip as ChatChip);
   }
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
-    button.onclick = () => {
-      activityFilter = button.dataset.activity as ActivityFilter;
-      const menu = element<HTMLDetailsElement>("activity-more");
-      if (menu.open && menu.contains(button)) menu.querySelector("summary")?.focus();
-      menu.open = false;
-      renderSidebar();
-    };
-  }
+  element("open-search").onclick = () => {
+    if (view === "search" || (view === "recent" && activityFilter === "bookmarks")) selectChip("all");
+    else changeView("search");
+  };
   const search = element<HTMLInputElement>("filter");
   search.onkeydown = (event) => {
+    if (event.key === "Escape" && filterOpen && !search.value) {
+      filterOpen = false;
+      renderSidebar();
+      return;
+    }
     if (view !== "search" || event.key !== "Enter" || event.isComposing || event.repeat) return;
     const first = element("history-search-results").querySelector<HTMLButtonElement>("button.search-result");
     if (first) { event.preventDefault(); first.click(); }
@@ -1672,10 +1698,28 @@ function bindWorkspace() {
     element<HTMLInputElement>("filter").focus();
   };
   element("ephemeral-ttl").onchange = updateComposerTimer;
+  const ttlChips = element("ttl-chips");
+  const showTtlChips = (open: boolean) => {
+    ttlChips.hidden = !open;
+    element("toggle-ephemeral").setAttribute("aria-expanded", String(open));
+  };
+  element("toggle-ephemeral").onclick = () => showTtlChips(ttlChips.hidden === true);
+  ttlChips.onclick = (event) => {
+    const chip = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-ttl]");
+    if (!chip) return;
+    const select = element<HTMLSelectElement>("ephemeral-ttl");
+    select.value = chip.dataset.ttl!;
+    select.dispatchEvent(new Event("change"));
+  };
+  element("composer-options").addEventListener("toggle", () => {
+    if (!element<HTMLDetailsElement>("composer-options").open) showTtlChips(false);
+  });
   element("composer-timer-state").onclick = () => {
     element<HTMLDetailsElement>("composer-options").open = true;
-    element<HTMLSelectElement>("ephemeral-ttl").focus();
+    showTtlChips(true);
+    ttlChips.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
+  bindFormatBar(element("format-bar"), element<HTMLTextAreaElement>("draft"), element<HTMLInputElement>("markdown"));
   for (const id of ["open-poll", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
     element(id).addEventListener("click", () => {
       const menu = element<HTMLDetailsElement>("composer-options");
@@ -1816,7 +1860,7 @@ function bindWorkspace() {
     lastActivityAt = Date.now();
     const menu = element<HTMLDetailsElement>("room-actions");
     if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
-    for (const id of ["composer-options", "activity-more"]) {
+    for (const id of ["composer-options"]) {
       const disclosure = element<HTMLDetailsElement>(id);
       if (event.target instanceof Node && !disclosure.contains(event.target)) disclosure.open = false;
     }
@@ -1832,7 +1876,7 @@ function bindWorkspace() {
   document.addEventListener("keydown", (event) => {
     lastActivityAt = Date.now();
     if (event.key === "Escape") {
-      for (const id of ["room-actions", "composer-options", "activity-more", "search-filters"]) {
+      for (const id of ["room-actions", "composer-options", "search-filters"]) {
         const disclosure = element<HTMLDetailsElement>(id);
         if (disclosure.open && disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
         disclosure.open = false;
@@ -1857,6 +1901,8 @@ function bindWorkspace() {
       lockApp();
     } else if (combo === shortcuts.filter) {
       event.preventDefault();
+      filterOpen = true;
+      renderSidebar();
       search.focus();
       search.select();
     } else if (combo === shortcuts.settings) {
@@ -1982,6 +2028,81 @@ function clearDirectory() {
   element("directory-status").hidden = true;
 }
 
+/** Which chip a view/filter pair belongs to; undefined for search, AI and bookmarks. */
+function activeChip(): ChatChip | undefined {
+  if (view === "direct" || view === "contacts") return "direct";
+  if (view === "group") return "group";
+  if (view !== "recent") return undefined;
+  if (activityFilter === "unread" || activityFilter === "inbox") return "unread";
+  if (activityFilter === "invites" || activityFilter === "archived") return activityFilter;
+  return activityFilter === "bookmarks" ? undefined : "all";
+}
+
+/** The chips map onto the existing views and activity filters, so every list keeps its logic. */
+function selectChip(chip: ChatChip) {
+  activityFilter = chip === "unread" || chip === "invites" || chip === "archived" ? chip : "all";
+  const next: View = chip === "direct" ? "direct" : chip === "group" ? "group" : "recent";
+  filterOpen = false;
+  if (next !== view) changeView(next);
+  else {
+    element<HTMLInputElement>("filter").value = "";
+    renderSidebar();
+  }
+}
+
+/** Second level under a chip: unread chats or the inbox, direct chats or contacts, search or bookmarks. */
+function chipSubviews(): Array<{ key: string; label: string; pressed: boolean; run: () => void }> {
+  const chip = activeChip();
+  if (chip === "unread") return [
+    { key: "unread", label: t("sidebar.chips.unreadChats"), pressed: activityFilter === "unread", run: () => { activityFilter = "unread"; renderSidebar(); } },
+    { key: "inbox", label: t("sidebar.inbox"), pressed: activityFilter === "inbox", run: () => { activityFilter = "inbox"; renderSidebar(); } },
+  ];
+  if (chip === "direct") return [
+    { key: "direct", label: t("sidebar.chips.directChats"), pressed: view === "direct", run: () => changeView("direct") },
+    { key: "contacts", label: t("sidebar.views.contacts"), pressed: view === "contacts", run: () => changeView("contacts") },
+  ];
+  if (view === "search" || (view === "recent" && activityFilter === "bookmarks")) return [
+    { key: "search", label: t("sidebar.chips.messages"), pressed: view === "search", run: () => changeView("search") },
+    { key: "bookmarks", label: t("sidebar.bookmarks"), pressed: view === "recent", run: () => { activityFilter = "bookmarks"; if (view !== "recent") changeView("recent"); else renderSidebar(); } },
+  ];
+  return [];
+}
+
+let chipSubviewsKey = "";
+function renderChipBar(term: string) {
+  const chip = activeChip();
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-chip]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.chip === chip));
+    const dot = button.querySelector<HTMLElement>(".chip-dot");
+    if (dot) {
+      const kind = button.dataset.chip;
+      dot.hidden = kind === chip || !(kind === "unread" ? roomList.some((room) => room.unread > 0 && !room.invited)
+        : kind === "invites" ? roomList.some((room) => room.invited) : false);
+    }
+  }
+  const searching = view === "search" || (view === "recent" && activityFilter === "bookmarks");
+  element("open-search").setAttribute("aria-pressed", String(searching));
+  const options = chipSubviews();
+  const bar = element("chip-subviews");
+  bar.hidden = !options.length;
+  const key = JSON.stringify([getLocale(), options.map((option) => [option.key, option.pressed])]);
+  if (key !== chipSubviewsKey) {
+    chipSubviewsKey = key;
+    bar.replaceChildren(...options.map((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = option.label;
+      button.dataset.subview = option.key;
+      button.setAttribute("aria-pressed", String(option.pressed));
+      button.onclick = option.run;
+      return button;
+    }));
+  }
+  // The text field shows where it is the main control (search, contacts, bookmarks) or on Ctrl+K.
+  const form = element("sidebar-search");
+  form.hidden = !(searching || view === "contacts" || view === "ai" || filterOpen || term);
+}
+
 function changeView(next: View) {
   view = next;
   state.view = next;
@@ -2013,7 +2134,7 @@ function renderOnboarding() {
   const ready = registry?.anyReady();
   const steps = [
     { id: "verify", done: ready && !connector.deviceNeedsVerification,
-      run: () => element("device-trust-notice").querySelector("button")!.click() },
+      run: () => trustChip?.open() },
     { id: "chat", done: roomList.some((room) => !room.invited),
       run: () => element("empty-compose").click() },
     { id: "palette", done: Boolean(state.onboarding?.palette),
@@ -2184,23 +2305,19 @@ function renderSidebar() {
   const searchView = view === "search";
   const inboxView = view === "recent" && activityFilter === "inbox";
   const bookmarksView = view === "recent" && activityFilter === "bookmarks";
-  element("section-title").textContent = viewNames[view];
+  element("section-title").textContent = view === "search" || bookmarksView ? viewNames.search : aiView ? viewNames.ai : t("sidebar.chatsTitle");
+  renderChipBar(term);
   const placeholder = aiView ? t("sidebar.filterAi") : searchView ? t("sidebar.filterSearch") : contactsView ? t("sidebar.filterContacts") :
     view === "group" ? t("sidebar.filterGroups") : t("sidebar.filterRooms");
   search.placeholder = placeholder;
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
-  element("activity-filters").hidden = view !== "recent";
   element("search-scope").hidden = !searchView;
   if (!searchView) element("search-active-filters").hidden = true;
   element("search-filters").hidden = !searchView;
   if (!searchView) element<HTMLDetailsElement>("search-filters").open = false;
   const aiPane = element("ai-threads-pane");
   aiPane.hidden = !aiView;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.view === view));
-    if (button.dataset.view === "ai") button.hidden = !aiView && !llmUi?.hasProfiles();
-  }
   if (aiView) {
     element("folder-filter").hidden = true;
     element("space-filter").hidden = true;
@@ -2245,12 +2362,6 @@ function renderSidebar() {
     }));
   }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
-  }
-  const extraView = element("activity-extra-label");
-  extraView.hidden = activityFilter !== "archived" && activityFilter !== "bookmarks" && !inboxView;
-  extraView.textContent = extraView.hidden ? "" : t(inboxView ? "sidebar.inbox" : activityFilter === "archived" ? "sidebar.archived" : "sidebar.bookmarks");
   element("history-search-results").hidden = !searchView && !bookmarksView && !inboxView;
   if (searchView) {
     renderHistorySearch(term);
@@ -2326,7 +2437,7 @@ function renderSidebar() {
     element("filter").focus();
   } };
   const createChat = (label: string) => ({ label, run: () => element("compose-room").click() });
-  const showAll = { label: t("sidebar.emptyActionShowAll"), run: () => document.querySelector<HTMLButtonElement>('[data-activity="all"]')?.click() };
+  const showAll = { label: t("sidebar.emptyActionShowAll"), run: () => selectChip("all") };
   if (term) showSidebarEmpty(t("sidebar.emptySearch"), "search", clearFilter);
   else if (contactsView) showSidebarEmpty(t("sidebar.emptyContacts"), "contacts", createChat(t("sidebar.emptyActionDirect")));
   else if (view === "group") showSidebarEmpty(t("sidebar.emptyGroups"), "group", createChat(t("sidebar.emptyActionGroup")));
@@ -2884,6 +2995,8 @@ function updatePreview() {
 }
 
 async function select(room: string, accountId?: string) {
+  // Opening a chat from anywhere (sidebar, palette, notification) leaves the person page.
+  personPage?.close(false);
   const owner = registry.connectorForRoom(room, accountId);
   const opening = room !== state.selected || owner.account !== state.selectedAccount;
   if (opening) {
@@ -3152,12 +3265,13 @@ function render() {
   selected = roomList.find((room) => room.id === state.selected &&
     (!state.selectedAccount || (room.accountId ?? registry.primary.account) === state.selectedAccount));
   const roomOwner = selected ? registry.connectorForRoom(selected.id, selected.accountId) : connector;
-  const trustNotice = element("device-trust-notice");
   const changedIdentity = roomOwner.changedIdentityIn(selected?.id);
-  const trustMessage = changedIdentity ? t("sidebar.deviceTrustIdentityChanged", { user: changedIdentity }) :
-    roomOwner.deviceNeedsVerification ? t("sidebar.deviceTrustNeedsVerify") : "";
-  if (trustNotice.firstElementChild!.textContent !== trustMessage) trustNotice.firstElementChild!.textContent = trustMessage;
-  trustNotice.hidden = !trustMessage;
+  trustChip?.update({
+    known: Boolean(fresh || roomOwner.deviceNeedsVerification || changedIdentity),
+    needsVerification: roomOwner.deviceNeedsVerification,
+    changedIdentity,
+    unverifiedMode: Boolean(fresh && state.preferences?.allowUnverifiedDevices),
+  });
   renderSidebar();
   const aiView = view === "ai";
   element("ai-workspace").hidden = !aiView;
@@ -3179,10 +3293,25 @@ function render() {
     return;
   }
   element("chat-head").hidden = !selected;
+  const trustHome = element(selected ? "trust-head-slot" : "trust-slot");
+  if (element("trust-wrap").parentElement !== trustHome) trustHome.append(element("trust-wrap"));
   element("chat-empty").hidden = Boolean(selected || (state.selected && !fresh));
   renderOnboarding();
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? t("sidebar.conversationsHeading");
+  const heading = element("room-title").parentElement!;
+  if (selected?.direct) {
+    heading.setAttribute("role", "button");
+    heading.tabIndex = 0;
+    heading.title = t("person.openProfile");
+  } else if (heading.hasAttribute("role")) {
+    heading.removeAttribute("role");
+    heading.removeAttribute("tabindex");
+    heading.removeAttribute("title");
+  }
+  personPage?.refresh();
+  const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");
+  if (draftPlaceholder() !== placeholder) element<HTMLTextAreaElement>("draft").placeholder = placeholder;
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
   element("toggle-ai-panel").hidden = !selected || Boolean(selected.invited) || !llmUi.hasProfiles();
   element("toggle-scratchpad").hidden = !selected || selected.invited || Boolean(selected.unencrypted);
@@ -3208,7 +3337,6 @@ function render() {
       selected.unsupportedEncryption ? t("chat.unknownEncryptionReadOnly") :
       selected.unencrypted ? t("chat.plaintextReadOnly") : t("chat.readOnly") :
       t("chat.cachedHistory") : "";
-  element("unverified-mode-warning").hidden = !(fresh && state.preferences?.allowUnverifiedDevices);
   const unencryptedWarning = element("unencrypted-room-warning");
   const showUnencryptedWarning = Boolean(fresh && selected && !selected.invited && selected.unencrypted);
   unencryptedWarning.hidden = !showUnencryptedWarning;
@@ -3435,6 +3563,7 @@ function renderMemberPanel() {
   directTools.hidden = !room.direct || !owner.ready;
   if (!directTools.hidden && room.direct) {
     const peerId = room.direct;
+    element("open-person").onclick = () => personPage?.open(peerId, room.accountId);
     const isIgnored = owner.ignoredUsers().includes(peerId);
     const ignoreBtn = element<HTMLButtonElement>("toggle-ignore-user");
     ignoreBtn.textContent = isIgnored ? t("panels.unignoreUser") : t("panels.ignoreUser");
@@ -3456,7 +3585,11 @@ function renderMemberPanel() {
   const roleLabel = { admin: t("panels.roleAdmin"), mod: t("panels.roleMod"), member: t("panels.roleMember") } as const;
   list.replaceChildren(...(room.members ?? []).map((member) => {
     const li = document.createElement("li");
-    const info = document.createElement("div");
+    const info = document.createElement("button");
+    info.type = "button";
+    info.className = "member-open";
+    info.title = t("person.openProfile");
+    info.onclick = () => personPage?.open(member.userId, room.accountId);
     const strong = document.createElement("strong");
     strong.textContent = member.displayName;
     const idSpan = document.createElement("span");
@@ -3765,12 +3898,22 @@ function syncVoiceRecorderUi() {
   }
 }
 
+function draftPlaceholder() {
+  return element<HTMLTextAreaElement>("draft").placeholder;
+}
+
 function updateComposerTimer() {
   const timer = element<HTMLSelectElement>("ephemeral-ttl");
   const state = element("composer-timer-state");
   state.hidden = timer.value === "0";
   const label = timer.selectedOptions[0]?.textContent ?? "";
   if (state.textContent !== label) state.textContent = label;
+  const current = timer.value === "0" ? t("composer.ephemeralOff") : label;
+  const value = element("ephemeral-current");
+  if (value.textContent !== current) value.textContent = current;
+  for (const chip of element("ttl-chips").querySelectorAll<HTMLButtonElement>("[data-ttl]")) {
+    chip.setAttribute("aria-pressed", String(chip.dataset.ttl === timer.value));
+  }
 }
 
 function updateControls() {
@@ -3880,6 +4023,7 @@ function updateControls() {
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;
+  renderPendingSend(current?.pending, sending);
   element<HTMLButtonElement>("send-split").disabled = sending || !room?.canSend || Boolean(current?.pending);
   element("send-split").hidden = !allowFile;
   element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending || room?.unencrypted);
@@ -4113,6 +4257,53 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
   }
 }
 
+/**
+ * The message being sent as an own bubble under the timeline: a spinning ring while it goes out,
+ * red with "Erneut senden" when it failed. The draft keeps the text until the server accepted it.
+ */
+function renderPendingSend(pending: Operation | undefined, sending: boolean) {
+  const node = element("pending-send");
+  const show = Boolean(pending && !pending.editOf);
+  node.hidden = !show;
+  if (!pending || !show) {
+    node.replaceChildren();
+    delete node.dataset.key;
+    return;
+  }
+  const failed = !sending;
+  const key = JSON.stringify([pending.id, failed]);
+  if (node.dataset.key === key) return;
+  node.dataset.key = key;
+  node.dataset.state = failed ? "failed" : "sending";
+  const bubble = document.createElement("article");
+  bubble.className = "outgoing pending-bubble";
+  const body = document.createElement("div");
+  body.className = "pending-body";
+  body.textContent = pending.asFile ? pending.caption || t("composer.sendFile") : pending.text;
+  const foot = document.createElement("span");
+  foot.className = "message-foot";
+  foot.dataset.state = failed ? "failed" : "sending";
+  if (failed) {
+    const warn = document.createElement("span");
+    warn.className = "foot-warning";
+    warn.textContent = t("timeline.notSent");
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "foot-retry";
+    retry.textContent = t("timeline.resend");
+    retry.onclick = () => element<HTMLButtonElement>("retry").click();
+    foot.append(warn, retry);
+  } else {
+    const label = document.createElement("span");
+    label.className = "sr-only";
+    label.textContent = t("timeline.stateSending");
+    foot.append(label, sendStateIcon());
+  }
+  body.append(foot);
+  bubble.append(body);
+  node.replaceChildren(bubble);
+}
+
 function decorateCode(parent: HTMLElement) {
   for (const code of parent.querySelectorAll<HTMLElement>("pre > code")) {
     const pre = code.parentElement;
@@ -4257,6 +4448,11 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     openExternalLink: (url) => {
       void platform.openLink(url).catch(() => status(t("chat.openLinkFailed")));
     },
+    member: (targetRoom, userId) => {
+      const info = roomList.find((r) => r.id === targetRoom)?.members?.find((m) => m.userId === userId);
+      return info ? { name: info.displayName || userId, avatarUrl: info.avatarUrl } : undefined;
+    },
+    loadAvatar: (url) => loadAvatar(url, accountId),
   }, room, message, quoted, grouped);
 }
 

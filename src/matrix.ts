@@ -320,6 +320,39 @@ export class MatrixConnector implements ChatProvider {
     }));
   }
 
+  /** Trust state and devices of another user (person page). Only what the crypto store knows. */
+  async personTrust(userId: string): Promise<{
+    verified: boolean; changed: boolean; known: boolean;
+    devices: Array<{ id: string; name: string; verified: boolean }>;
+  }> {
+    const crypto = this.client.getCrypto();
+    if (!crypto) return { verified: false, changed: false, known: false, devices: [] };
+    const [status, info] = await Promise.all([
+      crypto.getUserVerificationStatus(userId),
+      crypto.getUserDeviceInfo([userId], true),
+    ]);
+    const devices = await Promise.all(Array.from(info.get(userId)?.values() ?? []).map(async (device) => {
+      const trust = await crypto.getDeviceVerificationStatus(userId, device.deviceId);
+      return { id: device.deviceId, name: device.displayName ?? "", verified: Boolean(trust?.isVerified()) };
+    }));
+    return {
+      verified: status.isCrossSigningVerified(),
+      changed: status.needsUserApproval || (status.wasCrossSigningVerified() && !status.isCrossSigningVerified()),
+      known: devices.length > 0 || status.isCrossSigningVerified(),
+      devices,
+    };
+  }
+
+  /** Accepts a changed identity of another user after the owner saw the warning. */
+  async acceptIdentity(userId: string): Promise<void> {
+    const crypto = this.client.getCrypto();
+    if (!crypto) return;
+    const status = await crypto.getUserVerificationStatus(userId);
+    if (status.wasCrossSigningVerified() && !status.isCrossSigningVerified()) await crypto.withdrawVerificationRequirement(userId);
+    else if (status.needsUserApproval) await crypto.pinCurrentUserIdentity(userId);
+    this.changedIdentities.delete(userId);
+  }
+
   async renameDevice(id: string, name: string): Promise<void> {
     const displayName = name.trim();
     if (!displayName || displayName.length > 128) throw new Error(t("errors.invalidDeviceName"));

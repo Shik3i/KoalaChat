@@ -29,7 +29,7 @@ test("Desktop OCR installs official language models and recognizes a selected im
     await page.locator("#password").fill(account + "-koalachat-lab");
     await page.locator("#login-form button[type=submit], #login-form button:not([type])").click();
     await page.locator("#open-settings").click();
-    await page.getByRole("button", { name: "Geräte", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.getByRole("button", { name: "Geräteidentität einrichten", exact: true }).click();
     const identity = page.locator("#identity-status");
     const password = page.getByLabel("Passwort zur Einrichtung");
@@ -41,6 +41,9 @@ test("Desktop OCR installs official language models and recognizes a selected im
     await expect(identity).toContainText("Geräteidentität eingerichtet.");
     await page.locator('[data-settings-page="extensions"]').click();
     await expect(page.locator("#ocr-workbench")).toBeHidden();
+    await page.locator('[data-ext-tab="official"]').click();
+    await page.locator('[data-ext-card="ocr"] .ext-card-pick').click();
+    await expect(page.locator('[data-ext-card="ocr"]')).toContainText("Offiziell");
     await page.locator("#ocr-install").click();
     await expect(page.locator("#ocr-toggle")).toBeVisible({ timeout: 90_000 });
     await expect(page.locator("#ocr-workbench")).toBeHidden();
@@ -99,7 +102,10 @@ test("Desktop OCR installs official language models and recognizes a selected im
     await page.keyboard.press("Escape");
     await page.locator("#open-settings").click();
     await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="ocr"] .ext-card-pick').click();
+    await expect(page.locator('[data-ext-switch="ocr"]').first()).toHaveAttribute("aria-checked", "true");
     await page.locator("#ocr-toggle").click();
+    await expect(page.locator('[data-ext-switch="ocr"]').first()).toHaveAttribute("aria-checked", "false");
     await expect(page.locator("#ocr-result")).toHaveValue("");
     await expect(page.locator("#ocr-workbench")).toBeHidden();
     await page.locator("#ocr-uninstall").click();

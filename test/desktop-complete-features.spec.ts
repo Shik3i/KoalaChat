@@ -123,8 +123,9 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     await page.locator("#pref-language").selectOption("de");
     await expect(page.locator("#settings-title")).toHaveText("Einstellungen");
     await expect(page.locator("#sync")).toHaveText("Verbunden");
+    // Settings apply immediately: closing keeps the chosen language.
     await page.keyboard.press("Escape");
-    await expect(page.locator("#sync")).toHaveText("Connected");
+    await expect(page.locator("#sync")).toHaveText("Verbunden");
 
     // Compact window with 125 % zoom: header, search and both footer actions stay reachable,
     // the settings search keeps the full row and extension status lines follow the language.
@@ -140,16 +141,15 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const dialog = rect("#settings");
-      const cancel = rect(".settings-footer form button");
       return {
         dialog: { top: dialog.top, bottom: dialog.bottom, width: dialog.width },
-        apply: rect("#settings-save"), cancel, head: rect("#settings > .dialog-head"), search: rect("#settings-search"),
+        close: rect("#settings-close"), footer: rect(".settings-footer"), head: rect("#settings > .dialog-head"), search: rect("#settings-search"),
         viewport: window.innerHeight,
         rangeAppearance: getComputedStyle(document.querySelector("#pref-call-volume")!).appearance,
       };
     });
     expect(geometry.dialog.bottom).toBeLessThanOrEqual(geometry.viewport + 0.5);
-    for (const control of [geometry.apply, geometry.cancel]) {
+    for (const control of [geometry.close, geometry.footer]) {
       expect(control.top).toBeGreaterThanOrEqual(geometry.dialog.top);
       expect(control.bottom).toBeLessThanOrEqual(geometry.dialog.bottom + 0.5);
     }
@@ -157,8 +157,9 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     expect(geometry.search.width).toBeGreaterThan(geometry.dialog.width * 0.8);
     expect(geometry.rangeAppearance).toBe("none");
     await page.locator('[data-settings-page="extensions"]').click();
-    await expect(page.locator("#ocr-status")).not.toContainText("noch nicht");
-    await expect(page.locator("#whisper-status")).not.toContainText("noch nicht");
+    // German stays active (settings apply immediately), so no English status line may remain.
+    await expect(page.locator("#ocr-status")).not.toContainText("not installed");
+    await expect(page.locator("#whisper-status")).not.toContainText("not installed");
     await page.locator("#settings-search").focus();
     await page.keyboard.press("Tab");
     await expect(page.locator("#settings-search")).not.toBeFocused();
@@ -196,7 +197,7 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     await expect(page.locator("#shortcut-palette")).toBeHidden();
     await page.locator("#shortcut-options > summary").click();
     await page.locator("#shortcut-palette").press("Control+Shift+P");
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await expect(page.locator("#settings-title")).toBeHidden();
     await page.keyboard.press("Control+Shift+P");
     await expect(page.locator("#command-palette")).toBeVisible();
@@ -489,8 +490,8 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#timeline .location-card")).toContainText("52.52, 13.40");
     await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Lesezeichen setzen" }).click();
-    await page.locator("#activity-more > summary").click();
-    await page.getByRole("button", { name: "Lesezeichen", exact: true }).click();
+    await page.locator("#open-search").click();
+    await page.locator('#chip-subviews [data-subview="bookmarks"]').click();
     await expect(page.locator("#history-search-results")).toContainText("example.org/spec");
     await page.getByRole("button", { name: "Alle", exact: true }).click();
 
@@ -513,17 +514,17 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#media-list")).toContainText("https://example.org/spec");
     await page.locator("#close-media").click();
 
-    await page.locator("#activity-more > summary").click();
-    await page.locator('[data-activity="inbox"]').click();
+    await page.locator('[data-chip="unread"]').click();
+    await page.locator('#chip-subviews [data-subview="inbox"]').click();
     await expect(page.locator(".inbox-row")).toContainText("Erwähnung");
     await expect(page.locator(".inbox-row")).toContainText("Siehe https://example.org/spec");
     await page.locator(".inbox-row").getByRole("button", { name: /Als erledigt markieren/ }).click();
     await expect(page.locator(".inbox-row")).toHaveCount(0);
     await expect(page.locator("#sidebar-empty")).toContainText("Keine neuen Einträge");
-    await page.locator('[data-activity="all"]').click();
+    await page.locator('[data-chip="all"]').click();
 
     // 3. Search date filters
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+    await page.locator("#open-search").click();
     await expect(page.locator("#filter")).toBeFocused();
     await expect(page.locator("#search-date-from")).toBeHidden();
     await page.locator("#search-filters > summary").click();
@@ -548,7 +549,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.locator("#filter").press("Enter");
     await expect(page.locator("#timeline article:focus")).toContainText("Berlin");
     await expect(page.locator("#filter")).toHaveValue("Berlin");
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
 
     // 4. Moderator redaction of Bob's message
     await page.locator("#timeline article", { hasText: "Standort: Berlin" }).click({ button: "right" });
@@ -592,7 +593,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
 
     // 8. Settings diagnostics + media cache + keyboard shortcuts reference
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Bedienung", exact: true }).click();
+    await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
     await expect(page.locator("#settings-behavior")).toContainText("Tastenkürzel-Übersicht");
     await page.locator("#behavior-advanced > summary").click();
     await page.locator('[data-notification-profile="focus"]').click();
@@ -605,7 +606,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#pref-quiet-hours")).toBeChecked();
     await page.locator("#clear-media-cache").click();
     await expect(page.locator("#settings-status")).toContainText("Medien-Cache geleert.");
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#copy-diagnostics").click();
     await expect(page.locator("#settings-status")).toContainText("Diagnosebericht kopiert.");
 

@@ -309,6 +309,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator('[data-view="ai"]')).toBeHidden();
     await page.locator("#open-settings").click();
     await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="ai"] .ext-card-pick').click();
     await page.locator("#settings-open-ai").click();
     await page.locator("#open-llm-settings").click();
     await page.locator("#llm-name").fill("Mein Hermes");
@@ -336,13 +337,13 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#ai-threads-pane")).toContainText("(Zweig)");
 
     // 2. Enable unverified device mode + set PIN lock in Settings
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#pref-allow-unverified").check();
     await page.locator("#lock-pin-input").fill("1234");
     await page.locator("#save-lock-pin").click();
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();
 
     // 3. Encrypted room: TL;DR summary, Shared @ki Host, E2EE Checklist, E2EE Scratchpad, and Image Editor
@@ -414,11 +415,11 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     expect(embeddedInputs.some((text) => text.includes("Hier ist die Antwort"))).toBe(true);
     expect(embeddedInputs.some((text) => text.includes("Release auf Freitag") || text.includes("Hallo Hermes"))).toBe(false);
     await page.locator("#close-ai-panel").click();
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+    await page.locator("#open-search").click();
     await page.locator("#filter").fill("Wochenende");
     await expect(page.locator("#history-search-results .semantic-result")).toContainText("Hier ist die Antwort", { timeout: 15_000 });
     await page.locator("#filter").fill("");
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
     await page.locator(`#rooms [data-room-id="${encRoom}"]`).click();
 
     // Voice note speed + local Whisper transcription + encrypted inline video
@@ -520,7 +521,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#llm-profile-form button.primary").click();
     await expect(page.locator("#llm-settings-status")).toContainText("verschlüsselt gespeichert");
     await page.keyboard.press("Escape");
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
     await page.locator("#timeline .voice-transcribe").click();
     const message = await page.locator("#confirm-dialog[open] #confirm-dialog-message").textContent({ timeout: 15_000 }) ?? "";
     await answerConfirm(page, false);

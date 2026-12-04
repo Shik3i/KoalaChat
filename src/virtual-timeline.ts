@@ -290,6 +290,9 @@ export class VirtualTimeline {
         insertBefore = node.nextElementSibling;
       }
     }
+    const newest = this.messages.length ? this.nodes.get(this.messages[this.messages.length - 1].id)?.node : undefined;
+    for (const node of this.scroller.querySelectorAll(":scope > .timeline-row.newest")) if (node !== newest) node.classList.remove("newest");
+    newest?.classList.add("newest");
     this.updated();
   }
 }

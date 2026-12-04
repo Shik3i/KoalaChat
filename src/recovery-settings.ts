@@ -117,7 +117,7 @@ export function bindRecoverySettings(connector: MatrixConnector) {
   };
   dialog.addEventListener("close", clear);
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]")) {
-    if (button.dataset.settingsPage !== "recovery") button.addEventListener("click", clear);
+    if (button.dataset.settingsPage !== "security") button.addEventListener("click", clear);
   }
   return () => void refresh();
 }

@@ -34,8 +34,12 @@ const fixtures = Object.fromEntries([0, ...sizes].map((size) => [roomId(size), {
         formatted_body: `<p>${body}</p><pre><code class="language-javascript">const row = ${index};</code></pre>`,
       }),
       ...(index === size - 1 ? { "m.relates_to": { "m.in_reply_to": { event_id: `$benchmark-${size}-20` } } } : {}),
-    }, undefined, author);
+    }, undefined, index >= size - 3 && index < size - 1 ? user : author);
   }) },
+  // The author read the newest own message: shows the read marker and the double check.
+  ...(size ? { ephemeral: { events: [{ type: "m.receipt", content: {
+    [`$benchmark-${size}-${size - 2}`]: { "m.read": { [author]: { ts: timestamp + size * 6000 } } },
+  } }] } } : {}),
 }]));
 const cors = {
   "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type",
@@ -116,6 +120,7 @@ try {
   // One local AI profile so the assistant panel and its controls can be captured.
   await page.locator("#open-settings").click();
   await page.locator('[data-settings-page="extensions"]').click();
+  await page.locator('[data-ext-card="ai"] .ext-card-pick').click();
   await page.locator("#settings-open-ai").click();
   await page.locator("#open-llm-settings").click();
   await page.locator('[data-llm-preset="ollama"]').click();
@@ -125,17 +130,31 @@ try {
   await page.locator("#llm-profile-form button.primary").click();
   await page.locator("#llm-settings-status").getByText(/gespeichert/u).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+  await page.locator('[data-chip="all"]').click();
   for (mode of ["dark", "light"]) {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
     await shot("workspace");
+    // Appearance options: neutral own bubble, time and checks next to the bubble.
+    await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "neutral", meta: "out" }); });
+    await shot("workspace-neutral-outside");
+    await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "accent", meta: "in" }); });
+    await page.locator("#composer-options > summary").click();
+    await page.locator("#toggle-ephemeral").click();
+    await shot("composer-menu");
+    await page.keyboard.press("Escape");
+    await page.locator("#composer-options").evaluate((menu) => { menu.open = false; });
     const message = page.locator("#timeline article").last();
     await message.hover();
     await shot("message-actions");
     await message.click({ button: "right" });
     await shot("context-menu");
     await page.keyboard.press("Escape");
+    if (await page.locator("#trust-chip").isVisible()) {
+      await page.locator("#trust-chip").click();
+      await shot("trust-popover");
+      await page.keyboard.press("Escape");
+    }
     await page.locator("#room-actions > summary").click();
     await shot("room-actions");
     await page.locator("#leave").click();
@@ -147,23 +166,40 @@ try {
     await page.keyboard.press("Escape");
     await page.locator("#open-settings").click();
     await shot("settings");
+    await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="whisper"] .ext-card-pick, [data-ext-card="qr-code"] .ext-card-pick').first().click();
+    await shot("settings-extensions");
+    await page.locator('[data-ext-tab="official"]').click();
+    await shot("settings-extensions-official");
+    await page.locator('[data-ext-tab="installed"]').click();
+    await page.locator('[data-settings-page="security"]').click();
+    await shot("settings-security");
+    await page.locator('[data-settings-page="appearance"]').click();
     await page.keyboard.press("Escape");
     // Closing settings re-applies the saved scheme; set the captured one again.
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
+    await page.locator("#toggle-members").click();
+    await page.locator("#member-list .member-open", { hasText: "Author" }).click();
+    await page.locator("#person-devices-status").filter({ hasNotText: "…" }).waitFor();
+    await shot("person");
+    await page.keyboard.press("Escape");
+    await page.locator("#close-members").click();
     await page.locator("#toggle-ai-panel").click();
     await page.locator("#ai-panel-input").fill("Was ist hier noch offen?");
     await page.locator("#ai-panel-ask").click();
     await page.locator("#ai-panel-entries .ai-panel-actions").last().waitFor();
     await shot("ai-panel");
     await page.locator("#close-ai-panel").click();
+    // The conversation widens again (340 ms); its layout scroll would hide a tooltip right away.
+    await page.waitForTimeout(450);
     await page.locator("#compose-room").hover();
     await page.locator("#koala-tooltip.visible").waitFor();
     await shot("tooltip");
     await page.mouse.move(640, 400);
-    await page.locator('[data-activity="invites"]').click();
+    await page.locator('[data-chip="invites"]').click();
     await page.locator("#sidebar-empty-action").waitFor();
     await shot("empty-state");
-    await page.locator('[data-activity="all"]').click();
+    await page.locator('[data-chip="all"]').click();
   }
   console.log(`UI snapshots written to ${outDir}`);
 } finally {

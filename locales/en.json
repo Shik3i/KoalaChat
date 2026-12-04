@@ -176,7 +176,19 @@
     "emptyActionGroup": "Create a group",
     "emptyActionCreate": "Start a conversation",
     "emptyActionResetFilters": "Reset search filters",
-    "emptyActionSemantic": "Set up meaning search"
+    "emptyActionSemantic": "Set up meaning search",
+    "chatsTitle": "Chats",
+    "chips": {
+      "all": "All",
+      "unread": "Unread",
+      "direct": "Direct",
+      "group": "Groups",
+      "invites": "Invites",
+      "archived": "Archive",
+      "unreadChats": "Chats",
+      "directChats": "Chats",
+      "messages": "Messages"
+    }
   },
   "chat": {
     "roomNotificationEffective": "Current mode: {mode}",
@@ -413,7 +425,21 @@
     "discard": "Discard",
     "emojiPickerAria": "Choose emoji",
     "fileQueueAria": "File transfers",
-    "kbBadge": "{kb} KB"
+    "kbBadge": "{kb} KB",
+    "format": {
+      "toolbar": "Formatting",
+      "bold": "Bold (Ctrl+B)",
+      "italic": "Italic (Ctrl+I)",
+      "strike": "Strikethrough",
+      "spoiler": "Spoiler",
+      "code": "Code (Ctrl+E)",
+      "codeblock": "Code block",
+      "list": "List",
+      "quote": "Quote",
+      "link": "Link"
+    },
+    "placeholderRoom": "Message {room} … (/ for commands, @ for mentions)",
+    "ephemeralOff": "Off"
   },
   "timeline": {
     "edited": "Edited",
@@ -458,8 +484,6 @@
     "transcriptionFailed": "Transcription failed.",
     "playVideo": "Play video",
     "threadChip": "Thread ({count})",
-    "readBySingle": "✓✓ Read",
-    "readByMulti": "✓✓ Read · {count}",
     "readByTitle": "Read by {names}",
     "react": "React",
     "reply": "Reply",
@@ -486,7 +510,12 @@
     "codeLines_other": "{lang} · {count} lines",
     "copyCode": "Copy code",
     "reactionFailed": "Could not send reaction.",
-    "transcribeShort": "Transcript"
+    "transcribeShort": "Transcript",
+    "stateSent": "Sent",
+    "stateRead": "Read",
+    "stateSending": "Sending …",
+    "notSent": "Not sent",
+    "resend": "Send again"
   },
   "panels": {
     "membersTitle": "Members & room",
@@ -1017,7 +1046,28 @@
     "removeProfile": "Remove local profile data",
     "confirmRemoveProfile": "Delete local profile data from this device and sign out? Drafts, cached history, and local room keys will be erased.",
     "removeProfileFailed": "Could not remove profile data. Check connection and local storage.",
-    "localSessionRemoveFailed": "Could not remove local session."
+    "localSessionRemoveFailed": "Could not remove local session.",
+    "groups": {
+      "appearance": "Appearance",
+      "behavior": "Notifications",
+      "calls": "Voice & video",
+      "security": "Security & devices",
+      "account": "Accounts",
+      "extensions": "Extensions & AI"
+    },
+    "appliesImmediately": "Changes apply immediately.",
+    "saved": "Saved.",
+    "ownBubble": "Own bubble",
+    "ownBubbleAccent": "Accent",
+    "ownBubbleNeutral": "Neutral",
+    "metaPlacement": "Time and checks",
+    "metaIn": "Inside the bubble",
+    "metaOut": "Outside",
+    "thisDevice": "This device",
+    "thisDeviceChecking": "Checking …",
+    "thisDeviceVerified": "Verified",
+    "thisDeviceUnverified": "Not verified",
+    "thisDeviceId": "Device ID {id}"
   },
   "devices": {
     "identityTitle": "Device identity",
@@ -1344,7 +1394,80 @@
     "desktopOnly": "This only works in the desktop app.",
     "linkBlocked": "Only http and https links can be opened.",
     "confirmOpenLink": "Open this link in the browser?\n\n{url}",
-    "openLink": "Open"
+    "openLink": "Open",
+    "tabInstalled": "Installed",
+    "tabOfficial": "Official",
+    "tabOwn": "Your own",
+    "search": "Search extensions",
+    "noMatch": "No extension matches.",
+    "ownTitle": "Load your own extension from a file",
+    "ownText": "Before enabling it you would see its origin, checksum and rights. Your own extensions stay unavailable until the rights boundary has been reviewed.",
+    "ownChoose": "Choose file",
+    "kindOfficial": "Official",
+    "kindBundled": "Bundled",
+    "version": "Version {version}",
+    "platformWindows": "Windows x64",
+    "sizeMib": "{size} MiB",
+    "loading": "Loading …",
+    "installShort": "Install",
+    "switchLabel": "Enable {name}",
+    "rightsTitle": "Rights",
+    "originTitle": "Origin and verification",
+    "rights": {
+      "no-network": "No network",
+      "no-send": "No sending",
+      "no-keys": "No keys",
+      "local": "Runs locally",
+      "no-network-after-install": "No network after install",
+      "own-endpoint": "Endpoint of your choice",
+      "key-vault": "Key in the vault",
+      "consent-per-chat": "Consent per chat"
+    },
+    "hooks": {
+      "messageMenu": "Message menu",
+      "paste": "Paste",
+      "palette": "Command palette"
+    },
+    "facts": {
+      "source": "Source",
+      "included": "Included in KoalaChat",
+      "hooks": "Hooks",
+      "processing": "Processing",
+      "local": "Locally on this device",
+      "runtime": "Runtime",
+      "size": "Size",
+      "runtimePart": "Runtime",
+      "modelPart": "Model",
+      "check": "Verification",
+      "checkBeforeInstall": "SHA-256 per file, before installing",
+      "checkEachFile": "SHA-256 per file",
+      "platform": "Platform",
+      "storage": "Stored in",
+      "storageProfile": "Settings of this profile",
+      "templates": "Templates",
+      "localOnly": "Local only",
+      "semanticLocal": "Semantic search only with a local endpoint"
+    },
+    "cards": {
+      "whisper": {
+        "short": "Transcribe voice messages locally",
+        "description": "Turns voice messages into text on this computer. The audio never leaves the device."
+      },
+      "ocr": {
+        "short": "Read text from images · German, English",
+        "description": "Reads text from images and screenshots with Tesseract. Language data for German and English."
+      },
+      "snippets": {
+        "name": "Text snippets",
+        "short": "Your own / commands with template text",
+        "description": "Create your own commands such as /greet that insert text into the draft. The built-in commands are listed below."
+      },
+      "ai": {
+        "name": "AI assistant",
+        "short": "Your own endpoint: Ollama, LM Studio, OpenRouter …",
+        "description": "Connect an OpenAI-compatible endpoint. Questions never go into the chat; answers stay in the panel until you take them over."
+      }
+    }
   },
   "vault": {
     "title": "Private profile vault",
@@ -1470,7 +1593,8 @@
     "commandCreateHint": "Enter text or a link, copy or save the code",
     "commandRead": "Read QR code from clipboard",
     "commandReadHint": "Copy a screenshot with a QR code, then read it here",
-    "inputPlaceholder": "Text or link"
+    "inputPlaceholder": "Text or link",
+    "summary": "Create QR codes and read them from images"
   },
   "smart": {
     "suggestLabel": "Suggestions:",
@@ -1504,5 +1628,61 @@
     "sensitivityHigh": "High (borderline too)",
     "veil": "Hidden: {topic} · Show",
     "veilAria": "Message about {topic} hidden. Show"
+  },
+  "trust": {
+    "chipUnverified": "Device not verified",
+    "chipVerifying": "Verifying …",
+    "chipVerified": "Device verified",
+    "chipIdentity": "Identity changed",
+    "chipUnverifiedMode": "Unverified devices allowed",
+    "unverifiedTitle": "This device is not verified yet",
+    "unverifiedText": "Verify it so you can read older encrypted messages.",
+    "verifyingText": "Finish the verification in the dialog. Afterwards this device receives room keys.",
+    "verifyNow": "Verify now",
+    "remindLater": "Remind me later",
+    "methodsTitle": "How do you want to verify?",
+    "methodsText": "With another signed-in device (QR code or emoji comparison) or with your recovery key.",
+    "loadingDevices": "Loading devices …",
+    "noOtherDevices": "No other device is signed in. Use your recovery key.",
+    "devicesFailed": "Could not load devices.",
+    "verifyWithDevice": "Verify with this",
+    "recoveryLabel": "Recovery key or passphrase",
+    "verifyWithKey": "Verify with key",
+    "restored": "Device verified. Older messages are being decrypted.",
+    "restoreFailed": "Recovery failed.",
+    "back": "Back",
+    "openSettings": "In settings",
+    "identityTitle": "Identity changed",
+    "checkDevices": "Check devices",
+    "verifiedTitle": "This device is verified",
+    "verifiedText": "It receives new room keys and can read older messages from the backup.",
+    "manageDevices": "Manage devices"
+  },
+  "person": {
+    "pageAria": "Person page",
+    "breadcrumb": "Navigation",
+    "chats": "Chats",
+    "message": "Message",
+    "call": "Call",
+    "video": "Video",
+    "noSharedRooms": "No other shared rooms.",
+    "directHistories": "Direct chats",
+    "open": "Open",
+    "ignore": "Ignore person",
+    "identityChangedTitle": "Identity has changed",
+    "identityChangedText": "{name} has a new identity. That can be a new device after a reinstall, but also an attack. Best check through another channel before writing anything confidential.",
+    "acceptIdentity": "Accept new identity",
+    "identityAccepted": "New identity accepted.",
+    "identityAcceptFailed": "Could not accept the identity.",
+    "devices": "Devices",
+    "trustHint": "Devices and identity come from this profile's key store. If the identity changes, you see a warning here and in the chat.",
+    "verified": "Verified",
+    "notVerified": "Not verified",
+    "identityChanged": "Identity changed",
+    "trustUnknown": "Unknown",
+    "loadingDevices": "Loading devices …",
+    "noDevices": "No devices known.",
+    "devicesFailed": "Could not load devices.",
+    "openProfile": "View profile"
   }
 }

@@ -131,12 +131,13 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
 
     // Add custom slash snippet & theme pack security test
     await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="snippets"] .ext-card-pick').click();
     await page.locator("#snippet-trigger").fill("gruss");
     await page.locator("#snippet-expansion").fill("Viele Grüße");
     await page.locator("#snippet-add").click();
     await expect(page.locator("#snippet-list")).toContainText("/gruss");
 
-    await page.locator('[data-settings-page="profiles"]').click();
+    await page.locator('[data-settings-page="appearance"]').click();
     await page.locator("#theme-pack-import").setInputFiles({
       name: "custom.koalatheme.json",
       mimeType: "application/json",
@@ -154,7 +155,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
       })),
     });
     await expect(page.locator("#settings-status")).toContainText("Theme-Paket geladen");
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
 
     // Verify theme applied safely without lowering device verification security
     const themeState = await page.evaluate(() => ({
@@ -162,7 +163,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
       koalaGlow: document.documentElement.style.getPropertyValue("--koala-glow"),
     }));
     expect(themeState).toEqual({ ownBubble: "#223344", koalaGlow: "1px" });
-    await expect(page.locator("#unverified-mode-warning")).toBeHidden();
+    await expect(page.locator("#trust-chip")).not.toHaveAttribute("data-unverified-mode", "true");
 
     // Both rooms visible in unified list, account switcher works
     await expect(page.locator("#rooms .entry").filter({ hasText: "Alpha Chat" })).toBeVisible();

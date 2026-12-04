@@ -132,7 +132,7 @@ async function launchClient(account) {
 async function configureE2ee(client, forceAllowUnverified) {
   const { page, account } = client;
   await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-  await page.getByRole("button", { name: "Geräte", exact: true }).click();
+  await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
   const status = page.locator("#identity-status");
   await expect(status).not.toHaveText("Geräteidentität wird geprüft …", { timeout: 30_000 });
   const text = (await status.textContent()) ?? "";
@@ -149,7 +149,7 @@ async function configureE2ee(client, forceAllowUnverified) {
     await expect(status).toContainText("Geräteidentität eingerichtet.", { timeout: 30_000 });
   } else if (text.includes("fehlen auf diesem Gerät")) {
     if (account.recoveryKey) {
-      await page.getByRole("button", { name: "Schlüsselsicherung", exact: true }).click();
+      await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       await page.getByLabel("Wiederherstellungsschlüssel", { exact: true }).fill(account.recoveryKey);
       await page.getByRole("button", { name: "Sicherung wiederherstellen", exact: true }).click();
       await expect(page.locator("#recovery-status")).toContainText("Identität wiederhergestellt", { timeout: 30_000 });
@@ -159,11 +159,11 @@ async function configureE2ee(client, forceAllowUnverified) {
   }
 
   if (needsUnverifiedFallback) {
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#pref-allow-unverified").check();
-    await page.getByRole("button", { name: "Übernehmen", exact: true }).click();
+    await page.locator("#settings-close").click();
   } else {
-    await page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+    await page.locator("#settings-close").click();
   }
   return needsUnverifiedFallback;
 }
@@ -306,9 +306,9 @@ async function checkDirectMessaging(primary, peer) {
   const dmRoomId = await primary.page.locator("#rooms [aria-current='true']").getAttribute("data-room-id");
   expect(dmRoomId).toBeTruthy();
   await expect(primary.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
-  await expect(primary.page.locator("#unverified-mode-warning")).toBeVisible();
+  await expect(primary.page.locator("#trust-chip")).toHaveAttribute("data-unverified-mode", "true");
 
-  await peer.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+  await peer.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
   await peer.page.getByRole("button", { name: "Alle", exact: true }).click();
   const peerDmRow = peer.page.locator(`#rooms [data-room-id="${dmRoomId}"]`);
   await expect(peerDmRow).toBeVisible({ timeout: 30_000 });

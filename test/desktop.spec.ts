@@ -19,7 +19,7 @@ async function login(page: Page, homeserver: string, account: string) {
 
 async function openDeviceSettings(page: Page) {
   await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-  await page.getByRole("button", { name: "Geräte", exact: true }).click();
+  await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
 }
 
 async function setUpIdentity(page: Page, account: string) {
@@ -33,8 +33,8 @@ async function setUpIdentity(page: Page, account: string) {
     await page.getByRole("button", { name: "Einrichtung bestätigen", exact: true }).click();
   }
   await expect(identity).toHaveText("Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.");
-  await page.getByRole("button", { name: "Abbrechen", exact: true }).click();
-  await expect(page.locator("#device-trust-notice")).toBeHidden();
+  await page.locator("#settings-close").click();
+  await expect(page.locator("#trust-chip")).toHaveAttribute("data-trust", "verified");
 }
 
 test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
@@ -350,7 +350,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await login(alice.page, homeserver, accounts.alice);
     await login(bob.page, homeserver, accounts.bob);
     await login(aliceSecondDevice.page, homeserver, accounts.alice);
-    await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toContainText("Dieses Gerät muss verifiziert werden");
+    await expect(aliceSecondDevice.page.locator("#trust-chip")).toHaveAttribute("data-trust", "unverified");
+    await expect(aliceSecondDevice.page.locator("#trust-chip")).toContainText("Gerät nicht bestätigt");
     await test.step("Preview, validate and save an appearance profile", async () => {
       const page = alice.page;
       const settings = page.getByRole("dialog", { name: "Einstellungen" });
@@ -360,10 +361,12 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await settings.getByLabel("Farbschema").selectOption("light");
       await expect(root).toHaveAttribute("data-mode", "light");
       await expect(root).toHaveCSS("color-scheme", "light");
-      await settings.getByRole("button", { name: "Abbrechen" }).click();
+      // Settings apply immediately; switching back is the way to undo.
+      await settings.getByLabel("Farbschema").selectOption("dark");
       await expect(root).toHaveAttribute("data-mode", "dark");
+      await settings.locator("#settings-close").click();
       await openSettings.click();
-      await settings.getByRole("button", { name: "Profile", exact: true }).click();
+      await settings.getByRole("button", { name: "Darstellung", exact: true }).click();
       const file = settings.locator("#profile-import");
       const importProfile = (value: object) => file.setInputFiles({
         name: "appearance.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)),
@@ -378,7 +381,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await importProfile(profile);
       await expect(settings.getByLabel("Akzentfarbe")).toHaveValue("mint");
       await expect(root).toHaveAttribute("data-density", "compact");
-      await settings.getByRole("button", { name: "Profile", exact: true }).click();
+      await settings.getByRole("button", { name: "Darstellung", exact: true }).click();
       const exported = join(directory, "appearance-export.json");
       await alice.running.evaluate(({ dialog }, filePath) => {
         dialog.showSaveDialog = async () => ({ canceled: false, filePath });
@@ -388,16 +391,16 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         const contents = await readFile(exported, "utf8").catch(() => "");
         return contents ? JSON.parse(contents) : null;
       }).toEqual(profile);
-      await settings.getByRole("button", { name: "Konto", exact: true }).click();
+      await settings.getByRole("button", { name: "Konten", exact: true }).click();
       await expect(settings.locator("#settings-user")).toHaveText(aliceId);
-      await settings.getByRole("button", { name: "Übernehmen" }).click();
+      await settings.locator("#settings-close").click();
       await expect(settings).toBeHidden();
       await expect(root).toHaveAttribute("data-accent", "mint");
     });
     await test.step("List and rename a Matrix device from another session", async () => {
       const panel = async (page: Page) => {
         await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-        await page.getByRole("button", { name: "Geräte", exact: true }).click();
+        await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       };
       const device = (page: Page, id: string | null) => page.locator(`#device-list [data-device-id="${id}"]`);
       const first = await alice.page.locator("#settings-device").textContent();
@@ -412,11 +415,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await other.getByRole("textbox", { name: "Gerätename" }).fill("Alice Zweitgerät");
       await other.getByRole("button", { name: "Name speichern" }).click();
       await expect(alice.page.locator("#device-status")).toHaveText("Gerätename gespeichert.");
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await alice.page.locator("#settings-close").click();
       await panel(aliceSecondDevice.page);
       await expect(device(aliceSecondDevice.page, second)).toContainText("Dieses Gerät");
       await expect(device(aliceSecondDevice.page, second).getByRole("textbox", { name: "Gerätename" })).toHaveValue("Alice Zweitgerät");
-      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await aliceSecondDevice.page.locator("#settings-close").click();
     });
     await setUpIdentity(alice.page, accounts.alice);
     await setUpIdentity(bob.page, accounts.bob);
@@ -590,14 +593,15 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await nav.getByRole("button", { name: "Gruppen" }).click();
       await expect(alice.page.locator(invitation)).toBeVisible();
       await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toHaveCount(0);
-      await nav.getByRole("button", { name: "Kontakte" }).click();
+      await nav.getByRole("button", { name: "Direkt", exact: true }).click();
+      await alice.page.locator('#chip-subviews [data-subview="contacts"]').click();
       await alice.page.locator(`#contact-list [data-contact-id="${bobId}"]`).click();
       await expect(alice.page.locator("#room-members")).toHaveText("Direktchat");
       await alice.page.getByRole("searchbox").fill(accounts.bob);
       await alice.page.getByRole("button", { name: "Suchen", exact: true }).click();
       await expect(alice.page.locator("#rooms-label")).toHaveText("Kontakte und Suchtreffer");
       expect(directoryRequests).toBe(1);
-      await nav.getByRole("button", { name: "Zuletzt" }).click();
+      await nav.getByRole("button", { name: "Alle", exact: true }).click();
       await alice.page.locator(invitation).click();
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByRole("button", { name: "Zu Favoriten hinzufügen", exact: true }).click();
@@ -686,7 +690,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(dialog).toBeVisible();
       await dialog.getByRole("button", { name: "Standard wiederherstellen" }).click();
       await expect(alice.page.locator("html")).toHaveAttribute("data-accent", "violet");
-      await dialog.getByRole("button", { name: "Übernehmen" }).click();
+      await dialog.locator("#settings-close").click();
       await expect(dialog).toBeHidden();
       await window.evaluate((browser) => browser.setSize(1120, 760));
       if (process.env.KOALA_VISUAL_CHECK) {
@@ -694,7 +698,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
         await expect(dialog).toHaveCSS("opacity", "1");
         await alice.page.screenshot({ path: testInfo.outputPath("settings.png") });
-        await alice.page.getByRole("button", { name: "Abbrechen" }).click();
+        await alice.page.locator("#settings-close").click();
       }
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByRole("button", { name: "Aus Favoriten entfernen", exact: true }).click();
@@ -829,10 +833,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       original = undefined;
       const originalRoom = await bob.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const selectRoom = async (room: string) => {
-        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
         await bob.page.locator(`#rooms [data-room-id="${room}"]`).click();
       };
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       const otherRoom = originalRoom === id ?
         await bob.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" }).getAttribute("data-room-id") : id;
       expect(Boolean(otherRoom && originalRoom && otherRoom !== originalRoom)).toBe(true);
@@ -906,7 +910,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(waiting()).toContainText("Wartet");
       await expect(waiting().getByRole("button", { name: "Datei senden", exact: true })).toBeDisabled();
       await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+      await bob.page.locator("#open-search").click();
       await bob.page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill(retriedText);
       const cachedResult = bob.page.locator("#history-search-results button").filter({ hasText: retriedText });
       await expect(cachedResult).toHaveCount(1);
@@ -933,7 +937,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await test.step("Coalesce draft writes and retain drafts after a failed write and window close", async () => {
       const nav = (name: string) => bob.page.getByRole("navigation", { name: "Chatnavigation" })
         .getByRole("button", { name, exact: true });
-      await nav("Zuletzt").click();
+      await nav("Alle").click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       const input = () => bob.page.locator("#draft");
       const vault = join(directory, "bob", "vault");
@@ -980,7 +984,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await close(bob.running);
       bob = await launch("bob");
       await expect(input()).toHaveValue(groupDraft);
-      await nav("Zuletzt").click();
+      await nav("Alle").click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       await expect(input()).toHaveValue(unsaved);
       await input().fill("");
@@ -1048,7 +1052,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toBeVisible();
 
       await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
       await bob.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
@@ -1074,7 +1078,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       parallelDirectCreates = [];
       const pairs = [[bob.page, charlieId], [charlie.page, bobId]] as const;
       await Promise.all(pairs.map(async ([page, peer]) => {
-        await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+        await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
         await page.getByRole("button", { name: "Alle", exact: true }).click();
         await page.locator("#compose-room").click();
         await page.locator("#invitee").fill(peer);
@@ -1115,7 +1119,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         { scope: prior.state, id: attachmentId });
       await bob.page.locator("#draft").fill(retained);
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
       await answerConfirm(bob.page, true);
       await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
@@ -1152,7 +1156,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect.poll(() => bob.page.evaluate(async (prefix) =>
         (await indexedDB.databases()).some(({ name }) => name?.startsWith(prefix)), database)).toBe(true);
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByRole("button", { name: "Lokale Profildaten entfernen", exact: true }).click();
       await answerConfirm(bob.page, true);
       await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
@@ -1187,7 +1191,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await login(bob.page, homeserver, accounts.bob);
       await expect(bob.page.locator("#draft")).toHaveValue(retained);
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await bob.page.getByRole("button", { name: "Konto", exact: true }).click();
+      await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByLabel("Textentwürfe für die nächste Anmeldung behalten").uncheck();
       await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
       await answerConfirm(bob.page, true);
@@ -1234,7 +1238,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const receiver = aliceSecondDevice.page.locator("#device-verification");
       const status = (dialog: typeof initiator) => dialog.locator("#verification-status");
       await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      await alice.page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       const other = alice.page.locator(`#device-list [data-device-id="${second}"]`);
       await expect(alice.page.locator("#identity-status"))
         .toHaveText("Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.");
@@ -1243,11 +1247,11 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const signingKey = signingKeyId(initialKeys);
       expect(signingKey).toMatch(/^ed25519:/);
       await aliceSecondDevice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await aliceSecondDevice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      await aliceSecondDevice.page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       await expect(aliceSecondDevice.page.locator("#identity-status"))
         .toHaveText("Geräteidentität vorhanden. Die privaten Identitätsschlüssel fehlen auf diesem Gerät.");
       await expect(aliceSecondDevice.page.getByRole("button", { name: "Geräteidentität einrichten", exact: true })).toBeHidden();
-      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await aliceSecondDevice.page.locator("#settings-close").click();
       for (const matches of [false, true]) {
         await other.getByRole("button", { name: "Gerät verifizieren", exact: true }).click();
         await receiver.getByRole("button", { name: "Anfrage annehmen", exact: true }).click();
@@ -1273,8 +1277,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(other).toContainText("· Verifiziert");
       await expect(other).toContainText("· Vom Konto signiert");
       expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(masterKey);
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
-      await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toBeHidden();
+      await alice.page.locator("#settings-close").click();
+      await expect(aliceSecondDevice.page.locator("#trust-chip")).toHaveAttribute("data-trust", "verified");
       await alice.page.getByRole("button", { name: "Alle", exact: true }).click();
       await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
       const after = "Erst nach erfolgreicher Geräteverifikation lesbar";
@@ -1289,7 +1293,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const id = await third.page.locator("#settings-device").textContent();
       const signingKey = signingKeyId(await queryAliceKeys());
       await alice.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-      await alice.page.getByRole("button", { name: "Geräte", exact: true }).click();
+      await alice.page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       const target = alice.page.locator(`#device-list [data-device-id="${id}"]`);
       const origin = alice.page.locator("#device-verification");
       const scanner = third.page.locator("#device-verification");
@@ -1320,13 +1324,13 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect.poll(() => accountSignature(id!, signingKey)).toEqual(expect.any(String));
       await alice.page.getByRole("button", { name: "Geräte aktualisieren", exact: true }).click();
       await expect(target).toContainText("· Vom Konto signiert");
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await alice.page.locator("#settings-close").click();
       await close(third.running);
     });
     await test.step("Restore account identity, encrypted history and media on a fresh device", async () => {
       const openRecovery = async (page: Page) => {
         await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-        await page.getByRole("button", { name: "Schlüsselsicherung", exact: true }).click();
+        await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       };
       const recoveryStatus = (page: Page) => page.locator("#recovery-status");
       const generate = async (page: Page) => {
@@ -1360,7 +1364,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       await expect(recoveryStatus(aliceSecondDevice.page)).toHaveText(failed);
       expect(backupCreates).toBe(1);
-      await aliceSecondDevice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await aliceSecondDevice.page.locator("#settings-close").click();
       const backup = async (path: string) => {
         const response = await fetch(homeserver + "/_matrix/client/v3/room_keys/" + path, {
           headers: { authorization: aliceAuthorization },
@@ -1376,7 +1380,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect((await backup("version")).version).toBe(version);
       expect(backupCreates).toBe(1);
       expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(before.master_keys[aliceId].keys);
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await alice.page.locator("#settings-close").click();
       const group = alice.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" });
       await alice.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Gruppen", exact: true }).click();
       const room = await group.getAttribute("data-room-id");
@@ -1416,7 +1420,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await input.fill(key);
       await restore.click();
       await expect(recoveryStatus(restored.page)).toHaveText(/^Identität wiederhergestellt\. [1-9][0-9]* von [1-9][0-9]* Raumschlüsseln importiert\.$/);
-      await restored.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await restored.page.locator("#settings-close").click();
       await expect(received).toBeVisible();
       await restored.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true }).click();
       await expect(restored.page.getByRole("img", { name: "sicherung.png", exact: true })).toBeVisible();
@@ -1428,7 +1432,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const first = await alice.page.locator("#settings-device").textContent();
       const devices = async (page: Page) => {
         await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-        await page.getByRole("button", { name: "Geräte", exact: true }).click();
+        await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
       };
       await devices(alice.page);
       const current = alice.page.locator(`#device-list [data-device-id="${first}"]`);
@@ -1463,7 +1467,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(denied.status).toBe(401);
       expect(await denied.json()).toMatchObject({ errcode: "M_UNKNOWN_TOKEN" });
       keyRecipients.clear();
-      await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
+      await alice.page.locator("#settings-close").click();
       const after = "Nach dem Sitzungswiderruf";
       await alice.page.locator("#draft").fill(after);
       await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
@@ -1500,7 +1504,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByRole("button", { name: "Erneut einladen", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
-      await charlie.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      await charlie.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       await charlie.page.getByRole("button", { name: "Einladungen", exact: true }).click();
       await charlie.page.locator(`#rooms [data-room-id="${invite}"]`).click();
       await charlie.page.getByRole("button", { name: "Beitreten", exact: true }).click();
@@ -1542,8 +1546,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
             }
           },
         });
-        await expect(charlie.page.locator("#device-trust-notice")).toContainText(
-          "Die Kontosignatur von " + charlieId + " hat sich geändert.",
+        await expect(charlie.page.locator("#trust-chip")).toHaveAttribute("data-trust", "identity");
+        await expect(charlie.page.locator("#trust-chip")).toHaveAttribute(
+          "title", "Die Kontosignatur von " + charlieId + " hat sich geändert.",
         );
       } finally {
         await replacement.logout();

@@ -1,4 +1,5 @@
 import { bundledExtensions } from "./extensions/index";
+import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { availableLocales, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
 import { clearMediaCache, mediaCacheStats } from "./media-cache";
@@ -75,26 +76,40 @@ function renderLanguageOptions(): string {
   return `<option value="system">${sysLabel}</option>${explicit}`;
 }
 
+/** Six pages (redesign task 7); some pages show several sections one below the other. */
+const settingsGroups: Record<string, string[]> = {
+  appearance: ["appearance", "profiles"],
+  behavior: ["behavior"],
+  calls: ["calls"],
+  security: ["security", "devices", "recovery"],
+  account: ["account"],
+  extensions: ["extensions"],
+};
+const settingsSections = Object.values(settingsGroups).flat();
+const sectionsOf = (page: string) => settingsGroups[page] ?? [page];
+export function settingsGroupOf(section: string): string {
+  return Object.keys(settingsGroups).find((page) => settingsGroups[page].includes(section)) ?? section;
+}
+export let openSettingsAt: (target: string) => void = () => {};
+
 export function renderSettingsTemplate(): string {
   return `
   <dialog id="settings" class="settings" aria-labelledby="settings-title">
-    <header class="dialog-head"><h2 id="settings-title" data-i18n="settings.title">${t("settings.title")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="settings-title" data-i18n="settings.title">${t("settings.title")}</h2><form method="dialog"><button id="settings-close" class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <div class="settings-layout">
       <nav id="settings-nav" data-i18n-aria-label="settings.navAria" aria-label="${t("settings.navAria")}">
         <input id="settings-search" type="search" data-i18n-aria-label="settings.searchSettings"
           aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
           placeholder="${t("common.search")}" autocomplete="off">
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
-        <button type="button" data-settings-page="appearance" data-i18n="settings.pages.appearance" aria-current="true">${t("settings.pages.appearance")}</button>
-        <button type="button" data-settings-page="behavior" data-i18n="settings.pages.behavior" aria-current="false">${t("settings.pages.behavior")}</button>
-        <button type="button" data-settings-page="calls" data-i18n="settings.pages.calls" aria-current="false">${t("settings.pages.calls")}</button>
-        <button type="button" data-settings-page="extensions" data-i18n="settings.pages.extensions" aria-current="false">${t("settings.pages.extensions")}</button>
-        <button type="button" data-settings-page="profiles" data-i18n="settings.pages.profiles" aria-current="false">${t("settings.pages.profiles")}</button>
-        <button type="button" data-settings-page="security" data-i18n="settings.pages.security" aria-current="false">${t("settings.pages.security")}</button>
-        <button type="button" data-settings-page="account" data-i18n="settings.pages.account" aria-current="false">${t("settings.pages.account")}</button>
-        <button type="button" data-settings-page="devices" data-i18n="settings.pages.devices" aria-current="false">${t("settings.pages.devices")}</button>
-        <button type="button" data-settings-page="recovery" data-i18n="settings.pages.recovery" aria-current="false">${t("settings.pages.recovery")}</button>
+        <button type="button" data-settings-page="appearance" data-i18n="settings.groups.appearance" aria-current="true">${t("settings.groups.appearance")}</button>
+        <button type="button" data-settings-page="behavior" data-i18n="settings.groups.behavior" aria-current="false">${t("settings.groups.behavior")}</button>
+        <button type="button" data-settings-page="calls" data-i18n="settings.groups.calls" aria-current="false">${t("settings.groups.calls")}</button>
+        <button type="button" data-settings-page="security" data-i18n="settings.groups.security" aria-current="false">${t("settings.groups.security")}</button>
+        <button type="button" data-settings-page="account" data-i18n="settings.groups.account" aria-current="false">${t("settings.groups.account")}</button>
+        <button type="button" data-settings-page="extensions" data-i18n="settings.groups.extensions" aria-current="false">${t("settings.groups.extensions")}</button>
       </nav>
+      <div id="settings-pages" class="settings-pages">
       <section id="settings-appearance" class="settings-content" data-i18n-aria-label="settings.pages.appearance" aria-label="${t("settings.pages.appearance")}">
         <div class="appearance-preview" data-i18n-aria-label="settings.previewAria" aria-label="${t("settings.previewAria")}">
           <span class="list-label" data-i18n="settings.previewLabel">${t("settings.previewLabel")}</span>
@@ -111,6 +126,18 @@ export function renderSettingsTemplate(): string {
               <option value="bubbles-left" data-i18n="settings.chatBubblesLeft">${t("settings.chatBubblesLeft")}</option>
               <option value="flat" data-i18n="settings.chatFlat">${t("settings.chatFlat")}</option>
               <option value="irc" data-i18n="settings.chatIrc">${t("settings.chatIrc")}</option>
+            </select>
+          </label>
+          <label class="setting-field"><span data-i18n="settings.ownBubble">${t("settings.ownBubble")}</span>
+            <select id="pref-own-bubble">
+              <option value="accent" data-i18n="settings.ownBubbleAccent">${t("settings.ownBubbleAccent")}</option>
+              <option value="neutral" data-i18n="settings.ownBubbleNeutral">${t("settings.ownBubbleNeutral")}</option>
+            </select>
+          </label>
+          <label class="setting-field"><span data-i18n="settings.metaPlacement">${t("settings.metaPlacement")}</span>
+            <select id="pref-meta-placement">
+              <option value="in" data-i18n="settings.metaIn">${t("settings.metaIn")}</option>
+              <option value="out" data-i18n="settings.metaOut">${t("settings.metaOut")}</option>
             </select>
           </label>
           <label class="setting-field"><span data-i18n="settings.sidebarWidth">${t("settings.sidebarWidth")}</span>
@@ -287,80 +314,105 @@ export function renderSettingsTemplate(): string {
         <p id="call-device-test-status" role="status"></p>
       </section>
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
-        <section id="bundled-extensions-section">
-          <h3 data-i18n="extensions.bundledTitle">${t("extensions.bundledTitle")}</h3>
-          <p class="setting-hint" data-i18n="extensions.bundledHint">${t("extensions.bundledHint")}</p>
-          <ul id="bundled-extensions" class="bundled-extensions"></ul>
-        </section>
-        <button id="settings-open-ai" type="button" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button>
-        <button id="extension-update" type="button" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
-        <p id="extension-update-status" role="status"></p>
-        <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
-        <section id="whisper-extension" hidden>
-          <h3>Whisper</h3>
-          <p id="whisper-status" role="status"></p>
-          <p class="setting-hint" data-i18n="extensions.whisperSource">${t("extensions.whisperSource")}</p>
-          <button type="button" id="whisper-install" data-i18n="extensions.install">${t("extensions.install")}</button>
-          <button type="button" id="whisper-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-          <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
-          <button type="button" id="whisper-toggle" hidden></button>
-          <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
-          <div id="whisper-workbench" class="dialog-form" hidden>
-            <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>
-              <input id="whisper-file" type="file" accept="audio/*,.webm,.ogg,.wav,.mp3,.m4a">
-            </label>
-            <label><span data-i18n="extensions.speechLanguage">${t("extensions.speechLanguage")}</span>
-              <select id="whisper-language">
-                <option value="auto" data-i18n="extensions.speechAuto">${t("extensions.speechAuto")}</option>
-                <option value="de" data-i18n="extensions.speechGerman">${t("extensions.speechGerman")}</option>
-                <option value="en" data-i18n="extensions.speechEnglish">${t("extensions.speechEnglish")}</option>
-              </select>
-            </label>
-            <button type="button" id="whisper-start" data-i18n="timeline.transcribe">${t("timeline.transcribe")}</button>
-            <button type="button" id="whisper-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-            <p id="whisper-job-status" role="status"></p>
-            <label><span data-i18n="extensions.transcript">${t("extensions.transcript")}</span>
-              <textarea id="whisper-output" rows="5"></textarea>
-            </label>
-            <button type="button" id="whisper-copy" data-i18n="common.copy" disabled>${t("common.copy")}</button>
-            <button type="button" id="whisper-export" disabled data-i18n="extensions.exportText">${t("extensions.exportText")}</button>
-            <button type="button" id="whisper-export-srt" disabled data-i18n="extensions.exportSrt">${t("extensions.exportSrt")}</button>
-          </div>
-        </section>
-        <section id="ocr-extension" hidden>
-          <h3 data-i18n="extensions.ocrTitle">${t("extensions.ocrTitle")}</h3>
-          <p id="ocr-status" role="status"></p>
-          <p class="setting-hint" data-i18n="extensions.ocrSource">${t("extensions.ocrSource")}</p>
-          <button type="button" id="ocr-install" data-i18n="extensions.install">${t("extensions.install")}</button>
-          <button type="button" id="ocr-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-          <progress id="ocr-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
-          <button type="button" id="ocr-toggle" hidden></button>
-          <button type="button" id="ocr-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
-          <div id="ocr-workbench" class="dialog-form" hidden>
-            <label><span data-i18n="extensions.ocrImage">${t("extensions.ocrImage")}</span>
-              <input id="ocr-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
-            </label>
-            <button type="button" id="ocr-start" data-i18n="extensions.ocrStart">${t("extensions.ocrStart")}</button>
-            <button type="button" id="ocr-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-            <p id="ocr-job-status" role="status"></p>
-            <label><span data-i18n="extensions.ocrResult">${t("extensions.ocrResult")}</span>
-              <textarea id="ocr-result" rows="5"></textarea>
-            </label>
-          </div>
-        </section>
-        <h3 data-i18n="settings.builtinSlashTitle">${t("settings.builtinSlashTitle")}</h3>
-        <ul id="builtin-slash-list" class="builtin-commands">
-          ${getBuiltinSlashCommands().map((cmd) => `<li><code>/${cmd.trigger}</code> · ${cmd.description}</li>`).join("")}
-        </ul>
-        <h3 data-i18n="settings.customSnippetsTitle">${t("settings.customSnippetsTitle")}</h3>
-        <div class="dialog-form">
-          <label><span data-i18n="settings.snippetTrigger">${t("settings.snippetTrigger")}</span><input id="snippet-trigger" maxlength="32" data-i18n-placeholder="settings.snippetTriggerPlaceholder" placeholder="${t("settings.snippetTriggerPlaceholder")}"></label>
-          <label><span data-i18n="settings.snippetExpansion">${t("settings.snippetExpansion")}</span><input id="snippet-expansion" maxlength="4000" data-i18n-placeholder="settings.snippetExpansionPlaceholder" placeholder="${t("settings.snippetExpansionPlaceholder")}"></label>
-          <button id="snippet-add" type="button" data-i18n="settings.snippetAdd">${t("settings.snippetAdd")}</button>
+        <div class="ext-toolbar">
+          <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
+          <button id="extension-update" type="button" class="ext-secondary" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
         </div>
-        <ul id="snippet-list" class="snippet-list"></ul>
+        <p id="extension-update-status" role="status"></p>
+        <div class="ext-layout">
+          <div class="ext-list-column">
+            <div class="ext-tabs" role="tablist" data-i18n-aria-label="settings.groups.extensions" aria-label="${t("settings.groups.extensions")}">
+              <button type="button" role="tab" data-ext-tab="installed" aria-selected="true"><span data-i18n="extensions.tabInstalled">${t("extensions.tabInstalled")}</span><span class="ext-tab-count"></span></button>
+              <button type="button" role="tab" data-ext-tab="official" aria-selected="false" tabindex="-1"><span data-i18n="extensions.tabOfficial">${t("extensions.tabOfficial")}</span><span class="ext-tab-count"></span></button>
+              <button type="button" role="tab" data-ext-tab="own" aria-selected="false" tabindex="-1"><span data-i18n="extensions.tabOwn">${t("extensions.tabOwn")}</span><span class="ext-tab-count"></span></button>
+            </div>
+            <input id="ext-search" type="search" autocomplete="off" data-i18n-placeholder="extensions.search" placeholder="${t("extensions.search")}" data-i18n-aria-label="extensions.search" aria-label="${t("extensions.search")}">
+            <ul id="ext-cards" class="ext-cards"></ul>
+            <p id="ext-empty" class="setting-hint" data-i18n="extensions.noMatch" hidden>${t("extensions.noMatch")}</p>
+            <div id="ext-own" class="ext-own" hidden>
+              <span class="ext-own-icon" aria-hidden="true"></span>
+              <strong data-i18n="extensions.ownTitle">${t("extensions.ownTitle")}</strong>
+              <p class="setting-hint" data-i18n="extensions.ownText">${t("extensions.ownText")}</p>
+              <p class="setting-hint" data-i18n="extensions.bundledHint">${t("extensions.bundledHint")}</p>
+              <button type="button" class="ext-secondary" disabled data-i18n="extensions.ownChoose">${t("extensions.ownChoose")}</button>
+            </div>
+          </div>
+          <div id="ext-details" class="ext-details">
+            <div class="ext-detail" data-ext-detail="whisper" hidden>
+            <section id="whisper-extension" hidden>
+              <p id="whisper-status" role="status"></p>
+              <p class="setting-hint" data-i18n="extensions.whisperSource">${t("extensions.whisperSource")}</p>
+              <button type="button" id="whisper-install" data-i18n="extensions.install">${t("extensions.install")}</button>
+              <button type="button" id="whisper-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+              <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
+              <button type="button" id="whisper-toggle" hidden></button>
+              <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="whisper-workbench" class="dialog-form" hidden>
+                <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>
+                  <input id="whisper-file" type="file" accept="audio/*,.webm,.ogg,.wav,.mp3,.m4a">
+                </label>
+                <label><span data-i18n="extensions.speechLanguage">${t("extensions.speechLanguage")}</span>
+                  <select id="whisper-language">
+                    <option value="auto" data-i18n="extensions.speechAuto">${t("extensions.speechAuto")}</option>
+                    <option value="de" data-i18n="extensions.speechGerman">${t("extensions.speechGerman")}</option>
+                    <option value="en" data-i18n="extensions.speechEnglish">${t("extensions.speechEnglish")}</option>
+                  </select>
+                </label>
+                <button type="button" id="whisper-start" data-i18n="timeline.transcribe">${t("timeline.transcribe")}</button>
+                <button type="button" id="whisper-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+                <p id="whisper-job-status" role="status"></p>
+                <label><span data-i18n="extensions.transcript">${t("extensions.transcript")}</span>
+                  <textarea id="whisper-output" rows="5"></textarea>
+                </label>
+                <button type="button" id="whisper-copy" data-i18n="common.copy" disabled>${t("common.copy")}</button>
+                <button type="button" id="whisper-export" disabled data-i18n="extensions.exportText">${t("extensions.exportText")}</button>
+                <button type="button" id="whisper-export-srt" disabled data-i18n="extensions.exportSrt">${t("extensions.exportSrt")}</button>
+              </div>
+            </section>
+            </div>
+            <div class="ext-detail" data-ext-detail="ocr" hidden>
+            <section id="ocr-extension" hidden>
+              <p id="ocr-status" role="status"></p>
+              <p class="setting-hint" data-i18n="extensions.ocrSource">${t("extensions.ocrSource")}</p>
+              <button type="button" id="ocr-install" data-i18n="extensions.install">${t("extensions.install")}</button>
+              <button type="button" id="ocr-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+              <progress id="ocr-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
+              <button type="button" id="ocr-toggle" hidden></button>
+              <button type="button" id="ocr-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="ocr-workbench" class="dialog-form" hidden>
+                <label><span data-i18n="extensions.ocrImage">${t("extensions.ocrImage")}</span>
+                  <input id="ocr-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+                </label>
+                <button type="button" id="ocr-start" data-i18n="extensions.ocrStart">${t("extensions.ocrStart")}</button>
+                <button type="button" id="ocr-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+                <p id="ocr-job-status" role="status"></p>
+                <label><span data-i18n="extensions.ocrResult">${t("extensions.ocrResult")}</span>
+                  <textarea id="ocr-result" rows="5"></textarea>
+                </label>
+              </div>
+            </section>
+            </div>
+            <div class="ext-detail" data-ext-detail="snippets" hidden>
+            <h3 data-i18n="settings.builtinSlashTitle">${t("settings.builtinSlashTitle")}</h3>
+            <ul id="builtin-slash-list" class="builtin-commands">
+              ${getBuiltinSlashCommands().map((cmd) => `<li><code>/${cmd.trigger}</code> · ${cmd.description}</li>`).join("")}
+            </ul>
+            <h3 data-i18n="settings.customSnippetsTitle">${t("settings.customSnippetsTitle")}</h3>
+            <div class="dialog-form">
+              <label><span data-i18n="settings.snippetTrigger">${t("settings.snippetTrigger")}</span><input id="snippet-trigger" maxlength="32" data-i18n-placeholder="settings.snippetTriggerPlaceholder" placeholder="${t("settings.snippetTriggerPlaceholder")}"></label>
+              <label><span data-i18n="settings.snippetExpansion">${t("settings.snippetExpansion")}</span><input id="snippet-expansion" maxlength="4000" data-i18n-placeholder="settings.snippetExpansionPlaceholder" placeholder="${t("settings.snippetExpansionPlaceholder")}"></label>
+              <button id="snippet-add" type="button" data-i18n="settings.snippetAdd">${t("settings.snippetAdd")}</button>
+            </div>
+            <ul id="snippet-list" class="snippet-list"></ul>
+            </div>
+            <div class="ext-detail" data-ext-detail="ai" hidden>
+              <div class="ext-actions"><button id="settings-open-ai" type="button" class="ext-secondary" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button></div>
+            </div>
+          </div>
+        </div>
       </section>
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
         <h3 data-i18n="settings.presetsTitle">${t("settings.presetsTitle")}</h3>
         <div class="preset-list">
           <button type="button" data-preset="night"><span class="preset-swatch night"></span> <span data-i18n="settings.presetNight">${t("settings.presetNight")}</span></button>
@@ -381,6 +433,15 @@ export function renderSettingsTemplate(): string {
         </div>
       </section>
       <section id="settings-security" class="settings-content" data-i18n-aria-label="settings.pages.security" aria-label="${t("settings.pages.security")}" hidden>
+        <div id="this-device-card" class="this-device-card" data-trust="unknown">
+          <span class="this-device-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/></svg></span>
+          <div class="this-device-text">
+            <div class="this-device-title"><strong data-i18n="settings.thisDevice">${t("settings.thisDevice")}</strong><span id="this-device-state" class="this-device-chip" data-trust="unknown"></span></div>
+            <p id="this-device-text" class="setting-hint"></p>
+            <p id="this-device-id" class="setting-hint mono"></p>
+          </div>
+          <button id="this-device-verify" type="button" class="this-device-verify" data-i18n="trust.verifyNow" hidden>${t("trust.verifyNow")}</button>
+        </div>
         ${renderProfileProtection()}
         <div class="setting-fields behavior-fields">
           <label class="setting-field"><span data-i18n="settings.readOnOpen">${t("settings.readOnOpen")}</span>
@@ -452,6 +513,7 @@ export function renderSettingsTemplate(): string {
         <button id="remove-profile" type="button" class="danger" data-i18n="settings.removeProfile">${t("settings.removeProfile")}</button>
       </section>
       <section id="settings-devices" class="settings-content" data-i18n-aria-label="settings.pages.devices" aria-label="${t("settings.pages.devices")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.devices">${t("settings.pages.devices")}</h3>
         <h3 data-i18n="devices.identityTitle">${t("devices.identityTitle")}</h3>
         <p id="identity-status" role="status"></p>
         <button id="identity-start" type="button" data-i18n="devices.setupIdentity" hidden>${t("devices.setupIdentity")}</button>
@@ -465,6 +527,7 @@ export function renderSettingsTemplate(): string {
         <ul id="device-list"></ul>
       </section>
       <section id="settings-recovery" class="settings-content" data-i18n-aria-label="settings.pages.recovery" aria-label="${t("settings.pages.recovery")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.recovery">${t("settings.pages.recovery")}</h3>
         <p id="recovery-status" role="status"></p>
         <button id="recovery-generate" type="button" data-i18n="recovery.generateKey" hidden>${t("recovery.generateKey")}</button>
         <form id="recovery-activate" class="dialog-form" hidden>
@@ -479,11 +542,11 @@ export function renderSettingsTemplate(): string {
         </form>
         <button id="recovery-refresh" type="button" data-i18n="recovery.refreshStatus">${t("recovery.refreshStatus")}</button>
       </section>
+      </div>
     </div>
     <footer class="settings-footer">
       <p id="settings-status" role="status"></p>
-      <form method="dialog"><button data-i18n="common.cancel">${t("common.cancel")}</button></form>
-      <button id="settings-save" class="primary" type="button" data-i18n="common.apply">${t("common.apply")}</button>
+      <span id="settings-autosave" class="settings-autosave">${t("settings.appliesImmediately")}</span>
     </footer>
   </dialog>`;
 }
@@ -515,7 +578,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const form = $<HTMLFormElement>("#appearance-form");
   const fields = Array.from(form.querySelectorAll("select"));
   const status = $<HTMLElement>("#settings-status");
-  const submit = $<HTMLButtonElement>("#settings-save");
   const file = $<HTMLInputElement>("#profile-import");
   const themeFile = $<HTMLInputElement>("#theme-pack-import");
   const navigation = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]"));
@@ -551,6 +613,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const codeFont = $<HTMLSelectElement>("#pref-code-font");
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
   const groupMessages = $<HTMLInputElement>("#pref-group-messages");
+  const ownBubble = $<HTMLSelectElement>("#pref-own-bubble");
+  const metaPlacement = $<HTMLSelectElement>("#pref-meta-placement");
   const sendKey = $<HTMLSelectElement>("#pref-send-key");
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
   const notifications = $<HTMLSelectElement>("#pref-notifications");
@@ -610,7 +674,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const snippetExpansion = $<HTMLInputElement>("#snippet-expansion");
   const snippetAdd = $<HTMLButtonElement>("#snippet-add");
   const snippetList = $<HTMLElement>("#snippet-list");
-  const bundledList = $<HTMLElement>("#bundled-extensions");
   const extraAccountList = $<HTMLElement>("#extra-account-list");
   const extraServer = $<HTMLInputElement>("#extra-server");
   const extraUser = $<HTMLInputElement>("#extra-user");
@@ -632,12 +695,53 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   let prefDraft = currentPrefs();
   let saving = false;
   let importRequest = 0;
+  // Settings apply immediately: every change is previewed and saved shortly after (no "Apply").
+  let loading = false;
+  let saveTimer: number | undefined;
+  let saveChain = Promise.resolve();
+  function scheduleSave() {
+    if (loading) return;
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(flushSave, 300);
+  }
+  const extensionCards = bindExtensionCards({
+    bundled: bundledExtensions,
+    isEnabled: (id) => prefDraft.extensions[id] ?? bundledExtensions.find((extension) => extension.id === id)?.enabledByDefault ?? false,
+    setEnabled: (id, enabled) => {
+      prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [id]: enabled } };
+      scheduleSave();
+    },
+    openLink: (url) => void platform.openLink(url),
+  });
+  function flushSave() {
+    if (saveTimer === undefined) return;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    // Apply right away (state, locale, shortcuts); persist() serialises the writes itself. The chain
+    // only keeps the confirmations in order.
+    const pending = save(draft, prefDraft);
+    pending.catch(() => {});
+    saveChain = saveChain.then(async () => {
+      saving = true;
+      try {
+        await pending;
+        // A quiet confirmation next to the hint; #settings-status stays for messages of actions.
+        const note = $("#settings-autosave");
+        note.textContent = t("settings.saved");
+        window.setTimeout(() => { if (note.textContent === t("settings.saved")) note.textContent = t("settings.appliesImmediately"); }, 1800);
+      } catch {
+        status.textContent = t("settings.saveAppearanceFailed");
+      } finally {
+        saving = false;
+      }
+    });
+  }
 
   function filterSettings() {
     const term = search.value.trim().toLocaleLowerCase();
     for (const button of navigation) {
-      const section = $(`#settings-${button.dataset.settingsPage}`);
-      button.hidden = Boolean(term && !`${button.textContent} ${section.textContent}`.toLocaleLowerCase().includes(term));
+      const text = sectionsOf(button.dataset.settingsPage!).map((name) => $(`#settings-${name}`).textContent).join(" ");
+      button.hidden = Boolean(term && !`${button.textContent} ${text}`.toLocaleLowerCase().includes(term));
     }
     $("#settings-search-empty").hidden = navigation.some((button) => !button.hidden);
   }
@@ -680,8 +784,13 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
   }
 
+  let deviceRequest = 0;
   async function refreshCallDevices() {
-    audioDevices = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
+    // Only the newest enumeration counts: a slower earlier one must not overwrite a device change.
+    const request = ++deviceRequest;
+    const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
+    if (request !== deviceRequest) return;
+    audioDevices = devices;
     if (dialog.open) renderCallDevices();
   }
   const callTests = bindCallDeviceTests(dialog, refreshCallDevices);
@@ -713,39 +822,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     renderExtraAccounts();
   });
 
-  function renderBundledExtensions() {
-    bundledList.replaceChildren(...bundledExtensions.map((extension) => {
-      const item = document.createElement("li");
-      const label = document.createElement("label");
-      label.className = "setting-checkbox";
-      const toggle = document.createElement("input");
-      toggle.type = "checkbox";
-      toggle.dataset.extension = extension.id;
-      toggle.checked = prefDraft.extensions[extension.id] ?? extension.enabledByDefault;
-      toggle.onchange = () => {
-        prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [extension.id]: toggle.checked } };
-      };
-      const name = document.createElement("strong");
-      name.textContent = extension.name();
-      label.append(toggle, " ", name);
-      const description = document.createElement("p");
-      description.className = "setting-hint";
-      description.textContent = extension.description();
-      item.append(label, description);
-      if (extension.docsUrl) {
-        const docs = document.createElement("button");
-        docs.type = "button";
-        docs.className = "link-button";
-        docs.textContent = t("extensions.docs");
-        docs.onclick = () => void platform.openLink(extension.docsUrl!);
-        item.append(docs);
-      }
-      return item;
-    }));
-  }
-
   function renderSnippets() {
-    renderBundledExtensions();
+    extensionCards.render();
     snippetList.replaceChildren(...prefDraft.slashSnippets.map((item) => {
       const li = document.createElement("li");
       const text = document.createElement("span");
@@ -755,6 +833,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       del.textContent = t("common.remove");
       del.onclick = () => {
         prefDraft = { ...prefDraft, slashSnippets: prefDraft.slashSnippets.filter((s) => s.trigger !== item.trigger) };
+        scheduleSave();
         renderSnippets();
       };
       li.append(text, del);
@@ -789,16 +868,18 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }));
   }
 
-  function showPage(page: string) {
-    for (const button of navigation) {
-      const name = button.dataset.settingsPage!;
-      button.setAttribute("aria-current", String(name === page));
-      $(`#settings-${name}`).hidden = name !== page;
+  function showPage(target: string) {
+    const page = settingsGroupOf(target);
+    for (const button of navigation) button.setAttribute("aria-current", String(button.dataset.settingsPage === page));
+    for (const name of settingsSections) $(`#settings-${name}`).hidden = !sectionsOf(page).includes(name);
+    if (target !== page) $(`#settings-${target}`).scrollIntoView({ block: "start" });
+    else $("#settings-pages").scrollTop = 0;
+    if (page === "security") {
+      showDevices();
+      showRecovery();
     }
-    if (page === "devices") showDevices();
     if (page === "calls") void refreshCallDevices();
     else callTests.stop();
-    if (page === "recovery") showRecovery();
     if (page === "extensions") {
       refreshDynamicText();
       renderSnippets();
@@ -816,6 +897,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   function preview(value: Appearance, prefs = prefDraft) {
     draft = value;
     prefDraft = prefs;
+    scheduleSave();
     for (const select of fields) select.value = value[select.name as Choice];
     languageSelect.value = prefs.language;
     setLocale(prefs.language);
@@ -844,6 +926,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     codeFont.value = prefs.codeFont;
     customCssVars.value = prefs.customCssVars;
     groupMessages.checked = prefs.groupMessages;
+    ownBubble.value = prefs.ownBubble;
+    metaPlacement.value = prefs.metaPlacement;
     sendKey.value = prefs.sendKey;
     longMode.value = prefs.longMessageMode;
     notifications.value = prefs.desktopNotifications;
@@ -885,6 +969,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       chatStyle: chatStyle.value,
       sidebarWidth: sidebarWidth.value,
       groupMessages: groupMessages.checked,
+      ownBubble: ownBubble.value,
+      metaPlacement: metaPlacement.value,
       customAccent: prefDraft.customAccent,
       customBg: prefDraft.customBg,
       customOwnBubble: prefDraft.customOwnBubble,
@@ -925,27 +1011,48 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     status.textContent = "";
     search.value = "";
     filterSettings();
-    preview(current(), currentPrefs());
+    loading = true;
+    try {
+      preview(current(), currentPrefs());
+    } finally {
+      loading = false;
+    }
     showPage("appearance");
     dialog.showModal();
+    $("#settings-pages").scrollTop = 0;
   };
-  dialog.oncancel = (event) => { if (saving) event.preventDefault(); };
+  // The dialog's "close" event arrives a task later; apply on the close button and on Escape right
+  // away so a shortcut pressed directly afterwards already sees the new preferences.
+  function finishClose() {
+    flushSave();
+    // Changes are saved already (or are being saved): keep showing what the owner chose.
+    setLocale(prefDraft.language);
+    applyAppearance(draft);
+    applyPreferences(prefDraft);
+  }
+  $("#settings-close").addEventListener("click", finishClose);
+  dialog.addEventListener("cancel", finishClose);
   dialog.onclose = () => {
+    finishClose();
     callTests.stop();
     importRequest++;
-    setLocale(currentPrefs().language);
-    applyAppearance(current());
-    applyPreferences(currentPrefs());
   };
   for (const button of navigation) button.onclick = () => {
     const page = button.dataset.settingsPage!;
     showPage(page);
     const term = search.value.trim().toLocaleLowerCase();
     if (term) {
-      for (const section of $(`#settings-${page}`).querySelectorAll<HTMLDetailsElement>(".settings-disclosure")) {
-        if (section.textContent?.toLocaleLowerCase().includes(term)) section.open = true;
+      for (const name of sectionsOf(page)) {
+        for (const section of $(`#settings-${name}`).querySelectorAll<HTMLDetailsElement>(".settings-disclosure")) {
+          if (section.textContent?.toLocaleLowerCase().includes(term)) section.open = true;
+        }
       }
     }
+  };
+  /** Opens settings on a page or a sub-section ("devices", "recovery", "profiles"). */
+  openSettingsAt = (target: string) => {
+    if (!dialog.open) document.querySelector<HTMLButtonElement>("#open-settings")!.click();
+    showPage(target);
   };
   form.onchange = () => {
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
@@ -953,7 +1060,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
       readOnOpen, messageTtl,
-      chatStyle, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion,
+      chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
@@ -969,7 +1076,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     };
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
-  callVolume.oninput = notificationVolume.oninput = () => { prefDraft = readPrefs(); };
+  callVolume.oninput = notificationVolume.oninput = () => { prefDraft = readPrefs(); scheduleSave(); };
   bubbleRadius.oninput = () => preview(draft, readPrefs());
   saveLockPinBtn.onclick = async () => {
     const raw = lockPinInput.value.trim();
@@ -1001,6 +1108,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       return;
     }
     prefDraft = { ...prefDraft, slashSnippets: nextList };
+    scheduleSave();
     snippetTrigger.value = "";
     snippetExpansion.value = "";
     renderSnippets();
@@ -1106,22 +1214,5 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   $<HTMLButtonElement>("#settings-copy-id").onclick = async () => {
     try { await platform.copy(user); status.textContent = t("settings.idCopied"); }
     catch { status.textContent = t("settings.idCopyFailed"); }
-  };
-  submit.onclick = async () => {
-    saving = true;
-    const allInputs = Array.from(dialog.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement | HTMLTextAreaElement>("button, select, input, textarea"));
-    for (const input of allInputs) input.disabled = true;
-    try {
-      await save(draft, prefDraft);
-      dialog.close();
-    } catch {
-      status.textContent = t("settings.saveAppearanceFailed");
-    } finally {
-      saving = false;
-      for (const input of allInputs) input.disabled = false;
-      callSpeaker.disabled = !canChooseOutput;
-      clearAccent.disabled = !prefDraft.customAccent;
-      clearThemeColors.disabled = !prefDraft.customBg && !prefDraft.customOwnBubble && !prefDraft.customOtherBubble;
-    }
   };
 }
