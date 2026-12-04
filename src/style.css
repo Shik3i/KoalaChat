@@ -2008,3 +2008,24 @@ article.keyword-match {
   .ext-list-column { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--line); }
   .ext-details { padding-left: 0; }
 }
+
+/* Appearance options: own bubble neutral instead of accent; time and checks next to the bubble. */
+:root[data-own-bubble="neutral"] {
+  --bubble-own: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  --bubble-own-ink: var(--ink);
+}
+:root[data-own-bubble="neutral"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article.outgoing,
+:root[data-own-bubble="neutral"] .pending-bubble { border-color: var(--line); }
+:root[data-own-bubble="neutral"] .message-foot[data-state="read"] .send-state-icon { color: var(--accent-text); }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article { position: relative; overflow: visible; }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article .message-foot:not(.block) {
+  float: none; position: absolute; top: auto; bottom: 2px; left: 100%; margin: 0 0 0 8px;
+  max-width: none; color: var(--muted); transition: opacity .35s ease;
+}
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article.outgoing .message-foot:not(.block) {
+  left: auto; right: 100%; margin: 0 8px 0 0; flex-direction: row-reverse;
+}
+:root { --muted-page: var(--muted); --accent-text-page: var(--accent-text); }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article .message-foot:not(.block),
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article .message-foot:not(.block) .send-state-icon { color: var(--muted-page); }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) #timeline article .message-foot[data-state="read"]:not(.block) .send-state-icon { color: var(--accent-text-page); }

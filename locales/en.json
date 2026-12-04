@@ -1056,7 +1056,13 @@
       "extensions": "Extensions & AI"
     },
     "appliesImmediately": "Changes apply immediately.",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "ownBubble": "Own bubble",
+    "ownBubbleAccent": "Accent",
+    "ownBubbleNeutral": "Neutral",
+    "metaPlacement": "Time and checks",
+    "metaIn": "Inside the bubble",
+    "metaOut": "Outside"
   },
   "devices": {
     "identityTitle": "Device identity",

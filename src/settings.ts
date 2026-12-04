@@ -128,6 +128,18 @@ export function renderSettingsTemplate(): string {
               <option value="irc" data-i18n="settings.chatIrc">${t("settings.chatIrc")}</option>
             </select>
           </label>
+          <label class="setting-field"><span data-i18n="settings.ownBubble">${t("settings.ownBubble")}</span>
+            <select id="pref-own-bubble">
+              <option value="accent" data-i18n="settings.ownBubbleAccent">${t("settings.ownBubbleAccent")}</option>
+              <option value="neutral" data-i18n="settings.ownBubbleNeutral">${t("settings.ownBubbleNeutral")}</option>
+            </select>
+          </label>
+          <label class="setting-field"><span data-i18n="settings.metaPlacement">${t("settings.metaPlacement")}</span>
+            <select id="pref-meta-placement">
+              <option value="in" data-i18n="settings.metaIn">${t("settings.metaIn")}</option>
+              <option value="out" data-i18n="settings.metaOut">${t("settings.metaOut")}</option>
+            </select>
+          </label>
           <label class="setting-field"><span data-i18n="settings.sidebarWidth">${t("settings.sidebarWidth")}</span>
             <select id="pref-sidebar-width">
               <option value="compact" data-i18n="settings.sidebarCompact">${t("settings.sidebarCompact")}</option>
@@ -592,6 +604,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const codeFont = $<HTMLSelectElement>("#pref-code-font");
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
   const groupMessages = $<HTMLInputElement>("#pref-group-messages");
+  const ownBubble = $<HTMLSelectElement>("#pref-own-bubble");
+  const metaPlacement = $<HTMLSelectElement>("#pref-meta-placement");
   const sendKey = $<HTMLSelectElement>("#pref-send-key");
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
   const notifications = $<HTMLSelectElement>("#pref-notifications");
@@ -901,6 +915,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     codeFont.value = prefs.codeFont;
     customCssVars.value = prefs.customCssVars;
     groupMessages.checked = prefs.groupMessages;
+    ownBubble.value = prefs.ownBubble;
+    metaPlacement.value = prefs.metaPlacement;
     sendKey.value = prefs.sendKey;
     longMode.value = prefs.longMessageMode;
     notifications.value = prefs.desktopNotifications;
@@ -942,6 +958,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       chatStyle: chatStyle.value,
       sidebarWidth: sidebarWidth.value,
       groupMessages: groupMessages.checked,
+      ownBubble: ownBubble.value,
+      metaPlacement: metaPlacement.value,
       customAccent: prefDraft.customAccent,
       customBg: prefDraft.customBg,
       customOwnBubble: prefDraft.customOwnBubble,
@@ -1024,7 +1042,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
       readOnOpen, messageTtl,
-      chatStyle, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion,
+      chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {

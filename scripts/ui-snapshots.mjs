@@ -135,6 +135,10 @@ try {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
     await shot("workspace");
+    // Appearance options: neutral own bubble, time and checks next to the bubble.
+    await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "neutral", meta: "out" }); });
+    await shot("workspace-neutral-outside");
+    await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "accent", meta: "in" }); });
     await page.locator("#composer-options > summary").click();
     await page.locator("#toggle-ephemeral").click();
     await shot("composer-menu");

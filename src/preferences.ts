@@ -6,6 +6,8 @@ import { defaultShortcuts, parseShortcuts, type Shortcuts } from "./shortcuts";
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
 export type ChatStyle = "bubbles" | "bubbles-left" | "flat" | "irc";
+export type OwnBubble = "accent" | "neutral";
+export type MetaPlacement = "in" | "out";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
 export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
@@ -28,6 +30,10 @@ export type Preferences = {
   sendKey: SendKey;
   longMessageMode: LongMessageMode;
   chatStyle: ChatStyle;
+  /** Own bubbles in the accent colour or neutral. */
+  ownBubble: OwnBubble;
+  /** Time and send state inside the bubble or next to it. */
+  metaPlacement: MetaPlacement;
   sidebarWidth: SidebarWidth;
   groupMessages: boolean;
   customAccent: string;
@@ -79,6 +85,8 @@ export const defaultPreferences: Preferences = {
   sendKey: "enter",
   longMessageMode: "ask",
   chatStyle: "bubbles",
+  ownBubble: "accent",
+  metaPlacement: "in",
   sidebarWidth: "normal",
   groupMessages: true,
   customAccent: "",
@@ -153,6 +161,8 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.chatStyle as ChatStyle : defaultPreferences.chatStyle,
     sidebarWidth: sidebarWidths.has(input.sidebarWidth as SidebarWidth)
       ? input.sidebarWidth as SidebarWidth : defaultPreferences.sidebarWidth,
+    ownBubble: input.ownBubble === "neutral" ? "neutral" : "accent",
+    metaPlacement: input.metaPlacement === "out" ? "out" : "in",
     groupMessages: typeof input.groupMessages === "boolean" ? input.groupMessages : defaultPreferences.groupMessages,
     customAccent: parseHexColor(input.customAccent),
     allowUnverifiedDevices: typeof input.allowUnverifiedDevices === "boolean"
@@ -233,6 +243,8 @@ export function applyPreferences(prefs: Preferences) {
   root.dataset.chatStyle = prefs.chatStyle;
   root.dataset.sidebar = prefs.sidebarWidth;
   root.dataset.grouped = String(prefs.groupMessages);
+  root.dataset.ownBubble = prefs.ownBubble;
+  root.dataset.meta = prefs.metaPlacement;
   if (prefs.customAccent) {
     root.style.setProperty("--accent", prefs.customAccent);
     root.style.setProperty("--accent-ink", contrastInk(prefs.customAccent));

@@ -1056,7 +1056,13 @@
       "extensions": "Erweiterungen & KI"
     },
     "appliesImmediately": "Änderungen gelten sofort.",
-    "saved": "Gespeichert."
+    "saved": "Gespeichert.",
+    "ownBubble": "Eigene Blase",
+    "ownBubbleAccent": "Akzent",
+    "ownBubbleNeutral": "Neutral",
+    "metaPlacement": "Zeit und Haken",
+    "metaIn": "In der Blase",
+    "metaOut": "Außerhalb"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
