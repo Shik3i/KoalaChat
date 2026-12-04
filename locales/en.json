@@ -1657,5 +1657,32 @@
     "verifiedTitle": "This device is verified",
     "verifiedText": "It receives new room keys and can read older messages from the backup.",
     "manageDevices": "Manage devices"
+  },
+  "person": {
+    "pageAria": "Person page",
+    "breadcrumb": "Navigation",
+    "chats": "Chats",
+    "message": "Message",
+    "call": "Call",
+    "video": "Video",
+    "noSharedRooms": "No other shared rooms.",
+    "directHistories": "Direct chats",
+    "open": "Open",
+    "ignore": "Ignore person",
+    "identityChangedTitle": "Identity has changed",
+    "identityChangedText": "{name} has a new identity. That can be a new device after a reinstall, but also an attack. Best check through another channel before writing anything confidential.",
+    "acceptIdentity": "Accept new identity",
+    "identityAccepted": "New identity accepted.",
+    "identityAcceptFailed": "Could not accept the identity.",
+    "devices": "Devices",
+    "trustHint": "Devices and identity come from this profile's key store. If the identity changes, you see a warning here and in the chat.",
+    "verified": "Verified",
+    "notVerified": "Not verified",
+    "identityChanged": "Identity changed",
+    "trustUnknown": "Unknown",
+    "loadingDevices": "Loading devices …",
+    "noDevices": "No devices known.",
+    "devicesFailed": "Could not load devices.",
+    "openProfile": "View profile"
   }
 }

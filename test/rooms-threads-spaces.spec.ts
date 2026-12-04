@@ -300,6 +300,14 @@ test("Spaces filter, mentions autocomplete, member roles/kick, pins, forwarding,
     await expect(page.locator("#member-list")).toContainText("Mod");
     await expect(page.locator("#member-list")).toContainText("Mitglied");
     const bobRow = page.locator("#member-list li", { hasText: "Bob" });
+    // Person page from the member list, back with Escape.
+    await bobRow.locator(".member-open").click();
+    await expect(page.locator("#person-page")).toBeVisible();
+    await expect(page.locator("#person-id")).toHaveText(bob);
+    await expect(page.locator("#person-crumb-name")).toContainText("Bob");
+    await expect(page.locator("#person-ignore")).toHaveText("Person ignorieren");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#person-page")).toBeHidden();
     await bobRow.getByRole("button", { name: "Zum Mod" }).click();
     await expect.poll(() => powerLevelUpdates.at(-1)?.users?.[bob]).toBe(50);
     await bobRow.getByRole("button", { name: "Entfernen" }).click();

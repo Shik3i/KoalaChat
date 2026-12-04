@@ -47,6 +47,7 @@ import {
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
 import { createTrustChip, type TrustChip } from "./trust-chip";
+import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
 import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
@@ -85,6 +86,7 @@ const platform = resolvePlatform() as Platform;
 const formattedCache = new WeakMap<Message, string>();
 const notificationTracker = new NotificationTracker();
 let trustChip: TrustChip | undefined;
+let personPage: PersonPage | undefined;
 let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
@@ -520,6 +522,7 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
     sidebarRevision = "";
@@ -700,6 +703,18 @@ async function open(session: Session) {
       await persist();
       render();
     },
+    status,
+  });
+  personPage = bindPersonPage({
+    rooms: () => roomList,
+    connector: (accountId) => registry.connectorForAccount(accountId),
+    select: (roomId, accountId) => select(roomId, accountId),
+    call: (_room, kind) => element(kind === "audio" ? "start-audio-call" : "start-video-call").click(),
+    describe: (room) => {
+      const time = room.updatedAt > 0 ? formatDateTime(room.updatedAt) + " · " : "";
+      return time + roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text));
+    },
+    loadAvatar: (url) => loadAvatar(url),
     status,
   });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
@@ -1263,6 +1278,12 @@ async function open(session: Session) {
     } catch {
       status(t("panels.roomSaveFailed"));
     }
+  };
+  const heading = element("room-title").parentElement!;
+  const openPersonFromHead = () => { if (selected?.direct) personPage?.open(selected.direct, selected.accountId); };
+  heading.onclick = openPersonFromHead;
+  heading.onkeydown = (event) => {
+    if ((event.key === "Enter" || event.key === " ") && selected?.direct) { event.preventDefault(); openPersonFromHead(); }
   };
   element("start-audio-call").onclick = () => {
     if (!selected) return;
@@ -3276,6 +3297,17 @@ function render() {
   renderOnboarding();
   element("timeline").hidden = !selected;
   element("room-title").textContent = selected?.name ?? t("sidebar.conversationsHeading");
+  const heading = element("room-title").parentElement!;
+  if (selected?.direct) {
+    heading.setAttribute("role", "button");
+    heading.tabIndex = 0;
+    heading.title = t("person.openProfile");
+  } else if (heading.hasAttribute("role")) {
+    heading.removeAttribute("role");
+    heading.removeAttribute("tabindex");
+    heading.removeAttribute("title");
+  }
+  personPage?.refresh();
   const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");
   if (draftPlaceholder() !== placeholder) element<HTMLTextAreaElement>("draft").placeholder = placeholder;
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
@@ -3529,6 +3561,7 @@ function renderMemberPanel() {
   directTools.hidden = !room.direct || !owner.ready;
   if (!directTools.hidden && room.direct) {
     const peerId = room.direct;
+    element("open-person").onclick = () => personPage?.open(peerId, room.accountId);
     const isIgnored = owner.ignoredUsers().includes(peerId);
     const ignoreBtn = element<HTMLButtonElement>("toggle-ignore-user");
     ignoreBtn.textContent = isIgnored ? t("panels.unignoreUser") : t("panels.ignoreUser");
@@ -3550,7 +3583,11 @@ function renderMemberPanel() {
   const roleLabel = { admin: t("panels.roleAdmin"), mod: t("panels.roleMod"), member: t("panels.roleMember") } as const;
   list.replaceChildren(...(room.members ?? []).map((member) => {
     const li = document.createElement("li");
-    const info = document.createElement("div");
+    const info = document.createElement("button");
+    info.type = "button";
+    info.className = "member-open";
+    info.title = t("person.openProfile");
+    info.onclick = () => personPage?.open(member.userId, room.accountId);
     const strong = document.createElement("strong");
     strong.textContent = member.displayName;
     const idSpan = document.createElement("span");

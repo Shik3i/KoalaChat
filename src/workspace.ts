@@ -407,6 +407,7 @@ export function renderWorkspaceTemplate(): string {
         <button class="primary" data-i18n="panels.saveRoom">${t("panels.saveRoom")}</button>
       </form>
       <div id="direct-contact-tools" hidden>
+        <button id="open-person" type="button" data-i18n="person.openProfile">${t("person.openProfile")}</button>
         <button id="toggle-ignore-user" type="button"></button>
         <h4 class="list-label" data-i18n="panels.mutualRooms">${t("panels.mutualRooms")}</h4>
         <ul id="mutual-rooms-list" class="member-list"></ul>

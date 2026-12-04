@@ -1657,5 +1657,32 @@
     "verifiedTitle": "Dieses Gerät ist bestätigt",
     "verifiedText": "Es erhält neue Raumschlüssel und kann ältere Nachrichten aus der Sicherung lesen.",
     "manageDevices": "Geräte verwalten"
+  },
+  "person": {
+    "pageAria": "Personenseite",
+    "breadcrumb": "Navigation",
+    "chats": "Chats",
+    "message": "Nachricht",
+    "call": "Anruf",
+    "video": "Video",
+    "noSharedRooms": "Keine weiteren gemeinsamen Räume.",
+    "directHistories": "Direktchats",
+    "open": "Öffnen",
+    "ignore": "Person ignorieren",
+    "identityChangedTitle": "Identität hat sich geändert",
+    "identityChangedText": "{name} hat eine neue Identität. Das kann ein neues Gerät nach einer Neuinstallation sein, aber auch ein Angriff. Prüfe das am besten über einen anderen Weg, bevor du Vertrauliches schreibst.",
+    "acceptIdentity": "Neue Identität akzeptieren",
+    "identityAccepted": "Neue Identität akzeptiert.",
+    "identityAcceptFailed": "Identität konnte nicht akzeptiert werden.",
+    "devices": "Geräte",
+    "trustHint": "Geräte und Identität stammen aus dem Schlüsselspeicher dieses Profils. Ändert sich die Identität, siehst du hier und im Chat eine Warnung.",
+    "verified": "Verifiziert",
+    "notVerified": "Nicht verifiziert",
+    "identityChanged": "Identität geändert",
+    "trustUnknown": "Unbekannt",
+    "loadingDevices": "Geräte werden geladen …",
+    "noDevices": "Keine Geräte bekannt.",
+    "devicesFailed": "Geräte konnten nicht geladen werden.",
+    "openProfile": "Profil ansehen"
   }
 }

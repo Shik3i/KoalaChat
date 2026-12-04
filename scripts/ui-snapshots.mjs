@@ -178,6 +178,12 @@ try {
     await page.keyboard.press("Escape");
     // Closing settings re-applies the saved scheme; set the captured one again.
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
+    await page.locator("#toggle-members").click();
+    await page.locator("#member-list .member-open", { hasText: "Author" }).click();
+    await page.locator("#person-devices-status").filter({ hasNotText: "…" }).waitFor();
+    await shot("person");
+    await page.keyboard.press("Escape");
+    await page.locator("#close-members").click();
     await page.locator("#toggle-ai-panel").click();
     await page.locator("#ai-panel-input").fill("Was ist hier noch offen?");
     await page.locator("#ai-panel-ask").click();

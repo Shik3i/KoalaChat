@@ -1,0 +1,252 @@
+import type { Conversation } from "./connector";
+import { directChats } from "./direct-chats";
+import { t } from "./i18n";
+import type { MatrixConnector } from "./matrix";
+import { icon, setAvatar, type AvatarLoader } from "./workspace";
+
+/**
+ * Person page (redesign 2o/2p): who someone is, what you share with them and whether their devices
+ * are trusted. Built only from data KoalaChat has: room membership, direct chats, the crypto store.
+ * There is no call history per person, so the page shows none.
+ */
+
+export type PersonPageDeps = {
+  rooms(): Conversation[];
+  connector(accountId?: string): MatrixConnector;
+  select(roomId: string, accountId?: string): Promise<void>;
+  call(room: Conversation, kind: "audio" | "video"): void;
+  describe(room: Conversation): string;
+  loadAvatar: AvatarLoader;
+  status(message: string): void;
+};
+
+type Trust = Awaited<ReturnType<MatrixConnector["personTrust"]>>;
+
+export function renderPersonPageTemplate() {
+  return `
+    <section id="person-page" class="person-page" data-i18n-aria-label="person.pageAria" aria-label="${t("person.pageAria")}" hidden>
+      <header class="person-head">
+        <nav class="person-crumbs" data-i18n-aria-label="person.breadcrumb" aria-label="${t("person.breadcrumb")}">
+          <button id="person-back" type="button" data-i18n="person.chats">${t("person.chats")}</button>
+          <span aria-hidden="true">›</span>
+          <span id="person-crumb-name" aria-current="page"></span>
+        </nav>
+        <button id="person-close" type="button" class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button>
+      </header>
+      <div class="person-body">
+        <div class="person-main">
+          <div class="person-identity">
+            <span id="person-avatar" class="avatar person-avatar" aria-hidden="true"></span>
+            <div>
+              <h2 id="person-name"></h2>
+              <p id="person-id" class="person-mxid"></p>
+              <span id="person-trust" class="person-chip" data-trust="unknown"></span>
+            </div>
+          </div>
+          <div class="person-actions">
+            <button id="person-message" type="button" class="person-action primary">${icon("chats")}<span data-i18n="person.message">${t("person.message")}</span></button>
+            <button id="person-audio" type="button" class="person-action">${icon("phone")}<span data-i18n="person.call">${t("person.call")}</span></button>
+            <button id="person-video" type="button" class="person-action">${icon("video")}<span data-i18n="person.video">${t("person.video")}</span></button>
+          </div>
+          <section class="person-section">
+            <h3 data-i18n="panels.mutualRooms">${t("panels.mutualRooms")}</h3>
+            <ul id="person-rooms" class="person-list"></ul>
+            <p id="person-rooms-empty" class="setting-hint" data-i18n="person.noSharedRooms" hidden>${t("person.noSharedRooms")}</p>
+          </section>
+          <section id="person-direct-section" class="person-section">
+            <h3 data-i18n="person.directHistories">${t("person.directHistories")}</h3>
+            <ul id="person-direct" class="person-list"></ul>
+          </section>
+          <button id="person-ignore" type="button" class="person-ignore"></button>
+        </div>
+        <div class="person-side">
+          <div id="person-warning" class="person-warning" hidden>
+            <strong data-i18n="person.identityChangedTitle">${t("person.identityChangedTitle")}</strong>
+            <p id="person-warning-text"></p>
+            <button id="person-accept-identity" type="button" data-i18n="person.acceptIdentity">${t("person.acceptIdentity")}</button>
+          </div>
+          <section class="person-section">
+            <h3 data-i18n="person.devices">${t("person.devices")}</h3>
+            <ul id="person-devices" class="person-list"></ul>
+            <p id="person-devices-status" class="setting-hint"></p>
+          </section>
+          <p class="setting-hint" data-i18n="person.trustHint">${t("person.trustHint")}</p>
+        </div>
+      </div>
+    </section>`;
+}
+
+export function bindPersonPage(deps: PersonPageDeps) {
+  const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const page = get("person-page");
+  let person: { userId: string; accountId?: string } | undefined;
+  let trust: Trust | undefined;
+  let request = 0;
+  let returnFocus: HTMLElement | null = null;
+
+  function sharedRooms(userId: string) {
+    return deps.rooms().filter((room) => !room.invited && room.members?.some((member) => member.userId === userId));
+  }
+
+  function profile(userId: string) {
+    for (const room of deps.rooms()) {
+      const member = room.members?.find((entry) => entry.userId === userId);
+      if (member) return member;
+      if (room.direct === userId && room.directName) return { userId, displayName: room.directName, avatarUrl: room.avatarUrl };
+    }
+    return { userId, displayName: userId, avatarUrl: undefined };
+  }
+
+  function roomButton(room: Conversation, label: string, detail: string, open?: string) {
+    const item = document.createElement("li");
+    const text = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = label;
+    const span = document.createElement("span");
+    span.textContent = detail;
+    text.append(strong, span);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = open ?? t("person.open");
+    button.onclick = () => { close(); void deps.select(room.id, room.accountId); };
+    item.append(text, button);
+    return item;
+  }
+
+  function renderTrust() {
+    const chip = get("person-trust");
+    const state = !trust ? "unknown" : trust.changed ? "identity" : trust.verified ? "verified" : trust.known ? "unverified" : "unknown";
+    chip.dataset.trust = state;
+    chip.textContent = state === "verified" ? t("person.verified") : state === "identity" ? t("person.identityChanged") :
+      state === "unverified" ? t("person.notVerified") : t("person.trustUnknown");
+    get("person-warning").hidden = state !== "identity";
+    if (person) get("person-warning-text").textContent = t("person.identityChangedText", { name: profile(person.userId).displayName });
+    const list = get("person-devices");
+    const devices = trust?.devices ?? [];
+    list.replaceChildren(...devices.map((device) => {
+      const item = document.createElement("li");
+      const text = document.createElement("div");
+      const strong = document.createElement("strong");
+      strong.textContent = device.name || device.id;
+      const span = document.createElement("span");
+      span.textContent = device.id;
+      span.className = "mono";
+      text.append(strong, span);
+      const badge = document.createElement("span");
+      badge.className = "person-chip small";
+      badge.dataset.trust = device.verified ? "verified" : "unverified";
+      badge.textContent = device.verified ? t("person.verified") : t("person.notVerified");
+      item.append(text, badge);
+      return item;
+    }));
+    get("person-devices-status").textContent = !trust ? t("person.loadingDevices") : devices.length ? "" : t("person.noDevices");
+  }
+
+  function render() {
+    if (!person) return;
+    const { userId } = person;
+    const info = profile(userId);
+    get("person-crumb-name").textContent = info.displayName;
+    get("person-name").textContent = info.displayName;
+    get("person-id").textContent = userId;
+    setAvatar(get("person-avatar"), info.displayName, userId, info.avatarUrl, deps.loadAvatar);
+    const shared = sharedRooms(userId).filter((room) => room.direct !== userId);
+    get("person-rooms").replaceChildren(...shared.map((room) => roomButton(room, room.name, deps.describe(room))));
+    get("person-rooms-empty").hidden = shared.length > 0;
+    const histories = directChats(deps.rooms()).get(userId) ?? [];
+    get("person-direct-section").hidden = histories.length === 0;
+    get("person-direct").replaceChildren(...histories.map((room, index) => roomButton(room,
+      index === 0 ? t("chat.currentDirectChat") : room.invited ? t("chat.invitationLabel") : t("chat.anotherHistory"),
+      deps.describe(room))));
+    const direct = histories.find((room) => !room.invited);
+    for (const id of ["person-audio", "person-video"]) get<HTMLButtonElement>(id).disabled = !direct;
+    const owner = deps.connector(person.accountId);
+    const ignored = owner.ignoredUsers().includes(userId);
+    const ignore = get<HTMLButtonElement>("person-ignore");
+    ignore.textContent = ignored ? t("panels.unignoreUser") : t("person.ignore");
+    ignore.dataset.ignored = String(ignored);
+    ignore.hidden = userId === owner.account;
+    renderTrust();
+  }
+
+  async function loadTrust() {
+    if (!person) return;
+    const current = ++request;
+    trust = undefined;
+    renderTrust();
+    try {
+      const result = await deps.connector(person.accountId).personTrust(person.userId);
+      if (current === request) { trust = result; renderTrust(); }
+    } catch {
+      if (current === request) get("person-devices-status").textContent = t("person.devicesFailed");
+    }
+  }
+
+  function open(userId: string, accountId?: string) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    person = { userId, accountId };
+    page.hidden = false;
+    render();
+    void loadTrust();
+    get("person-back").focus();
+  }
+
+  function close() {
+    if (page.hidden) return;
+    page.hidden = true;
+    person = undefined;
+    request++;
+    returnFocus?.focus({ preventScroll: true });
+  }
+
+  get("person-back").onclick = close;
+  get("person-close").onclick = close;
+  page.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.stopPropagation(); close(); }
+  });
+  get("person-message").onclick = async () => {
+    if (!person) return;
+    const { userId, accountId } = person;
+    try {
+      const result = await deps.connector(accountId).openPrivate(userId);
+      close();
+      await deps.select(result.room, accountId);
+      if (result.created) deps.status(t("chat.inviteSent"));
+    } catch (error) {
+      deps.status(error instanceof Error ? error.message : t("chat.openChatError"));
+    }
+  };
+  for (const kind of ["audio", "video"] as const) {
+    get(`person-${kind}`).onclick = async () => {
+      if (!person) return;
+      const room = (directChats(deps.rooms()).get(person.userId) ?? []).find((entry) => !entry.invited);
+      if (!room) return;
+      close();
+      await deps.select(room.id, room.accountId);
+      deps.call(room, kind);
+    };
+  }
+  get("person-ignore").onclick = () => {
+    if (!person) return;
+    const owner = deps.connector(person.accountId);
+    const ignored = owner.ignoredUsers().includes(person.userId);
+    void owner.setUserIgnored(person.userId, !ignored)
+      .then(() => { deps.status(ignored ? t("panels.userUnignored") : t("panels.userIgnored")); render(); })
+      .catch(() => deps.status(t("panels.ignoreFailed")));
+  };
+  get("person-accept-identity").onclick = () => {
+    if (!person) return;
+    void deps.connector(person.accountId).acceptIdentity(person.userId)
+      .then(() => { deps.status(t("person.identityAccepted")); return loadTrust(); })
+      .catch(() => deps.status(t("person.identityAcceptFailed")));
+  };
+
+  return {
+    open,
+    close,
+    /** Re-renders the lists after a sync while the page is open. */
+    refresh() { if (person) render(); },
+  };
+}
+
+export type PersonPage = ReturnType<typeof bindPersonPage>;
