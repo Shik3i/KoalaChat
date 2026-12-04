@@ -4239,7 +4239,7 @@ function renderPendingSend(pending: Operation | undefined, sending: boolean) {
   const bubble = document.createElement("article");
   bubble.className = "outgoing pending-bubble";
   const body = document.createElement("div");
-  body.className = "message-body";
+  body.className = "pending-body";
   body.textContent = pending.asFile ? pending.caption || t("composer.sendFile") : pending.text;
   const foot = document.createElement("span");
   foot.className = "message-foot";

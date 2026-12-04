@@ -123,8 +123,9 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     await page.locator("#pref-language").selectOption("de");
     await expect(page.locator("#settings-title")).toHaveText("Einstellungen");
     await expect(page.locator("#sync")).toHaveText("Verbunden");
+    // Settings apply immediately: closing keeps the chosen language.
     await page.keyboard.press("Escape");
-    await expect(page.locator("#sync")).toHaveText("Connected");
+    await expect(page.locator("#sync")).toHaveText("Verbunden");
 
     // Compact window with 125 % zoom: header, search and both footer actions stay reachable,
     // the settings search keeps the full row and extension status lines follow the language.
@@ -156,8 +157,9 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     expect(geometry.search.width).toBeGreaterThan(geometry.dialog.width * 0.8);
     expect(geometry.rangeAppearance).toBe("none");
     await page.locator('[data-settings-page="extensions"]').click();
-    await expect(page.locator("#ocr-status")).not.toContainText("noch nicht");
-    await expect(page.locator("#whisper-status")).not.toContainText("noch nicht");
+    // German stays active (settings apply immediately), so no English status line may remain.
+    await expect(page.locator("#ocr-status")).not.toContainText("not installed");
+    await expect(page.locator("#whisper-status")).not.toContainText("not installed");
     await page.locator("#settings-search").focus();
     await page.keyboard.press("Tab");
     await expect(page.locator("#settings-search")).not.toBeFocused();

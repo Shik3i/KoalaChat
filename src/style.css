@@ -1785,10 +1785,10 @@ article.keyword-match {
   max-width: min(88%, 520px); padding: 10px 14px; border: 1px solid transparent; border-radius: var(--round);
   animation: bubble-in var(--dur-med) var(--ease-out);
 }
-.pending-bubble .message-body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.pending-bubble .pending-body { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .pending-send[data-state="sending"] .pending-bubble { opacity: .82; }
 .pending-send[data-state="failed"] .pending-bubble { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
-.pending-send[data-state="failed"] .message-body { display: block; }
+.pending-send[data-state="failed"] .pending-body { display: block; }
 .pending-send .message-foot[data-state="failed"] { float: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; top: 0; }
 .foot-warning { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--popover); color: var(--danger); font-weight: 500; }
 .foot-warning::before { content: "!"; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--danger); color: var(--popover); font-size: 10px; font-weight: 700; }
@@ -1911,3 +1911,8 @@ article.keyword-match {
 .ai-panel-actions button:first-child { border-color: var(--accent); background: transparent; color: var(--accent-text); }
 #toggle-ai-panel[aria-expanded="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
 .chat-subtitle { flex-wrap: nowrap !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message-foot [data-text]::before { content: attr(data-text); }
+.message-foot .foot-label[data-text]::before { white-space: pre; }
+/* The full view fades in without moving, so it never pokes out of the window. */
+.settings, .settings[open] { inset: 0; box-sizing: border-box; transform: none; }
+.settings[open] { @starting-style { opacity: 0; transform: none; } }

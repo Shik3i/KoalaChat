@@ -434,13 +434,13 @@ export function createMessageArticle(
   if (tracked) {
     const sentLabel = document.createElement("span");
     sentLabel.className = "foot-label";
-    sentLabel.textContent = t("timeline.stateSent") + " ";
+    sentLabel.dataset.text = t("timeline.stateSent") + " ";
     foot.append(sentLabel);
   }
   if (Number.isFinite(date.getTime())) {
     const time = document.createElement("time");
     time.dateTime = date.toISOString();
-    time.textContent = clockLabel.format(date);
+    time.dataset.text = clockLabel.format(date);
     foot.append(time);
   }
   if (tracked) {
@@ -448,13 +448,15 @@ export function createMessageArticle(
     if (read) {
       const readLabel = document.createElement("span");
       readLabel.className = "foot-label";
-      readLabel.textContent = " · " + t("timeline.stateRead");
+      readLabel.dataset.text = " · " + t("timeline.stateRead");
       foot.append(readLabel);
     }
     const icon = sendStateIcon();
     foot.append(icon);
     foot.title = read ? t("timeline.stateRead") : t("timeline.stateSent");
   }
+  // The foot sits inside the message text but adds none: copy, search and tests see only the message.
+  foot.setAttribute("aria-hidden", "true");
   if (foot.childElementCount) {
     // Inline at the end of the last text line when the message is plain text, else its own row.
     const textOnly = body.parentElement === item && !message.attachment && !message.poll && !message.checklist;

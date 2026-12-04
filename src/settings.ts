@@ -726,8 +726,13 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
   }
 
+  let deviceRequest = 0;
   async function refreshCallDevices() {
-    audioDevices = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
+    // Only the newest enumeration counts: a slower earlier one must not overwrite a device change.
+    const request = ++deviceRequest;
+    const devices = await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? [];
+    if (request !== deviceRequest) return;
+    audioDevices = devices;
     if (dialog.open) renderCallDevices();
   }
   const callTests = bindCallDeviceTests(dialog, refreshCallDevices);
@@ -770,6 +775,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       toggle.checked = prefDraft.extensions[extension.id] ?? extension.enabledByDefault;
       toggle.onchange = () => {
         prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [extension.id]: toggle.checked } };
+        scheduleSave();
       };
       const name = document.createElement("strong");
       name.textContent = extension.name();
@@ -801,6 +807,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       del.textContent = t("common.remove");
       del.onclick = () => {
         prefDraft = { ...prefDraft, slashSnippets: prefDraft.slashSnippets.filter((s) => s.trigger !== item.trigger) };
+        scheduleSave();
         renderSnippets();
       };
       li.append(text, del);
@@ -1032,7 +1039,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     };
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
-  callVolume.oninput = notificationVolume.oninput = () => { prefDraft = readPrefs(); };
+  callVolume.oninput = notificationVolume.oninput = () => { prefDraft = readPrefs(); scheduleSave(); };
   bubbleRadius.oninput = () => preview(draft, readPrefs());
   saveLockPinBtn.onclick = async () => {
     const raw = lockPinInput.value.trim();
@@ -1064,6 +1071,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       return;
     }
     prefDraft = { ...prefDraft, slashSnippets: nextList };
+    scheduleSave();
     snippetTrigger.value = "";
     snippetExpansion.value = "";
     renderSnippets();
