@@ -236,9 +236,11 @@ export function applyPreferences(prefs: Preferences) {
   if (prefs.customAccent) {
     root.style.setProperty("--accent", prefs.customAccent);
     root.style.setProperty("--accent-ink", contrastInk(prefs.customAccent));
+    root.dataset.customAccent = "true";
   } else {
     root.style.removeProperty("--accent");
     root.style.removeProperty("--accent-ink");
+    delete root.dataset.customAccent;
   }
   applyThemeV2(prefs);
 }
