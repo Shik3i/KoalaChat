@@ -108,7 +108,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = open ?? t("person.open");
-    button.onclick = () => { close(); void deps.select(room.id, room.accountId); };
+    button.onclick = () => { close(false); void deps.select(room.id, room.accountId); };
     item.append(text, button);
     return item;
   }
@@ -142,30 +142,44 @@ export function bindPersonPage(deps: PersonPageDeps) {
     get("person-devices-status").textContent = !trust ? t("person.loadingDevices") : devices.length ? "" : t("person.noDevices");
   }
 
+  let revision = "";
+  /** Rebuilds only when something visible changed, so a sync tick keeps focus and scroll in the lists. */
   function render() {
     if (!person) return;
     const { userId } = person;
     const info = profile(userId);
+    const owner = deps.connector(person.accountId);
+    const self = userId === owner.account;
+    const shared = sharedRooms(userId).filter((room) => room.direct !== userId);
+    const histories = directChats(deps.rooms()).get(userId) ?? [];
+    const ignored = owner.ignoredUsers().includes(userId);
+    const key = JSON.stringify([userId, info.displayName, info.avatarUrl, self, ignored, t("person.open"),
+      shared.map((room) => [room.id, room.name, deps.describe(room)]),
+      histories.map((room) => [room.id, room.invited, deps.describe(room)])]);
+    if (key === revision) return;
+    revision = key;
     get("person-crumb-name").textContent = info.displayName;
     get("person-name").textContent = info.displayName;
     get("person-id").textContent = userId;
     setAvatar(get("person-avatar"), info.displayName, userId, info.avatarUrl, deps.loadAvatar);
-    const shared = sharedRooms(userId).filter((room) => room.direct !== userId);
     get("person-rooms").replaceChildren(...shared.map((room) => roomButton(room, room.name, deps.describe(room))));
     get("person-rooms-empty").hidden = shared.length > 0;
-    const histories = directChats(deps.rooms()).get(userId) ?? [];
     get("person-direct-section").hidden = histories.length === 0;
     get("person-direct").replaceChildren(...histories.map((room, index) => roomButton(room,
       index === 0 ? t("chat.currentDirectChat") : room.invited ? t("chat.invitationLabel") : t("chat.anotherHistory"),
       deps.describe(room))));
     const direct = histories.find((room) => !room.invited);
-    for (const id of ["person-audio", "person-video"]) get<HTMLButtonElement>(id).disabled = !direct;
-    const owner = deps.connector(person.accountId);
-    const ignored = owner.ignoredUsers().includes(userId);
+    // Your own page has no message, call or ignore actions.
+    get("person-message").hidden = self;
+    for (const id of ["person-audio", "person-video"]) {
+      const button = get<HTMLButtonElement>(id);
+      button.hidden = self;
+      button.disabled = !direct;
+    }
     const ignore = get<HTMLButtonElement>("person-ignore");
     ignore.textContent = ignored ? t("panels.unignoreUser") : t("person.ignore");
     ignore.dataset.ignored = String(ignored);
-    ignore.hidden = userId === owner.account;
+    ignore.hidden = self;
     renderTrust();
   }
 
@@ -185,22 +199,24 @@ export function bindPersonPage(deps: PersonPageDeps) {
   function open(userId: string, accountId?: string) {
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     person = { userId, accountId };
+    revision = "";
     page.hidden = false;
     render();
     void loadTrust();
     get("person-back").focus();
   }
 
-  function close() {
+  function close(restoreFocus = true) {
     if (page.hidden) return;
     page.hidden = true;
     person = undefined;
+    revision = "";
     request++;
-    returnFocus?.focus({ preventScroll: true });
+    if (restoreFocus) returnFocus?.focus({ preventScroll: true });
   }
 
-  get("person-back").onclick = close;
-  get("person-close").onclick = close;
+  get("person-back").onclick = () => close();
+  get("person-close").onclick = () => close();
   page.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.stopPropagation(); close(); }
   });
@@ -209,7 +225,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     const { userId, accountId } = person;
     try {
       const result = await deps.connector(accountId).openPrivate(userId);
-      close();
+      close(false);
       await deps.select(result.room, accountId);
       if (result.created) deps.status(t("chat.inviteSent"));
     } catch (error) {
@@ -221,7 +237,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
       if (!person) return;
       const room = (directChats(deps.rooms()).get(person.userId) ?? []).find((entry) => !entry.invited);
       if (!room) return;
-      close();
+      close(false);
       await deps.select(room.id, room.accountId);
       deps.call(room, kind);
     };

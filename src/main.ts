@@ -2995,6 +2995,8 @@ function updatePreview() {
 }
 
 async function select(room: string, accountId?: string) {
+  // Opening a chat from anywhere (sidebar, palette, notification) leaves the person page.
+  personPage?.close(false);
   const owner = registry.connectorForRoom(room, accountId);
   const opening = room !== state.selected || owner.account !== state.selectedAccount;
   if (opening) {

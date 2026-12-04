@@ -40,3 +40,4 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Briefing Design-Überarbeitung](design-overhaul-brief-2026-12-04.md) | 4. Dezember 2026 | Ist-Stand nach Audit, Screenshot-Liste, Aufgaben und Randbedingungen für Claude Design |
 | [Umsetzung Redesign](redesign-implementation-2026-12-04.md) | 4. Dezember 2026 | Was aus der Claude-Design-Übergabe umgesetzt ist, Abweichungen und offene Punkte |
 | [Redesign: offene Seiten](redesign-followup-2026-12-04.md) | 4. Dezember 2026 | Erweiterungen & KI als Karten, Darstellungsoptionen, „Dieses Gerät“, Personenseite |
+| [Audit vor Release 0.2.0](release-audit-2026-12-04.md) | 4. Dezember 2026 | Sicherheit, Edge Cases, Performance und Abhängigkeiten vor 0.2.0 |
