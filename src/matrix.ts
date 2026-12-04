@@ -57,6 +57,11 @@ export type Session = {
   deviceId: string;
   accessToken: string;
   storagePassword: string;
+  /** Set for OAuth 2.0 (MAS) sessions; the main process holds the refresh token. */
+  refreshable?: true;
+  /** Account page of the OAuth 2.0 server, for device removal and password changes. */
+  accountUrl?: string;
+  expiresAt?: number;
 };
 
 /**
@@ -92,14 +97,80 @@ export function createKeyQueryGuard(
 }
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
-function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean): typeof fetch {
+/**
+ * Access tokens of OAuth 2.0 sessions expire. The main process holds the refresh token and
+ * refreshes on request; this keeps the current access token for the renderer.
+ */
+export class AccessTokenRefresher {
+  private refreshing?: Promise<string | undefined>;
+  private timer?: ReturnType<typeof setTimeout>;
+  onToken?: (token: string) => void;
+
+  constructor(public current: string, private readonly refresh: () => Promise<{ accessToken: string; expiresAt?: number }>,
+    expiresAt?: number) {
+    this.schedule(expiresAt);
+  }
+
+  /** New token, or undefined when the server ended the session. Transient failures throw. */
+  renew(stale: string): Promise<string | undefined> {
+    if (stale !== this.current) return Promise.resolve(this.current);
+    this.refreshing ??= (async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const { accessToken, expiresAt } = await this.refresh();
+          this.current = accessToken;
+          this.schedule(expiresAt);
+          this.onToken?.(accessToken);
+          return accessToken;
+        } catch (error) {
+          if (String(error instanceof Error ? error.message : error).includes("OAUTH_REFRESH_REVOKED")) return undefined;
+          if (attempt >= 2) throw new TypeError("Token refresh failed");
+          await new Promise((done) => setTimeout(done, 1000 * 2 ** attempt));
+        }
+      }
+    })().finally(() => { this.refreshing = undefined; });
+    return this.refreshing;
+  }
+
+  stop(): void { clearTimeout(this.timer); }
+
+  private schedule(expiresAt?: number): void {
+    clearTimeout(this.timer);
+    if (!expiresAt) return;
+    // Refresh a minute early so requests rarely meet an expired token.
+    const delay = Math.max(5_000, expiresAt - Date.now() - 60_000);
+    this.timer = setTimeout(() => { void this.renew(this.current).catch(() => {}); }, Math.min(delay, 2 ** 31 - 1));
+  }
+}
+
+function bearerOf(headers: HeadersInit | undefined): string | undefined {
+  const value = new Headers(headers).get("authorization");
+  return value?.startsWith("Bearer ") ? value.slice(7) : undefined;
+}
+
+export function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean, tokens?: AccessTokenRefresher,
+  origin?: string, fetchImpl: typeof fetch = fetch): typeof fetch {
   const keyQueryGuard = createKeyQueryGuard();
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     checkMatrixSend(url, init?.body, allowPlaintextRoom);
     checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
     if (url.pathname.endsWith("/keys/query")) await keyQueryGuard(init?.body, init?.signal);
-    return fetch(input, { ...init, redirect: "error" });
+    const used = bearerOf(init?.headers);
+    if (!tokens || !used || url.origin !== origin) return fetchImpl(input, { ...init, redirect: "error" });
+    const send = (token: string) => {
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", "Bearer " + token);
+      return fetchImpl(input, { ...init, headers, redirect: "error" });
+    };
+    // Requests built before a refresh still carry the old token.
+    const token = used === tokens.current ? used : tokens.current;
+    const response = await send(token);
+    if (response.status !== 401) return response;
+    const error = await response.clone().json().catch(() => undefined) as { errcode?: unknown } | undefined;
+    if (error?.errcode !== "M_UNKNOWN_TOKEN") return response;
+    const fresh = await tokens.renew(token);
+    return fresh ? send(fresh) : response;
   };
 }
 
@@ -118,6 +189,7 @@ async function identityKey(parts: string[]): Promise<string> {
 
 export class MatrixConnector implements ChatProvider {
   readonly providerId = "matrix";
+  tokens?: AccessTokenRefresher;
   readonly capabilities: ProviderCapabilities = {
     e2ee: true, reactions: true, typing: true, profileEdit: true,
     directorySearch: true, deviceVerification: true, keyBackup: true,
@@ -149,7 +221,12 @@ export class MatrixConnector implements ChatProvider {
     platform?: Platform): Promise<MatrixConnector> {
     const recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>();
     const unlockedPlaintextRooms = new Set<string>();
-    const client = createClient({ ...session, fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId)),
+    const tokens = session.refreshable && platform?.refreshSession
+      ? new AccessTokenRefresher(session.accessToken, () => platform.refreshSession!(session.userId), session.expiresAt)
+      : undefined;
+    const { baseUrl, userId, deviceId, accessToken } = session;
+    const client = createClient({ baseUrl, userId, deviceId, accessToken,
+      fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId), tokens, new URL(baseUrl).origin),
       logger, timelineSupport: true,
       verificationMethods: [
         VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
@@ -164,6 +241,10 @@ export class MatrixConnector implements ChatProvider {
     });
     const cryptoDatabasePrefix = "koala-" + key;
     const connector = new MatrixConnector(client, session, unlockedPlaintextRooms, update, platform, recoveryKeys, cryptoDatabasePrefix);
+    if (tokens) {
+      connector.tokens = tokens;
+      tokens.onToken = (token) => { client.setAccessToken(token); };
+    }
     await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
@@ -566,8 +647,14 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async revokeDevice(id: string, authentication?: { session: string; password: string }):
-    Promise<{ revoked: true } | { revoked: false; session: string }> {
+    Promise<{ revoked: true } | { revoked: false; session: string } | { revoked: false; external: true }> {
     if (!id || id === this.session.deviceId) throw new Error(t("errors.currentDeviceSignOutViaAccount"));
+    if (this.session.accountUrl && this.platform?.openAccountPage) {
+      // OAuth 2.0 servers (MAS) end other sessions only on their own account page.
+      if (await this.platform.openAccountPage(this.session.userId, "org.matrix.session_end", id)) {
+        return { revoked: false, external: true };
+      }
+    }
     try {
       await this.client.deleteDevice(id, authentication && {
         type: AuthType.Password,
@@ -596,11 +683,17 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async logout(): Promise<void> {
-    try {
-      await this.client.logout();
-    } catch (error) {
-      if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
+    if (this.session.refreshable && this.platform?.revokeSession) {
+      // OAuth 2.0 sessions end at the authorization server; revoking also removes the device.
+      await this.platform.revokeSession(this.session.userId);
+    } else {
+      try {
+        await this.client.logout();
+      } catch (error) {
+        if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
+      }
     }
+    this.tokens?.stop();
     this.synced = false;
     this.client.stopClient();
   }
@@ -1825,7 +1918,7 @@ export class MatrixConnector implements ChatProvider {
 
   private async fetchMedia(url: string): Promise<Uint8Array> {
     const response = await fetch(url, {
-      headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
+      headers: { Authorization: "Bearer " + (this.client.getAccessToken() ?? this.session.accessToken) }, redirect: "error",
     });
     if (!response.ok || !response.body) throw new Error(t("desktop.downloadFailed"));
     const reader = response.body.getReader();

@@ -1,4 +1,4 @@
-export type LoginFlowResult = { baseUrl: string; password: boolean; sso: boolean };
+export type LoginFlowResult = { baseUrl: string; password: boolean; sso: boolean; oauth?: boolean };
 
 export type HomeserverCheckState =
   | { kind: "idle" }

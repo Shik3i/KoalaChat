@@ -77,7 +77,10 @@
     "deactivated": "The server has deactivated this account.",
     "unreachable": "The server cannot be reached. Check the address and your internet connection.",
     "notMatrix": "There is no Matrix server at this address.",
-    "invalidServer": "Enter a valid server address, e.g. matrix.org."
+    "invalidServer": "Enter a valid server address, e.g. matrix.org.",
+    "oauth": "Continue with {host}",
+    "oauthHint": "You sign in on the server's own page in your browser.",
+    "oauthStarted": "Sign-in page opened in your browser …"
   },
   "sidebar": {
     "inbox": "Inbox",
@@ -1108,7 +1111,8 @@
     "revoked": "Session revoked.",
     "wrongPassword": "Verification failed. Check password.",
     "passwordRequired": "The homeserver requests your password.",
-    "revokeFailed": "Could not revoke session. Check connection or sign-in method."
+    "revokeFailed": "Could not revoke session. Check connection or sign-in method.",
+    "revokeInBrowser": "The server's account page is open in your browser. Confirm the sign-out there, then refresh the list."
   },
   "verification": {
     "title": "Verify device",

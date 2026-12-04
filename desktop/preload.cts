@@ -48,7 +48,12 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   login: (server: string, user: string, password: string) => ipcRenderer.invoke("session:login", server, user, password),
   listExtraSessions: () => ipcRenderer.invoke("session:list-extra"),
   addExtraSession: (server: string, user: string, password: string) => ipcRenderer.invoke("session:add-extra", server, user, password),
+  addExtraSessionBrowser: (server: string) => ipcRenderer.invoke("session:add-extra-browser", server),
   removeExtraSession: (userId: string) => ipcRenderer.invoke("session:remove-extra", userId),
+  refreshSession: (userId: string) => ipcRenderer.invoke("session:refresh", userId),
+  revokeSession: (userId: string) => ipcRenderer.invoke("session:revoke", userId),
+  openAccountPage: (userId: string, action: string, deviceId?: string) =>
+    ipcRenderer.invoke("session:account-url", userId, action, deviceId),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
   removeProfile: () => ipcRenderer.invoke("vault:remove-profile"),
   beforeClose: (flush: () => Promise<boolean>, cancel: () => void) => {

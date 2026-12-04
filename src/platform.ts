@@ -79,12 +79,21 @@ export interface Platform {
   downloadMedia?(url: string, userId: string, deviceId: string): Promise<Uint8Array>;
   listExtraSessions?(): Promise<Session[]>;
   addExtraSession?(server: string, user: string, password: string): Promise<Session>;
+  /** Adds an account through the server's sign-in page (OAuth 2.0 or SSO) in the system browser. */
+  addExtraSessionBrowser?(server: string): Promise<Session>;
+  /** OAuth 2.0 sessions: the main process refreshes; the renderer never sees the refresh token. */
+  refreshSession?(userId: string): Promise<{ accessToken: string; expiresAt?: number }>;
+  /** Revokes an OAuth 2.0 session at the server. Returns false for classic sessions. */
+  revokeSession?(userId: string): Promise<boolean>;
+  /** Opens the account page of an OAuth 2.0 server for an action the client cannot do itself. */
+  openAccountPage?(userId: string, action: "org.matrix.session_end" | "org.matrix.sessions_list" | "org.matrix.profile",
+    deviceId?: string): Promise<string | null>;
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
   onOpenRoom?(handler: (roomId: string) => void): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
   setBadge?(count: number): Promise<void>;
-  loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean }>;
+  loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean }>;
   loginSso?(server: string): Promise<Session>;
   exportDiagnostics?(): Promise<string>;
   llmListProfiles?(): Promise<PublicLlmProfile[]>;

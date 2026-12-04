@@ -31,5 +31,72 @@ services:
     depends_on:
       synapse:
         condition: service_healthy
+  # Optional OAuth 2.0 lab (Synapse delegating auth to MAS, like matrix.org):
+  # docker compose --profile mas up -d --wait synapse-mas
+  mas-db:
+    profiles: [mas]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: mas
+      POSTGRES_PASSWORD: mas-lab
+      POSTGRES_DB: mas
+    volumes:
+      - mas-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mas"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  mas-keys:
+    profiles: [mas]
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    command: ["config", "generate", "-o", "/keys/generated.yaml"]
+    user: "0:0"
+    volumes:
+      - mas-keys:/keys
+  mas:
+    profiles: [mas]
+    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    command: ["server", "-c", "/keys/generated.yaml", "-c", "/lab/mas.yaml"]
+    volumes:
+      - ./lab:/lab:ro
+      - mas-keys:/keys:ro
+    ports:
+      - "127.0.0.1:8090:8080"
+    depends_on:
+      mas-db:
+        condition: service_healthy
+      mas-keys:
+        condition: service_completed_successfully
+  init-mas-data:
+    profiles: [mas]
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    user: "0:0"
+    entrypoint: ["chown", "991:991", "/data"]
+    volumes:
+      - synapse-mas-data:/data
+  synapse-mas:
+    profiles: [mas]
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    environment:
+      SYNAPSE_CONFIG_PATH: /lab/homeserver-mas.yaml
+    volumes:
+      - ./lab:/lab:ro
+      - synapse-mas-data:/data
+    ports:
+      - "127.0.0.1:8018:8008"
+    depends_on:
+      init-mas-data:
+        condition: service_completed_successfully
+      mas:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
 volumes:
   synapse-data:
+  synapse-mas-data:
+  mas-db:
+  mas-keys:

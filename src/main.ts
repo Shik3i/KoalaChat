@@ -295,7 +295,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       <form id="login-form" novalidate>
         <label><span data-i18n="login.homeserver">${t("login.homeserver")}</span><input id="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="off" aria-describedby="server-check" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${t("login.homeserverPlaceholder")}" required></label>
         <p id="server-check" class="field-hint" aria-live="polite" data-state="idle">${t("login.serverHint")}</p>
-        <label><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
+        <label id="user-field"><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
         <label id="password-field"><span data-i18n="login.password">${t("login.password")}</span><input id="password" type="password" autocomplete="current-password" aria-describedby="caps-hint" required></label>
         <p id="caps-hint" class="field-hint" data-state="warn" hidden>${t("login.capsLock")}</p>
         <label><span data-i18n="login.language">${t("login.language")}</span><select id="login-language">${langOptions}</select></label>
@@ -309,6 +309,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const userInput = element<HTMLInputElement>("user");
   const passwordInput = element<HTMLInputElement>("password");
   const passwordField = element("password-field");
+  const userField = element("user-field");
   const passwordButton = element<HTMLButtonElement>("password-login");
   const serverCheck = element("server-check");
   const loginStatus = element("login-status");
@@ -325,13 +326,22 @@ function showLogin(prefillServer = "", prefillUser = "") {
       : state.kind === "paused" ? t("login.serverPaused", { seconds: state.seconds })
       : hostOf(state.result.baseUrl) === state.host ? t("login.serverFound", { host: state.host })
       : t("login.serverFoundAt", { host: state.host, target: hostOf(state.result.baseUrl) });
-    const ssoOnly = state.kind === "ok" && !state.result.password && state.result.sso;
+    // OAuth 2.0 servers (MAS, e.g. matrix.org) sign in on their own page, like Element does.
+    const oauth = state.kind === "ok" && Boolean(state.result.oauth) && Boolean(platform.loginSso);
+    const ssoOnly = oauth || (state.kind === "ok" && !state.result.password && state.result.sso);
     passwordField.hidden = ssoOnly;
     passwordButton.hidden = ssoOnly;
     passwordInput.required = !ssoOnly;
+    userField.hidden = oauth;
     const ssoButton = document.getElementById("sso-login");
-    if (ssoButton) ssoButton.hidden = state.kind === "ok" && !state.result.sso;
-    if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
+    if (ssoButton) {
+      ssoButton.hidden = state.kind === "ok" && !state.result.sso && !oauth;
+      ssoButton.classList.toggle("primary", oauth);
+      ssoButton.dataset.i18n = oauth ? "login.oauth" : "login.sso";
+      ssoButton.textContent = oauth ? t("login.oauth", { host: state.kind === "ok" ? state.host : "" }) : t("login.sso");
+    }
+    if (oauth) serverCheck.textContent += " " + t("login.oauthHint");
+    else if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
   };
   const checker = platform.loginFlows
     ? createHomeserverChecker((url) => platform.loginFlows!(url), (state) => { checkState = state; renderCheck(); })
@@ -387,7 +397,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       const url = serverUrl();
       if (!url) return;
       ssoBtn.disabled = true;
-      loginStatus.textContent = t("login.ssoStarted");
+      loginStatus.textContent = t(checkState.kind === "ok" && checkState.result.oauth ? "login.oauthStarted" : "login.ssoStarted");
       try {
         await open(await platform.loginSso!(url));
       } catch {

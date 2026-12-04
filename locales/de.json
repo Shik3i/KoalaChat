@@ -77,7 +77,10 @@
     "deactivated": "Dieses Konto wurde vom Server deaktiviert.",
     "unreachable": "Der Server ist nicht erreichbar. Adresse und Internetverbindung prüfen.",
     "notMatrix": "Unter dieser Adresse läuft kein Matrix-Server.",
-    "invalidServer": "Bitte eine gültige Serveradresse eingeben, z. B. matrix.org."
+    "invalidServer": "Bitte eine gültige Serveradresse eingeben, z. B. matrix.org.",
+    "oauth": "Weiter mit {host}",
+    "oauthHint": "Die Anmeldung läuft auf der Seite des Servers im Browser.",
+    "oauthStarted": "Anmeldeseite im Browser geöffnet …"
   },
   "sidebar": {
     "inbox": "Eingang",
@@ -1108,7 +1111,8 @@
     "revoked": "Sitzung widerrufen.",
     "wrongPassword": "Bestätigung fehlgeschlagen. Passwort prüfen.",
     "passwordRequired": "Der Homeserver verlangt dein Passwort.",
-    "revokeFailed": "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen."
+    "revokeFailed": "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen.",
+    "revokeInBrowser": "Die Kontoseite des Servers ist im Browser geöffnet. Bestätige dort das Abmelden und aktualisiere danach die Liste."
   },
   "verification": {
     "title": "Gerät verifizieren",

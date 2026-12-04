@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -25,7 +25,11 @@ import {
   type StoredLlmProfile,
 } from "./llm.cjs";
 import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
-import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, profileKeys, type Session } from "./profile.cjs";
+import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, profileKeys, publicSession, type Session } from "./profile.cjs";
+import {
+  accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
+  registerClient, revokeTokens, type ClientStore, type OAuthSessionInfo,
+} from "./oauth.cjs";
 
 const origin = "koala://app";
 const entry = origin + "/index.html";
@@ -595,7 +599,7 @@ async function open() {
       validateSender(event);
       protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
-      return session;
+      return publicSession(session);
     } finally {
       loggingIn = false;
     }
@@ -613,62 +617,177 @@ async function open() {
     discoveryTokens -= 1;
     return discoverLoginFlows(server);
   });
+  const oauthClientsFile = join(vault, "oauth-clients.json");
+  const oauthClients: ClientStore = {
+    get(key) {
+      try {
+        const value = (JSON.parse(readFileSync(oauthClientsFile, "utf8")) as Record<string, unknown>)[key];
+        return typeof value === "string" ? value : undefined;
+      } catch { return undefined; }
+    },
+    set(key, clientId) {
+      let all: Record<string, unknown> = {};
+      try { all = JSON.parse(readFileSync(oauthClientsFile, "utf8")) as Record<string, unknown>; } catch { /* first client */ }
+      all[key] = clientId;
+      writeFileSync(oauthClientsFile, JSON.stringify(all));
+    },
+  };
+  /**
+   * Signs in in the system browser and returns over a one-shot loopback server. OAuth 2.0
+   * (authorization code + PKCE) when the homeserver delegates auth, else legacy SSO with a login token.
+   */
+  async function browserLogin(server: unknown): Promise<Session> {
+    const flows = await discoverLoginFlows(server);
+    const metadata = flows.oauth ? await discoverOAuth(flows.baseUrl) : undefined;
+    if (!metadata && !flows.sso) throw new Error("LOGIN_NO_BROWSER_FLOW");
+    const state = randomBytes(16).toString("base64url");
+    const pkce = pkcePair();
+    const deviceId = newDeviceId();
+    let callbackServer: ReturnType<typeof createServer> | undefined;
+    let oauthInfo: OAuthSessionInfo | undefined;
+    let redirectUri = "";
+    try {
+      const params = await new Promise<URLSearchParams>((resolveParams, rejectParams) => {
+        const timeout = setTimeout(() => rejectParams(new Error("Browser login timed out")), 300_000);
+        const page = (ok: boolean) => `<!doctype html><html lang="${getMainLocale()}"><meta charset="utf-8"><h1>${
+          mt(ok ? "desktop.ssoSuccessTitle" : "desktop.ssoCancelledTitle")}</h1>${ok ? `<p>${mt("desktop.ssoSuccessBody")}</p>` : ""}</html>`;
+        callbackServer = createServer((req, res) => {
+          const url = new URL(req.url || "/", "http://127.0.0.1");
+          if (url.pathname !== "/callback") {
+            res.writeHead(404).end();
+            return;
+          }
+          const valid = metadata
+            ? url.searchParams.get("state") === state && Boolean(url.searchParams.get("code"))
+            : Boolean(url.searchParams.get("loginToken"));
+          if (metadata && url.searchParams.get("state") !== state) {
+            // Not our request (stale tab or a forged redirect): ignore it and keep waiting.
+            res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page(false));
+            return;
+          }
+          res.writeHead(valid ? 200 : 400, { "content-type": "text/html; charset=utf-8" }).end(page(valid));
+          clearTimeout(timeout);
+          if (valid) resolveParams(url.searchParams);
+          else rejectParams(new Error("Browser login cancelled"));
+        });
+        callbackServer.on("error", (error) => { clearTimeout(timeout); rejectParams(error); });
+        callbackServer.listen(0, "127.0.0.1", () => {
+          void (async () => {
+            const port = (callbackServer!.address() as { port: number }).port;
+            redirectUri = `http://127.0.0.1:${port}/callback`;
+            let target: string;
+            if (metadata) {
+              const clientId = await registerClient(metadata, redirectUri, oauthClients);
+              oauthInfo = {
+                issuer: metadata.issuer, clientId, tokenEndpoint: metadata.token_endpoint,
+                ...(metadata.revocation_endpoint ? { revocationEndpoint: metadata.revocation_endpoint } : {}),
+                ...(metadata.account_management_uri ? { accountUrl: metadata.account_management_uri } : {}),
+              };
+              target = authorizationUrl(metadata, {
+                clientId, redirectUri, scope: deviceScope(deviceId), state, challenge: pkce.challenge, locale: getMainLocale(),
+              });
+            } else {
+              target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUri)}`;
+            }
+            if (process.env.KOALA_TEST_BROWSER_LOGIN_FILE && process.env.KOALA_LAB_PROFILE) {
+              writeFileSync(process.env.KOALA_TEST_BROWSER_LOGIN_FILE, target);
+            } else if (process.env.KOALA_TEST_SSO_AUTO === "1") {
+              void fetch(target, { redirect: "follow" }).catch(rejectParams);
+            } else {
+              await shell.openExternal(target);
+            }
+          })().catch((error) => { clearTimeout(timeout); rejectParams(error); });
+        });
+      });
+      if (!metadata || !oauthInfo) return loginWithToken(flows.baseUrl, params.get("loginToken")!);
+      const tokens = await exchangeCode(oauthInfo, params.get("code")!, redirectUri, pkce.verifier);
+      const whoami = await fetch(flows.baseUrl + "/_matrix/client/v3/account/whoami", {
+        redirect: "error", signal: AbortSignal.timeout(15_000), headers: { authorization: "Bearer " + tokens.accessToken },
+      });
+      if (!whoami.ok) throw new Error("OAUTH_WHOAMI_FAILED:" + whoami.status);
+      const identity = await whoami.json() as { user_id?: unknown; device_id?: unknown };
+      if (typeof identity.device_id === "string" && identity.device_id !== deviceId) throw new Error("OAUTH_DEVICE_MISMATCH");
+      return parseSession(JSON.stringify({
+        baseUrl: flows.baseUrl, userId: identity.user_id, deviceId, accessToken: tokens.accessToken,
+        storagePassword: randomUUID() + randomUUID(), refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt,
+        oauth: oauthInfo,
+      }));
+    } finally {
+      await new Promise<void>((done) => callbackServer ? callbackServer.close(() => done()) : done());
+    }
+  }
   ipcMain.handle("session:login-sso", async (event, server: unknown) => {
     validateSender(event);
     requireSecureStorage();
     if (active || sessionReadError || loggingIn) throw new Error("A Matrix session is already active");
     loggingIn = true;
-    let callbackServer: ReturnType<typeof createServer> | undefined;
     try {
-      const { baseUrl } = await discoverLoginFlows(server);
-      const token = await new Promise<string>((resolveToken, rejectToken) => {
-        const timeout = setTimeout(() => rejectToken(new Error("SSO login timed out")), 120_000);
-        callbackServer = createServer((req, res) => {
-          const url = new URL(req.url || "/", "http://127.0.0.1");
-          if (url.pathname !== "/sso-callback") {
-            res.writeHead(404).end();
-            return;
-          }
-          const loginToken = url.searchParams.get("loginToken");
-          if (!loginToken) {
-            res.writeHead(400, { "content-type": "text/html; charset=utf-8" })
-              .end(`<!doctype html><html lang="${getMainLocale()}"><h1>${mt("desktop.ssoCancelledTitle")}</h1></html>`);
-            clearTimeout(timeout);
-            rejectToken(new Error("Missing SSO token"));
-            return;
-          }
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-            .end(`<!doctype html><html lang="${getMainLocale()}"><h1>${mt("desktop.ssoSuccessTitle")}</h1><p>${mt("desktop.ssoSuccessBody")}</p></html>`);
-          clearTimeout(timeout);
-          resolveToken(loginToken);
-        });
-        callbackServer.listen(0, "127.0.0.1", () => {
-          const port = (callbackServer!.address() as { port: number }).port;
-          const redirectUrl = `http://127.0.0.1:${port}/sso-callback`;
-          const ssoUrl = `${baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUrl)}`;
-          if (process.env.KOALA_TEST_SSO_AUTO === "1") {
-            void fetch(ssoUrl, { redirect: "follow" }).catch((err) => {
-              clearTimeout(timeout);
-              rejectToken(err);
-            });
-          } else {
-            void shell.openExternal(ssoUrl);
-          }
-        });
-      });
-      const session = await loginWithToken(baseUrl, token);
+      const session = await browserLogin(server);
       validateSender(event);
       protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
-      return session;
+      return publicSession(session);
     } finally {
       loggingIn = false;
-      await new Promise<void>((done) => callbackServer ? callbackServer.close(() => done()) : done());
     }
+  });
+  function storeSession(session: Session) {
+    if (active?.session.userId === session.userId && active.session.deviceId === session.deviceId) {
+      active.session = session;
+      protectedVault.write(sessionFile, JSON.stringify(session));
+    } else if (extraSessions.some((item) => item.userId === session.userId)) {
+      extraSessions = extraSessions.map((item) => item.userId === session.userId ? session : item);
+      saveExtraSessions();
+    }
+  }
+  function ownSession(userId: unknown): Session {
+    const session = typeof userId === "string" ? [active?.session, ...extraSessions].find((item) => item?.userId === userId) : undefined;
+    if (!session) throw new Error("Unknown Matrix session");
+    return session;
+  }
+  // One refresh at a time per account: a refresh token is single-use on MAS.
+  const refreshing = new Map<string, Promise<{ accessToken: string; expiresAt?: number }>>();
+  ipcMain.handle("session:refresh", (event, userId: unknown) => {
+    validateSender(event);
+    const session = ownSession(userId);
+    if (!session.oauth || !session.refreshToken) throw new Error("OAUTH_REFRESH_REVOKED");
+    const key = session.userId;
+    let pending = refreshing.get(key);
+    if (!pending) {
+      const started = session;
+      pending = refreshTokens(started.oauth!, started.refreshToken!).then((tokens) => {
+        const current = ownSession(key);
+        if (current.deviceId !== started.deviceId) throw new Error("OAUTH_REFRESH_REVOKED");
+        storeSession({
+          ...current, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? current.refreshToken,
+          ...(tokens.expiresAt ? { expiresAt: tokens.expiresAt } : {}),
+        });
+        return { accessToken: tokens.accessToken, ...(tokens.expiresAt ? { expiresAt: tokens.expiresAt } : {}) };
+      }).finally(() => refreshing.delete(key));
+      refreshing.set(key, pending);
+    }
+    return pending;
+  });
+  ipcMain.handle("session:revoke", async (event, userId: unknown) => {
+    validateSender(event);
+    const session = ownSession(userId);
+    if (!session.oauth) return false;
+    await revokeTokens(session.oauth, session);
+    return true;
+  });
+  ipcMain.handle("session:account-url", (event, userId: unknown, action: unknown, deviceId: unknown) => {
+    validateSender(event);
+    const session = ownSession(userId);
+    if (!session.oauth?.accountUrl ||
+        !["org.matrix.session_end", "org.matrix.sessions_list", "org.matrix.profile"].includes(action as string) ||
+        (deviceId !== undefined && (typeof deviceId !== "string" || deviceId.length > 256))) return null;
+    const url = accountActionUrl(session.oauth.accountUrl, action as "org.matrix.session_end", deviceId as string | undefined);
+    void shell.openExternal(url);
+    return url;
   });
   ipcMain.handle("session:list-extra", (event) => {
     validateSender(event);
-    return active ? extraSessions.slice() : [];
+    return active ? extraSessions.map(publicSession) : [];
   });
   ipcMain.handle("session:add-extra", async (event, server: unknown, user: unknown, password: unknown) => {
     validateSender(event);
@@ -681,7 +800,27 @@ async function open() {
       if (session.userId === active.session.userId) throw new Error("Account already connected as primary session");
       extraSessions = [...extraSessions.filter((item) => item.userId !== session.userId), session];
       saveExtraSessions();
-      return session;
+      return publicSession(session);
+    } finally {
+      loggingIn = false;
+    }
+  });
+  ipcMain.handle("session:add-extra-browser", async (event, server: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (!active || loggingIn) throw new Error("Primary session required");
+    loggingIn = true;
+    try {
+      const session = await browserLogin(server);
+      validateSender(event);
+      if (!active) throw new Error("Primary session required");
+      if (session.userId === active.session.userId) {
+        if (session.oauth) await revokeTokens(session.oauth, session).catch(() => {});
+        throw new Error("Account already connected as primary session");
+      }
+      extraSessions = [...extraSessions.filter((item) => item.userId !== session.userId), session];
+      saveExtraSessions();
+      return publicSession(session);
     } finally {
       loggingIn = false;
     }
@@ -951,7 +1090,7 @@ async function open() {
       validateSender(event);
       if (action === "load" && key === "session") {
         if (sessionReadError) throw sessionReadError;
-        return active ? JSON.stringify(active.session) : null;
+        return active ? JSON.stringify(publicSession(active.session)) : null;
       }
       if (typeof key !== "string" || !active || !Object.values(active.keys).includes(key)) {
         throw new Error("Invalid vault request");

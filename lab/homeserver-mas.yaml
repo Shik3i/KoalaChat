@@ -1,0 +1,24 @@
+# Lab homeserver that delegates authentication to MAS (OAuth 2.0 / OIDC, like matrix.org).
+server_name: koalachat-mas.test
+public_baseurl: http://localhost:8018/
+report_stats: false
+pid_file: /data/homeserver.pid
+signing_key_path: /data/koalachat-mas.test.signing.key
+media_store_path: /data/media_store
+enable_registration: false
+trusted_key_servers: []
+max_upload_size: 20M
+matrix_authentication_service:
+  enabled: true
+  endpoint: http://mas:8080/
+  secret: koalachat-local-lab-mas-only
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    resources:
+      - names: [client]
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
