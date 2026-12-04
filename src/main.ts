@@ -46,6 +46,7 @@ import {
 } from "./i18n";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
+import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
@@ -82,6 +83,7 @@ function resolvePlatform(): Platform | undefined {
 const platform = resolvePlatform() as Platform;
 const formattedCache = new WeakMap<Message, string>();
 const notificationTracker = new NotificationTracker();
+let trustChip: TrustChip | undefined;
 let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
@@ -621,11 +623,6 @@ async function open(session: Session) {
   timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
     if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
   });
-  const trustNotice = element("device-trust-notice");
-  trustNotice.querySelector("button")!.onclick = () => {
-    element("open-settings").click();
-    document.querySelector<HTMLButtonElement>('[data-settings-page="devices"]')!.click();
-  };
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
       ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
@@ -689,6 +686,22 @@ async function open(session: Session) {
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector);
+  trustChip = createTrustChip({
+    connector: () => sessionConnector,
+    currentDevice: () => session.deviceId,
+    startVerification,
+    openDeviceSettings: () => {
+      element("open-settings").click();
+      document.querySelector<HTMLButtonElement>('[data-settings-page="devices"]')!.click();
+    },
+    restoreStrict: async () => {
+      state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
+      registry.setAllowUnverifiedDevices(false);
+      await persist();
+      render();
+    },
+    status,
+  });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
@@ -1046,12 +1059,6 @@ async function open(session: Session) {
     const rooms = plaintextRooms(owner.account, registry.primary.account).filter((id) => id !== room.id);
     (state.plaintextRoomsByAccount ??= {})[owner.account] = rooms;
     owner.setUnlockedPlaintextRooms(rooms);
-    await persist();
-    render();
-  };
-  element("restore-strict-devices").onclick = async () => {
-    state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
-    registry.setAllowUnverifiedDevices(false);
     await persist();
     render();
   };
@@ -2089,7 +2096,7 @@ function renderOnboarding() {
   const ready = registry?.anyReady();
   const steps = [
     { id: "verify", done: ready && !connector.deviceNeedsVerification,
-      run: () => element("device-trust-notice").querySelector("button")!.click() },
+      run: () => trustChip?.open() },
     { id: "chat", done: roomList.some((room) => !room.invited),
       run: () => element("empty-compose").click() },
     { id: "palette", done: Boolean(state.onboarding?.palette),
@@ -3218,12 +3225,13 @@ function render() {
   selected = roomList.find((room) => room.id === state.selected &&
     (!state.selectedAccount || (room.accountId ?? registry.primary.account) === state.selectedAccount));
   const roomOwner = selected ? registry.connectorForRoom(selected.id, selected.accountId) : connector;
-  const trustNotice = element("device-trust-notice");
   const changedIdentity = roomOwner.changedIdentityIn(selected?.id);
-  const trustMessage = changedIdentity ? t("sidebar.deviceTrustIdentityChanged", { user: changedIdentity }) :
-    roomOwner.deviceNeedsVerification ? t("sidebar.deviceTrustNeedsVerify") : "";
-  if (trustNotice.firstElementChild!.textContent !== trustMessage) trustNotice.firstElementChild!.textContent = trustMessage;
-  trustNotice.hidden = !trustMessage;
+  trustChip?.update({
+    known: Boolean(fresh || roomOwner.deviceNeedsVerification || changedIdentity),
+    needsVerification: roomOwner.deviceNeedsVerification,
+    changedIdentity,
+    unverifiedMode: Boolean(fresh && state.preferences?.allowUnverifiedDevices),
+  });
   renderSidebar();
   const aiView = view === "ai";
   element("ai-workspace").hidden = !aiView;
@@ -3245,6 +3253,8 @@ function render() {
     return;
   }
   element("chat-head").hidden = !selected;
+  const trustHome = element(selected ? "trust-head-slot" : "trust-slot");
+  if (element("trust-wrap").parentElement !== trustHome) trustHome.append(element("trust-wrap"));
   element("chat-empty").hidden = Boolean(selected || (state.selected && !fresh));
   renderOnboarding();
   element("timeline").hidden = !selected;
@@ -3274,7 +3284,6 @@ function render() {
       selected.unsupportedEncryption ? t("chat.unknownEncryptionReadOnly") :
       selected.unencrypted ? t("chat.plaintextReadOnly") : t("chat.readOnly") :
       t("chat.cachedHistory") : "";
-  element("unverified-mode-warning").hidden = !(fresh && state.preferences?.allowUnverifiedDevices);
   const unencryptedWarning = element("unencrypted-room-warning");
   const showUnencryptedWarning = Boolean(fresh && selected && !selected.invited && selected.unencrypted);
   unencryptedWarning.hidden = !showUnencryptedWarning;

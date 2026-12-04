@@ -162,7 +162,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
       koalaGlow: document.documentElement.style.getPropertyValue("--koala-glow"),
     }));
     expect(themeState).toEqual({ ownBubble: "#223344", koalaGlow: "1px" });
-    await expect(page.locator("#unverified-mode-warning")).toBeHidden();
+    await expect(page.locator("#trust-chip")).not.toHaveAttribute("data-unverified-mode", "true");
 
     // Both rooms visible in unified list, account switcher works
     await expect(page.locator("#rooms .entry").filter({ hasText: "Alpha Chat" })).toBeVisible();

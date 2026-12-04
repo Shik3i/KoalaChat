@@ -146,13 +146,20 @@ export function renderWorkspaceTemplate(): string {
       <span data-i18n="sidebar.sessionExpired">${t("sidebar.sessionExpired")}</span>
       <button type="button" data-i18n="sidebar.relogin">${t("sidebar.relogin")}</button>
     </div>
-    <div id="device-trust-notice" class="history-bar" hidden>
-      <span role="status"></span>
-      <button type="button" data-i18n="sidebar.openDeviceSettings">${t("sidebar.openDeviceSettings")}</button>
+    <div id="trust-slot" class="trust-slot">
+      <div id="trust-wrap" class="trust-wrap">
+        <button id="trust-chip" class="trust-chip" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="trust-popover" hidden></button>
+        <div id="trust-popover" class="trust-popover" role="dialog" aria-labelledby="trust-popover-title" hidden>
+          <h3 id="trust-popover-title"></h3>
+          <p id="trust-popover-text"></p>
+          <div id="trust-popover-body"></div>
+        </div>
+      </div>
     </div>
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
       <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span></div></div>
+      <div id="trust-head-slot" class="trust-head-slot"></div>
       <button id="start-audio-call" class="icon-button" type="button" data-i18n-aria-label="chat.startAudioCall" data-i18n-title="chat.startAudioCall" aria-label="${t("chat.startAudioCall")}" title="${t("chat.startAudioCall")}" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" data-i18n-aria-label="chat.startVideoCall" data-i18n-title="chat.startVideoCall" aria-label="${t("chat.startVideoCall")}" title="${t("chat.startVideoCall")}" hidden>${icon("video")}</button>
       <button id="join-group-call" type="button" data-i18n="calls.joinGroup" hidden>${t("calls.joinGroup")}</button>
@@ -266,15 +273,6 @@ export function renderWorkspaceTemplate(): string {
       <span id="pinned-text"></span>
       <button id="pinned-jump" type="button" data-i18n="chat.showPinned">${t("chat.showPinned")}</button>
       <button id="pinned-unpin" type="button" data-i18n="chat.unpin" hidden>${t("chat.unpin")}</button>
-    </div>
-    <div id="unverified-mode-warning" class="security-banner warn" role="alert" hidden>
-      <div>
-        <strong data-i18n="chat.unverifiedWarningTitle">${t("chat.unverifiedWarningTitle")}</strong>
-        <p data-i18n="chat.unverifiedWarningText">${t("chat.unverifiedWarningText")}</p>
-      </div>
-      <div class="security-banner-actions">
-        <button id="restore-strict-devices" type="button" data-i18n="chat.restoreStrictDevices">${t("chat.restoreStrictDevices")}</button>
-      </div>
     </div>
     <div id="unencrypted-room-warning" class="security-banner danger" role="alert" hidden>
       <div>

@@ -1337,16 +1337,6 @@ article.keyword-match {
 .onboarding li:not(.done) button { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .chat-empty:has(.onboarding:not([hidden])) { align-content: start; padding-top: 2.2rem; overflow-y: auto; }
 
-/* Device trust warning: a warn strip above the conversation instead of loose text. */
-#device-trust-notice:not([hidden]) {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem .8rem;
-  margin: .5rem clamp(.8rem, 2.6vw, 2rem) 0; padding: .45rem .8rem; border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
-  background: color-mix(in srgb, var(--warn) 10%, var(--panel)); color: var(--ink); font-size: .84rem;
-}
-#device-trust-notice > span { display: inline-flex; align-items: center; gap: .45rem; }
-#device-trust-notice > span::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--warn); flex: none; }
-#device-trust-notice button { color: var(--warn); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---------------------------------------------------------------------------------------------
    Motion polish. Durations come from --dur-fast / --dur-med; "reduce motion" (system or in-app)
@@ -1661,3 +1651,73 @@ article.keyword-match {
 #account { font-size: 14px; font-weight: 500; }
 #sync { font-size: 12px; color: var(--muted); }
 .footer-actions { flex: none; display: flex; gap: 2px; }
+
+/* ---------------------------------------------------------------------------------------------
+   Redesign 2026-12, task 4: device trust as a status chip with popover (src/trust-chip.ts).
+   The chip sits in the chat head; without an open room it floats top right of the conversation. */
+.trust-slot { position: absolute; top: var(--space-4); right: var(--space-4); z-index: 6; }
+.trust-slot:empty, .trust-head-slot:empty { display: none; }
+.trust-head-slot { display: contents; }
+.trust-wrap { position: relative; display: inline-flex; }
+.trust-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px;
+  border-radius: 14px; border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
+  font: 500 13px/1 var(--font-ui); white-space: nowrap; cursor: pointer;
+  transition: background var(--dur-med) var(--ease-out), color var(--dur-med) var(--ease-out), border-color var(--dur-med) var(--ease-out);
+}
+.trust-chip > svg { width: 16px; height: 16px; flex: none; }
+.trust-chip > .trust-caret { width: 12px; height: 12px; opacity: .8; transition: transform var(--dur-fast) var(--ease-out); }
+.trust-chip[aria-expanded="true"] > .trust-caret { transform: rotate(180deg); }
+.trust-chip:hover { background: color-mix(in srgb, var(--warn) 14%, var(--warn-bg)); }
+.trust-chip[data-trust="verified"] { border-color: var(--ok); background: var(--ok-bg); color: var(--ok); }
+.trust-chip[data-trust="verified"]:hover { background: color-mix(in srgb, var(--ok) 14%, var(--ok-bg)); }
+.trust-chip[data-trust="identity"], .trust-chip[data-trust="unverified-mode"] {
+  border-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--panel)); color: var(--danger);
+}
+.trust-chip[data-unverified-mode="true"]:not([data-trust="unverified-mode"])::after {
+  content: ""; width: 7px; height: 7px; margin-left: -2px; border-radius: 50%; background: var(--danger);
+}
+.trust-chip[data-trust="verified"] > svg:first-child { animation: trust-check var(--dur-slow) var(--ease-spring); }
+.trust-chip[data-trust="unverified"][data-snoozed="false"] > svg:first-child { animation: trust-pulse 2.4s ease-in-out infinite; }
+.trust-spin { animation: trust-spin .9s linear infinite; }
+@keyframes trust-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+@keyframes trust-check { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes trust-spin { to { transform: rotate(360deg); } }
+/* Chip in the chat head shows only the shield on narrow windows. */
+@media (max-width: 760px) { .chat-head .trust-chip .trust-label, .chat-head .trust-chip .trust-caret { display: none; } .chat-head .trust-chip { padding: 0 6px; } }
+
+.trust-popover {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: 340px; max-width: calc(100vw - 32px);
+  padding: var(--space-4); border-radius: var(--radius-lg); background: var(--popover); color: var(--ink);
+  box-shadow: var(--shadow-popover); text-align: left;
+  transform-origin: top right; animation: trust-pop .18s var(--ease-out);
+}
+@keyframes trust-pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+.trust-popover h3 { margin: 0 0 6px; font: 500 15px/1.35 var(--font-ui); }
+.trust-popover > p { margin: 0 0 var(--space-3); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.trust-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.trust-action { min-height: 32px; padding: 0 12px; border-radius: var(--radius-md); font: 500 13px/1 var(--font-ui); }
+.trust-action.primary { border: 1px solid var(--accent); background: transparent; color: var(--accent-text); }
+.trust-action.primary:hover { background: var(--selected); }
+.trust-action.ghost { border: 1px solid transparent; background: transparent; color: var(--muted); }
+.trust-action.ghost:hover { background: var(--hover); color: var(--ink); }
+.trust-action.plain { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.trust-action.busy { position: relative; color: transparent; }
+.trust-action.busy::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--accent); border-right-color: transparent; animation: trust-spin .8s linear infinite;
+}
+.trust-methods { display: grid; gap: var(--space-3); }
+.trust-devices { display: grid; gap: var(--space-1); font-size: 13px; color: var(--muted); }
+.trust-device { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 36px; color: var(--ink); }
+.trust-device > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trust-hint { margin: 0; }
+.trust-recovery { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.trust-recovery label { display: grid; gap: var(--space-1); font-size: 12px; color: var(--muted); }
+.trust-recovery input { min-height: 32px; font-family: ui-monospace, monospace; }
+.trust-recovery .trust-action { justify-self: start; }
+.trust-mode-note {
+  display: grid; gap: var(--space-2); margin-top: var(--space-3); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md); background: color-mix(in srgb, var(--danger) 10%, var(--popover)); color: var(--danger); font-size: 12px;
+}
+.trust-mode-note .trust-action { justify-self: start; }

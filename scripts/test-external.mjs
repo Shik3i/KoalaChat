@@ -306,9 +306,9 @@ async function checkDirectMessaging(primary, peer) {
   const dmRoomId = await primary.page.locator("#rooms [aria-current='true']").getAttribute("data-room-id");
   expect(dmRoomId).toBeTruthy();
   await expect(primary.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
-  await expect(primary.page.locator("#unverified-mode-warning")).toBeVisible();
+  await expect(primary.page.locator("#trust-chip")).toHaveAttribute("data-unverified-mode", "true");
 
-  await peer.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+  await peer.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
   await peer.page.getByRole("button", { name: "Alle", exact: true }).click();
   const peerDmRow = peer.page.locator(`#rooms [data-room-id="${dmRoomId}"]`);
   await expect(peerDmRow).toBeVisible({ timeout: 30_000 });

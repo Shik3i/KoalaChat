@@ -34,7 +34,7 @@ async function setUpIdentity(page: Page, account: string) {
   }
   await expect(identity).toHaveText("Geräteidentität eingerichtet. Die Identitätsschlüssel sind auf diesem Gerät verfügbar.");
   await page.getByRole("button", { name: "Abbrechen", exact: true }).click();
-  await expect(page.locator("#device-trust-notice")).toBeHidden();
+  await expect(page.locator("#trust-chip")).toHaveAttribute("data-trust", "verified");
 }
 
 test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
@@ -350,7 +350,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await login(alice.page, homeserver, accounts.alice);
     await login(bob.page, homeserver, accounts.bob);
     await login(aliceSecondDevice.page, homeserver, accounts.alice);
-    await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toContainText("Dieses Gerät muss verifiziert werden");
+    await expect(aliceSecondDevice.page.locator("#trust-chip")).toHaveAttribute("data-trust", "unverified");
+    await expect(aliceSecondDevice.page.locator("#trust-chip")).toContainText("Gerät nicht bestätigt");
     await test.step("Preview, validate and save an appearance profile", async () => {
       const page = alice.page;
       const settings = page.getByRole("dialog", { name: "Einstellungen" });
@@ -1275,7 +1276,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(other).toContainText("· Vom Konto signiert");
       expect((await queryAliceKeys()).master_keys[aliceId].keys).toEqual(masterKey);
       await alice.page.getByRole("button", { name: "Abbrechen", exact: true }).click();
-      await expect(aliceSecondDevice.page.locator("#device-trust-notice")).toBeHidden();
+      await expect(aliceSecondDevice.page.locator("#trust-chip")).toHaveAttribute("data-trust", "verified");
       await alice.page.getByRole("button", { name: "Alle", exact: true }).click();
       await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
       const after = "Erst nach erfolgreicher Geräteverifikation lesbar";
@@ -1543,8 +1544,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
             }
           },
         });
-        await expect(charlie.page.locator("#device-trust-notice")).toContainText(
-          "Die Kontosignatur von " + charlieId + " hat sich geändert.",
+        await expect(charlie.page.locator("#trust-chip")).toHaveAttribute("data-trust", "identity");
+        await expect(charlie.page.locator("#trust-chip")).toHaveAttribute(
+          "title", "Die Kontosignatur von " + charlieId + " hat sich geändert.",
         );
       } finally {
         await replacement.logout();

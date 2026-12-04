@@ -136,6 +136,11 @@ try {
     await message.click({ button: "right" });
     await shot("context-menu");
     await page.keyboard.press("Escape");
+    if (await page.locator("#trust-chip").isVisible()) {
+      await page.locator("#trust-chip").click();
+      await shot("trust-popover");
+      await page.keyboard.press("Escape");
+    }
     await page.locator("#room-actions > summary").click();
     await shot("room-actions");
     await page.locator("#leave").click();
