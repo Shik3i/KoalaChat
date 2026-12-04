@@ -1255,7 +1255,10 @@
     "acceptFailed": "Could not accept call.",
     "screenShareUnsupported": "Screen sharing is not supported.",
     "screenShareFailed": "Screen sharing failed.",
-    "connectionEnded": "Connection ended"
+    "connectionEnded": "Connection ended",
+    "controlsAria": "Call controls",
+    "devicesAria": "Audio devices",
+    "you": "You"
   },
   "voice": {
     "pause": "Pause",

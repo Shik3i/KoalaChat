@@ -27,6 +27,9 @@ const paths = {
   note: '<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8m-8 4h5"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
   command: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m8 9 3 3-3 3m5 0h3"/>',
+  micOff: '<path d="M15 9.5V5a3 3 0 0 0-5.7-1.3M9 9v1a3 3 0 0 0 4.7 2.5M5 10a7 7 0 0 0 11.3 5.5M19 10a7 7 0 0 1-.6 2.8M12 17v4m-4 0h8M3 3l18 18"/>',
+  videoOff: '<path d="M10.5 6H14a2 2 0 0 1 2 2v3.5l6-3.5v9.5M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2M3 3l18 18"/>',
+  screen: '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-2.5-10.5L12 8l2.5 2.5M12 8v5"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -245,22 +248,40 @@ export function renderWorkspaceTemplate(): string {
       </section>
     </div>
     <section id="call-panel" class="call-panel" data-i18n-aria-label="calls.ariaLabel" aria-label="${t("calls.ariaLabel")}" hidden>
-      <div class="call-header"><strong id="call-status-label"></strong><span id="call-participants"></span></div>
+      <header class="call-header">
+        <span class="call-state-dot" aria-hidden="true"></span>
+        <strong id="call-status-label" aria-live="polite"></strong>
+        <span id="call-duration" class="call-duration" hidden></span>
+        <span id="call-participants" class="call-count"></span>
+      </header>
       <audio id="call-remote-audio" autoplay></audio>
-      <div id="call-group-participants" class="call-group-participants" hidden></div>
-      <div id="call-videos" class="call-videos" hidden>
-        <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span></div>
-        <video id="call-remote-video" autoplay muted playsinline></video>
-        <video id="call-local-video" autoplay muted playsinline></video>
+      <div class="call-stage">
+        <div id="call-group-participants" class="call-group-participants" hidden></div>
+        <div id="call-videos" class="call-videos" hidden>
+          <figure class="call-tile call-tile-main">
+            <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span></div>
+            <video id="call-remote-video" autoplay muted playsinline></video>
+            <figcaption id="call-remote-name" class="call-tile-name"></figcaption>
+          </figure>
+        </div>
+        <figure id="call-self-tile" class="call-tile call-self-view" hidden>
+          <video id="call-local-video" autoplay muted playsinline></video>
+          <figcaption class="call-tile-name" data-i18n="calls.you">${t("calls.you")}</figcaption>
+        </figure>
       </div>
-      <div class="call-controls">
-        <button id="call-accept" type="button" class="primary" data-i18n="calls.accept" hidden>${t("calls.accept")}</button>
-        <button id="call-reject" type="button" class="danger" data-i18n="calls.reject" hidden>${t("calls.reject")}</button>
-        <button id="call-toggle-mic" type="button" hidden>${t("calls.micMute")}</button>
-        <button id="call-toggle-cam" type="button" hidden>${t("calls.camOff")}</button>
-        <button id="call-toggle-screen" type="button" hidden>${t("calls.screenShare")}</button>
-        <select id="call-audio-input" data-i18n-aria-label="calls.micSelectAria" aria-label="${t("calls.micSelectAria")}" hidden></select>
-        <button id="call-hangup" type="button" class="danger" data-i18n="calls.hangup" hidden>${t("calls.hangup")}</button>
+      <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
+        <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
+        <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
+        <button id="call-toggle-screen" type="button" class="call-round" hidden>${icon("screen")}<span class="sr-only">${t("calls.screenShare")}</span></button>
+        <details id="call-device-menu" class="call-device-menu" hidden>
+          <summary class="call-round" data-i18n-aria-label="calls.devicesAria" data-i18n-title="calls.devicesAria" aria-label="${t("calls.devicesAria")}" title="${t("calls.devicesAria")}">${icon("more")}</summary>
+          <div class="call-device-popover">
+            <label><span data-i18n="calls.micSelectAria">${t("calls.micSelectAria")}</span><select id="call-audio-input"></select></label>
+          </div>
+        </details>
+        <button id="call-reject" type="button" class="call-round call-round-wide call-danger" data-i18n-title="calls.reject" title="${t("calls.reject")}" hidden>${icon("phone")}<span data-i18n="calls.reject">${t("calls.reject")}</span></button>
+        <button id="call-accept" type="button" class="call-round call-round-wide call-accept" data-i18n-title="calls.accept" title="${t("calls.accept")}" hidden>${icon("phone")}<span data-i18n="calls.accept">${t("calls.accept")}</span></button>
+        <button id="call-hangup" type="button" class="call-round call-danger" data-i18n-aria-label="calls.hangup" data-i18n-title="calls.hangup" aria-label="${t("calls.hangup")}" title="${t("calls.hangup")}" hidden>${icon("phone")}<span class="sr-only" data-i18n="calls.hangup">${t("calls.hangup")}</span></button>
       </div>
     </section>
     <div id="multiselect-bar" class="pinned-bar" hidden>

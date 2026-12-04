@@ -64,15 +64,3 @@
 .koala-pet:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 :root:not([data-koala-pet="false"]) .chat-empty .empty-icon,
 :root[data-koala-pet="false"] .koala-pet { display: none; }
-
-/* Call panel: the koala takes the place of a missing video picture. */
-.call-koala {
-  display: grid;
-  place-items: center;
-  width: 11rem;
-  height: 9rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md, 8px);
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-}
-.call-group-participants figure > .koala { display: block; margin: .2rem auto; }

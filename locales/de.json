@@ -1255,7 +1255,10 @@
     "acceptFailed": "Anruf konnte nicht angenommen werden.",
     "screenShareUnsupported": "Bildschirmfreigabe wird nicht unterstützt.",
     "screenShareFailed": "Bildschirmfreigabe fehlgeschlagen.",
-    "connectionEnded": "Verbindung beendet"
+    "connectionEnded": "Verbindung beendet",
+    "controlsAria": "Anrufsteuerung",
+    "devicesAria": "Audiogeräte",
+    "you": "Du"
   },
   "voice": {
     "pause": "Pausieren",

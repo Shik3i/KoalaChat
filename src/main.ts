@@ -279,6 +279,7 @@ function scheduleDraftWrite() {
 }
 
 let koalaPet: KoalaPet | undefined;
+let callDeviceMenuBound = false;
 
 function showLogin(prefillServer = "", prefillUser = "") {
   koalaPet?.dispose();
@@ -1366,8 +1367,16 @@ async function open(session: Session) {
     void registry.activeCallConnector()?.toggleScreenShare()
       .catch((error) => status(error instanceof Error ? error.message : t("calls.screenShareFailed")));
   };
+  if (!callDeviceMenuBound) {
+    callDeviceMenuBound = true;
+    document.addEventListener("pointerdown", (event) => {
+      const menu = document.getElementById("call-device-menu") as HTMLDetailsElement | null;
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+    });
+  }
   element<HTMLSelectElement>("call-audio-input").onchange = (event) => {
     const id = (event.target as HTMLSelectElement).value;
+    element<HTMLDetailsElement>("call-device-menu").open = false;
     void registry.activeCallConnector()?.selectAudioInput(id).catch(() => {});
   };
   element("close-members").onclick = () => {
@@ -3464,6 +3473,8 @@ function renderCallPanel(fresh: boolean) {
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
     element("call-koala").hidden = true;
+    updateCallDuration(undefined);
+    element<HTMLDetailsElement>("call-device-menu").open = false;
     const remoteVid = element<HTMLVideoElement>("call-remote-video");
     const localVid = element<HTMLVideoElement>("call-local-video");
     remoteAudio.srcObject = null;
@@ -3493,15 +3504,21 @@ function renderCallPanel(fresh: boolean) {
       void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100, true).catch(() => {});
     }
   }
+  const ended = call.phase === "ended";
+  const inCall = !incomingRinging && !ended;
+  panel.dataset.phase = incomingRinging ? "incoming" : call.phase;
+  panel.dataset.layout = call.group ? "group" : "direct";
   element("call-accept").hidden = !incomingRinging;
   element("call-reject").hidden = !incomingRinging;
-  element("call-hangup").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-mic").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-mic").textContent = call.mutedAudio ? t("calls.micUnmute") : t("calls.micMute");
-  element("call-toggle-cam").hidden = incomingRinging || call.phase === "ended" || (call.kind !== "video" && !call.screenSharing);
-  element("call-toggle-cam").textContent = call.mutedVideo ? t("calls.camOn") : t("calls.camOff");
-  element("call-toggle-screen").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-screen").textContent = call.screenSharing ? t("calls.screenStop") : t("calls.screenShare");
+  element("call-hangup").hidden = !inCall;
+  // MatrixRTC calls (field added on the RTC branch) may switch the camera on in audio calls too.
+  const rtcCall = Reflect.get(call, "rtc") === true;
+  setCallToggle("call-toggle-mic", !inCall, call.mutedAudio, call.mutedAudio ? t("calls.micUnmute") : t("calls.micMute"));
+  setCallToggle("call-toggle-cam", !inCall || (call.kind !== "video" && !call.screenSharing && !rtcCall),
+    call.mutedVideo, call.mutedVideo ? t("calls.camOn") : t("calls.camOff"));
+  setCallToggle("call-toggle-screen", !inCall, false, call.screenSharing ? t("calls.screenStop") : t("calls.screenShare"));
+  element("call-toggle-screen").setAttribute("aria-pressed", String(call.screenSharing));
+  updateCallDuration(call.phase === "connected" ? call.callId : undefined);
   const streams = callOwner.callStreams();
   const remoteVid = element<HTMLVideoElement>("call-remote-video");
   const localVid = element<HTMLVideoElement>("call-local-video");
@@ -3511,25 +3528,43 @@ function renderCallPanel(fresh: boolean) {
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) tile.remove();
   }
+  const callRoom = roomList.find((r) => r.id === call.roomId);
   for (const { id, userId, stream } of streams.group) {
     let tile = Array.from(participants.children).find((child) =>
       (child as HTMLElement).dataset.participant === id) as HTMLElement | undefined;
     if (!tile) {
       tile = document.createElement("figure");
+      tile.className = "call-tile";
       tile.dataset.participant = id;
       const video = document.createElement("video");
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
+      const placeholder = document.createElement("div");
+      placeholder.className = "call-koala";
+      placeholder.append(createKoala("talking", "koala-small"));
       const caption = document.createElement("figcaption");
-      caption.textContent = userId;
-      tile.append(video, createKoala("talking", "koala-small"), caption);
+      caption.className = "call-tile-name";
+      const avatar = document.createElement("span");
+      avatar.className = "avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      caption.append(avatar, document.createElement("span"));
+      tile.append(placeholder, video, caption);
       participants.append(tile);
     }
-    const tileHasVideo = stream.getVideoTracks().some((track) => !track.muted);
+    const member = callRoom?.members?.find((entry) => entry.userId === userId);
+    const name = callMemberName(userId, member?.displayName);
+    const label = tile.querySelector<HTMLElement>(".call-tile-name > span:last-child")!;
+    if (label.textContent !== name) {
+      label.textContent = name;
+      tile.title = userId;
+      setAvatar(tile.querySelector<HTMLElement>(".call-tile-name .avatar")!, name, userId, member?.avatarUrl,
+        (url) => loadAvatar(url, callRoom?.accountId));
+    }
+    const tileHasVideo = hasLiveVideo(stream);
     tile.querySelector("video")!.hidden = !tileHasVideo;
-    tile.querySelector<HTMLElement>(".koala")!.hidden = tileHasVideo;
+    tile.querySelector<HTMLElement>(".call-koala")!.hidden = tileHasVideo;
   }
   const outputId = callPreferences.callAudioOutput;
   remoteAudio.volume = callPreferences.callOutputVolume / 100;
@@ -3546,26 +3581,73 @@ function renderCallPanel(fresh: boolean) {
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
   // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
   const remoteHasVideo = !call.group && hasLiveVideo(directRemote);
-  const localHasVideo = Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
-  const showKoala = call.group ? participants.childElementCount === 0 : !remoteHasVideo;
+  const localHasVideo = inCall && Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
+  const showMainTile = !call.group || participants.childElementCount === 0;
   remoteVid.hidden = !remoteHasVideo;
-  localVid.hidden = !localHasVideo;
+  element("call-self-tile").hidden = !localHasVideo;
   const callKoala = element("call-koala");
-  callKoala.hidden = !showKoala;
+  callKoala.hidden = remoteHasVideo;
   setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));
-  element("call-videos").hidden = !(showKoala || remoteHasVideo || localHasVideo);
+  element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
+  element("call-videos").hidden = !showMainTile;
+  const deviceMenu = element<HTMLDetailsElement>("call-device-menu");
   const audioSelect = element<HTMLSelectElement>("call-audio-input");
-  audioSelect.hidden = incomingRinging || call.phase === "ended";
-  if (!audioSelect.hidden && lastAudioDevicesCallId !== call.callId) {
+  if (!inCall) {
+    deviceMenu.hidden = true;
+    deviceMenu.open = false;
+  } else if (lastAudioDevicesCallId !== call.callId) {
     lastAudioDevicesCallId = call.callId;
+    deviceMenu.hidden = true;
     void callOwner.listAudioInputs().then((devices) => {
       audioSelect.replaceChildren(new Option(t("settings.callDeviceDefault"), ""),
         ...devices.filter((device) => device.deviceId && device.deviceId !== "default")
           .map((device) => new Option(device.label, device.deviceId)));
       audioSelect.value = state.preferences?.callAudioInput ?? "";
-      audioSelect.hidden = !devices.length;
+      deviceMenu.hidden = !devices.length;
     }).catch(() => {});
   }
+}
+
+/** Round call button: icon plus a visually hidden label that is also its tooltip. */
+function setCallToggle(id: string, hidden: boolean, off: boolean, label: string) {
+  const button = element(id);
+  button.hidden = hidden;
+  button.toggleAttribute("data-off", off);
+  const text = button.querySelector<HTMLElement>(".sr-only")!;
+  if (text.textContent !== label) text.textContent = label;
+  if (button.title !== label) button.title = label;
+}
+
+function callMemberName(userId: string, displayName?: string): string {
+  if (registry.readyAccounts().has(userId)) return t("calls.you");
+  return displayName?.trim() || userId.replace(/^@/u, "").split(":")[0];
+}
+
+let callDuration: { callId: string; since: number; timer: number } | undefined;
+
+/** Shows how long the connected call has been running, ticking once a second. */
+function updateCallDuration(connectedCallId: string | undefined) {
+  const label = element("call-duration");
+  if (!connectedCallId) {
+    if (callDuration) clearInterval(callDuration.timer);
+    callDuration = undefined;
+    label.hidden = true;
+    label.textContent = "";
+    return;
+  }
+  if (callDuration?.callId !== connectedCallId) {
+    if (callDuration) clearInterval(callDuration.timer);
+    const tick = () => {
+      if (!callDuration || !label.isConnected) return;
+      const seconds = Math.floor((Date.now() - callDuration.since) / 1000);
+      const hours = Math.floor(seconds / 3600);
+      const clock = `${String(Math.floor(seconds / 60) % 60).padStart(hours ? 2 : 1, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+      label.textContent = hours ? `${hours}:${clock}` : clock;
+    };
+    callDuration = { callId: connectedCallId, since: Date.now(), timer: window.setInterval(tick, 1000) };
+    tick();
+  }
+  label.hidden = false;
 }
 
 function renderPinnedBar() {

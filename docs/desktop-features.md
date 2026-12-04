@@ -47,6 +47,10 @@ Die Erweiterungsoberfläche (Einstellungen → Erweiterungen & KI) zeigt Karten 
 
 Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).
 
+### Anrufpanel
+
+Das Anrufpanel ist eine Karte im Redesign-Stil: Kopfzeile mit Statuspunkt, Status, Dauer (ab Verbindung) und Teilnehmerzahl; darunter eine Bühne mit Kacheln (16:9, Name mit Avatar statt Matrix-ID, eigene Person als „Du“). Im 1:1-Anruf liegt das eigene Bild als Picture-in-Picture über der Gegenstelle, im Gruppenanruf ist es eine Kachel im responsiven Grid. Die Steuerleiste nutzt runde Icon-Buttons (Mikrofon, Kamera, Bildschirm, Gerätemenü, roter Auflegen-Button); ausgeschaltete Geräte sind rot markiert, laufende Bildschirmfreigabe akzentfarben. Eingehende Anrufe zeigen „Ablehnen“ und „Annehmen“ als beschriftete Pillen. Die Mikrofonwahl steckt im kompakten Gerätemenü. Bei MatrixRTC-Anrufen (`ActiveCallState.rtc`) bleibt die Kamera auch im Audioanruf schaltbar.
+
 ### Pixel-Koala
 
 Ein eigener animierter Pixel-Koala (32×32-Sprites, `public/koala/koala-sprites.png`, erzeugt von `scripts/build-koala-sprites.mjs`, Logik in `src/koala.ts`, Stile in `src/koala.css`) erscheint an drei Stellen:
