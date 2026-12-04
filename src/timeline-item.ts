@@ -1,3 +1,4 @@
+import { createVoicePlayer } from "./voice-ui";
 import type { Connector, Message } from "./connector";
 import { safeHtml } from "./format";
 import { formatDateTime, t, tp } from "./i18n";
@@ -282,75 +283,43 @@ export function createMessageArticle(
       attachmentsRow.append(preview);
     }
     if (attachment.audioType) {
-      const player = document.createElement("div");
-      player.className = "voice-player";
-      const playBtn = document.createElement("button");
-      playBtn.type = "button";
-      playBtn.className = "voice-play";
-      playBtn.disabled = !connector.ready;
-      playBtn.textContent = t("timeline.playAudio");
-      const audioEl = document.createElement("audio");
-      audioEl.controls = true;
-      audioEl.preload = "none";
+      const mime = attachment.audioType;
       const cachedAudio = getCachedMediaUrl(`audio:${room}:${message.id}`);
-      if (cachedAudio) {
-        audioEl.src = cachedAudio;
-        audioEl.hidden = false;
-      } else {
-        audioEl.hidden = true;
-      }
-      audioEl.ontimeupdate = () => {
-        if (audioEl.currentTime > 0) {
+      const voicePlayer = createVoicePlayer({
+        key: `${room}:${message.id}`,
+        durationMs: attachment.durationMs,
+        waveform: attachment.waveform,
+        disabled: !connector.ready,
+        initialTime: audioPositions.get(message.id),
+        load: async () => cachedAudio ?? await loadCachedAudioUrl(`audio:${room}:${message.id}`, async () => {
+          const bytes = await connector.download(room, message.id, "original");
+          return { bytes, mime };
+        }),
+        onTime: (seconds) => {
           if (audioPositions.size >= 200 && !audioPositions.has(message.id)) {
             audioPositions.delete(audioPositions.keys().next().value!);
           }
-          audioPositions.set(message.id, audioEl.currentTime);
-        }
-      };
-      audioEl.onended = () => {
-        audioPositions.delete(message.id);
-        playBtn.textContent = t("timeline.playAudio");
-      };
-      audioEl.onpause = () => { if (!audioEl.ended) playBtn.textContent = t("timeline.playAudio"); };
-      audioEl.onplay = () => { playBtn.textContent = t("timeline.pauseAudio"); };
-      playBtn.onclick = async () => {
-        if (audioEl.src && !audioEl.paused) {
-          audioEl.pause();
-          return;
-        }
-        if (!audioEl.src) {
-          playBtn.disabled = true;
-          const mime = attachment.audioType!;
-          const url = await loadCachedAudioUrl(`audio:${room}:${message.id}`, async () => {
-            const bytes = await connector.download(room, message.id, "original");
-            return { bytes, mime };
-          });
-          playBtn.disabled = !connector.ready;
-          if (!url) return;
-          audioEl.src = url;
-          audioEl.hidden = false;
-          const savedTime = audioPositions.get(message.id);
-          if (savedTime && Number.isFinite(savedTime)) audioEl.currentTime = savedTime;
-        }
-        void audioEl.play().catch(() => {});
-      };
-      const durationBadge = document.createElement("span");
-      durationBadge.className = "voice-duration";
-      durationBadge.textContent = attachment.durationMs ? formatAudioDuration(attachment.durationMs) : t("timeline.audioLabel");
-      const speeds = [1, 1.5, 2];
-      let speedIdx = 0;
-      const speedBtn = document.createElement("button");
-      speedBtn.type = "button";
-      speedBtn.className = "voice-speed";
-      speedBtn.textContent = "1×";
-      speedBtn.title = t("timeline.playbackSpeed");
-      speedBtn.onclick = () => {
-        speedIdx = (speedIdx + 1) % speeds.length;
-        const rate = speeds[speedIdx];
-        audioEl.playbackRate = rate;
-        speedBtn.textContent = `${rate}×`;
-      };
-      player.append(playBtn, durationBadge, speedBtn, audioEl);
+          audioPositions.set(message.id, seconds);
+        },
+        onEnded: () => audioPositions.delete(message.id),
+      });
+      const player = voicePlayer.element;
+      if (!attachment.voice) {
+        const name = document.createElement("span");
+        name.className = "voice-file-name";
+        name.textContent = attachment.name;
+        name.title = attachment.name;
+        voicePlayer.tools.before(name);
+      }
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "voice-tool";
+      save.dataset.icon = "download";
+      save.disabled = !connector.ready;
+      save.title = t("timeline.saveAudioPrefix", { name: attachment.name });
+      save.setAttribute("aria-label", save.title);
+      save.onclick = () => void context.showAttachment(room, message);
+      voicePlayer.tools.append(save);
       const transcriptionMode = context.transcriptionMode?.();
       if (transcriptionMode && context.transcribeVoice) {
         const transcript = document.createElement("div");
@@ -358,11 +327,14 @@ export function createMessageArticle(
         transcript.hidden = true;
         const transBtn = document.createElement("button");
         transBtn.type = "button";
-        transBtn.className = "voice-transcribe";
+        transBtn.className = "voice-transcribe voice-tool";
         transBtn.disabled = !connector.ready;
-        transBtn.textContent = t(transcriptionMode === "local" ? "timeline.transcribeLocal" : "timeline.transcribeExternal");
+        transBtn.textContent = t("timeline.transcribeShort");
+        transBtn.title = t(transcriptionMode === "local" ? "timeline.transcribeLocal" : "timeline.transcribeExternal");
+        transBtn.setAttribute("aria-label", transBtn.title);
         transBtn.onclick = () => void context.transcribeVoice!(room, message, transcript, transcriptionMode);
-        player.append(transBtn, transcript);
+        voicePlayer.tools.prepend(transBtn);
+        player.append(transcript);
       }
       attachmentsRow.append(player);
     }
@@ -401,15 +373,15 @@ export function createMessageArticle(
       card.append(playVidBtn, videoEl);
       attachmentsRow.append(card);
     }
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "attachment-open";
-    open.disabled = !connector.ready;
-    open.textContent = attachment.audioType
-      ? t("timeline.saveAudioPrefix", { name: attachment.name })
-      : t("timeline.openAttachmentPrefix", { name: attachment.name });
-    open.onclick = () => void context.showAttachment(room, message);
-    attachmentsRow.append(open);
+    if (!attachment.audioType) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "attachment-open";
+      open.disabled = !connector.ready;
+      open.textContent = t("timeline.openAttachmentPrefix", { name: attachment.name });
+      open.onclick = () => void context.showAttachment(room, message);
+      attachmentsRow.append(open);
+    }
     item.append(attachmentsRow);
   }
 

@@ -81,8 +81,8 @@ export function renderSettingsTemplate(): string {
     <div class="settings-layout">
       <nav id="settings-nav" data-i18n-aria-label="settings.navAria" aria-label="${t("settings.navAria")}">
         <input id="settings-search" type="search" data-i18n-aria-label="settings.searchSettings"
-          aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="settings.searchSettings"
-          placeholder="${t("settings.searchSettings")}" autocomplete="off">
+          aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
+          placeholder="${t("common.search")}" autocomplete="off">
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
         <button type="button" data-settings-page="appearance" data-i18n="settings.pages.appearance" aria-current="true">${t("settings.pages.appearance")}</button>
         <button type="button" data-settings-page="behavior" data-i18n="settings.pages.behavior" aria-current="false">${t("settings.pages.behavior")}</button>

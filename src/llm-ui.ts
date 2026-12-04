@@ -2,7 +2,8 @@ import type { Connector, Conversation, Message } from "./connector";
 import { format, safeHtml } from "./format";
 import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
-import { buildRoomAssistMessages, forkLlmThread, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
+import { buildRoomAssistRequest, formatContextNow, forkLlmThread, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
+import { llmPresets } from "./llm-presets";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
 type StreamTarget = {
@@ -12,12 +13,25 @@ type StreamTarget = {
   buffer: string;
 };
 
-function getEndpointPreset(key: "hermes" | "ollama" | "lmstudio" | "custom") {
-  if (key === "hermes") return { name: t("ai.presetHermes"), baseUrl: "https://openrouter.ai/api/v1", model: "nousresearch/hermes-3-llama-3.1-70b" };
-  if (key === "ollama") return { name: t("ai.presetOllama"), baseUrl: "http://127.0.0.1:11434/v1", model: "" };
-  if (key === "lmstudio") return { name: t("ai.presetLmStudioFull"), baseUrl: "http://127.0.0.1:1234/v1", model: "" };
-  return { name: t("ai.presetCustom"), baseUrl: "", model: "" };
-}
+/** What a room question sends, shown in the assistant panel before the answer arrives. */
+export type AssistantContextInfo = {
+  profile: PublicLlmProfile;
+  origin: string;
+  local: boolean;
+  recentCount: number;
+  relatedCount: number;
+  chars: number;
+};
+
+export type RoomAssistRequest = {
+  roomId: string;
+  roomName: string;
+  question: string;
+  transcript: RoomTranscriptLine[];
+  related?: RoomTranscriptLine[];
+  /** Profile picked by "@alias"; the room's default profile otherwise. */
+  profileId?: string;
+};
 
 export type LlmController = {
   load(llmKey: string): Promise<void>;
@@ -34,12 +48,27 @@ export type LlmController = {
   runQuickAssist(prompt: string, onUpdate: (text: string, done: boolean, error?: string) => void): Promise<void>;
   transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined>;
   getRoomHostConfig(roomId: string): RoomAiHostConfig | undefined;
-  setRoomHostConfig(roomId: string, config: RoomAiHostConfig): Promise<void>;
+  /** Default profile for "@ki" in this room. */
+  roomProfile(roomId: string): PublicLlmProfile | undefined;
+  setRoomProfile(roomId: string, profileId: string): Promise<void>;
+  /** Origins that may receive this room's history; revoking one asks again next time. */
+  roomConsents(roomId: string): string[];
+  revokeRoomConsent(roomId: string, origin: string): Promise<void>;
+  aliases(): string[];
+  profileForAlias(alias: string): PublicLlmProfile | undefined;
+  /** First profile on this machine with an embedding model; used for local semantic search. */
+  embeddingProfile(): PublicLlmProfile | undefined;
+  contextScope(): AssistantContextScope;
+  setContextScope(scope: AssistantContextScope): Promise<void>;
+  labelShared(): boolean;
+  setLabelShared(value: boolean): Promise<void>;
   /** Personal assistant: answers the owner's own question about a room. Resolves false if nothing was sent. */
   askRoom(
-    request: { roomId: string; roomName: string; question: string; transcript: RoomTranscriptLine[] },
+    request: RoomAssistRequest,
     onUpdate: (text: string, done: boolean, error?: string) => void,
+    onContext?: (info: AssistantContextInfo) => void,
   ): Promise<boolean>;
+  abortRoom(roomId: string): void;
   reset(): void;
 };
 
@@ -58,7 +87,7 @@ export function createLlmController(opts: {
   let renderedMessages: { list: HTMLElement; threadId: string; locale: string; entries: LlmMessage[] } | undefined;
   const activeStreams = new Map<string, StreamTarget>();
   let loadGeneration = 0;
-  const roomAsksInFlight = new Set<string>();
+  const roomAsksInFlight = new Map<string, string>();
 
   opts.platform.onLlmStreamEvent?.((ev) => {
     const target = activeStreams.get(ev.requestId);
@@ -106,7 +135,7 @@ export function createLlmController(opts: {
     profile: PublicLlmProfile,
     messages: LlmChatMessage[],
     callbacks: Omit<StreamTarget, "buffer">,
-    overrides?: { maxTokens?: number },
+    overrides?: { maxTokens?: number; temperature?: number },
   ): string => {
     if (!opts.platform.llmStream) {
       callbacks.onError(t("ai.desktopRequiredStream"));
@@ -118,7 +147,7 @@ export function createLlmController(opts: {
       requestId,
       profileId: profile.id,
       messages,
-      temperature: profile.temperature,
+      temperature: overrides?.temperature ?? profile.temperature,
       maxTokens: overrides?.maxTokens ?? profile.maxTokens,
     }).catch((err) => {
       if (activeStreams.delete(requestId)) {
@@ -216,6 +245,10 @@ export function createLlmController(opts: {
     const tempInput = document.getElementById("llm-temp") as HTMLInputElement;
     const maxTokensInput = document.getElementById("llm-max-tokens") as HTMLInputElement;
     const sysInput = document.getElementById("llm-system-prompt") as HTMLTextAreaElement;
+    const aliasInput = document.getElementById("llm-alias") as HTMLInputElement;
+    const kindSelect = document.getElementById("llm-kind") as HTMLSelectElement;
+    const embeddingInput = document.getElementById("llm-embedding-model") as HTMLInputElement;
+    const presetList = document.getElementById("llm-presets")!;
     const statusEl = document.getElementById("llm-settings-status")!;
 
     let editingProfileId = "";
@@ -232,14 +265,32 @@ export function createLlmController(opts: {
       tempInput.value = String(p?.temperature ?? 0.7);
       maxTokensInput.value = String(p?.maxTokens ?? 2048);
       sysInput.value = p?.systemPrompt ?? "";
+      aliasInput.value = p?.alias ?? "";
+      kindSelect.value = p?.kind ?? "model";
+      embeddingInput.value = p?.embeddingModel ?? "";
       modelSelect.hidden = true;
     };
+    const formValues = () => ({
+      name: nameInput.value.trim() || t("ai.defaultEndpointName"),
+      baseUrl: urlInput.value.trim(),
+      model: modelInput.value.trim(),
+      transcriptionModel: whisperInput.value.trim(),
+      systemPrompt: sysInput.value.trim(),
+      temperature: Number(tempInput.value) || 0.7,
+      maxTokens: Number(maxTokensInput.value) || 2048,
+      alias: aliasInput.value.trim(),
+      kind: kindSelect.value === "agent" ? "agent" as const : "model" as const,
+      embeddingModel: embeddingInput.value.trim(),
+    });
 
     const renderProfileList = () => {
       listEl.replaceChildren(...profiles.map((p) => {
         const li = document.createElement("li");
         const label = document.createElement("span");
-        label.textContent = `${p.name} · ${p.model || t("ai.noModelLabel")}`;
+        label.textContent = [
+          p.name, p.model || t("ai.noModelLabel"), p.alias ? `@${p.alias}` : "",
+          p.kind === "agent" ? t("ai.kindAgent") : "", isLocalEndpoint(p.baseUrl) ? t("ai.localBadge") : "",
+        ].filter(Boolean).join(" · ");
         const actions = document.createElement("div");
         actions.className = "member-actions";
         const edit = document.createElement("button");
@@ -263,17 +314,24 @@ export function createLlmController(opts: {
       }));
     };
 
-    for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-llm-preset]")) {
+    presetList.replaceChildren(...llmPresets.map((preset) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.llmPreset = preset.id;
+      btn.textContent = t(`ai.presets.${preset.id}`);
+      btn.title = t(`ai.presets.${preset.id}Hint`);
       btn.onclick = () => {
-        const key = btn.dataset.llmPreset as "hermes" | "ollama" | "lmstudio" | "custom";
-        const preset = getEndpointPreset(key);
         fillForm();
-        nameInput.value = preset.name;
+        nameInput.value = t(`ai.presets.${preset.id}`);
         urlInput.value = preset.baseUrl;
         modelInput.value = preset.model;
-        statusEl.textContent = t("ai.presetApplied", { name: preset.name });
+        kindSelect.value = preset.kind;
+        embeddingInput.value = preset.embeddingModel ?? "";
+        aliasInput.value = preset.alias && !profiles.some((p) => p.alias === preset.alias) ? preset.alias : "";
+        statusEl.textContent = [t("ai.presetApplied", { name: nameInput.value }), t(`ai.presets.${preset.id}Hint`)].join(" ");
       };
-    }
+      return btn;
+    }));
 
     fetchModelsBtn.onclick = async () => {
       if (!opts.platform.llmFetchModels) return;
@@ -306,17 +364,7 @@ export function createLlmController(opts: {
 
     clearKeyBtn.onclick = async () => {
       if (!editingProfileId || !opts.platform.llmSaveProfile) return;
-      profiles = await opts.platform.llmSaveProfile({
-        id: editingProfileId,
-        name: nameInput.value,
-        baseUrl: urlInput.value,
-        clearApiKey: true,
-        model: modelInput.value,
-        transcriptionModel: whisperInput.value,
-        systemPrompt: sysInput.value,
-        temperature: Number(tempInput.value) || 0.7,
-        maxTokens: Number(maxTokensInput.value) || 2048,
-      });
+      profiles = await opts.platform.llmSaveProfile({ id: editingProfileId, ...formValues(), clearApiKey: true });
       fillForm(profiles.find((p) => p.id === editingProfileId));
       renderProfileList();
       statusEl.textContent = t("ai.keyRemoved");
@@ -331,14 +379,8 @@ export function createLlmController(opts: {
       try {
         profiles = await opts.platform.llmSaveProfile({
           id: editingProfileId || undefined,
-          name: nameInput.value.trim() || t("ai.defaultEndpointName"),
-          baseUrl: urlInput.value.trim(),
+          ...formValues(),
           apiKey: keyInput.value.trim() || undefined,
-          model: modelInput.value.trim(),
-          transcriptionModel: whisperInput.value.trim(),
-          systemPrompt: sysInput.value.trim(),
-          temperature: Number(tempInput.value) || 0.7,
-          maxTokens: Number(maxTokensInput.value) || 2048,
         });
         const saved = profiles.at(-1);
         if (saved && !vaultData.activeProfileId) vaultData.activeProfileId = saved.id;
@@ -358,7 +400,13 @@ export function createLlmController(opts: {
     dialog.showModal();
   };
 
+  let sidebarSignature = "";
   const renderSidebar = (container: HTMLElement) => {
+    // Called on every app render: rebuild only when what it shows changed, so buttons keep focus.
+    const signature = JSON.stringify([getLocale(), profiles.length, vaultData.activeThreadId, vaultData.threads.map((thread) =>
+      [thread.id, thread.title, thread.messages.at(-1)?.content.slice(0, 72) ?? ""])]);
+    if (signature === sidebarSignature && container.childElementCount) return;
+    sidebarSignature = signature;
     const newBtn = document.createElement("button");
     newBtn.type = "button";
     newBtn.id = "ai-new-thread";
@@ -681,13 +729,37 @@ export function createLlmController(opts: {
       return res.text;
     },
     getRoomHostConfig: (roomId: string) => vaultData.hostRooms[roomId],
-    async setRoomHostConfig(roomId: string, config: RoomAiHostConfig) {
-      vaultData.hostRooms[roomId] = config;
+    roomProfile: (roomId: string) => resolveProfile(vaultData.hostRooms[roomId]?.profileId),
+    async setRoomProfile(roomId: string, profileId: string) {
+      const cfg = vaultData.hostRooms[roomId];
+      vaultData.hostRooms[roomId] = { ...(cfg ?? { cooldownSec: 5 }), enabled: false, profileId };
       await persistVault();
     },
-    async askRoom(request, onUpdate) {
+    roomConsents: (roomId: string) => vaultData.hostRooms[roomId]?.consentOrigins?.slice() ?? [],
+    async revokeRoomConsent(roomId: string, origin: string) {
+      const cfg = vaultData.hostRooms[roomId];
+      if (!cfg) return;
+      const consentOrigins = (cfg.consentOrigins ?? []).filter((entry) => entry !== origin);
+      const { consentOrigin: _legacy, consentOrigins: _old, ...rest } = cfg;
+      vaultData.hostRooms[roomId] = { ...rest, ...(consentOrigins.length ? { consentOrigin: consentOrigins[0], consentOrigins } : {}) };
+      await persistVault();
+    },
+    aliases: () => profiles.filter((p) => p.alias && p.model).map((p) => p.alias),
+    profileForAlias: (alias: string) => profiles.find((p) => p.alias === alias && p.model),
+    embeddingProfile: () => profiles.find((p) => p.embeddingModel && isLocalEndpoint(p.baseUrl)),
+    contextScope: () => vaultData.contextScope ?? "related",
+    async setContextScope(scope: AssistantContextScope) {
+      vaultData.contextScope = scope;
+      await persistVault();
+    },
+    labelShared: () => vaultData.labelShared === true,
+    async setLabelShared(value: boolean) {
+      vaultData.labelShared = value;
+      await persistVault();
+    },
+    async askRoom(request, onUpdate, onContext) {
       const cfg = vaultData.hostRooms[request.roomId];
-      const profile = resolveProfile(cfg?.profileId);
+      const profile = resolveProfile(request.profileId ?? cfg?.profileId);
       if (!profile || !profile.model) {
         onUpdate("", true, t("ai.noEndpointModelError"));
         openSettingsDialog();
@@ -697,31 +769,54 @@ export function createLlmController(opts: {
         onUpdate("", true, t("ai.assistantCooldown"));
         return false;
       }
-      if (!isLocalEndpoint(profile.baseUrl)) {
-        const origin = new URL(profile.baseUrl).origin;
-        if (cfg?.consentOrigin !== origin) {
-          if (!await confirmAction(t("ai.confirmRoomContext", { origin }), {
+      const scope = vaultData.contextScope ?? "related";
+      const transcript = scope === "none" ? [] : request.transcript;
+      const related = scope === "related" ? request.related ?? [] : [];
+      const origin = new URL(profile.baseUrl).origin;
+      const local = isLocalEndpoint(profile.baseUrl);
+      if (!local && (transcript.length || related.length)) {
+        const consents = cfg?.consentOrigins ?? [];
+        if (!consents.includes(origin)) {
+          const key = profile.kind === "agent" ? "ai.confirmRoomContextAgent" : "ai.confirmRoomContext";
+          if (!await confirmAction(t(key, { origin, name: profile.name }), {
             confirmLabel: t("ai.confirmRoomContextAllow"), danger: true,
           })) return false;
+          const latest = vaultData.hostRooms[request.roomId];
+          const consentOrigins = Array.from(new Set([...(latest?.consentOrigins ?? []), origin])).slice(-8);
           vaultData.hostRooms[request.roomId] = {
-            enabled: cfg?.enabled ?? false, profileId: cfg?.profileId ?? profile.id,
-            cooldownSec: cfg?.cooldownSec ?? 5, consentOrigin: origin,
+            enabled: false, profileId: latest?.profileId ?? profile.id,
+            cooldownSec: latest?.cooldownSec ?? 5, consentOrigin: consentOrigins[0], consentOrigins,
           };
           await persistVault();
         }
       }
-      roomAsksInFlight.add(request.roomId);
-      const finish = () => roomAsksInFlight.delete(request.roomId);
-      const messages = buildRoomAssistMessages({
+      const built = buildRoomAssistRequest({
         systemPrompt: profile.systemPrompt, roomName: request.roomName,
-        question: request.question, transcript: request.transcript,
+        question: request.question, transcript, related, now: formatContextNow(getLocale()),
       });
-      streamProfile(profile, messages, {
-        onDelta: (full) => onUpdate(parseThinkBlocks(full).answer || full, false),
-        onDone: (full) => { finish(); onUpdate((parseThinkBlocks(full).answer || full).trim().slice(0, 12_000), true); },
+      onContext?.({
+        profile, origin, local, recentCount: built.recentCount, relatedCount: built.relatedCount,
+        chars: built.messages.reduce((sum, message) => sum + message.content.length, 0),
+      });
+      const finish = () => roomAsksInFlight.delete(request.roomId);
+      // Answers from chat history should be factual: low temperature. Reasoning models think before
+      // answering, so the budget leaves room for that; an answer lost to reasoning is reported, not blank.
+      const requestId = streamProfile(profile, built.messages, {
+        onDelta: (full) => onUpdate(parseThinkBlocks(full).answer, false),
+        onDone: (full) => {
+          finish();
+          const answer = parseThinkBlocks(full).answer.trim();
+          if (!answer && full.trim()) onUpdate("", true, t("ai.answerCutOff"));
+          else onUpdate(answer.slice(0, 12_000), true);
+        },
         onError: (err) => { finish(); onUpdate("", true, err); },
-      }, { maxTokens: Math.min(profile.maxTokens, 1536) });
-      return true;
+      }, { maxTokens: Math.min(Math.max(profile.maxTokens, 2048), 4096), temperature: Math.min(profile.temperature, 0.3) });
+      if (requestId) roomAsksInFlight.set(request.roomId, requestId);
+      return Boolean(requestId);
+    },
+    abortRoom(roomId: string) {
+      const requestId = roomAsksInFlight.get(roomId);
+      if (requestId) void opts.platform.llmAbort?.(requestId);
     },
     reset() {
       loadGeneration++;
@@ -735,6 +830,7 @@ export function createLlmController(opts: {
       profiles = [];
       renderedMessages?.list.replaceChildren();
       renderedMessages = undefined;
+      sidebarSignature = "";
     },
   };
 }

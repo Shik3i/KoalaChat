@@ -13,6 +13,8 @@ export type IndexedDoc = {
   attachmentName?: string;
   timestamp: number;
   hasAttachment: boolean;
+  /** Unencrypted event injected into an encrypted room: searchable, but never AI context. */
+  untrusted?: boolean;
 };
 
 export type SearchFilters = {
@@ -75,11 +77,12 @@ export class SearchIndex {
         const body = message.body ?? "";
         const attachmentName = message.attachment?.name;
         const hasAttachment = Boolean(message.attachment);
+        const untrusted = message.encrypted === false && !room.unencrypted ? true : undefined;
         const prev = this.docs.get(key);
         if (prev && prev.body === body && prev.roomName === room.name &&
             prev.senderName === senderName && prev.attachmentName === attachmentName &&
             prev.timestamp === message.timestamp && prev.hasAttachment === hasAttachment &&
-            prev.accountId === room.accountId) {
+            prev.accountId === room.accountId && prev.untrusted === untrusted) {
           continue;
         }
         this.docs.set(key, {
@@ -93,6 +96,7 @@ export class SearchIndex {
           attachmentName,
           timestamp: message.timestamp,
           hasAttachment,
+          ...(untrusted ? { untrusted } : {}),
         });
         changed = true;
       }
@@ -203,6 +207,17 @@ export class SearchIndex {
       const snippet = (start ? "…" : "") + combined.slice(start, end) + (end < combined.length ? "…" : "");
       return { ...doc, senderName, snippet: snippet || doc.attachmentName || doc.roomName };
     });
+  }
+
+  /** Indexed messages of one chat, including older ones that are no longer in the loaded timeline. */
+  roomDocs(roomId: string, accountId?: string): IndexedDoc[] {
+    const docs: IndexedDoc[] = [];
+    for (const doc of this.docs.values()) if (doc.roomId === roomId && doc.accountId === accountId) docs.push(doc);
+    return docs;
+  }
+
+  getDoc(roomId: string, eventId: string, accountId?: string): IndexedDoc | undefined {
+    return this.docs.get(this.docKey(roomId, eventId, accountId));
   }
 
   async flush(): Promise<void> {

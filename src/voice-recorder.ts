@@ -6,6 +6,8 @@ export type VoiceRecordingResult = {
   file: File;
   durationMs: number;
   previewUrl: string;
+  /** Input levels (0–1) sampled while recording; the waveform shown and sent with the message. */
+  levels: number[];
 };
 
 /** Manages microphone capture and local audio preview before encrypted upload. */
@@ -18,6 +20,10 @@ export class VoiceRecorder {
   private elapsedMs = 0;
   private activeSince = 0;
   private result?: VoiceRecordingResult;
+  private audioContext?: AudioContext;
+  private analyser?: AnalyserNode;
+  private sampleBuffer?: Float32Array<ArrayBuffer>;
+  private levels: number[] = [];
 
   get status(): VoiceRecorderState {
     return this.state;
@@ -68,9 +74,35 @@ export class VoiceRecorder {
     this.recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) this.chunks.push(event.data);
     };
+    this.levels = [];
+    try {
+      // Level meter only: the analyser reads the local stream, nothing is processed elsewhere.
+      this.audioContext = new AudioContext();
+      this.analyser = this.audioContext.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.audioContext.createMediaStreamSource(stream).connect(this.analyser);
+      this.sampleBuffer = new Float32Array(this.analyser.fftSize);
+    } catch {
+      this.analyser = undefined;
+    }
     this.recorder.start(250);
     this.activeSince = Date.now();
     this.state = "recording";
+  }
+
+  /** Current input level (0–1). While recording, each call also appends it to the waveform. */
+  sampleLevel(): number {
+    if (!this.analyser || !this.sampleBuffer || this.state !== "recording") return 0;
+    this.analyser.getFloatTimeDomainData(this.sampleBuffer);
+    let sum = 0;
+    for (const value of this.sampleBuffer) sum += value * value;
+    const level = Math.min(1, Math.sqrt(sum / this.sampleBuffer.length) * 4);
+    if (this.levels.length < 6_000) this.levels.push(level);
+    return level;
+  }
+
+  recordedLevels(): readonly number[] {
+    return this.levels;
   }
 
   pause() {
@@ -115,7 +147,7 @@ export class VoiceRecorder {
     const blob = new Blob(this.chunks, { type: this.baseMime });
     const file = new File([blob], `${t("voice.filePrefix")}-${Date.now()}.${ext}`, { type: this.baseMime });
     const previewUrl = URL.createObjectURL(blob);
-    this.result = { file, durationMs: totalMs, previewUrl };
+    this.result = { file, durationMs: totalMs, previewUrl, levels: this.levels.slice() };
     this.state = "recorded";
     return this.result;
   }
@@ -127,6 +159,7 @@ export class VoiceRecorder {
     this.stopStream();
     this.recorder = undefined;
     this.chunks = [];
+    this.levels = [];
     this.elapsedMs = 0;
     this.activeSince = 0;
     if (this.result) {
@@ -141,6 +174,10 @@ export class VoiceRecorder {
       try { track.stop(); } catch {}
     }
     this.mediaStream = undefined;
+    void this.audioContext?.close().catch(() => {});
+    this.audioContext = undefined;
+    this.analyser = undefined;
+    this.sampleBuffer = undefined;
   }
 }
 

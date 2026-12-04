@@ -1488,7 +1488,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(rejoinDirect.ok).toBe(true);
       const nav = () => alice.page.getByRole("navigation", { name: "Chatnavigation" });
       await alice.running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(720, 540));
-      const directNavigation = nav().getByRole("button", { name: "Unterhaltungen", exact: true });
+      const directNavigation = nav().getByRole("button", { name: "Direkt", exact: true });
       await directNavigation.focus();
       await directNavigation.press("Enter");
       await expect(directNavigation).toHaveAttribute("aria-pressed", "true");

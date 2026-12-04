@@ -1,0 +1,353 @@
+import type { Conversation } from "./connector";
+import type { Platform } from "./platform";
+
+/**
+ * Local semantic search over chats the owner opted in, one chat at a time.
+ *
+ * Embeddings come from a local endpoint through the main process (`llmEmbed`), which refuses
+ * remote endpoints. Vectors count as message plaintext: they live only in memory and in the
+ * protected profile store under the device key, and switching a chat off deletes its vectors.
+ * Each vector is L2-normalised and stored as int8 with one scale factor, so a cosine score is a
+ * dot product and 4,000 vectors of 768 dimensions take about 3 MiB.
+ */
+
+export type SemanticHit = { roomId: string; accountId?: string; eventId: string; score: number };
+
+type Entry = { roomId: string; accountId?: string; eventId: string; timestamp: number; scale: number; vector: Int8Array };
+
+type Stored = {
+  /** 2: inputs carry model-specific task prefixes; version 1 vectors are dropped. */
+  version: 2;
+  profileId: string;
+  model: string;
+  dimension: number;
+  rooms: string[];
+  entries: Array<{ r: string; a?: string; e: string; t: number; s: number; v: string }>;
+};
+
+const maxEntries = 4_000;
+const maxStoredBytes = 6 * 1024 * 1024;
+const batchSize = 32;
+const minTextLength = 3;
+
+/**
+ * Retrieval embedding models are trained with task prefixes; without them query/document vectors drift
+ * apart and recall drops. Applied by model family; unknown models get plain text.
+ */
+export function embeddingInput(model: string, kind: "query" | "document", text: string): string {
+  const name = model.toLowerCase();
+  if (name.includes("nomic")) return `${kind === "query" ? "search_query" : "search_document"}: ${text}`;
+  if (name.includes("embeddinggemma") || name.includes("embedding-gemma")) {
+    return kind === "query" ? `task: search result | query: ${text}` : `title: none | text: ${text}`;
+  }
+  if (/(^|[^a-z])e5([^a-z]|$)/u.test(name)) return `${kind === "query" ? "query" : "passage"}: ${text}`;
+  if (name.includes("bge") && !name.includes("m3") && kind === "query") return `Represent this sentence for searching relevant passages: ${text}`;
+  return text;
+}
+
+export function quantizeVector(values: readonly number[]): { scale: number; vector: Int8Array } {
+  let norm = 0;
+  for (const value of values) norm += value * value;
+  norm = Math.sqrt(norm) || 1;
+  let max = 0;
+  for (const value of values) max = Math.max(max, Math.abs(value / norm));
+  const scale = max / 127 || 1;
+  const vector = new Int8Array(values.length);
+  for (let index = 0; index < values.length; index++) vector[index] = Math.round(values[index] / norm / scale);
+  return { scale, vector };
+}
+
+export function cosineInt8(a: { scale: number; vector: Int8Array }, b: { scale: number; vector: Int8Array }): number {
+  if (a.vector.length !== b.vector.length) return 0;
+  let sum = 0;
+  for (let index = 0; index < a.vector.length; index++) sum += a.vector[index] * b.vector[index];
+  return sum * a.scale * b.scale;
+}
+
+function toBase64(bytes: Int8Array): string {
+  let binary = "";
+  const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let index = 0; index < view.length; index += 0x8000) binary += String.fromCharCode(...view.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+
+function fromBase64(text: string): Int8Array {
+  const binary = atob(text);
+  const bytes = new Int8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = (binary.charCodeAt(index) << 24) >> 24;
+  return bytes;
+}
+
+export type SemanticEngine = { profileId: string; model: string };
+
+export class SemanticIndex {
+  private entries = new Map<string, Entry>();
+  private rooms = new Set<string>();
+  private engine?: SemanticEngine;
+  private dimension = 0;
+  private pending: Array<{ key: string; roomId: string; accountId?: string; eventId: string; timestamp: number; text: string }> = [];
+  private queued = new Set<string>();
+  private running = false;
+  private generation = 0;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private lastError = "";
+
+  constructor(
+    private readonly platform: Platform,
+    private readonly key: string,
+    private readonly onChange: () => void = () => {},
+  ) {}
+
+  get available(): boolean {
+    return Boolean(this.platform.llmEmbed && this.engine);
+  }
+
+  get error(): string {
+    return this.lastError;
+  }
+
+  get busy(): boolean {
+    return this.running || this.pending.length > 0;
+  }
+
+  async load(): Promise<void> {
+    try {
+      const raw = await this.platform.load(this.key);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Stored;
+      if (!Array.isArray(parsed?.rooms)) return;
+      this.rooms = new Set(parsed.rooms.filter((room) => typeof room === "string"));
+      if (parsed.version !== 2 || !Array.isArray(parsed.entries)) {
+        // Older vectors were made without task prefixes; keep the opt-ins and index again.
+        this.scheduleSave();
+        return;
+      }
+      this.engine = typeof parsed.profileId === "string" && typeof parsed.model === "string" && parsed.model
+        ? { profileId: parsed.profileId, model: parsed.model } : undefined;
+      this.dimension = Number.isInteger(parsed.dimension) ? parsed.dimension : 0;
+      for (const item of parsed.entries) {
+        if (typeof item?.r !== "string" || typeof item.e !== "string" || typeof item.v !== "string" || typeof item.s !== "number") continue;
+        const vector = fromBase64(item.v);
+        if (vector.length !== this.dimension) continue;
+        const entry: Entry = { roomId: item.r, accountId: item.a, eventId: item.e, timestamp: item.t, scale: item.s, vector };
+        this.entries.set(this.entryKey(entry.roomId, entry.eventId, entry.accountId), entry);
+      }
+    } catch {
+      // An unreadable index starts empty; the owner can rebuild it by switching a chat on again.
+    }
+  }
+
+  /** The local profile and embedding model used for indexing. A different model drops all vectors. */
+  setEngine(engine: SemanticEngine | undefined) {
+    if (!engine && !this.engine) return;
+    if (engine && this.engine && engine.profileId === this.engine.profileId && engine.model === this.engine.model) return;
+    const changed = Boolean(this.engine) || this.entries.size > 0;
+    this.engine = engine;
+    this.entries.clear();
+    this.dimension = 0;
+    this.pending = [];
+    this.queued.clear();
+    this.generation++;
+    if (changed) this.scheduleSave();
+  }
+
+  roomKey(roomId: string, accountId?: string): string {
+    return `${accountId ?? ""}\u0000${roomId}`;
+  }
+
+  isEnabled(roomId: string, accountId?: string): boolean {
+    return this.rooms.has(this.roomKey(roomId, accountId));
+  }
+
+  enabledRoomCount(): number {
+    return this.rooms.size;
+  }
+
+  count(roomId: string, accountId?: string): number {
+    let count = 0;
+    for (const entry of this.entries.values()) if (entry.roomId === roomId && entry.accountId === accountId) count++;
+    return count;
+  }
+
+  setEnabled(roomId: string, accountId: string | undefined, enabled: boolean) {
+    const key = this.roomKey(roomId, accountId);
+    if (enabled) {
+      this.rooms.add(key);
+    } else {
+      this.rooms.delete(key);
+      this.removeRoom(roomId, accountId);
+    }
+    this.scheduleSave();
+    this.onChange();
+  }
+
+  removeRoom(roomId: string, accountId?: string) {
+    for (const [key, entry] of this.entries) {
+      if (entry.roomId === roomId && (accountId === undefined || entry.accountId === accountId)) this.entries.delete(key);
+    }
+    this.pending = this.pending.filter((item) => !(item.roomId === roomId && (accountId === undefined || item.accountId === accountId)));
+    this.scheduleSave();
+  }
+
+  removeAccount(accountId: string) {
+    this.retainAccountsWhere((account) => account !== accountId);
+  }
+
+  retainAccounts(accounts: ReadonlySet<string>) {
+    this.retainAccountsWhere((account) => accounts.has(account));
+  }
+
+  private retainAccountsWhere(keep: (account: string) => boolean) {
+    let removed = false;
+    for (const [key, entry] of this.entries) {
+      if (!entry.accountId || keep(entry.accountId)) continue;
+      this.entries.delete(key);
+      removed = true;
+    }
+    for (const room of this.rooms) {
+      const account = room.split("\u0000")[0];
+      if (account && !keep(account)) {
+        this.rooms.delete(room);
+        removed = true;
+      }
+    }
+    if (removed) this.scheduleSave();
+  }
+
+  /** Queues decrypted messages of opted-in chats that have no vector yet. Runs in small batches. */
+  ingest(rooms: readonly Conversation[]) {
+    if (!this.available) return;
+    for (const room of rooms) {
+      if (!this.isEnabled(room.id, room.accountId)) continue;
+      for (const message of room.messages) {
+        const text = message.body?.replace(/\s+/gu, " ").trim() ?? "";
+        if (!message.id || message.missingKeys || text.length < minTextLength) continue;
+        // Unencrypted events injected into an encrypted room never become AI context.
+        if (message.encrypted === false && !room.unencrypted) continue;
+        const key = this.entryKey(room.id, message.id, room.accountId);
+        if (this.entries.has(key) || this.queued.has(key)) continue;
+        this.queued.add(key);
+        this.pending.push({ key, roomId: room.id, accountId: room.accountId, eventId: message.id, timestamp: message.timestamp, text });
+      }
+    }
+    void this.drain();
+  }
+
+  async embedQuery(text: string): Promise<{ scale: number; vector: Int8Array } | undefined> {
+    const engine = this.engine;
+    if (!engine || !this.platform.llmEmbed || !text.trim() || !this.rooms.size) return undefined;
+    const [vector] = await this.platform.llmEmbed({ profileId: engine.profileId, inputs: [embeddingInput(engine.model, "query", text.trim().slice(0, 1_800))] });
+    return vector && (!this.dimension || vector.length === this.dimension) ? quantizeVector(vector) : undefined;
+  }
+
+  search(
+    query: { scale: number; vector: Int8Array },
+    filters: { roomId?: string; accountId?: string } = {},
+    limit = 10,
+    minScore = 0.3,
+  ): SemanticHit[] {
+    const hits: SemanticHit[] = [];
+    for (const entry of this.entries.values()) {
+      if (filters.roomId && entry.roomId !== filters.roomId) continue;
+      if (filters.accountId && entry.accountId !== filters.accountId) continue;
+      const score = cosineInt8(query, entry);
+      if (score >= minScore) hits.push({ roomId: entry.roomId, accountId: entry.accountId, eventId: entry.eventId, score });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  /** Stops indexing and forgets everything in memory (lock, logout, account switch). */
+  reset() {
+    this.generation++;
+    if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    this.entries.clear();
+    this.rooms.clear();
+    this.pending = [];
+    this.queued.clear();
+    this.engine = undefined;
+    this.dimension = 0;
+    this.running = false;
+  }
+
+  async flush(): Promise<void> {
+    if (this.saveTimer === undefined) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    await this.platform.save(this.key, this.serialize());
+  }
+
+  private async drain() {
+    if (this.running) return;
+    const generation = this.generation;
+    this.running = true;
+    try {
+      while (this.pending.length && generation === this.generation && this.engine && this.platform.llmEmbed) {
+        const batch = this.pending.splice(0, batchSize);
+        let vectors: number[][];
+        try {
+          const model = this.engine.model;
+          vectors = await this.platform.llmEmbed({ profileId: this.engine.profileId, inputs: batch.map((item) => embeddingInput(model, "document", item.text.slice(0, 1_800))) });
+          this.lastError = "";
+        } catch (error) {
+          for (const item of batch) this.queued.delete(item.key);
+          this.pending = [];
+          this.queued.clear();
+          this.lastError = error instanceof Error ? error.message : String(error);
+          break;
+        }
+        if (generation !== this.generation) return;
+        for (const [index, item] of batch.entries()) {
+          this.queued.delete(item.key);
+          const values = vectors[index];
+          if (!values || !this.isEnabled(item.roomId, item.accountId)) continue;
+          if (!this.dimension) this.dimension = values.length;
+          if (values.length !== this.dimension) continue;
+          this.entries.set(item.key, { roomId: item.roomId, accountId: item.accountId, eventId: item.eventId, timestamp: item.timestamp, ...quantizeVector(values) });
+        }
+        this.enforceBudget();
+        this.scheduleSave();
+        this.onChange();
+      }
+    } finally {
+      if (generation === this.generation) this.running = false;
+      this.onChange();
+    }
+  }
+
+  private enforceBudget() {
+    const bytesPerEntry = Math.ceil((this.dimension * 4) / 3) + 96;
+    const limit = Math.min(maxEntries, Math.floor(maxStoredBytes / Math.max(1, bytesPerEntry)));
+    if (this.entries.size <= limit) return;
+    const newest = Array.from(this.entries.entries()).sort((a, b) => b[1].timestamp - a[1].timestamp).slice(0, limit);
+    this.entries = new Map(newest);
+  }
+
+  private serialize(): string {
+    const stored: Stored = {
+      version: 2,
+      profileId: this.engine?.profileId ?? "",
+      model: this.engine?.model ?? "",
+      dimension: this.dimension,
+      rooms: Array.from(this.rooms),
+      entries: Array.from(this.entries.values()).map((entry) => ({
+        r: entry.roomId, ...(entry.accountId ? { a: entry.accountId } : {}), e: entry.eventId, t: entry.timestamp, s: entry.scale, v: toBase64(entry.vector),
+      })),
+    };
+    return JSON.stringify(stored);
+  }
+
+  private scheduleSave() {
+    if (this.saveTimer !== undefined) return;
+    const generation = this.generation;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      if (generation !== this.generation) return;
+      void this.platform.save(this.key, this.serialize()).catch(() => {});
+    }, 1_500);
+  }
+
+  private entryKey(roomId: string, eventId: string, accountId?: string): string {
+    return `${accountId ?? ""}\u0000${roomId}\u0000${eventId}`;
+  }
+}

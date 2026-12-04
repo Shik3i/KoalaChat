@@ -67,6 +67,8 @@ export type Message = {
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
     audioType?: string; videoType?: string; durationMs?: number;
+    /** MSC3245 voice message and its waveform (0–1), when the sender provided one. */
+    voice?: boolean; waveform?: number[];
     width?: number; height?: number; previewWidth?: number; previewHeight?: number;
   };
 };
@@ -172,6 +174,8 @@ export type Operation = {
   caption?: string;
   durationMs?: number;
   isVoice?: boolean;
+  /** MSC1767 waveform, integers 0–1024. */
+  waveform?: number[];
   expiresAt?: number;
   uploaded?: MediaUpload;
   thumbnail?: {

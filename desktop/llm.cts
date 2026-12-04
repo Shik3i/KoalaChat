@@ -9,7 +9,15 @@ export type StoredLlmProfile = {
   systemPrompt: string;
   temperature: number;
   maxTokens: number;
+  /** Composer shortcut without "@", e.g. "hermes" for "@hermes …". Empty: only the default "@ki". */
+  alias: string;
+  /** "agent" endpoints can use tools and memory with what they receive; shown in consent texts. */
+  kind: LlmProfileKind;
+  /** Embedding model for local semantic search. Only used for endpoints on this machine. */
+  embeddingModel: string;
 };
+
+export type LlmProfileKind = "model" | "agent";
 
 export type PublicLlmProfile = Omit<StoredLlmProfile, "apiKey"> & {
   hasApiKey: boolean;
@@ -20,7 +28,28 @@ export type LlmChatMessage = {
   content: string;
 };
 
-const apiSuffixes = ["/chat/completions", "/models", "/audio/transcriptions"] as const;
+const apiSuffixes = ["/chat/completions", "/models", "/audio/transcriptions", "/embeddings"] as const;
+const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const reservedAliases = new Set(["ki", "ai", "location", "poll", "todo", "here", "room", "everyone"]);
+const maxEmbeddingInputs = 64;
+const maxEmbeddingChars = 2_000;
+const maxEmbeddingResponseBytes = 8 * 1024 * 1024;
+
+/** True when the endpoint runs on this machine, so request data never leaves the device. */
+export function isLocalLlmEndpoint(baseUrl: string): boolean {
+  try { return localHosts.has(new URL(baseUrl).hostname); } catch { return false; }
+}
+
+/** Lowercase letters, digits, "-" and "_", 2–24 characters, not a built-in command. */
+export function normalizeLlmAlias(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const alias = raw.trim().replace(/^@/u, "").toLowerCase();
+  return /^[a-z0-9_-]{2,24}$/u.test(alias) && !reservedAliases.has(alias) ? alias : "";
+}
+
+export function normalizeLlmKind(raw: unknown): LlmProfileKind {
+  return raw === "agent" ? "agent" : "model";
+}
 const maxJsonResponseBytes = 1_048_576;
 const maxNonStreamCompletionBytes = 2 * 1024 * 1024;
 const maxSseLineBufferChars = 256_000;
@@ -74,6 +103,9 @@ export function toPublicLlmProfile(profile: StoredLlmProfile): PublicLlmProfile 
     systemPrompt: profile.systemPrompt,
     temperature: profile.temperature,
     maxTokens: profile.maxTokens,
+    alias: profile.alias,
+    kind: profile.kind,
+    embeddingModel: profile.embeddingModel,
     hasApiKey: Boolean(profile.apiKey),
   };
 }
@@ -104,6 +136,9 @@ export function parseStoredLlmProfiles(raw: string | null): StoredLlmProfile[] {
         systemPrompt: typeof obj.systemPrompt === "string" ? obj.systemPrompt.slice(0, 8000) : "",
         temperature: temp,
         maxTokens,
+        alias: result.some((p) => p.alias && p.alias === normalizeLlmAlias(obj.alias)) ? "" : normalizeLlmAlias(obj.alias),
+        kind: normalizeLlmKind(obj.kind),
+        embeddingModel: typeof obj.embeddingModel === "string" ? obj.embeddingModel.trim().slice(0, 200) : "",
       });
       if (result.length >= 16) break;
     }
@@ -298,4 +333,50 @@ export async function transcribeLlmAudio(opts: {
     return typeof data.text === "string" ? data.text.trim() : "";
   }
   return bodyText.trim();
+}
+
+/**
+ * Requests embeddings from a local OpenAI-compatible endpoint (`/embeddings`). Remote endpoints are
+ * refused: semantic indexing runs continuously over chat history and must not leave the device.
+ */
+export async function embedLlmTexts(opts: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  inputs: readonly string[];
+  signal?: AbortSignal;
+}): Promise<number[][]> {
+  const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
+  if (!isLocalLlmEndpoint(baseUrl)) throw new Error(mt("ai.embeddingLocalOnly"));
+  if (!opts.model) throw new Error(mt("ai.embeddingModelMissing"));
+  const inputs = opts.inputs.slice(0, maxEmbeddingInputs).map((text) => String(text).slice(0, maxEmbeddingChars));
+  if (!inputs.length) return [];
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const response = await fetch(`${baseUrl}/embeddings`, {
+    method: "POST",
+    redirect: "error",
+    headers,
+    body: JSON.stringify({ model: opts.model, input: inputs }),
+    signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(opts.signal ? [opts.signal] : [])]),
+  });
+  if (!response.ok) throw new Error(mt("ai.embeddingHttpError", { status: response.status }));
+  const data = JSON.parse(await readBoundedText(response, maxEmbeddingResponseBytes)) as {
+    data?: Array<{ embedding?: unknown; index?: unknown }>;
+  };
+  const rows = Array.isArray(data.data) ? data.data : [];
+  if (rows.length !== inputs.length) throw new Error(mt("ai.embeddingInvalidResponse"));
+  const vectors: number[][] = new Array(inputs.length);
+  for (const [position, row] of rows.entries()) {
+    const index = typeof row?.index === "number" && Number.isInteger(row.index) ? row.index : position;
+    const embedding = row?.embedding;
+    if (index < 0 || index >= inputs.length || vectors[index] || !Array.isArray(embedding) ||
+        embedding.length < 8 || embedding.length > 4096 || !embedding.every((v) => typeof v === "number" && Number.isFinite(v))) {
+      throw new Error(mt("ai.embeddingInvalidResponse"));
+    }
+    vectors[index] = embedding as number[];
+  }
+  const dimension = vectors[0].length;
+  if (vectors.some((vector) => !vector || vector.length !== dimension)) throw new Error(mt("ai.embeddingInvalidResponse"));
+  return vectors;
 }

@@ -9,8 +9,14 @@ export type PublicLlmProfile = {
   systemPrompt: string;
   temperature: number;
   maxTokens: number;
+  /** Composer shortcut without "@" ("hermes" → "@hermes …"); empty when unset. */
+  alias: string;
+  kind: LlmProfileKind;
+  embeddingModel: string;
   hasApiKey: boolean;
 };
+
+export type LlmProfileKind = "model" | "agent";
 
 export type SaveLlmProfileInput = {
   id?: string;
@@ -23,6 +29,9 @@ export type SaveLlmProfileInput = {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  alias?: string;
+  kind?: LlmProfileKind;
+  embeddingModel?: string;
 };
 
 export type LlmChatMessage = {
@@ -86,6 +95,8 @@ export interface Platform {
     maxTokens?: number;
   }): Promise<void>;
   llmAbort?(requestId: string): Promise<void>;
+  /** Embeddings from a local endpoint only; the main process refuses remote endpoints. */
+  llmEmbed?(opts: { profileId: string; inputs: string[] }): Promise<number[][]>;
   llmTranscribe?(opts: { profileId: string; audioBytes: Uint8Array; mimeType: string; fileName: string }): Promise<{ text: string }>;
   onLlmStreamEvent?(handler: (event: LlmStreamEvent) => void): void;
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;

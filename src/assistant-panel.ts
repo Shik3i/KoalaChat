@@ -1,0 +1,301 @@
+import type { Conversation } from "./connector";
+import { format, safeHtml } from "./format";
+import { t } from "./i18n";
+import { isLocalEndpoint, type AssistantContextScope, type RoomTranscriptLine } from "./llm";
+import type { AssistantContextInfo, LlmController } from "./llm-ui";
+import type { SemanticIndex } from "./semantic-index";
+
+/**
+ * Personal AI panel on the right of a chat. Questions come only from the owner (composer "@ki"/"@alias",
+ * this panel, or "Summarize"); answers stay here until the owner moves them into the draft or sends
+ * them, which makes them ordinary messages of the owner. Nothing in the room can start a request.
+ */
+
+type Entry = {
+  id: string;
+  question: string;
+  title?: string;
+  profileName: string;
+  answer: string;
+  done: boolean;
+  error?: string;
+  context?: string;
+};
+
+export type AssistantPanelDeps = {
+  llm: () => LlmController;
+  semantic: () => SemanticIndex | undefined;
+  selected: () => Conversation | undefined;
+  roomKey: (room: Conversation) => string;
+  transcript: (room: Conversation) => RoomTranscriptLine[];
+  related: (room: Conversation, question: string) => Promise<RoomTranscriptLine[]>;
+  /** Puts text into the composer; appends when a draft already exists. */
+  insertDraft: (text: string) => void;
+  /** Sends text as the owner's message; resolves false when the composer is busy or the room is read-only. */
+  sendText: (text: string) => Promise<boolean>;
+  copy: (text: string) => Promise<void>;
+  decorateCode: (parent: HTMLElement) => void;
+  status: (message: string) => void;
+  onToggle: (open: boolean) => void;
+};
+
+const maxEntriesPerRoom = 20;
+
+export function createAssistantPanel(deps: AssistantPanelDeps) {
+  const entries = new Map<string, Entry[]>();
+  /** Entries already on screen; only new ones get the enter animation. */
+  const shown = new Set<string>();
+  const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  let generation = 0;
+
+  const panel = () => byId("ai-panel");
+  const isOpen = () => !panel().hidden;
+
+  const roomEntries = (room: Conversation) => {
+    const key = deps.roomKey(room);
+    let list = entries.get(key);
+    if (!list) entries.set(key, list = []);
+    return list;
+  };
+
+  const describeContext = (info: AssistantContextInfo) => {
+    const target = info.local ? t("assistant.targetLocal", { origin: info.origin }) : t("assistant.targetRemote", { origin: info.origin });
+    const lines = info.relatedCount
+      ? t("assistant.contextWithRelated", { recent: info.recentCount, related: info.relatedCount })
+      : info.recentCount ? t("assistant.contextRecent", { count: info.recentCount }) : t("assistant.contextNone");
+    return `${lines} · ${t("assistant.contextChars", { chars: info.chars.toLocaleString() })} → ${target}`;
+  };
+
+  const shareText = (entry: Entry) => {
+    const answer = entry.answer.trim();
+    return deps.llm().labelShared() ? `${t("assistant.sharedPrefix", { name: entry.profileName })}\n\n${answer}` : answer;
+  };
+
+  const renderSettings = (room: Conversation) => {
+    const llm = deps.llm();
+    const profiles = llm.profiles().filter((p) => p.model);
+    const select = byId<HTMLSelectElement>("ai-panel-profile");
+    const current = llm.roomProfile(room.id);
+    select.replaceChildren(...profiles.map((p) => new Option(
+      [p.name, p.alias ? `@${p.alias}` : "", isLocalEndpoint(p.baseUrl) ? t("ai.localBadge") : ""].filter(Boolean).join(" · "), p.id)));
+    if (current) select.value = current.id;
+    select.onchange = () => { void llm.setRoomProfile(room.id, select.value).then(render); };
+
+    const scope = byId<HTMLSelectElement>("ai-panel-scope");
+    scope.value = llm.contextScope();
+    scope.onchange = () => { void llm.setContextScope(scope.value as AssistantContextScope).then(render); };
+
+    const privacy = byId("ai-panel-privacy");
+    if (!current) privacy.textContent = t("assistant.noProfile");
+    else {
+      const local = isLocalEndpoint(current.baseUrl);
+      const origin = new URL(current.baseUrl).origin;
+      privacy.textContent = [
+        local ? t("assistant.privacyLocal") : llm.roomConsents(room.id).includes(origin)
+          ? t("assistant.privacyRemoteAllowed", { origin }) : t("assistant.privacyRemoteAsk", { origin }),
+        current.kind === "agent" ? t("assistant.privacyAgent") : "",
+        t("assistant.privacyTrigger", { aliases: ["@ki", ...llm.aliases().map((alias) => `@${alias}`)].join(", ") }),
+      ].filter(Boolean).join(" ");
+    }
+
+    const label = byId<HTMLInputElement>("ai-panel-label-shared");
+    label.checked = llm.labelShared();
+    label.onchange = () => { void llm.setLabelShared(label.checked); };
+
+    const semantic = deps.semantic();
+    const embedding = llm.embeddingProfile();
+    const toggle = byId<HTMLInputElement>("ai-panel-semantic-toggle");
+    const semanticStatus = byId("ai-panel-semantic-status");
+    const enabled = Boolean(semantic?.isEnabled(room.id, room.accountId));
+    toggle.checked = enabled;
+    toggle.disabled = !semantic || (!embedding && !enabled);
+    semanticStatus.textContent = !semantic ? t("assistant.semanticUnavailable")
+      : !embedding ? t("assistant.semanticNeedsProfile")
+      : semantic.error && enabled ? t("assistant.semanticError", { error: semantic.error })
+      : enabled ? t(semantic.busy ? "assistant.semanticIndexing" : "assistant.semanticReady", {
+        count: semantic.count(room.id, room.accountId), name: embedding.name, model: embedding.embeddingModel,
+      })
+      : t("assistant.semanticOff", { name: embedding.name, model: embedding.embeddingModel });
+    toggle.onchange = () => {
+      if (!semantic) return;
+      semantic.setEnabled(room.id, room.accountId, toggle.checked);
+      if (toggle.checked) semantic.ingest([room]);
+      deps.status(toggle.checked ? t("assistant.semanticEnabled") : t("assistant.semanticDisabled"));
+      render();
+    };
+
+    const consents = byId("ai-panel-consents");
+    consents.replaceChildren(...llm.roomConsents(room.id).map((origin) => {
+      const row = document.createElement("div");
+      row.className = "ai-panel-consent";
+      const text = document.createElement("span");
+      text.textContent = t("panels.roomAiHostConsent", { origin });
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "danger";
+      revoke.textContent = t("panels.roomAiHostRevoke");
+      revoke.onclick = () => { void llm.revokeRoomConsent(room.id, origin).then(render); };
+      row.append(text, revoke);
+      return row;
+    }));
+  };
+
+  const renderEntries = (room: Conversation) => {
+    const list = byId("ai-panel-entries");
+    const items = roomEntries(room);
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "setting-hint";
+      empty.textContent = t("assistant.empty");
+      list.replaceChildren(empty);
+      return;
+    }
+    const canSend = Boolean(room.canSend);
+    list.replaceChildren(...items.map((entry) => {
+      const card = document.createElement("article");
+      card.className = "ai-panel-entry";
+      card.dataset.entry = entry.id;
+      if (!shown.has(entry.id)) {
+        shown.add(entry.id);
+        card.classList.add("entering");
+      }
+      const question = document.createElement("p");
+      question.className = "ai-panel-question";
+      question.textContent = entry.title ?? entry.question;
+      const meta = document.createElement("p");
+      meta.className = "ai-panel-meta";
+      meta.textContent = [entry.profileName, entry.context].filter(Boolean).join(" · ");
+      const body = document.createElement("div");
+      body.className = "ai-panel-answer message-body formatted";
+      if (entry.error) body.textContent = entry.error;
+      else {
+        body.innerHTML = entry.answer ? safeHtml(format(entry.answer)) : t("panels.aiSummaryRunning");
+        deps.decorateCode(body);
+      }
+      card.append(question, meta, body);
+      if (entry.done && !entry.error && entry.answer.trim()) {
+        const actions = document.createElement("div");
+        actions.className = "ai-panel-actions";
+        const toDraft = document.createElement("button");
+        toDraft.type = "button";
+        toDraft.className = "primary";
+        toDraft.textContent = t("assistant.toDraft");
+        toDraft.disabled = !canSend;
+        toDraft.onclick = () => deps.insertDraft(shareText(entry));
+        const send = document.createElement("button");
+        send.type = "button";
+        send.textContent = t("assistant.send");
+        send.disabled = !canSend;
+        send.onclick = async () => {
+          send.disabled = true;
+          if (await deps.sendText(shareText(entry))) deps.status(t("ai.assistantShared"));
+          else send.disabled = false;
+        };
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.textContent = t("common.copy");
+        copy.onclick = () => { void deps.copy(entry.answer.trim()).then(() => deps.status(t("assistant.copied"))); };
+        actions.append(toDraft, send, copy);
+        card.append(actions);
+      }
+      return card;
+    }));
+    list.scrollTop = list.scrollHeight;
+  };
+
+  function render() {
+    const room = deps.selected();
+    if (!isOpen() || !room) return;
+    renderSettings(room);
+    renderEntries(room);
+    const busy = roomEntries(room).some((entry) => !entry.done);
+    byId("ai-panel-stop").hidden = !busy;
+    byId("ai-panel-ask").hidden = busy;
+    byId("toggle-ai-panel").setAttribute("aria-expanded", "true");
+  }
+
+  const open = () => {
+    if (!deps.selected()) return;
+    panel().hidden = false;
+    deps.onToggle(true);
+    render();
+  };
+
+  const close = () => {
+    panel().hidden = true;
+    byId("toggle-ai-panel").setAttribute("aria-expanded", "false");
+    deps.onToggle(false);
+  };
+
+  /** `transcript` replaces the room history (e.g. only a message and what led up to it) and disables older matches. */
+  const ask = async (room: Conversation, question: string, options: { profileId?: string; title?: string; transcript?: RoomTranscriptLine[] } = {}) => {
+    const llm = deps.llm();
+    const profile = options.profileId ? llm.profiles().find((p) => p.id === options.profileId) : llm.roomProfile(room.id);
+    const list = roomEntries(room);
+    const entry: Entry = {
+      id: crypto.randomUUID(), question, title: options.title, profileName: profile?.name ?? t("common.aiShort"), answer: "", done: false,
+    };
+    list.push(entry);
+    if (list.length > maxEntriesPerRoom) list.splice(0, list.length - maxEntriesPerRoom);
+    open();
+    const runGeneration = generation;
+    const related = !options.transcript && llm.contextScope() === "related" ? await deps.related(room, question).catch(() => []) : [];
+    if (runGeneration !== generation) return;
+    const started = await llm.askRoom({
+      roomId: room.id, roomName: room.name, question, transcript: options.transcript ?? deps.transcript(room), related, profileId: options.profileId,
+    }, (text, done, error) => {
+      if (runGeneration !== generation) return;
+      entry.answer = text;
+      entry.done = done;
+      if (error) entry.error = error;
+      if (deps.selected()?.id === room.id) render();
+    }, (info) => {
+      entry.profileName = info.profile.name;
+      entry.context = describeContext(info);
+      if (deps.selected()?.id === room.id) render();
+    });
+    if (!started && runGeneration === generation) {
+      entry.done = true;
+      if (!entry.error && !entry.answer) list.splice(list.indexOf(entry), 1);
+      render();
+    }
+  };
+
+  byId("toggle-ai-panel").onclick = () => (isOpen() ? close() : open());
+  byId("close-ai-panel").onclick = close;
+  byId<HTMLFormElement>("ai-panel-form").onsubmit = (event) => {
+    event.preventDefault();
+    const room = deps.selected();
+    const input = byId<HTMLInputElement>("ai-panel-input");
+    const question = input.value.trim();
+    if (!room || !question) return;
+    input.value = "";
+    void ask(room, question);
+  };
+  byId("ai-panel-stop").onclick = () => {
+    const room = deps.selected();
+    if (room) deps.llm().abortRoom(room.id);
+  };
+
+  return {
+    isOpen,
+    open,
+    close,
+    ask,
+    render,
+    /** Hides the panel without touching other panels (room switch keeps per-room answers in memory). */
+    hide() {
+      panel().hidden = true;
+      byId("toggle-ai-panel").setAttribute("aria-expanded", "false");
+    },
+    reset() {
+      generation++;
+      entries.clear();
+      shown.clear();
+      panel().hidden = true;
+      byId("ai-panel-entries").replaceChildren();
+    },
+  };
+}
+
+export type AssistantPanel = ReturnType<typeof createAssistantPanel>;

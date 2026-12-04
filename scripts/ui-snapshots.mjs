@@ -55,6 +55,15 @@ const server = createServer(async (request, response) => {
   }
   if (url.pathname.endsWith("/login")) return reply({ user_id: user, device_id: "BENCHMARK", access_token: "lab-benchmark-token" });
   if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
+  // Local fixture "AI endpoint" for the assistant panel views. It answers with fixed text.
+  if (url.pathname === "/v1/models") return reply({ data: [{ id: "fixture-model" }] });
+  if (url.pathname === "/v1/chat/completions") {
+    response.writeHead(200, { ...cors, "content-type": "text/event-stream; charset=utf-8" });
+    const answer = "Offen sind zwei Punkte:\n\n- Timeline-Nachricht 98 wartet auf eine Antwort.\n- Der Code-Ausschnitt `const row = 96;` soll geprüft werden.";
+    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`);
+    response.end("data: [DONE]\n\n");
+    return;
+  }
   if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
   if (url.pathname.endsWith("/pushrules/") || url.pathname.endsWith("/pushrules")) return reply({ global: {} });
   if (url.pathname.endsWith("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
@@ -104,6 +113,19 @@ try {
   await page.getByRole("button", { name: "Anmelden" }).click();
   await page.getByText("Verbunden", { exact: true }).waitFor();
   await shot("onboarding");
+  // One local AI profile so the assistant panel and its controls can be captured.
+  await page.locator("#open-settings").click();
+  await page.locator('[data-settings-page="extensions"]').click();
+  await page.locator("#settings-open-ai").click();
+  await page.locator("#open-llm-settings").click();
+  await page.locator('[data-llm-preset="ollama"]').click();
+  await shot("ai-settings");
+  await page.locator("#llm-url").fill(`${baseUrl}/v1`);
+  await page.locator("#llm-model").fill("fixture-model");
+  await page.locator("#llm-profile-form button.primary").click();
+  await page.locator("#llm-settings-status").getByText(/gespeichert/u).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
   for (mode of ["dark", "light"]) {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
@@ -126,6 +148,22 @@ try {
     await page.locator("#open-settings").click();
     await shot("settings");
     await page.keyboard.press("Escape");
+    // Closing settings re-applies the saved scheme; set the captured one again.
+    await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
+    await page.locator("#toggle-ai-panel").click();
+    await page.locator("#ai-panel-input").fill("Was ist hier noch offen?");
+    await page.locator("#ai-panel-ask").click();
+    await page.locator("#ai-panel-entries .ai-panel-actions").last().waitFor();
+    await shot("ai-panel");
+    await page.locator("#close-ai-panel").click();
+    await page.locator("#compose-room").hover();
+    await page.locator("#koala-tooltip.visible").waitFor();
+    await shot("tooltip");
+    await page.mouse.move(640, 400);
+    await page.locator('[data-activity="invites"]').click();
+    await page.locator("#sidebar-empty-action").waitFor();
+    await shot("empty-state");
+    await page.locator('[data-activity="all"]').click();
   }
   console.log(`UI snapshots written to ${outDir}`);
 } finally {

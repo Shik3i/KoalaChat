@@ -195,7 +195,7 @@ summary::-webkit-details-marker { display: none; }
 .search-result span { color: var(--muted); font-size: .81rem; }
 .room-list-section { display: grid; gap: .12rem; margin-bottom: .5rem; }
 #activity-filters { display: flex; flex-wrap: wrap; gap: .23rem; }
-#activity-filters button { background: transparent; border-color: transparent; padding: .24rem .45rem; color: var(--muted); font-size: .76rem; border-radius: 7px; }
+#activity-filters button { background: transparent; border-color: transparent; padding: .24rem .45rem; color: var(--muted); font-size: .76rem; border-radius: 7px; min-height: max(24px, 1.75rem); }
 #activity-filters button[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, var(--surface)); }
 .disclosure-heading { position: relative; margin-inline-start: auto; }
 .disclosure-heading > summary { width: auto; min-width: 1.9rem; height: 1.9rem; padding-inline: .33rem; gap: .26rem; }
@@ -778,11 +778,7 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 #attachment-queue li strong { flex: 1; min-width: 6rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .attachment-state, #attachment-queue-status { color: var(--muted); font-size: .8rem; }
 #attachment-queue button { padding: .2rem .4rem; font-size: .75rem; }
-.voice-recorder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .4rem .55rem; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
 .voice-timer, .voice-duration { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted); }
-.voice-recorder-bar audio { max-width: 15rem; height: 2rem; }
-.voice-player { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; width: 100%; padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
-.voice-player audio { flex: 1 1 12rem; max-width: 100%; height: 2rem; }
 .call-panel { display: grid; gap: .5rem; padding: .6rem .85rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .call-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; font-size: .88rem; }
 .call-header span { color: var(--muted); font-size: .8rem; }
@@ -905,7 +901,7 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 }
 article.message-enter { animation: koala-msg-in var(--dur-med) var(--ease-out); }
 .emoji-picker:not([hidden]), .context-menu:not([hidden]), .slash-menu:not([hidden]),
-.pinned-bar:not([hidden]), .call-panel:not([hidden]), .voice-recorder-bar:not([hidden]) {
+.pinned-bar:not([hidden]), .call-panel:not([hidden]), .voice-bar:not([hidden]) {
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
   @starting-style { opacity: 0; transform: translateY(4px) scale(0.975); }
 }
@@ -975,7 +971,6 @@ article.keyword-match {
 .checklist-item { display: flex; align-items: center; gap: .45rem; font-size: .86rem; cursor: pointer; }
 .checklist-item[data-checked="true"] span { text-decoration: line-through; color: var(--muted); }
 .checklist-footer { font-size: .75rem; color: var(--muted); }
-.voice-speed, .voice-transcribe { padding: .16rem .42rem; font-size: .74rem; }
 .voice-transcript { margin-top: .25rem; padding: .3rem .5rem; border-radius: 7px; background: var(--panel); font-size: .81rem; color: var(--ink); width: 100%; }
 .video-player-card { display: grid; gap: .35rem; padding: .35rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); max-width: min(24rem, 100%); }
 .video-player-card video { width: 100%; max-height: 18rem; border-radius: 7px; background: #000; }
@@ -1015,9 +1010,26 @@ article.keyword-match {
 .ai-composer { display: grid; gap: .45rem; width: min(calc(100% - 1.8rem), var(--reading)); margin: 0 auto .85rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .ai-composer textarea { border-color: transparent; background: transparent; resize: vertical; min-height: 3.1rem; max-height: 30vh; }
 .ai-composer textarea:focus-visible { outline: none; }
-.ai-summary-card { display: grid; gap: .4rem; margin: .45rem clamp(.7rem, 2vw, 1.4rem) 0; padding: .6rem .85rem; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 11px; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); font-size: .85rem; }
-.ai-summary-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.ai-summary-body { max-height: 12rem; overflow-y: auto; }
+/* Personal AI panel: answers stay here until the owner inserts or sends them. */
+.ai-panel { width: min(25rem, 92vw); }
+.ai-panel-settings { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; font-size: .8rem; }
+.ai-panel-settings label span { color: var(--muted); }
+.ai-panel-settings select { padding: .35rem .5rem; font-size: .8rem; }
+#ai-panel-privacy { margin: 0; }
+.ai-panel-entries { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: .55rem; }
+.ai-panel-entry { display: grid; gap: .3rem; padding: .55rem .65rem; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: .85rem; }
+.ai-panel-question { font-weight: 600; overflow-wrap: anywhere; }
+.ai-panel-meta { color: var(--muted); font-size: .74rem; }
+.ai-panel-answer { max-height: 22rem; overflow-y: auto; overflow-wrap: anywhere; }
+.ai-panel-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.ai-panel-actions button { padding: .28rem .6rem; font-size: .78rem; min-height: max(24px, 1.75rem); }
+.ai-panel-more { font-size: .8rem; }
+.ai-panel-more summary { color: var(--muted); padding: .2rem 0; }
+.ai-panel-more[open] { display: grid; gap: .4rem; }
+.ai-panel-consent { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.ai-panel-consent button { padding: .2rem .5rem; font-size: .74rem; }
+.search-semantic-label { margin-top: .5rem; }
+.semantic-result { border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .scratchpad-textarea { flex: 1; min-height: 16rem; resize: none; font-family: var(--code-font); font-size: .83rem; line-height: 1.45; }
 .checklist-items-input { min-height: 6.5rem; resize: vertical; }
 
@@ -1232,7 +1244,7 @@ article.keyword-match {
 .danger-solid { background: var(--danger); border-color: var(--danger); color: light-dark(#fff, #2b0812); font-weight: 600; }
 .danger-solid:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
 
-.ai-summary-card:not([hidden]), .composer-relation:not([hidden]), #multi-select-bar:not([hidden]) {
+.composer-relation:not([hidden]), #multi-select-bar:not([hidden]) {
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-snappy);
   @starting-style { opacity: 0; transform: translateY(4px); }
 }
@@ -1291,3 +1303,185 @@ article.keyword-match {
 #device-trust-notice > span { display: inline-flex; align-items: center; gap: .45rem; }
 #device-trust-notice > span::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--warn); flex: none; }
 #device-trust-notice button { color: var(--warn); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------------------------------------------------------------------------------------------
+   Motion polish. Durations come from --dur-fast / --dur-med; "reduce motion" (system or in-app)
+   collapses every duration above, so these effects then apply instantly.
+   --------------------------------------------------------------------------------------------- */
+:root {
+  --dur-slow: 340ms;
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+/* Removing a message: blur, fade and shrink, then the row collapses so neighbours slide together. */
+@keyframes koala-dissolve {
+  0% { opacity: 1; filter: blur(0); transform: scale(1); }
+  45% { opacity: .55; filter: blur(1.5px) saturate(.6); transform: scale(.985) translateY(-1px); }
+  100% { opacity: 0; filter: blur(7px) saturate(0); transform: scale(.94) translateY(-4px); }
+}
+#timeline article.message-dissolving {
+  animation: koala-dissolve var(--dur-slow) var(--ease-out) forwards;
+  pointer-events: none;
+  transform-origin: 50% 60%;
+}
+#timeline article.message-dissolved { display: none; }
+.timeline-row.row-collapsing {
+  overflow: hidden;
+  transition: height 240ms var(--ease-snappy);
+}
+
+/* Send becomes available: a short, soft pulse instead of a hard switch. */
+@keyframes koala-ready {
+  0% { transform: scale(.96); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  55% { transform: scale(1.03); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+#send.ready-pulse { animation: koala-ready var(--dur-slow) var(--ease-out); }
+#send:disabled { transform: scale(.97); }
+#send svg { transition: transform var(--dur-med) var(--ease-spring); }
+#send:not(:disabled):hover svg { transform: translateX(2px) rotate(-8deg); }
+
+/* Composer: visible focus glow (replaces the 1 px border-only cue) and a placeholder that eases away. */
+#composer { transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-med) var(--ease-out); }
+#composer:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+#composer.plaintext-active:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent); }
+#draft::placeholder, .search input::placeholder, #ai-panel-input::placeholder {
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+}
+#draft:focus::placeholder, .search input:focus::placeholder, #ai-panel-input:focus::placeholder { opacity: .45; transform: translateX(4px); }
+
+/* Dialogs animate in only: a closing dialog leaves the accessibility tree and hit testing at once,
+   so screen readers and the next click never meet a half-closed dialog. */
+.confirm-dialog[open] {
+  transition-timing-function: var(--ease-spring);
+  @starting-style { opacity: 0; transform: translateY(10px) scale(0.94); }
+}
+.confirm-dialog[open] .confirm-dialog-icon { animation: koala-pop var(--dur-slow) var(--ease-spring) both; animation-delay: 60ms; }
+.confirm-dialog.danger[open] .confirm-dialog-icon svg { animation: koala-wiggle 520ms var(--ease-out) 180ms both; }
+@keyframes koala-wiggle {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-7deg); }
+  55% { transform: rotate(5deg); }
+  80% { transform: rotate(-2deg); }
+}
+
+/* Themed tooltip bubble (src/tooltips.ts). */
+.koala-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(18rem, 80vw);
+  padding: .3rem .55rem;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ink) 92%, var(--accent));
+  color: var(--page);
+  font-size: .76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 0 6px 20px #0004;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px) scale(.97);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.koala-tooltip[data-side="bottom"] { transform: translateY(-3px) scale(.97); }
+.koala-tooltip.visible { opacity: 1; transform: none; }
+
+/* Hover and press feedback. */
+.icon-button svg { transition: transform var(--dur-fast) var(--ease-snappy); }
+.icon-button:not(:disabled):hover svg { transform: scale(1.08); }
+.icon-button:not(:disabled):active svg { transform: scale(.92); }
+.entry { transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-snappy); }
+.entry:not([aria-current="true"]):hover .avatar { transform: scale(1.04); }
+.entry .avatar { transition: transform var(--dur-med) var(--ease-spring); }
+.message-action, .reaction-chip, .segmented button, #activity-filters button { transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-snappy); }
+#activity-filters button:not([aria-pressed="true"]):hover { color: var(--ink); background: var(--hover); }
+.search-result { transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-snappy); }
+.search-result:hover { transform: translateX(2px); }
+
+/* Empty states with an optional call to action. */
+.empty-state { display: grid; justify-items: center; gap: .55rem; padding: 1.4rem .9rem; text-align: center; }
+.empty-state:not([hidden]) {
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  @starting-style { opacity: 0; transform: translateY(4px); }
+}
+.empty-state-icon { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 50%; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.empty-state-icon svg { width: 1.3rem; height: 1.3rem; }
+.empty-state p { color: var(--muted); max-width: 16rem; line-height: 1.4; }
+.empty-state button { font-size: .82rem; padding: .4rem .8rem; }
+
+/* AI panel entries (only when first shown, not on every streamed token) and semantic hits ease in. */
+.ai-panel-entry.entering { animation: koala-msg-in var(--dur-med) var(--ease-out); }
+.semantic-result {
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  @starting-style { opacity: 0; transform: translateY(5px); }
+}
+.ai-panel-entry .ai-panel-actions button { transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-snappy); }
+
+/* ---------------------------------------------------------------------------------------------
+   Voice messages (src/voice-ui.ts): one bar replaces the composer while recording; the timeline
+   player is a round play button, a seekable bar waveform, time and speed.
+   --------------------------------------------------------------------------------------------- */
+#composer.voice-mode #draft, #composer.voice-mode > .actions, #composer.voice-mode #preview { display: none; }
+.voice-bar { display: flex; align-items: center; gap: .45rem; min-height: 3.1rem; padding: .3rem .35rem; }
+.voice-bar .icon-button { width: 2.3rem; height: 2.3rem; flex: none; }
+.voice-bar .icon-button svg { width: 1.15rem; height: 1.15rem; }
+.voice-discard { color: var(--danger); background: transparent; border-color: transparent; }
+.voice-discard:not(:disabled):hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.voice-live { flex: 1; min-width: 0; display: flex; align-items: center; gap: .55rem; }
+.voice-bar[data-state="recorded"] .voice-live { display: none; }
+.voice-review { flex: 1; min-width: 0; }
+.voice-rec-dot { width: .62rem; height: .62rem; border-radius: 50%; background: var(--danger); flex: none; animation: koala-rec 1.2s ease-in-out infinite; }
+.voice-bar[data-state="paused"] .voice-rec-dot { animation: none; opacity: .4; }
+@keyframes koala-rec { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+.voice-timer, .voice-duration { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted); min-width: 2.6rem; }
+.voice-bar .voice-timer { color: var(--ink); font-weight: 600; }
+.voice-send { border-radius: 50%; }
+.voice-send[aria-busy="true"] svg { animation: koala-pulse 900ms ease-in-out infinite; }
+
+/* Bar waveform; heights come from --h (0–1). Played bars take the accent colour. */
+.voice-wave { flex: 1; min-width: 4rem; height: 1.9rem; display: flex; align-items: center; gap: 2px; border-radius: 6px; touch-action: none; }
+.voice-wave[role="slider"] { cursor: pointer; }
+.voice-wave[role="slider"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.voice-wave span {
+  flex: 1;
+  min-width: 2px;
+  max-width: 4px;
+  height: calc(12% + 88% * var(--h, .2));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  transition: height 90ms linear, background-color var(--dur-fast) var(--ease-out);
+}
+.voice-wave span.played { background: var(--accent); }
+.voice-wave.live span { background: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
+.voice-wave.placeholder span { opacity: .6; }
+
+.voice-player {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .2rem .6rem;
+  width: min(100%, 22rem);
+  padding: .4rem .55rem .4rem .4rem;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--line));
+}
+.voice-review .voice-player { width: 100%; background: transparent; border-color: transparent; padding: 0; }
+.voice-play {
+  width: 2.5rem; height: 2.5rem; padding: 0; display: grid; place-items: center; border-radius: 50%;
+  border-color: transparent; background: var(--accent); color: var(--accent-ink);
+  transition: transform var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-out);
+}
+.voice-play svg { width: 1.1rem; height: 1.1rem; }
+.voice-play:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); transform: scale(1.05); }
+.voice-player[data-loading="true"] .voice-play svg { animation: koala-pulse 900ms ease-in-out infinite; }
+.voice-main { min-width: 0; display: grid; gap: .1rem; }
+.voice-meta { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.voice-speed { padding: .05rem .4rem; min-height: 1.4rem; font-size: .72rem; font-weight: 700; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent); border-color: transparent; }
+.voice-tools { margin-left: auto; display: flex; align-items: center; gap: .15rem; }
+.voice-tool { padding: .15rem .45rem; min-height: 1.5rem; font-size: .72rem; border-color: transparent; background: transparent; color: var(--muted); display: inline-flex; align-items: center; gap: .25rem; }
+.voice-tool:not(:disabled):hover { color: var(--ink); }
+.voice-tool[data-icon]::before { width: .95rem; height: .95rem; }
+.voice-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; color: var(--muted); }
+.voice-player .voice-transcript { grid-column: 1 / -1; }
+.voice-queue-row strong::before { content: "🎤 "; }

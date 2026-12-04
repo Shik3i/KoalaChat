@@ -20,19 +20,27 @@ export type LlmThread = {
 };
 
 export type RoomAiHostConfig = {
-  /** Share answers in the room automatically (otherwise they stay local until shared). */
+  /** Legacy auto-share flag. Ignored: answers only reach the room through the owner's own click. */
   enabled: boolean;
   profileId: string;
   cooldownSec: number;
-  /** Endpoint origin the owner allowed to receive this room's decrypted messages. */
+  /** Legacy single consent; read into `consentOrigins`. */
   consentOrigin?: string;
+  /** Endpoint origins the owner allowed to receive this room's decrypted messages. */
+  consentOrigins?: string[];
 };
+
+export type AssistantContextScope = "none" | "recent" | "related";
 
 export type LlmVaultData = {
   activeProfileId?: string;
   activeThreadId?: string;
   threads: LlmThread[];
   hostRooms: Record<string, RoomAiHostConfig>;
+  /** How much chat history goes with an assistant question. Default "related". */
+  contextScope?: AssistantContextScope;
+  /** Prefix answers sent from the assistant panel with an AI label. Default off: it is the owner's message. */
+  labelShared?: boolean;
 };
 
 export function parseThinkBlocks(content: string): { reasoning: string; answer: string; thinking: boolean } {
@@ -120,11 +128,16 @@ export function parseLlmVaultData(raw: string | null): LlmVaultData {
         if (!cfg || typeof cfg !== "object") continue;
         const c = cfg as Record<string, unknown>;
         if (typeof c.profileId !== "string") continue;
+        const validOrigin = (value: unknown): value is string => typeof value === "string" && /^https?:\/\/[^/]+$/u.test(value);
+        const origins = new Set<string>();
+        if (validOrigin(c.consentOrigin)) origins.add(c.consentOrigin);
+        for (const origin of Array.isArray(c.consentOrigins) ? c.consentOrigins : []) if (validOrigin(origin)) origins.add(origin);
+        const consentOrigins = Array.from(origins).slice(0, 8);
         hostRooms[roomId] = {
-          enabled: c.enabled === true,
+          enabled: false,
           profileId: c.profileId,
           cooldownSec: typeof c.cooldownSec === "number" && c.cooldownSec >= 2 ? Math.min(60, Math.round(c.cooldownSec)) : 5,
-          ...(typeof c.consentOrigin === "string" && /^https?:\/\/[^/]+$/u.test(c.consentOrigin) ? { consentOrigin: c.consentOrigin } : {}),
+          ...(consentOrigins.length ? { consentOrigin: consentOrigins[0], consentOrigins } : {}),
         };
       }
     }
@@ -133,6 +146,9 @@ export function parseLlmVaultData(raw: string | null): LlmVaultData {
       activeThreadId: typeof parsed.activeThreadId === "string" ? parsed.activeThreadId : undefined,
       threads,
       hostRooms,
+      ...(parsed.contextScope === "none" || parsed.contextScope === "recent" || parsed.contextScope === "related"
+        ? { contextScope: parsed.contextScope } : {}),
+      ...(parsed.labelShared === true ? { labelShared: true } : {}),
     };
   } catch {
     return empty;
@@ -145,6 +161,8 @@ export function serializeLlmVaultData(data: LlmVaultData): string {
     activeThreadId: data.activeThreadId,
     hostRooms: data.hostRooms,
     threads: data.threads.slice(0, 40),
+    ...(data.contextScope ? { contextScope: data.contextScope } : {}),
+    ...(data.labelShared ? { labelShared: true } : {}),
   };
   let json = JSON.stringify(trimmed);
   while (json.length > 3 * 1024 * 1024 && trimmed.threads.length > 1) {
@@ -165,9 +183,20 @@ export function isLocalEndpoint(baseUrl: string): boolean {
 
 /** Matches a personal assistant request typed in the composer: "@ki …", "@ai: …", "/ki …". */
 export function parseAssistantRequest(text: string): string | undefined {
-  const match = /^(?:@(?:ki|ai)\b:?|\/(?:ki|ai)\b)\s*([\s\S]+)$/iu.exec(text.trim());
-  const question = match?.[1].trim();
-  return question ? question.slice(0, 4_000) : undefined;
+  return parseAssistantCommand(text)?.question;
+}
+
+/**
+ * Matches "@ki …", "/ai …" or "@<alias> …" at the very start of the owner's own composer text.
+ * `alias` is "" for the room default ("ki"/"ai") and the configured profile alias otherwise.
+ */
+export function parseAssistantCommand(text: string, aliases: readonly string[] = []): { alias: string; question: string } | undefined {
+  const match = /^[@/]([a-z0-9_-]{2,24})(?![a-z0-9_-]):?\s*([\s\S]+)$/iu.exec(text.trim());
+  if (!match) return undefined;
+  const name = match[1].toLowerCase();
+  const alias = name === "ki" || name === "ai" ? "" : aliases.includes(name) ? name : undefined;
+  const question = match[2].trim();
+  return alias !== undefined && question ? { alias, question: question.slice(0, 4_000) } : undefined;
 }
 
 /**
@@ -181,31 +210,120 @@ export function buildRoomAssistMessages(input: {
   roomName: string;
   question: string;
   transcript: readonly RoomTranscriptLine[];
+  /** Older messages found by keyword or local semantic search, oldest first. */
+  related?: readonly RoomTranscriptLine[];
+  /** Current date and time as the owner reads it, so the model can resolve "Friday" or "yesterday". */
+  now?: string;
   maxMessages?: number;
   maxChars?: number;
   totalChars?: number;
+  maxRelated?: number;
+  relatedChars?: number;
 }): Array<{ role: "system" | "user"; content: string }> {
-  const { maxMessages = 20, maxChars = 600, totalChars = 12_000 } = input;
+  return buildRoomAssistRequest(input).messages;
+}
+
+/** Same as {@link buildRoomAssistMessages}, plus how many chat lines went into the request. */
+export function buildRoomAssistRequest(input: Parameters<typeof buildRoomAssistMessages>[0]): {
+  messages: Array<{ role: "system" | "user"; content: string }>;
+  recentCount: number;
+  relatedCount: number;
+} {
+  const { maxMessages = 20, maxChars = 600, totalChars = 12_000, maxRelated = 8, relatedChars = 4_000 } = input;
   const escape = (value: string) => JSON.stringify(value).replace(/</gu, "\\u003c");
+  const encode = (line: RoomTranscriptLine) => {
+    const text = line.text.replace(/\s+/gu, " ").trim().slice(0, maxChars);
+    return text ? `{"time":${escape(line.time)},"from":${escape(line.own ? t("ai.roomYou") : line.from.slice(0, 80))},"text":${escape(text)}}` : "";
+  };
   const lines: string[] = [];
   let used = 0;
   for (const line of input.transcript.slice(-maxMessages).reverse()) {
-    const text = line.text.replace(/\s+/gu, " ").trim().slice(0, maxChars);
-    if (!text) continue;
-    const encoded = `{"time":${escape(line.time)},"from":${escape(line.own ? t("ai.roomYou") : line.from.slice(0, 80))},"text":${escape(text)}}`;
+    const encoded = encode(line);
+    if (!encoded) continue;
     if (used + encoded.length > totalChars) break;
     used += encoded.length;
     lines.unshift(encoded);
   }
+  const relatedLines: string[] = [];
+  let relatedUsed = 0;
+  for (const line of (input.related ?? []).slice(-maxRelated)) {
+    const encoded = encode(line);
+    if (!encoded) continue;
+    if (relatedUsed + encoded.length > relatedChars) break;
+    relatedUsed += encoded.length;
+    relatedLines.push(encoded);
+  }
   const system = [input.systemPrompt?.trim(), t("ai.roomAssistantSystemPrompt")].filter(Boolean).join("\n\n");
   const user = [
+    ...(input.now ? [t("ai.roomAssistantToday", { date: input.now })] : []),
     t("ai.roomAssistantRoom", { room: escape(input.roomName.slice(0, 120)) }),
+    ...(relatedLines.length ? ["<related_messages>", ...relatedLines, "</related_messages>", ""] : []),
     "<room_transcript>",
     ...lines,
     "</room_transcript>",
     "",
     t("ai.roomAssistantQuestion"),
     input.question.trim(),
+    "",
+    // Small models drift into the language of a long prompt; a last-line reminder keeps the question's language.
+    t("ai.roomAssistantLanguageHint"),
   ].join("\n");
-  return [{ role: "system", content: system }, { role: "user", content: user }];
+  return {
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    recentCount: lines.length,
+    relatedCount: relatedLines.length,
+  };
+}
+
+/** "14:05" for today, "Mo., 02.12. 14:05" otherwise: compact, unambiguous context for the model. */
+export function formatContextTime(timestamp: number, locale: string, now = Date.now()): string {
+  const date = new Date(timestamp);
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date);
+  if (new Date(now).toDateString() === date.toDateString()) return time;
+  const day = new Intl.DateTimeFormat(locale, { weekday: "short", day: "2-digit", month: "2-digit",
+    ...(new Date(now).getFullYear() === date.getFullYear() ? {} : { year: "numeric" }) }).format(date);
+  return `${day} ${time}`;
+}
+
+/** "Mittwoch, 4. Dezember 2026 um 10:30" in the owner's locale. */
+export function formatContextNow(locale: string, now = Date.now()): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(new Date(now));
+}
+
+const stopWords = new Set([
+  "aber", "alle", "also", "auch", "bitte", "dann", "dass", "denn", "diese", "dieser", "doch", "eine", "einer", "haben",
+  "hast", "hatte", "heute", "immer", "kann", "mich", "mein", "meine", "nach", "noch", "oder", "sein", "sich", "sind",
+  "über", "und", "uns", "unser", "warum", "was", "weil", "welche", "wenn", "wer", "wie", "wieso", "wird", "wurde",
+  "about", "also", "does", "from", "have", "that", "their", "there", "these", "this", "what", "when", "where",
+  "which", "while", "with", "would", "your",
+]);
+
+/** Distinct search terms of a question: at least four characters, no common filler words, at most eight. */
+export function questionTerms(question: string): string[] {
+  const terms = question.toLocaleLowerCase("de").match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? [];
+  return Array.from(new Set(terms.filter((term) => !stopWords.has(term)))).slice(0, 8);
+}
+
+/**
+ * Picks older messages that share terms with the question, scored by distinct matching terms and then
+ * recency. Messages already in the recent window are skipped. Result is ordered oldest first.
+ */
+export function selectKeywordMatches<T extends { id: string; text: string; timestamp: number }>(
+  question: string,
+  candidates: readonly T[],
+  exclude: ReadonlySet<string>,
+  limit = 8,
+): T[] {
+  const terms = questionTerms(question);
+  if (!terms.length) return [];
+  const scored: Array<{ item: T; score: number }> = [];
+  for (const item of candidates) {
+    if (exclude.has(item.id)) continue;
+    const text = item.text.toLocaleLowerCase("de");
+    let score = 0;
+    for (const term of terms) if (text.includes(term)) score++;
+    if (score) scored.push({ item, score });
+  }
+  scored.sort((a, b) => b.score - a.score || b.item.timestamp - a.item.timestamp);
+  return scored.slice(0, limit).map(({ item }) => item).sort((a, b) => a.timestamp - b.timestamp);
 }
