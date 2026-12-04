@@ -1070,7 +1070,9 @@
     "thisDeviceChecking": "Checking …",
     "thisDeviceVerified": "Verified",
     "thisDeviceUnverified": "Not verified",
-    "thisDeviceId": "Device ID {id}"
+    "thisDeviceId": "Device ID {id}",
+    "logoutKeysAtRisk": "Warning: your room keys are not fully backed up. After signing out you can read older encrypted messages only through another signed-in device. Set up recovery under “Security & devices” first.",
+    "logoutAnyway": "Sign out anyway"
   },
   "devices": {
     "identityTitle": "Device identity",

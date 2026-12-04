@@ -521,6 +521,24 @@ export class MatrixConnector implements ChatProvider {
     return { defaultKey: state.defaultKey, backupVersion: state.backup?.version, backupReady: state.backupReady, localIdentity, canResume };
   }
 
+  /**
+   * True when signing out would leave room keys only on this device: no recoverable server backup,
+   * or this device does not upload to it. Unknown (offline) counts as not at risk.
+   */
+  async keysAtRiskOnLogout(): Promise<boolean> {
+    const crypto = this.client.getCrypto();
+    if (!crypto) return false;
+    try {
+      const encryptedRooms = this.client.getRooms().some((room) => room.getMyMembership() === "join" &&
+        room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+      if (!encryptedRooms) return false;
+      const [state, active] = await Promise.all([this.recoveryStateFromServer(), crypto.getActiveSessionBackupVersion()]);
+      return !state.backupReady || !active;
+    } catch {
+      return false;
+    }
+  }
+
   async generateRecoveryKey() {
     const crypto = this.client.getCrypto();
     if (!this.ready || !crypto) throw new Error(t("errors.keyStorageUnavailable"));

@@ -1108,6 +1108,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      // Bob has encrypted rooms but no key backup: signing out says what is lost.
+      await expect(bob.page.locator("#confirm-dialog-message")).toContainText("nicht vollständig gesichert");
+      await expect(bob.page.locator("#confirm-dialog [data-confirm-accept]")).toHaveText("Trotzdem abmelden");
       await answerConfirm(bob.page, true);
       await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
       expect(browserLogouts).toBe(1);

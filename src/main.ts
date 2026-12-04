@@ -658,8 +658,14 @@ async function open(session: Session) {
   notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status(t("settings.localSessionRemoveFailed")));
   const logout = element<HTMLButtonElement>("logout");
   const removeProfile = element<HTMLButtonElement>("remove-profile");
+  // Signing out without a recoverable key backup loses encrypted history: say so before, plainly.
+  const confirmSignOut = async (message: string, label: string, danger: boolean) => {
+    const atRisk = await sessionConnector.keysAtRiskOnLogout();
+    return confirmAction(atRisk ? `${message}\n\n${t("settings.logoutKeysAtRisk")}` : message,
+      { confirmLabel: atRisk ? t("settings.logoutAnyway") : label, danger: danger || atRisk });
+  };
   logout.onclick = async () => {
-    if (!await confirmAction(t("settings.confirmLogout"), { confirmLabel: t("settings.logout") })) return;
+    if (!await confirmSignOut(t("settings.confirmLogout"), t("settings.logout"), false)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();
@@ -671,7 +677,7 @@ async function open(session: Session) {
     }
   };
   removeProfile.onclick = async () => {
-    if (!await confirmAction(t("settings.confirmRemoveProfile"), { confirmLabel: t("settings.removeProfile"), danger: true })) return;
+    if (!await confirmSignOut(t("settings.confirmRemoveProfile"), t("settings.removeProfile"), true)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();

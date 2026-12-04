@@ -1070,7 +1070,9 @@
     "thisDeviceChecking": "Wird geprüft …",
     "thisDeviceVerified": "Bestätigt",
     "thisDeviceUnverified": "Nicht bestätigt",
-    "thisDeviceId": "Geräte-ID {id}"
+    "thisDeviceId": "Geräte-ID {id}",
+    "logoutKeysAtRisk": "Achtung: Deine Raumschlüssel sind nicht vollständig gesichert. Nach dem Abmelden kannst du ältere verschlüsselte Nachrichten nur noch über ein anderes angemeldetes Gerät lesen. Richte vorher unter „Sicherheit & Geräte“ die Wiederherstellung ein.",
+    "logoutAnyway": "Trotzdem abmelden"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
