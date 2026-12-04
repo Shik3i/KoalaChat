@@ -1,4 +1,5 @@
 import { bundledExtensions } from "./extensions/index";
+import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { availableLocales, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
 import { clearMediaCache, mediaCacheStats } from "./media-cache";
@@ -301,78 +302,102 @@ export function renderSettingsTemplate(): string {
         <p id="call-device-test-status" role="status"></p>
       </section>
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
-        <section id="bundled-extensions-section">
-          <h3 data-i18n="extensions.bundledTitle">${t("extensions.bundledTitle")}</h3>
-          <p class="setting-hint" data-i18n="extensions.bundledHint">${t("extensions.bundledHint")}</p>
-          <ul id="bundled-extensions" class="bundled-extensions"></ul>
-        </section>
-        <button id="settings-open-ai" type="button" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button>
-        <button id="extension-update" type="button" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
-        <p id="extension-update-status" role="status"></p>
-        <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
-        <section id="whisper-extension" hidden>
-          <h3>Whisper</h3>
-          <p id="whisper-status" role="status"></p>
-          <p class="setting-hint" data-i18n="extensions.whisperSource">${t("extensions.whisperSource")}</p>
-          <button type="button" id="whisper-install" data-i18n="extensions.install">${t("extensions.install")}</button>
-          <button type="button" id="whisper-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-          <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
-          <button type="button" id="whisper-toggle" hidden></button>
-          <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
-          <div id="whisper-workbench" class="dialog-form" hidden>
-            <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>
-              <input id="whisper-file" type="file" accept="audio/*,.webm,.ogg,.wav,.mp3,.m4a">
-            </label>
-            <label><span data-i18n="extensions.speechLanguage">${t("extensions.speechLanguage")}</span>
-              <select id="whisper-language">
-                <option value="auto" data-i18n="extensions.speechAuto">${t("extensions.speechAuto")}</option>
-                <option value="de" data-i18n="extensions.speechGerman">${t("extensions.speechGerman")}</option>
-                <option value="en" data-i18n="extensions.speechEnglish">${t("extensions.speechEnglish")}</option>
-              </select>
-            </label>
-            <button type="button" id="whisper-start" data-i18n="timeline.transcribe">${t("timeline.transcribe")}</button>
-            <button type="button" id="whisper-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-            <p id="whisper-job-status" role="status"></p>
-            <label><span data-i18n="extensions.transcript">${t("extensions.transcript")}</span>
-              <textarea id="whisper-output" rows="5"></textarea>
-            </label>
-            <button type="button" id="whisper-copy" data-i18n="common.copy" disabled>${t("common.copy")}</button>
-            <button type="button" id="whisper-export" disabled data-i18n="extensions.exportText">${t("extensions.exportText")}</button>
-            <button type="button" id="whisper-export-srt" disabled data-i18n="extensions.exportSrt">${t("extensions.exportSrt")}</button>
-          </div>
-        </section>
-        <section id="ocr-extension" hidden>
-          <h3 data-i18n="extensions.ocrTitle">${t("extensions.ocrTitle")}</h3>
-          <p id="ocr-status" role="status"></p>
-          <p class="setting-hint" data-i18n="extensions.ocrSource">${t("extensions.ocrSource")}</p>
-          <button type="button" id="ocr-install" data-i18n="extensions.install">${t("extensions.install")}</button>
-          <button type="button" id="ocr-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-          <progress id="ocr-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
-          <button type="button" id="ocr-toggle" hidden></button>
-          <button type="button" id="ocr-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
-          <div id="ocr-workbench" class="dialog-form" hidden>
-            <label><span data-i18n="extensions.ocrImage">${t("extensions.ocrImage")}</span>
-              <input id="ocr-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
-            </label>
-            <button type="button" id="ocr-start" data-i18n="extensions.ocrStart">${t("extensions.ocrStart")}</button>
-            <button type="button" id="ocr-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
-            <p id="ocr-job-status" role="status"></p>
-            <label><span data-i18n="extensions.ocrResult">${t("extensions.ocrResult")}</span>
-              <textarea id="ocr-result" rows="5"></textarea>
-            </label>
-          </div>
-        </section>
-        <h3 data-i18n="settings.builtinSlashTitle">${t("settings.builtinSlashTitle")}</h3>
-        <ul id="builtin-slash-list" class="builtin-commands">
-          ${getBuiltinSlashCommands().map((cmd) => `<li><code>/${cmd.trigger}</code> · ${cmd.description}</li>`).join("")}
-        </ul>
-        <h3 data-i18n="settings.customSnippetsTitle">${t("settings.customSnippetsTitle")}</h3>
-        <div class="dialog-form">
-          <label><span data-i18n="settings.snippetTrigger">${t("settings.snippetTrigger")}</span><input id="snippet-trigger" maxlength="32" data-i18n-placeholder="settings.snippetTriggerPlaceholder" placeholder="${t("settings.snippetTriggerPlaceholder")}"></label>
-          <label><span data-i18n="settings.snippetExpansion">${t("settings.snippetExpansion")}</span><input id="snippet-expansion" maxlength="4000" data-i18n-placeholder="settings.snippetExpansionPlaceholder" placeholder="${t("settings.snippetExpansionPlaceholder")}"></label>
-          <button id="snippet-add" type="button" data-i18n="settings.snippetAdd">${t("settings.snippetAdd")}</button>
+        <div class="ext-toolbar">
+          <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
+          <button id="extension-update" type="button" class="ext-secondary" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
         </div>
-        <ul id="snippet-list" class="snippet-list"></ul>
+        <p id="extension-update-status" role="status"></p>
+        <div class="ext-layout">
+          <div class="ext-list-column">
+            <div class="ext-tabs" role="tablist" data-i18n-aria-label="settings.groups.extensions" aria-label="${t("settings.groups.extensions")}">
+              <button type="button" role="tab" data-ext-tab="installed" aria-selected="true"><span data-i18n="extensions.tabInstalled">${t("extensions.tabInstalled")}</span><span class="ext-tab-count"></span></button>
+              <button type="button" role="tab" data-ext-tab="official" aria-selected="false" tabindex="-1"><span data-i18n="extensions.tabOfficial">${t("extensions.tabOfficial")}</span><span class="ext-tab-count"></span></button>
+              <button type="button" role="tab" data-ext-tab="own" aria-selected="false" tabindex="-1"><span data-i18n="extensions.tabOwn">${t("extensions.tabOwn")}</span><span class="ext-tab-count"></span></button>
+            </div>
+            <input id="ext-search" type="search" autocomplete="off" data-i18n-placeholder="extensions.search" placeholder="${t("extensions.search")}" data-i18n-aria-label="extensions.search" aria-label="${t("extensions.search")}">
+            <ul id="ext-cards" class="ext-cards"></ul>
+            <p id="ext-empty" class="setting-hint" data-i18n="extensions.noMatch" hidden>${t("extensions.noMatch")}</p>
+            <div id="ext-own" class="ext-own" hidden>
+              <span class="ext-own-icon" aria-hidden="true"></span>
+              <strong data-i18n="extensions.ownTitle">${t("extensions.ownTitle")}</strong>
+              <p class="setting-hint" data-i18n="extensions.ownText">${t("extensions.ownText")}</p>
+              <p class="setting-hint" data-i18n="extensions.bundledHint">${t("extensions.bundledHint")}</p>
+              <button type="button" class="ext-secondary" disabled data-i18n="extensions.ownChoose">${t("extensions.ownChoose")}</button>
+            </div>
+          </div>
+          <div id="ext-details" class="ext-details">
+            <div class="ext-detail" data-ext-detail="whisper" hidden>
+            <section id="whisper-extension" hidden>
+              <p id="whisper-status" role="status"></p>
+              <p class="setting-hint" data-i18n="extensions.whisperSource">${t("extensions.whisperSource")}</p>
+              <button type="button" id="whisper-install" data-i18n="extensions.install">${t("extensions.install")}</button>
+              <button type="button" id="whisper-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+              <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
+              <button type="button" id="whisper-toggle" hidden></button>
+              <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="whisper-workbench" class="dialog-form" hidden>
+                <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>
+                  <input id="whisper-file" type="file" accept="audio/*,.webm,.ogg,.wav,.mp3,.m4a">
+                </label>
+                <label><span data-i18n="extensions.speechLanguage">${t("extensions.speechLanguage")}</span>
+                  <select id="whisper-language">
+                    <option value="auto" data-i18n="extensions.speechAuto">${t("extensions.speechAuto")}</option>
+                    <option value="de" data-i18n="extensions.speechGerman">${t("extensions.speechGerman")}</option>
+                    <option value="en" data-i18n="extensions.speechEnglish">${t("extensions.speechEnglish")}</option>
+                  </select>
+                </label>
+                <button type="button" id="whisper-start" data-i18n="timeline.transcribe">${t("timeline.transcribe")}</button>
+                <button type="button" id="whisper-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+                <p id="whisper-job-status" role="status"></p>
+                <label><span data-i18n="extensions.transcript">${t("extensions.transcript")}</span>
+                  <textarea id="whisper-output" rows="5"></textarea>
+                </label>
+                <button type="button" id="whisper-copy" data-i18n="common.copy" disabled>${t("common.copy")}</button>
+                <button type="button" id="whisper-export" disabled data-i18n="extensions.exportText">${t("extensions.exportText")}</button>
+                <button type="button" id="whisper-export-srt" disabled data-i18n="extensions.exportSrt">${t("extensions.exportSrt")}</button>
+              </div>
+            </section>
+            </div>
+            <div class="ext-detail" data-ext-detail="ocr" hidden>
+            <section id="ocr-extension" hidden>
+              <p id="ocr-status" role="status"></p>
+              <p class="setting-hint" data-i18n="extensions.ocrSource">${t("extensions.ocrSource")}</p>
+              <button type="button" id="ocr-install" data-i18n="extensions.install">${t("extensions.install")}</button>
+              <button type="button" id="ocr-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+              <progress id="ocr-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
+              <button type="button" id="ocr-toggle" hidden></button>
+              <button type="button" id="ocr-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="ocr-workbench" class="dialog-form" hidden>
+                <label><span data-i18n="extensions.ocrImage">${t("extensions.ocrImage")}</span>
+                  <input id="ocr-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+                </label>
+                <button type="button" id="ocr-start" data-i18n="extensions.ocrStart">${t("extensions.ocrStart")}</button>
+                <button type="button" id="ocr-cancel" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+                <p id="ocr-job-status" role="status"></p>
+                <label><span data-i18n="extensions.ocrResult">${t("extensions.ocrResult")}</span>
+                  <textarea id="ocr-result" rows="5"></textarea>
+                </label>
+              </div>
+            </section>
+            </div>
+            <div class="ext-detail" data-ext-detail="snippets" hidden>
+            <h3 data-i18n="settings.builtinSlashTitle">${t("settings.builtinSlashTitle")}</h3>
+            <ul id="builtin-slash-list" class="builtin-commands">
+              ${getBuiltinSlashCommands().map((cmd) => `<li><code>/${cmd.trigger}</code> · ${cmd.description}</li>`).join("")}
+            </ul>
+            <h3 data-i18n="settings.customSnippetsTitle">${t("settings.customSnippetsTitle")}</h3>
+            <div class="dialog-form">
+              <label><span data-i18n="settings.snippetTrigger">${t("settings.snippetTrigger")}</span><input id="snippet-trigger" maxlength="32" data-i18n-placeholder="settings.snippetTriggerPlaceholder" placeholder="${t("settings.snippetTriggerPlaceholder")}"></label>
+              <label><span data-i18n="settings.snippetExpansion">${t("settings.snippetExpansion")}</span><input id="snippet-expansion" maxlength="4000" data-i18n-placeholder="settings.snippetExpansionPlaceholder" placeholder="${t("settings.snippetExpansionPlaceholder")}"></label>
+              <button id="snippet-add" type="button" data-i18n="settings.snippetAdd">${t("settings.snippetAdd")}</button>
+            </div>
+            <ul id="snippet-list" class="snippet-list"></ul>
+            </div>
+            <div class="ext-detail" data-ext-detail="ai" hidden>
+              <div class="ext-actions"><button id="settings-open-ai" type="button" class="ext-secondary" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button></div>
+            </div>
+          </div>
+        </div>
       </section>
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
@@ -626,7 +651,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const snippetExpansion = $<HTMLInputElement>("#snippet-expansion");
   const snippetAdd = $<HTMLButtonElement>("#snippet-add");
   const snippetList = $<HTMLElement>("#snippet-list");
-  const bundledList = $<HTMLElement>("#bundled-extensions");
   const extraAccountList = $<HTMLElement>("#extra-account-list");
   const extraServer = $<HTMLInputElement>("#extra-server");
   const extraUser = $<HTMLInputElement>("#extra-user");
@@ -657,6 +681,15 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (saveTimer !== undefined) clearTimeout(saveTimer);
     saveTimer = window.setTimeout(flushSave, 300);
   }
+  const extensionCards = bindExtensionCards({
+    bundled: bundledExtensions,
+    isEnabled: (id) => prefDraft.extensions[id] ?? bundledExtensions.find((extension) => extension.id === id)?.enabledByDefault ?? false,
+    setEnabled: (id, enabled) => {
+      prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [id]: enabled } };
+      scheduleSave();
+    },
+    openLink: (url) => void platform.openLink(url),
+  });
   function flushSave() {
     if (saveTimer === undefined) return;
     clearTimeout(saveTimer);
@@ -764,40 +797,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     renderExtraAccounts();
   });
 
-  function renderBundledExtensions() {
-    bundledList.replaceChildren(...bundledExtensions.map((extension) => {
-      const item = document.createElement("li");
-      const label = document.createElement("label");
-      label.className = "setting-checkbox";
-      const toggle = document.createElement("input");
-      toggle.type = "checkbox";
-      toggle.dataset.extension = extension.id;
-      toggle.checked = prefDraft.extensions[extension.id] ?? extension.enabledByDefault;
-      toggle.onchange = () => {
-        prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [extension.id]: toggle.checked } };
-        scheduleSave();
-      };
-      const name = document.createElement("strong");
-      name.textContent = extension.name();
-      label.append(toggle, " ", name);
-      const description = document.createElement("p");
-      description.className = "setting-hint";
-      description.textContent = extension.description();
-      item.append(label, description);
-      if (extension.docsUrl) {
-        const docs = document.createElement("button");
-        docs.type = "button";
-        docs.className = "link-button";
-        docs.textContent = t("extensions.docs");
-        docs.onclick = () => void platform.openLink(extension.docsUrl!);
-        item.append(docs);
-      }
-      return item;
-    }));
-  }
-
   function renderSnippets() {
-    renderBundledExtensions();
+    extensionCards.render();
     snippetList.replaceChildren(...prefDraft.slashSnippets.map((item) => {
       const li = document.createElement("li");
       const text = document.createElement("span");

@@ -1383,7 +1383,80 @@
     "desktopOnly": "This only works in the desktop app.",
     "linkBlocked": "Only http and https links can be opened.",
     "confirmOpenLink": "Open this link in the browser?\n\n{url}",
-    "openLink": "Open"
+    "openLink": "Open",
+    "tabInstalled": "Installed",
+    "tabOfficial": "Official",
+    "tabOwn": "Your own",
+    "search": "Search extensions",
+    "noMatch": "No extension matches.",
+    "ownTitle": "Load your own extension from a file",
+    "ownText": "Before enabling it you would see its origin, checksum and rights. Your own extensions stay unavailable until the rights boundary has been reviewed.",
+    "ownChoose": "Choose file",
+    "kindOfficial": "Official",
+    "kindBundled": "Bundled",
+    "version": "Version {version}",
+    "platformWindows": "Windows x64",
+    "sizeMib": "{size} MiB",
+    "loading": "Loading …",
+    "installShort": "Install",
+    "switchLabel": "Enable {name}",
+    "rightsTitle": "Rights",
+    "originTitle": "Origin and verification",
+    "rights": {
+      "no-network": "No network",
+      "no-send": "No sending",
+      "no-keys": "No keys",
+      "local": "Runs locally",
+      "no-network-after-install": "No network after install",
+      "own-endpoint": "Endpoint of your choice",
+      "key-vault": "Key in the vault",
+      "consent-per-chat": "Consent per chat"
+    },
+    "hooks": {
+      "messageMenu": "Message menu",
+      "paste": "Paste",
+      "palette": "Command palette"
+    },
+    "facts": {
+      "source": "Source",
+      "included": "Included in KoalaChat",
+      "hooks": "Hooks",
+      "processing": "Processing",
+      "local": "Locally on this device",
+      "runtime": "Runtime",
+      "size": "Size",
+      "runtimePart": "Runtime",
+      "modelPart": "Model",
+      "check": "Verification",
+      "checkBeforeInstall": "SHA-256 per file, before installing",
+      "checkEachFile": "SHA-256 per file",
+      "platform": "Platform",
+      "storage": "Stored in",
+      "storageProfile": "Settings of this profile",
+      "templates": "Templates",
+      "localOnly": "Local only",
+      "semanticLocal": "Semantic search only with a local endpoint"
+    },
+    "cards": {
+      "whisper": {
+        "short": "Transcribe voice messages locally",
+        "description": "Turns voice messages into text on this computer. The audio never leaves the device."
+      },
+      "ocr": {
+        "short": "Read text from images · German, English",
+        "description": "Reads text from images and screenshots with Tesseract. Language data for German and English."
+      },
+      "snippets": {
+        "name": "Text snippets",
+        "short": "Your own / commands with template text",
+        "description": "Create your own commands such as /greet that insert text into the draft. The built-in commands are listed below."
+      },
+      "ai": {
+        "name": "AI assistant",
+        "short": "Your own endpoint: Ollama, LM Studio, OpenRouter …",
+        "description": "Connect an OpenAI-compatible endpoint. Questions never go into the chat; answers stay in the panel until you take them over."
+      }
+    }
   },
   "vault": {
     "title": "Private profile vault",
@@ -1509,7 +1582,8 @@
     "commandCreateHint": "Enter text or a link, copy or save the code",
     "commandRead": "Read QR code from clipboard",
     "commandReadHint": "Copy a screenshot with a QR code, then read it here",
-    "inputPlaceholder": "Text or link"
+    "inputPlaceholder": "Text or link",
+    "summary": "Create QR codes and read them from images"
   },
   "smart": {
     "suggestLabel": "Suggestions:",

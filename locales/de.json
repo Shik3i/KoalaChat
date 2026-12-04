@@ -1383,7 +1383,80 @@
     "desktopOnly": "Das geht nur in der Desktop-App.",
     "linkBlocked": "Nur http- und https-Links lassen sich öffnen.",
     "confirmOpenLink": "Diesen Link im Browser öffnen?\n\n{url}",
-    "openLink": "Öffnen"
+    "openLink": "Öffnen",
+    "tabInstalled": "Installiert",
+    "tabOfficial": "Offiziell",
+    "tabOwn": "Eigene",
+    "search": "Erweiterungen suchen",
+    "noMatch": "Keine Erweiterung passt.",
+    "ownTitle": "Eigene Erweiterung aus Datei laden",
+    "ownText": "Vor dem Aktivieren würdest du Herkunft, Prüfsumme und Rechte sehen. Eigene Erweiterungen sind noch nicht freigegeben, bis die Rechtegrenze abgenommen ist.",
+    "ownChoose": "Datei wählen",
+    "kindOfficial": "Offiziell",
+    "kindBundled": "Mitgeliefert",
+    "version": "Version {version}",
+    "platformWindows": "Windows x64",
+    "sizeMib": "{size} MiB",
+    "loading": "Lädt …",
+    "installShort": "Installieren",
+    "switchLabel": "{name} aktivieren",
+    "rightsTitle": "Rechte",
+    "originTitle": "Herkunft und Prüfung",
+    "rights": {
+      "no-network": "Kein Netzwerk",
+      "no-send": "Kein Senden",
+      "no-keys": "Keine Schlüssel",
+      "local": "Läuft lokal",
+      "no-network-after-install": "Kein Netzwerk nach Installation",
+      "own-endpoint": "Endpunkt deiner Wahl",
+      "key-vault": "Schlüssel im Tresor",
+      "consent-per-chat": "Zustimmung je Chat"
+    },
+    "hooks": {
+      "messageMenu": "Nachrichtenmenü",
+      "paste": "Einfügen",
+      "palette": "Befehlspalette"
+    },
+    "facts": {
+      "source": "Quelle",
+      "included": "In KoalaChat enthalten",
+      "hooks": "Andockpunkte",
+      "processing": "Verarbeitung",
+      "local": "Lokal auf diesem Gerät",
+      "runtime": "Laufzeit",
+      "size": "Größe",
+      "runtimePart": "Laufzeit",
+      "modelPart": "Modell",
+      "check": "Prüfung",
+      "checkBeforeInstall": "SHA-256 je Datei, vor der Installation",
+      "checkEachFile": "SHA-256 je Datei",
+      "platform": "Plattform",
+      "storage": "Speicherort",
+      "storageProfile": "Einstellungen dieses Profils",
+      "templates": "Vorlagen",
+      "localOnly": "Nur lokal",
+      "semanticLocal": "Bedeutungssuche nur mit lokalem Endpunkt"
+    },
+    "cards": {
+      "whisper": {
+        "short": "Sprachnachrichten lokal transkribieren",
+        "description": "Wandelt Sprachnachrichten auf diesem Rechner in Text um. Das Audio verlässt das Gerät nicht."
+      },
+      "ocr": {
+        "short": "Text aus Bildern lesen · Deutsch, Englisch",
+        "description": "Liest Text aus Bildern und Screenshots mit Tesseract. Sprachdaten für Deutsch und Englisch."
+      },
+      "snippets": {
+        "name": "Textbausteine",
+        "short": "Eigene /-Befehle mit Vorlagentext",
+        "description": "Lege eigene Befehle wie /gruss an, die einen Text in den Entwurf einfügen. Die eingebauten Befehle stehen darunter."
+      },
+      "ai": {
+        "name": "KI-Assistent",
+        "short": "Eigener Endpunkt: Ollama, LM Studio, OpenRouter …",
+        "description": "Verbinde einen OpenAI-kompatiblen Endpunkt. Fragen gehen nie in den Chat, Antworten bleiben im Panel, bis du sie übernimmst."
+      }
+    }
   },
   "vault": {
     "title": "Privater Profiltresor",
@@ -1509,7 +1582,8 @@
     "commandCreateHint": "Text oder Link eingeben, Code kopieren oder speichern",
     "commandRead": "QR-Code aus der Zwischenablage lesen",
     "commandReadHint": "Screenshot mit QR-Code kopieren, dann hier lesen",
-    "inputPlaceholder": "Text oder Link"
+    "inputPlaceholder": "Text oder Link",
+    "summary": "QR-Codes erzeugen und aus Bildern lesen"
   },
   "smart": {
     "suggestLabel": "Vorschläge:",

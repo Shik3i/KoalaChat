@@ -120,6 +120,7 @@ try {
   // One local AI profile so the assistant panel and its controls can be captured.
   await page.locator("#open-settings").click();
   await page.locator('[data-settings-page="extensions"]').click();
+  await page.locator('[data-ext-card="ai"] .ext-card-pick').click();
   await page.locator("#settings-open-ai").click();
   await page.locator("#open-llm-settings").click();
   await page.locator('[data-llm-preset="ollama"]').click();
@@ -161,6 +162,15 @@ try {
     await page.keyboard.press("Escape");
     await page.locator("#open-settings").click();
     await shot("settings");
+    await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="whisper"] .ext-card-pick, [data-ext-card="qr-code"] .ext-card-pick').first().click();
+    await shot("settings-extensions");
+    await page.locator('[data-ext-tab="official"]').click();
+    await shot("settings-extensions-official");
+    await page.locator('[data-ext-tab="installed"]').click();
+    await page.locator('[data-settings-page="security"]').click();
+    await shot("settings-security");
+    await page.locator('[data-settings-page="appearance"]').click();
     await page.keyboard.press("Escape");
     // Closing settings re-applies the saved scheme; set the captured one again.
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);

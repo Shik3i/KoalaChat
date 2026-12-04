@@ -309,6 +309,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator('[data-view="ai"]')).toBeHidden();
     await page.locator("#open-settings").click();
     await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="ai"] .ext-card-pick').click();
     await page.locator("#settings-open-ai").click();
     await page.locator("#open-llm-settings").click();
     await page.locator("#llm-name").fill("Mein Hermes");

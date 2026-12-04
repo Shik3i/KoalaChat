@@ -131,6 +131,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
 
     // Add custom slash snippet & theme pack security test
     await page.locator('[data-settings-page="extensions"]').click();
+    await page.locator('[data-ext-card="snippets"] .ext-card-pick').click();
     await page.locator("#snippet-trigger").fill("gruss");
     await page.locator("#snippet-expansion").fill("Viele Grüße");
     await page.locator("#snippet-add").click();

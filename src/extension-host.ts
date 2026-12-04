@@ -75,11 +75,17 @@ export type CommandContribution = {
   run(context: ExtensionContext): void | Promise<void>;
 };
 
+/** Limits an extension keeps, shown as rights chips in settings. Bundled code only, so declarative. */
+export type ExtensionCapability = "no-network" | "no-send" | "no-keys";
+
 export type KoalaExtension = {
   /** Stable id, also the settings key. Lowercase, digits and dashes. */
   id: string;
   name(): string;
   description(): string;
+  /** One line for the extension card; falls back to the description. */
+  summary?(): string;
+  capabilities?: readonly ExtensionCapability[];
   /** Link to the extension's documentation, shown in settings. */
   docsUrl?: string;
   enabledByDefault: boolean;
