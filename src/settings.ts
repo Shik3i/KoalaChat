@@ -433,6 +433,15 @@ export function renderSettingsTemplate(): string {
         </div>
       </section>
       <section id="settings-security" class="settings-content" data-i18n-aria-label="settings.pages.security" aria-label="${t("settings.pages.security")}" hidden>
+        <div id="this-device-card" class="this-device-card" data-trust="unknown">
+          <span class="this-device-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2.5 19h19"/></svg></span>
+          <div class="this-device-text">
+            <div class="this-device-title"><strong data-i18n="settings.thisDevice">${t("settings.thisDevice")}</strong><span id="this-device-state" class="this-device-chip" data-trust="unknown"></span></div>
+            <p id="this-device-text" class="setting-hint"></p>
+            <p id="this-device-id" class="setting-hint mono"></p>
+          </div>
+          <button id="this-device-verify" type="button" class="this-device-verify" data-i18n="trust.verifyNow" hidden>${t("trust.verifyNow")}</button>
+        </div>
         ${renderProfileProtection()}
         <div class="setting-fields behavior-fields">
           <label class="setting-field"><span data-i18n="settings.readOnOpen">${t("settings.readOnOpen")}</span>

@@ -1062,7 +1062,12 @@
     "ownBubbleNeutral": "Neutral",
     "metaPlacement": "Zeit und Haken",
     "metaIn": "In der Blase",
-    "metaOut": "Außerhalb"
+    "metaOut": "Außerhalb",
+    "thisDevice": "Dieses Gerät",
+    "thisDeviceChecking": "Wird geprüft …",
+    "thisDeviceVerified": "Bestätigt",
+    "thisDeviceUnverified": "Nicht bestätigt",
+    "thisDeviceId": "Geräte-ID {id}"
   },
   "devices": {
     "identityTitle": "Geräteidentität",

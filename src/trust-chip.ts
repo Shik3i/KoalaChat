@@ -79,12 +79,30 @@ export function createTrustChip(deps: TrustChipDeps) {
       rendered = popoverKey;
       renderPopover(state);
     }
+    renderDeviceCard();
     if (chip.dataset.rendered === chipKey) return;
     chip.dataset.rendered = chipKey;
     chip.innerHTML = (state === "verified" ? shieldCheck : state === "verifying" ? spinner : shield) +
       `<span class="trust-label"></span><svg class="trust-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>`;
     chip.querySelector(".trust-label")!.textContent = labels[state];
     chip.setAttribute("aria-label", labels[state]);
+  }
+
+  /** "This device" card in Settings → Security & devices: the own device only, not other people's identities. */
+  function renderDeviceCard() {
+    const card = document.getElementById("this-device-card");
+    if (!card) return;
+    const own: TrustState = !input.known ? "unknown" : input.needsVerification ? verifying ? "verifying" : "unverified" : "verified";
+    card.dataset.trust = own;
+    const pill = document.getElementById("this-device-state")!;
+    pill.dataset.trust = own;
+    pill.textContent = own === "unknown" ? t("settings.thisDeviceChecking") :
+      own === "verified" ? t("settings.thisDeviceVerified") : own === "verifying" ? t("trust.chipVerifying") : t("settings.thisDeviceUnverified");
+    document.getElementById("this-device-text")!.textContent = own === "verified" ? t("trust.verifiedText") :
+      own === "verifying" ? t("trust.verifyingText") : own === "unverified" ? t("trust.unverifiedText") : "";
+    const id = deps.currentDevice();
+    document.getElementById("this-device-id")!.textContent = id ? t("settings.thisDeviceId", { id }) : "";
+    document.getElementById("this-device-verify")!.hidden = own !== "unverified";
   }
 
   function action(label: string, kind: "primary" | "ghost" | "plain", run: () => void) {
@@ -223,6 +241,16 @@ export function createTrustChip(deps: TrustChipDeps) {
   }
 
   chip.onclick = () => (popover.hidden ? open() : close());
+  // "Jetzt bestätigen" in settings goes straight to the methods (other device or recovery key).
+  const cardVerify = document.getElementById("this-device-verify");
+  if (cardVerify) cardVerify.onclick = () => {
+    document.querySelector<HTMLDialogElement>("#settings")?.close();
+    open();
+    step = "methods";
+    rendered = "";
+    render();
+    popover.querySelector<HTMLButtonElement>("button")?.focus();
+  };
   // Closing the QR/SAS dialog ends "verifying"; a successful run flips needsVerification anyway.
   document.querySelector<HTMLDialogElement>("#device-verification")?.addEventListener("close", () => {
     verifying = false;

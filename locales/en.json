@@ -1062,7 +1062,12 @@
     "ownBubbleNeutral": "Neutral",
     "metaPlacement": "Time and checks",
     "metaIn": "Inside the bubble",
-    "metaOut": "Outside"
+    "metaOut": "Outside",
+    "thisDevice": "This device",
+    "thisDeviceChecking": "Checking …",
+    "thisDeviceVerified": "Verified",
+    "thisDeviceUnverified": "Not verified",
+    "thisDeviceId": "Device ID {id}"
   },
   "devices": {
     "identityTitle": "Device identity",
