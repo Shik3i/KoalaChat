@@ -1,3 +1,4 @@
+import { bundledExtensions } from "./extensions/index";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { availableLocales, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
 import { clearMediaCache, mediaCacheStats } from "./media-cache";
@@ -286,6 +287,11 @@ export function renderSettingsTemplate(): string {
         <p id="call-device-test-status" role="status"></p>
       </section>
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
+        <section id="bundled-extensions-section">
+          <h3 data-i18n="extensions.bundledTitle">${t("extensions.bundledTitle")}</h3>
+          <p class="setting-hint" data-i18n="extensions.bundledHint">${t("extensions.bundledHint")}</p>
+          <ul id="bundled-extensions" class="bundled-extensions"></ul>
+        </section>
         <button id="settings-open-ai" type="button" data-i18n="commands.openAiWorkspace">${t("commands.openAiWorkspace")}</button>
         <button id="extension-update" type="button" data-i18n="extensions.checkUpdates" hidden>${t("extensions.checkUpdates")}</button>
         <p id="extension-update-status" role="status"></p>
@@ -604,6 +610,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const snippetExpansion = $<HTMLInputElement>("#snippet-expansion");
   const snippetAdd = $<HTMLButtonElement>("#snippet-add");
   const snippetList = $<HTMLElement>("#snippet-list");
+  const bundledList = $<HTMLElement>("#bundled-extensions");
   const extraAccountList = $<HTMLElement>("#extra-account-list");
   const extraServer = $<HTMLInputElement>("#extra-server");
   const extraUser = $<HTMLInputElement>("#extra-user");
@@ -706,7 +713,39 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     renderExtraAccounts();
   });
 
+  function renderBundledExtensions() {
+    bundledList.replaceChildren(...bundledExtensions.map((extension) => {
+      const item = document.createElement("li");
+      const label = document.createElement("label");
+      label.className = "setting-checkbox";
+      const toggle = document.createElement("input");
+      toggle.type = "checkbox";
+      toggle.dataset.extension = extension.id;
+      toggle.checked = prefDraft.extensions[extension.id] ?? extension.enabledByDefault;
+      toggle.onchange = () => {
+        prefDraft = { ...prefDraft, extensions: { ...prefDraft.extensions, [extension.id]: toggle.checked } };
+      };
+      const name = document.createElement("strong");
+      name.textContent = extension.name();
+      label.append(toggle, " ", name);
+      const description = document.createElement("p");
+      description.className = "setting-hint";
+      description.textContent = extension.description();
+      item.append(label, description);
+      if (extension.docsUrl) {
+        const docs = document.createElement("button");
+        docs.type = "button";
+        docs.className = "link-button";
+        docs.textContent = t("extensions.docs");
+        docs.onclick = () => void platform.openLink(extension.docsUrl!);
+        item.append(docs);
+      }
+      return item;
+    }));
+  }
+
   function renderSnippets() {
+    renderBundledExtensions();
     snippetList.replaceChildren(...prefDraft.slashSnippets.map((item) => {
       const li = document.createElement("li");
       const text = document.createElement("span");
@@ -858,6 +897,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       codeFont: codeFont.value,
       customCssVars: customCssVars.value,
       slashSnippets: prefDraft.slashSnippets,
+      extensions: prefDraft.extensions,
       sendKey: sendKey.value,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,

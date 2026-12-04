@@ -18,6 +18,10 @@ import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { dissolveMessage, replay, restoreMessage } from "./motion";
 import { bindTooltips } from "./tooltips";
+import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
+import { showExtensionPanel } from "./extension-panel";
+import { bundledExtensions } from "./extensions/index";
+import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { splitLongMessage } from "./message-split";
@@ -85,8 +89,12 @@ let timelineCache: TimelineCache;
 let searchIndex: SearchIndex;
 let semanticIndex: SemanticIndex | undefined;
 let assistantPanel: AssistantPanel | undefined;
+let smartCompose: SmartCompose | undefined;
+/** Messages under a muted topic the owner chose to show anyway (this session only). */
+const revealedTopicMessages = new Set<string>();
 /** Set once AI profiles are loaded, so an empty profile list during startup never drops vectors. */
 let llmProfilesLoaded = false;
+let mutedTopicsShown = false;
 let semanticSearch: { key: string; hits: SemanticHit[] } | undefined;
 let semanticSearchPending = "";
 let semanticSearchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -142,6 +150,47 @@ const changingMembership = new Set<string>();
 const changingFavorite = new Set<string>();
 const changingUnread = new Set<string>();
 const removing = new Set<string>();
+const extensionHost = new ExtensionHost(bundledExtensions, () => state.preferences?.extensions ?? {}, extensionContext);
+
+/** Puts text into the current chat's draft; appends to an existing draft. Used by the AI panel and extensions. */
+function insertIntoDraft(text: string) {
+  const d = draft();
+  if (!d || d.pending || d.editing) {
+    status(t("assistant.draftBusy"));
+    return;
+  }
+  d.text = d.text.trim() ? `${d.text.trimEnd()}\n\n${text}` : text;
+  loadComposer(d);
+  updateControls();
+  element("draft").focus();
+  void persist().catch(() => {});
+}
+
+/** The narrow API extensions get (see src/extension-host.ts). Each method is triggered by the owner. */
+function extensionContext(): ExtensionContext {
+  return {
+    status,
+    copyText: (text) => platform.copy(text),
+    copyImage: async (png) => {
+      if (!platform.copyImage) throw new Error(t("extensions.desktopOnly"));
+      await platform.copyImage(png);
+    },
+    readClipboardImage: async () => (platform.readClipboardImage ? await platform.readClipboardImage() : null),
+    download: (name, bytes) => platform.download(name, bytes),
+    insertDraft: insertIntoDraft,
+    attachFile: (file) => {
+      if (selected?.canSend && !selected.unencrypted) void attachmentQueue.ingestFiles(selected.id, [file]);
+    },
+    openLink: async (url) => {
+      if (!/^https?:\/\/\S+$/iu.test(url)) {
+        status(t("extensions.linkBlocked"));
+        return;
+      }
+      if (await confirmAction(t("extensions.confirmOpenLink", { url }), { confirmLabel: t("extensions.openLink") })) await platform.openLink(url);
+    },
+    showPanel: showExtensionPanel,
+  };
+}
 /** Messages the owner removed: hidden right away, also when the timeline re-renders before the redaction arrives. */
 const dissolvedMessages = new Set<string>();
 
@@ -375,6 +424,12 @@ async function open(session: Session) {
   semanticSearch = undefined;
   semanticIndex = new SemanticIndex(platform, "semantic-" + deviceKey, () => {
     assistantPanel?.render();
+    smartCompose?.messagesChanged();
+    if (semanticIndex?.mutedTopics().length || mutedTopicsShown) {
+      mutedTopicsShown = Boolean(semanticIndex?.mutedTopics().length);
+      timeline?.invalidate();
+      if (selected) timeline?.set(selected.id, [...selected.messages], selected.readPosition, true);
+    }
     if (view === "search") {
       semanticSearch = undefined;
       renderSidebar();
@@ -506,18 +561,7 @@ async function open(session: Session) {
     roomKey: (room) => roomStateKey(room.id, room.accountId),
     transcript: roomTranscript,
     related: assistantRelated,
-    insertDraft: (text) => {
-      const d = draft();
-      if (!d || d.pending || d.editing) {
-        status(t("assistant.draftBusy"));
-        return;
-      }
-      d.text = d.text.trim() ? `${d.text.trimEnd()}\n\n${text}` : text;
-      loadComposer(d);
-      updateControls();
-      element("draft").focus();
-      void persist().catch(() => {});
-    },
+    insertDraft: insertIntoDraft,
     sendText: async (text) => {
       const d = draft();
       if (!selected?.canSend || !d || d.pending || d.editing || d.text.trim() || busy || attachmentQueue.busy) {
@@ -543,6 +587,20 @@ async function open(session: Session) {
       element("toggle-scratchpad").setAttribute("aria-expanded", "false");
       activeThread = undefined;
     },
+  });
+  smartCompose ??= createSmartCompose({
+    semantic: () => semanticIndex,
+    searchIndex: () => searchIndex,
+    llm: () => llmUi,
+    selected: () => selected,
+    ownAccount: (accountId) => accountId ?? registry.primary.account,
+    transcript: roomTranscript,
+    insert: insertIntoDraft,
+    jump: (roomId, accountId, eventId) => {
+      void select(roomId, accountId).then(() => jumpToMessage(eventId)).catch(() => status(t("sidebar.roomSelectFailed")));
+    },
+    formatTime: (timestamp) => formatContextTime(timestamp, getLocale()),
+    draftText: () => element<HTMLTextAreaElement>("draft").value,
   });
   platform.beforeClose(async () => {
     app.inert = true;
@@ -712,6 +770,7 @@ async function open(session: Session) {
       ...(selected && !selected.invited && llmUi.hasProfiles()
         ? [{ id: "cmd:ai-panel", label: t("commands.openAssistantPanel"), hint: t("commands.assistantPanelHint"), keywords: "ki ai hermes assistant", run: () => assistantPanel?.open() }]
         : []),
+      ...extensionHost.commands(),
       { id: "cmd:llm-cfg", label: t("commands.manageAiEndpoints"), hint: t("commands.aiPresetsHint"), keywords: "api key", run: () => llmUi.openSettingsDialog() },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
       { id: "cmd:settings", label: t("commands.openSettings"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.settings), run: () => element("open-settings").click() },
@@ -1806,6 +1865,9 @@ function bindWorkspace() {
     }
   });
   const draftInput = element<HTMLTextAreaElement>("draft");
+  draftInput.addEventListener("focus", () => smartCompose?.focus(true));
+  draftInput.addEventListener("blur", () => smartCompose?.focus(false));
+  draftInput.addEventListener("input", () => smartCompose?.draftChanged());
   draftInput.onkeydown = (event) => {
     const slashMenu = element("slash-menu");
     if (!slashMenu.hidden) {
@@ -1873,7 +1935,11 @@ function bindWorkspace() {
     const files = Array.from(event.clipboardData?.files ?? []);
     if (!files.length || !selected?.canSend || selected.unencrypted) return;
     event.preventDefault();
-    void attachmentQueue.ingestFiles(selected.id, files);
+    const room = selected.id;
+    // Extensions see pasted files first (e.g. QR codes); whatever they pass on is attached as usual.
+    void extensionHost.handlePaste(files).then((rest) => {
+      if (rest.length && selected?.id === room) void attachmentQueue.ingestFiles(room, rest);
+    });
   };
   const conversationPane = document.querySelector<HTMLElement>(".conversation")!;
   conversationPane.ondragover = (event) => {
@@ -2005,6 +2071,7 @@ function lockApp() {
       registry.stopAll();
       llmUi?.reset();
       assistantPanel?.reset();
+      smartCompose?.reset();
       clearMediaCache();
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -2990,6 +3057,14 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
       syncMultiSelectBar();
     },
   });
+  const extensionMessage: ExtensionMessage = {
+    id: message.id, roomId: room, body: message.missingKeys ? "" : message.body,
+    ...(message.attachment?.imageType && !message.missingKeys ? { image: {
+      name: message.attachment.name, mime: message.attachment.imageType,
+      load: () => owner.download(room, message.id, "original"),
+    } } : {}),
+  };
+  for (const action of extensionHost.messageActions(extensionMessage)) items.push(action);
   if (message.canEdit) items.push({ label: t("common.edit"), run: () => beginEdit(room, message) });
   if (message.canRemove) items.push({ label: t("common.remove"), danger: true, run: () => void removeMessage(room, message) });
   if (!items.length) return;
@@ -3154,6 +3229,8 @@ function render() {
   const nextVisibleRoom = selected ? roomStateKey(selected.id, selected.accountId) : undefined;
   if (nextVisibleRoom !== visibleRoom) {
     visibleRoom = nextVisibleRoom;
+    // Unread count before the room is marked read, for the topic overview.
+    smartCompose?.roomChanged(selected?.invited ? undefined : selected, selected?.unread ?? 0);
     const current = draft();
     allowFile = false;
     mentionIndex = 0;
@@ -3191,6 +3268,7 @@ function render() {
   if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
+  smartCompose?.messagesChanged();
   updateNotifications(fresh);
   updateControls();
 }
@@ -4089,7 +4167,28 @@ function decorateCode(parent: HTMLElement) {
 function renderMessage(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
   const article = renderMessageArticle(room, message, quoted, grouped);
   if (dissolvedMessages.has(message.id)) article.classList.add("message-dissolved");
+  const accountId = selected?.id === room ? selected.accountId : undefined;
+  const topic = revealedTopicMessages.has(message.id) ? undefined : semanticIndex?.mutedTopicFor(room, message.id, accountId);
+  if (topic) veilMessage(article, message.id, topic);
   return article;
+}
+
+/** Hides a message under a muted topic behind a spoiler; one click shows it for this session. */
+function veilMessage(article: HTMLElement, id: string, topic: string) {
+  article.classList.add("topic-muted");
+  const veil = document.createElement("button");
+  veil.type = "button";
+  veil.className = "topic-veil";
+  veil.textContent = t("smart.veil", { topic });
+  veil.setAttribute("aria-label", t("smart.veilAria", { topic }));
+  veil.onclick = (event) => {
+    event.stopPropagation();
+    revealedTopicMessages.add(id);
+    article.classList.remove("topic-muted");
+    article.classList.add("topic-revealed");
+    veil.remove();
+  };
+  article.prepend(veil);
 }
 
 function renderMessageArticle(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {

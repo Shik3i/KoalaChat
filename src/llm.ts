@@ -327,3 +327,34 @@ export function selectKeywordMatches<T extends { id: string; text: string; times
   scored.sort((a, b) => b.score - a.score || b.item.timestamp - a.item.timestamp);
   return scored.slice(0, limit).map(({ item }) => item).sort((a, b) => a.timestamp - b.timestamp);
 }
+
+/**
+ * Prompt for two short reply drafts. Small local models follow a fixed JSON shape best; the chat lines
+ * are quoted data like in the room assistant. Returns undefined when there is nothing to answer.
+ */
+export function buildQuickReplyMessages(transcript: readonly RoomTranscriptLine[]): Array<{ role: "system" | "user"; content: string }> | undefined {
+  const recent = transcript.slice(-6);
+  const target = [...recent].reverse().find((line) => !line.own);
+  if (!target) return undefined;
+  const escape = (value: string) => JSON.stringify(value).replace(/</gu, "\\u003c");
+  const lines = recent.map((line) => `{"from":${escape(line.own ? t("ai.roomYou") : line.from.slice(0, 60))},"text":${escape(line.text.replace(/\s+/gu, " ").slice(0, 300))}}`);
+  return [
+    { role: "system", content: t("ai.quickReplySystemPrompt") },
+    { role: "user", content: ["<chat>", ...lines, "</chat>", "", t("ai.quickReplyTarget"), escape(target.text.slice(0, 300))].join("\n") },
+  ];
+}
+
+/** Accepts {"yes": "...", "no": "..."} anywhere in the answer; anything else is no suggestion. */
+export function parseQuickReplies(answer: string): { yes: string; no: string } | undefined {
+  const match = /\{[\s\S]*\}/u.exec(answer);
+  if (!match) return undefined;
+  try {
+    const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+    const clean = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/gu, " ").trim().slice(0, 160) : "");
+    const yes = clean(parsed.yes);
+    const no = clean(parsed.no);
+    return yes && no ? { yes, no } : undefined;
+  } catch {
+    return undefined;
+  }
+}

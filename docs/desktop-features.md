@@ -33,6 +33,16 @@ Entwicklungsstand vom 3. Dezember 2026. Abnahmebelege und offene Gegenstellen st
 
 Die Erweiterungsoberfläche verwaltet optionale OCR- und Whisper-Komponenten. OCR und Windows-x64-Whisper verarbeiten Daten lokal nach Installation der jeweiligen Laufzeit und Modelle. Der KI-Workspace verwendet den gewählten Endpunkt. Seine Offline-Verfügbarkeit hängt von diesem Endpunkt ab. Für die Erweiterungen gelten die im Katalog gepinnten Quellen und Prüfsummen. Die Upstream-Prüfung benötigt Netz und der AppContainer-Pfad gilt unter Windows.
 
+- **Lokale Helfer auf Basis der Bedeutungssuche (`src/smart-compose.ts`):** Sobald ein Chat lokal durchsuchbar ist, lassen sich im KI-Panel unter „Lokale Helfer“ pro Chat einschalten:
+  - *Ähnliche frühere Antworten:* Bei fokussiertem, leerem Eingabefeld zeigt KoalaChat, wie du auf sehr ähnliche Nachrichten schon geantwortet hast (Chip füllt den Entwurf).
+  - *Schon beantwortet:* Beim Tippen einer Frage verweist ein Hinweis auf eine passende frühere Frage und ihre Antwort.
+  - *Themen-Überblick:* Beim Öffnen eines Chats mit mindestens sechs ungelesenen Nachrichten gruppiert eine Leiste sie nach Thema; ein Klick springt zur ersten Nachricht.
+  - *Zusage/Absage-Vorschläge:* zwei kurze Entwürfe vom KI-Profil des Chats, nur wenn es auf diesem Rechner läuft und innerhalb von 1,5 s antwortet; sonst erscheint nichts. Standardmäßig aus.
+  Treffer gelten nur, wenn sie sich relativ vom Rest abheben (z-Wert ≥ 2,5 gegenüber allen indizierten Nachrichten), weil feste Ähnlichkeitsschwellen je Modell und Sprache stark schwanken (gemessen mit nomic-embed-text v1.5 auf Deutsch: unverwandte Paare bis 0,715, verwandte ab 0,608). Nichts wird gesendet; Chips füllen nur den Entwurf.
+- **Themen ausblenden:** Im KI-Panel eingetragene Themen (am besten mehrere Begriffe, z. B. „Politik, Wahlen, Regierung, Parteien“) verdecken passende Nachrichten in allen Chats mit lokaler Suche wie einen Spoiler; ein Klick zeigt sie für diese Sitzung. Zuordnung über den z-Wert des Themas gegen alle indizierten Nachrichten, Empfindlichkeit niedrig/mittel/hoch (z ≥ 1,5/1,2/1,0). Themen und ihre Vektoren liegen verschlüsselt im Profil.
+- **Mitgelieferte Erweiterungen (`src/extension-host.ts`):** Kleine Zusatzfunktionen ohne fremden Code, unter Einstellungen → Erweiterungen schaltbar. Sie docken an Nachrichten-Kontextmenü, Einfügen und Befehlspalette an und erhalten nur einen schmalen Kontext ohne Netz, Schlüssel oder Senden. Vorlage: [QR-Codes](../src/extensions/qr-code/README.md) – QR-Codes aus Nachrichten und Text erzeugen (kopieren als Bild, PNG speichern) und aus Bildnachrichten, eingefügten Bildern und der Zwischenablage lesen.
+- **Geräteverifizierung per eingefügtem QR-Bild:** Im Verifizierungsdialog lässt sich ein Screenshot des QR-Codes der anderen Sitzung mit Strg+V einfügen.
+
 ## Bedienung und Bewegung
 
 Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).

@@ -217,9 +217,20 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     });
   };
   readCode.onclick = () => file.click();
+  readCode.title = t("verification.readQrPasteHint");
   file.onchange = () => {
     const image = file.files?.[0];
     file.value = "";
+    scanImage(image);
+  };
+  // A screenshot of the other device's code can be pasted directly (Ctrl+V) instead of picking a file.
+  dialog.addEventListener("paste", (event) => {
+    const image = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
+    if (!image || readCode.hidden) return;
+    event.preventDefault();
+    scanImage(image);
+  });
+  function scanImage(image: File | undefined) {
     const request = active;
     if (!image || !request || request.phase !== VerificationPhase.Ready) return;
     void act(async () => {
@@ -232,7 +243,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
         }
       }
     });
-  };
+  }
   confirmScan.onclick = () => {
     if (!qr) return;
     confirmed = confirmScan.hidden = true;

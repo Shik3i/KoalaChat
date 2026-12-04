@@ -1,5 +1,7 @@
 # KoalaChat-Erweiterungen
 
+Zwei Arten: **native Erweiterungen** mit eigener Laufzeit (Whisper, OCR – dieser Ordner, signierter Katalog) und **mitgelieferte Renderer-Erweiterungen** ohne fremden Code, die unter Einstellungen → Erweiterungen schaltbar sind. Vorlage und Regeln für Letztere: [QR-Codes – Beispielerweiterung](../src/extensions/qr-code/README.md).
+
 ## Whisper
 
 Die Desktop-App enthält den KoalaChat-Adapter und den freigegebenen Katalog. Sie bezieht keine Engine- oder Modelldateien aus dem KoalaChat-Repository.
