@@ -1485,3 +1485,66 @@ article.keyword-match {
 .voice-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; color: var(--muted); }
 .voice-player .voice-transcript { grid-column: 1 / -1; }
 .voice-queue-row strong::before { content: "🎤 "; }
+
+/* ---------------------------------------------------------------------------------------------
+   Local helpers (src/smart-compose.ts): suggestion strip above the composer actions, topic overview
+   above the timeline, and the spoiler for messages under a muted topic.
+   --------------------------------------------------------------------------------------------- */
+.smart-strip { display: grid; gap: .3rem; }
+.smart-strip:not([hidden]) {
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  @starting-style { opacity: 0; transform: translateY(4px); }
+}
+.smart-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; font-size: .8rem; }
+.smart-label { color: var(--muted); font-size: .76rem; }
+.smart-chip {
+  max-width: 100%; padding: .22rem .6rem; min-height: max(24px, 1.6rem); border-radius: 999px; font-size: .8rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+.smart-chip:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); transform: translateY(-1px); }
+.smart-chip.no { background: color-mix(in srgb, var(--muted) 10%, var(--surface)); border-color: var(--line); }
+.smart-answered { padding: .3rem .5rem; border-radius: 9px; background: color-mix(in srgb, var(--warn) 9%, var(--surface)); color: var(--ink); }
+.smart-answered span { flex: 1; min-width: 0; }
+
+.topic-digest {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
+  margin: .45rem clamp(.7rem, 2vw, 1.4rem) 0; padding: .45rem .6rem; border-radius: 11px; font-size: .82rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+}
+.topic-digest:not([hidden]) {
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  @starting-style { opacity: 0; transform: translateY(-4px); }
+}
+.topic-digest-title { font-weight: 600; }
+.topic-digest-close { margin-left: auto; width: 1.9rem; height: 1.9rem; }
+
+/* Spoiler for a muted topic: content is blurred and not selectable until the owner clicks. */
+#timeline article.topic-muted { position: relative; }
+#timeline article.topic-muted > :not(.topic-veil) { filter: blur(9px) saturate(.4); opacity: .55; user-select: none; pointer-events: none; }
+#timeline article.topic-revealed > * { transition: filter var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out); }
+.topic-veil {
+  position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); z-index: 1;
+  max-width: calc(100% - 1rem); padding: .3rem .75rem; border-radius: 999px; font-size: .78rem; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--ink) 86%, transparent); color: var(--page); border-color: transparent;
+  box-shadow: 0 4px 14px #0004;
+}
+.topic-veil:not(:disabled):hover { background: var(--ink); transform: translate(-50%, -50%) scale(1.03); }
+.ai-panel-smart { display: grid; gap: .3rem; margin: 0; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 9px; }
+.ai-panel-smart legend { padding: 0 .3rem; font-weight: 600; font-size: .8rem; }
+.ai-panel-smart:disabled { opacity: .55; }
+.topic-chips { display: flex; flex-wrap: wrap; gap: .25rem; }
+.topic-chip { padding: .15rem .55rem; border-radius: 999px; font-size: .76rem; }
+
+/* Extension panel (src/extension-panel.ts) and the QR code extension. */
+.extension-panel { width: min(28rem, 92vw); }
+.extension-panel-body { display: grid; gap: .55rem; }
+.extension-panel-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .4rem; margin-top: .9rem; }
+.ext-qr { display: grid; justify-items: center; gap: .5rem; }
+.ext-qr textarea { width: 100%; }
+.ext-qr-canvas { width: min(18rem, 70vw); height: auto; image-rendering: pixelated; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); }
+.ext-qr-text { max-width: 100%; max-height: 8rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font-size: .84rem; color: var(--muted); justify-self: stretch; }
+.bundled-extensions { list-style: none; padding: 0; margin: 0 0 .8rem; display: grid; gap: .5rem; }
+.bundled-extensions li { padding: .5rem .6rem; border: 1px solid var(--line); border-radius: 9px; }
+.link-button { padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; font-size: .8rem; }

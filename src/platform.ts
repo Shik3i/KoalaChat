@@ -70,6 +70,10 @@ export interface Platform {
   removeProfile(): Promise<void>;
   beforeClose(flush: () => Promise<boolean>, cancel: () => void): void;
   copy(value: string): Promise<void>;
+  /** Puts a PNG image on the system clipboard. */
+  copyImage?(png: Uint8Array): Promise<void>;
+  /** Current clipboard image as PNG, or null when the clipboard holds no image. */
+  readClipboardImage?(): Promise<Uint8Array | null>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
   downloadMedia?(url: string, userId: string, deviceId: string): Promise<Uint8Array>;

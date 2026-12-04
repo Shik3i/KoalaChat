@@ -3,7 +3,7 @@ import { format, safeHtml } from "./format";
 import { t } from "./i18n";
 import { isLocalEndpoint, type AssistantContextScope, type RoomTranscriptLine } from "./llm";
 import type { AssistantContextInfo, LlmController } from "./llm-ui";
-import type { SemanticIndex } from "./semantic-index";
+import type { MuteSensitivity, SemanticIndex, SmartFeature } from "./semantic-index";
 
 /**
  * Personal AI panel on the right of a chat. Questions come only from the owner (composer "@ki"/"@alias",
@@ -122,6 +122,40 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       if (toggle.checked) semantic.ingest([room]);
       deps.status(toggle.checked ? t("assistant.semanticEnabled") : t("assistant.semanticDisabled"));
       render();
+    };
+
+    // Local helpers on top of the chat's vectors; usable once meaning search is on for this chat.
+    const smart = byId<HTMLFieldSetElement>("ai-panel-smart");
+    smart.disabled = !semantic || !enabled;
+    for (const box of smart.querySelectorAll<HTMLInputElement>("[data-smart-feature]")) {
+      const feature = box.dataset.smartFeature as SmartFeature;
+      box.checked = Boolean(semantic?.featureEnabled(room.id, room.accountId, feature));
+      box.onchange = () => semantic?.setFeature(room.id, room.accountId, feature, box.checked);
+    }
+    byId("ai-panel-suggest-hint").textContent = current && isLocalEndpoint(current.baseUrl)
+      ? t("smart.suggestHint", { name: current.name }) : t("smart.suggestNeedsLocal");
+    const topicsBox = byId<HTMLFieldSetElement>("ai-panel-topics");
+    topicsBox.disabled = !semantic || !embedding;
+    byId("ai-panel-topic-list").replaceChildren(...(semantic?.mutedTopics() ?? []).map((label) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "topic-chip";
+      chip.textContent = `${label} ×`;
+      chip.setAttribute("aria-label", t("smart.topicsRemove", { label }));
+      chip.onclick = () => semantic?.removeMutedTopic(label);
+      return chip;
+    }));
+    const sensitivity = byId<HTMLSelectElement>("ai-panel-topic-sensitivity");
+    sensitivity.value = semantic?.muteSensitivity() ?? "medium";
+    sensitivity.onchange = () => semantic?.setMuteSensitivity(sensitivity.value as MuteSensitivity);
+    byId<HTMLFormElement>("ai-panel-topic-form").onsubmit = async (event) => {
+      event.preventDefault();
+      const input = byId<HTMLInputElement>("ai-panel-topic-input");
+      const label = input.value.trim();
+      if (!label || !semantic) return;
+      const added = await semantic.addMutedTopic(label).catch(() => false);
+      deps.status(added ? t("smart.topicsAdded", { label }) : t("smart.topicsAddFailed"));
+      if (added) input.value = "";
     };
 
     const consents = byId("ai-panel-consents");

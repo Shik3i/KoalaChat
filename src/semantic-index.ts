@@ -15,6 +15,44 @@ export type SemanticHit = { roomId: string; accountId?: string; eventId: string;
 
 type Entry = { roomId: string; accountId?: string; eventId: string; timestamp: number; scale: number; vector: Int8Array };
 
+/** Local helpers that build on a chat's vectors; each can be switched per chat. */
+export type SmartFeature = "similar" | "answered" | "suggest" | "digest";
+export const defaultSmartFeatures: readonly SmartFeature[] = ["similar", "answered", "digest"];
+export type MuteSensitivity = "low" | "medium" | "high";
+/** z-score a message needs against a muted topic, by sensitivity (measured: see docs/desktop-features.md). */
+export const muteThresholds: Record<MuteSensitivity, number> = { low: 1.5, medium: 1.2, high: 1.0 };
+
+type MutedTopic = { label: string; scale: number; vector: Int8Array; mean: number; sd: number; basis: number };
+
+export type NearHit = { roomId: string; accountId?: string; eventId: string; timestamp: number; score: number; z: number };
+
+/** Mean and standard deviation; `sd` never drops below a small floor so z-scores stay finite. */
+export function stats(values: readonly number[]): { mean: number; sd: number } {
+  if (!values.length) return { mean: 0, sd: 1 };
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
+  return { mean, sd: Math.max(0.01, Math.sqrt(variance)) };
+}
+
+/**
+ * Groups items whose pairwise similarity stands out within the set (z >= `zMin`), as connected
+ * components. Absolute cosine thresholds do not carry across embedding models or languages.
+ */
+export function clusterByRelativeSimilarity<T>(items: readonly T[], similarity: (a: T, b: T) => number, zMin = 1.5): T[][] {
+  const pairs: Array<[number, number, number]> = [];
+  for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) pairs.push([a, b, similarity(items[a], items[b])]);
+  const { mean, sd } = stats(pairs.map(([, , value]) => value));
+  const parent = items.map((_, index) => index);
+  const find = (index: number): number => (parent[index] === index ? index : (parent[index] = find(parent[index])));
+  for (const [a, b, value] of pairs) if ((value - mean) / sd >= zMin) parent[find(a)] = find(b);
+  const groups = new Map<number, T[]>();
+  items.forEach((item, index) => {
+    const root = find(index);
+    groups.set(root, [...(groups.get(root) ?? []), item]);
+  });
+  return Array.from(groups.values()).sort((a, b) => b.length - a.length);
+}
+
 type Stored = {
   /** 2: inputs carry model-specific task prefixes; version 1 vectors are dropped. */
   version: 2;
@@ -23,6 +61,9 @@ type Stored = {
   dimension: number;
   rooms: string[];
   entries: Array<{ r: string; a?: string; e: string; t: number; s: number; v: string }>;
+  features?: Record<string, SmartFeature[]>;
+  topics?: Array<{ label: string; s: number; v: string }>;
+  sensitivity?: MuteSensitivity;
 };
 
 const maxEntries = 4_000;
@@ -91,6 +132,10 @@ export class SemanticIndex {
   private generation = 0;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private lastError = "";
+  private features = new Map<string, Set<SmartFeature>>();
+  private topics: MutedTopic[] = [];
+  private sensitivity: MuteSensitivity = "medium";
+  private muteCache = new Map<string, string | null>();
 
   constructor(
     private readonly platform: Platform,
@@ -117,6 +162,11 @@ export class SemanticIndex {
       const parsed = JSON.parse(raw) as Stored;
       if (!Array.isArray(parsed?.rooms)) return;
       this.rooms = new Set(parsed.rooms.filter((room) => typeof room === "string"));
+      const known = new Set<SmartFeature>(["similar", "answered", "suggest", "digest"]);
+      for (const [room, list] of Object.entries(parsed.features ?? {})) {
+        if (Array.isArray(list)) this.features.set(room, new Set(list.filter((item): item is SmartFeature => known.has(item as SmartFeature))));
+      }
+      if (parsed.sensitivity === "low" || parsed.sensitivity === "medium" || parsed.sensitivity === "high") this.sensitivity = parsed.sensitivity;
       if (parsed.version !== 2 || !Array.isArray(parsed.entries)) {
         // Older vectors were made without task prefixes; keep the opt-ins and index again.
         this.scheduleSave();
@@ -132,6 +182,11 @@ export class SemanticIndex {
         const entry: Entry = { roomId: item.r, accountId: item.a, eventId: item.e, timestamp: item.t, scale: item.s, vector };
         this.entries.set(this.entryKey(entry.roomId, entry.eventId, entry.accountId), entry);
       }
+      for (const topic of Array.isArray(parsed.topics) ? parsed.topics.slice(0, 16) : []) {
+        if (typeof topic?.label !== "string" || typeof topic.v !== "string" || typeof topic.s !== "number") continue;
+        const vector = fromBase64(topic.v);
+        if (vector.length === this.dimension) this.topics.push({ label: topic.label.slice(0, 120), scale: topic.s, vector, mean: 0, sd: 1, basis: -1 });
+      }
     } catch {
       // An unreadable index starts empty; the owner can rebuild it by switching a chat on again.
     }
@@ -144,6 +199,8 @@ export class SemanticIndex {
     const changed = Boolean(this.engine) || this.entries.size > 0;
     this.engine = engine;
     this.entries.clear();
+    this.topics = [];
+    this.muteCache.clear();
     this.dimension = 0;
     this.pending = [];
     this.queued.clear();
@@ -173,7 +230,9 @@ export class SemanticIndex {
     const key = this.roomKey(roomId, accountId);
     if (enabled) {
       this.rooms.add(key);
+      if (!this.features.has(key)) this.features.set(key, new Set(defaultSmartFeatures));
     } else {
+      this.features.delete(key);
       this.rooms.delete(key);
       this.removeRoom(roomId, accountId);
     }
@@ -214,6 +273,104 @@ export class SemanticIndex {
     if (removed) this.scheduleSave();
   }
 
+  featureEnabled(roomId: string, accountId: string | undefined, feature: SmartFeature): boolean {
+    return this.isEnabled(roomId, accountId) && Boolean(this.features.get(this.roomKey(roomId, accountId))?.has(feature));
+  }
+
+  setFeature(roomId: string, accountId: string | undefined, feature: SmartFeature, enabled: boolean) {
+    const key = this.roomKey(roomId, accountId);
+    const set = this.features.get(key) ?? new Set<SmartFeature>();
+    if (enabled) set.add(feature);
+    else set.delete(feature);
+    this.features.set(key, set);
+    this.scheduleSave();
+    this.onChange();
+  }
+
+  vectorFor(roomId: string, eventId: string, accountId?: string): { scale: number; vector: Int8Array } | undefined {
+    return this.entries.get(this.entryKey(roomId, eventId, accountId));
+  }
+
+  /**
+   * Messages that stand out as similar to `query` within the pool (one chat or all indexed chats).
+   * A hit needs z >= `zMin` against the pool and, for the best hit, a clear lead over the next one.
+   */
+  nearest(query: { scale: number; vector: Int8Array }, options: {
+    roomId?: string; accountId?: string; exclude?: ReadonlySet<string>; zMin?: number; limit?: number; minPool?: number;
+  } = {}): NearHit[] {
+    const { zMin = 2.5, limit = 5, minPool = 12 } = options;
+    const scored: NearHit[] = [];
+    for (const entry of this.entries.values()) {
+      if (options.roomId && entry.roomId !== options.roomId) continue;
+      if (options.accountId && entry.accountId !== options.accountId) continue;
+      if (options.exclude?.has(entry.eventId)) continue;
+      scored.push({ roomId: entry.roomId, accountId: entry.accountId, eventId: entry.eventId, timestamp: entry.timestamp, score: cosineInt8(query, entry), z: 0 });
+    }
+    if (scored.length < minPool) return [];
+    const { mean, sd } = stats(scored.map((hit) => hit.score));
+    for (const hit of scored) hit.z = (hit.score - mean) / sd;
+    return scored.filter((hit) => hit.z >= zMin).sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  mutedTopics(): string[] {
+    return this.topics.map((topic) => topic.label);
+  }
+
+  muteSensitivity(): MuteSensitivity {
+    return this.sensitivity;
+  }
+
+  setMuteSensitivity(value: MuteSensitivity) {
+    this.sensitivity = value;
+    this.muteCache.clear();
+    this.scheduleSave();
+    this.onChange();
+  }
+
+  /** Adds a topic to hide; several descriptive words work much better than one (measured). */
+  async addMutedTopic(label: string): Promise<boolean> {
+    const clean = label.replace(/\s+/gu, " ").trim().slice(0, 120);
+    if (!clean || this.topics.some((topic) => topic.label.toLowerCase() === clean.toLowerCase()) || this.topics.length >= 16) return false;
+    const vector = await this.embedQuery(clean, true);
+    if (!vector) return false;
+    this.topics.push({ label: clean, ...vector, mean: 0, sd: 1, basis: -1 });
+    this.muteCache.clear();
+    this.scheduleSave();
+    this.onChange();
+    return true;
+  }
+
+  removeMutedTopic(label: string) {
+    this.topics = this.topics.filter((topic) => topic.label !== label);
+    this.muteCache.clear();
+    this.scheduleSave();
+    this.onChange();
+  }
+
+  /** Label of a muted topic this message belongs to, compared against all indexed messages. */
+  mutedTopicFor(roomId: string, eventId: string, accountId?: string): string | undefined {
+    if (!this.topics.length || !this.isEnabled(roomId, accountId)) return undefined;
+    const key = this.entryKey(roomId, eventId, accountId);
+    const cached = this.muteCache.get(key);
+    if (cached !== undefined) return cached ?? undefined;
+    const entry = this.entries.get(key);
+    if (!entry || this.entries.size < 12) return undefined;
+    const threshold = muteThresholds[this.sensitivity];
+    let label: string | null = null;
+    for (const topic of this.topics) {
+      // Pool statistics drift as messages are added; refresh them when the pool grew by a tenth.
+      if (topic.basis < 0 || Math.abs(this.entries.size - topic.basis) > topic.basis * 0.1) {
+        Object.assign(topic, stats(Array.from(this.entries.values(), (item) => cosineInt8(topic, item))), { basis: this.entries.size });
+      }
+      if ((cosineInt8(topic, entry) - topic.mean) / topic.sd >= threshold) {
+        label = topic.label;
+        break;
+      }
+    }
+    this.muteCache.set(key, label);
+    return label ?? undefined;
+  }
+
   /** Queues decrypted messages of opted-in chats that have no vector yet. Runs in small batches. */
   ingest(rooms: readonly Conversation[]) {
     if (!this.available) return;
@@ -233,9 +390,9 @@ export class SemanticIndex {
     void this.drain();
   }
 
-  async embedQuery(text: string): Promise<{ scale: number; vector: Int8Array } | undefined> {
+  async embedQuery(text: string, anyRoom = false): Promise<{ scale: number; vector: Int8Array } | undefined> {
     const engine = this.engine;
-    if (!engine || !this.platform.llmEmbed || !text.trim() || !this.rooms.size) return undefined;
+    if (!engine || !this.platform.llmEmbed || !text.trim() || (!anyRoom && !this.rooms.size)) return undefined;
     const [vector] = await this.platform.llmEmbed({ profileId: engine.profileId, inputs: [embeddingInput(engine.model, "query", text.trim().slice(0, 1_800))] });
     return vector && (!this.dimension || vector.length === this.dimension) ? quantizeVector(vector) : undefined;
   }
@@ -263,6 +420,9 @@ export class SemanticIndex {
     this.saveTimer = undefined;
     this.entries.clear();
     this.rooms.clear();
+    this.features.clear();
+    this.topics = [];
+    this.muteCache.clear();
     this.pending = [];
     this.queued.clear();
     this.engine = undefined;
@@ -306,6 +466,7 @@ export class SemanticIndex {
           this.entries.set(item.key, { roomId: item.roomId, accountId: item.accountId, eventId: item.eventId, timestamp: item.timestamp, ...quantizeVector(values) });
         }
         this.enforceBudget();
+        this.muteCache.clear();
         this.scheduleSave();
         this.onChange();
       }
@@ -333,6 +494,9 @@ export class SemanticIndex {
       entries: Array.from(this.entries.values()).map((entry) => ({
         r: entry.roomId, ...(entry.accountId ? { a: entry.accountId } : {}), e: entry.eventId, t: entry.timestamp, s: entry.scale, v: toBase64(entry.vector),
       })),
+      features: Object.fromEntries(Array.from(this.features, ([room, set]) => [room, Array.from(set)])),
+      topics: this.topics.map((topic) => ({ label: topic.label, s: topic.scale, v: toBase64(topic.vector) })),
+      sensitivity: this.sensitivity,
     };
     return JSON.stringify(stored);
   }

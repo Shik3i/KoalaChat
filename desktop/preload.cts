@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
     cancelClose = cancel;
   },
   copy: (value: string) => ipcRenderer.invoke("platform:copy", value),
+  copyImage: (png: Uint8Array) => ipcRenderer.invoke("platform:copy-image", png),
+  readClipboardImage: () => ipcRenderer.invoke("platform:read-clipboard-image"),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
   downloadMedia: (url: string, userId: string, deviceId: string) =>

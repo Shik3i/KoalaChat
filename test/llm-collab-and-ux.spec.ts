@@ -387,9 +387,27 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#timeline article", { hasText: "Was wurde besprochen" })).toHaveCount(0);
     await expect(page.locator("#draft")).toHaveValue("");
 
+    // QR example extension: code from a message, copied as an image, read back from the clipboard.
+    await page.locator("#close-ai-panel").click();
+    await expect(page.locator("#ai-panel")).toBeHidden();
+    await page.locator("#timeline article", { hasText: "Hier ist die Antwort" }).last().click({ button: "right" });
+    await page.locator("#message-context-menu button", { hasText: "QR-Code erzeugen" }).click();
+    await expect(page.locator("#extension-panel .ext-qr-canvas")).toBeVisible();
+    await page.locator("#extension-panel").getByRole("button", { name: "Bild kopieren", exact: true }).click();
+    await expect(page.locator("#send-status")).toHaveText("QR-Code als Bild kopiert.");
+    await page.locator("#extension-panel").getByRole("button", { name: "Schließen", exact: true }).click();
+    await page.keyboard.press("Control+p");
+    await page.locator("#command-palette-input").fill("QR-Code aus der Zwischenablage");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#extension-panel .ext-qr-text")).toContainText("Hier ist die Antwort", { timeout: 15_000 });
+    await expect(page.locator("#extension-panel .ext-qr-text")).toContainText("const ok = true;");
+    await page.locator("#extension-panel").getByRole("button", { name: "Schließen", exact: true }).click();
+
     // Local meaning search: opt in per chat, vectors come from the local endpoint, plaintext events
     // injected into this encrypted room (the fixture's first messages) stay out, and the search view
     // finds the shared answer for "Wochenende" without a keyword match.
+    await page.locator("#toggle-ai-panel").click();
+    await expect(page.locator("#ai-panel")).toBeVisible();
     await page.locator("#ai-panel .ai-panel-more > summary").click();
     await page.locator("#ai-panel-semantic-toggle").check();
     await expect(page.locator("#ai-panel-semantic-status")).toContainText("lokal durchsuchbar", { timeout: 15_000 });

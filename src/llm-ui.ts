@@ -2,7 +2,7 @@ import type { Connector, Conversation, Message } from "./connector";
 import { format, safeHtml } from "./format";
 import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
-import { buildRoomAssistRequest, formatContextNow, forkLlmThread, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
+import { buildQuickReplyMessages, buildRoomAssistRequest, formatContextNow, forkLlmThread, parseQuickReplies, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
 import { llmPresets } from "./llm-presets";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
@@ -69,6 +69,11 @@ export type LlmController = {
     onContext?: (info: AssistantContextInfo) => void,
   ): Promise<boolean>;
   abortRoom(roomId: string): void;
+  /**
+   * Two short reply drafts (accept / decline) for the latest incoming message, from the chat's profile
+   * only if it runs on this machine. Resolves undefined when it takes longer than `budgetMs`.
+   */
+  quickReplies(request: { roomId: string; transcript: RoomTranscriptLine[]; budgetMs: number }): Promise<{ yes: string; no: string } | undefined>;
   reset(): void;
 };
 
@@ -813,6 +818,31 @@ export function createLlmController(opts: {
       }, { maxTokens: Math.min(Math.max(profile.maxTokens, 2048), 4096), temperature: Math.min(profile.temperature, 0.3) });
       if (requestId) roomAsksInFlight.set(request.roomId, requestId);
       return Boolean(requestId);
+    },
+    async quickReplies(request) {
+      const profile = resolveProfile(vaultData.hostRooms[request.roomId]?.profileId);
+      if (!profile?.model || !isLocalEndpoint(profile.baseUrl) || !opts.platform.llmStream) return undefined;
+      const messages = buildQuickReplyMessages(request.transcript);
+      if (!messages) return undefined;
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value: { yes: string; no: string } | undefined) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        };
+        const requestId = streamProfile(profile, messages, {
+          onDelta: () => {},
+          onDone: (full) => finish(parseQuickReplies(parseThinkBlocks(full).answer)),
+          onError: () => finish(undefined),
+        }, { maxTokens: 160, temperature: 0.5 });
+        // Over budget: drop the request entirely rather than show late suggestions.
+        const timer = setTimeout(() => {
+          if (requestId) void opts.platform.llmAbort?.(requestId);
+          finish(undefined);
+        }, request.budgetMs);
+      });
     },
     abortRoom(roomId: string) {
       const requestId = roomAsksInFlight.get(roomId);

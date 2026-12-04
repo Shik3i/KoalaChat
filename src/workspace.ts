@@ -282,6 +282,7 @@ export function renderWorkspaceTemplate(): string {
     <div id="missing-room-keys" class="history-bar" hidden>
       <button id="open-room-recovery" type="button" data-i18n="chat.missingRoomKeys">${t("chat.missingRoomKeys")}</button>
     </div>
+    <div id="topic-digest" class="topic-digest" role="region" data-i18n-aria-label="smart.digestAria" aria-label="${t("smart.digestAria")}" hidden></div>
     <div id="history-bar" class="history-bar" hidden><button id="load-older" data-i18n="chat.loadOlder" hidden>${t("chat.loadOlder")}</button></div>
     <div id="timeline" role="region" data-i18n-aria-label="chat.messagesRegion" aria-label="${t("chat.messagesRegion")}" tabindex="0" hidden></div>
     <section id="ai-workspace" class="ai-workspace" data-i18n-aria-label="ai.workspaceAria" aria-label="${t("ai.workspaceAria")}" hidden>
@@ -336,6 +337,7 @@ export function renderWorkspaceTemplate(): string {
         <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
       </div>
       <div id="outbox-bar" class="pinned-bar" hidden></div>
+      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
       <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
       <div class="actions">
         <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
@@ -442,6 +444,29 @@ export function renderWorkspaceTemplate(): string {
         <div id="ai-panel-semantic" class="dialog-form">
           <label class="setting-checkbox"><input id="ai-panel-semantic-toggle" type="checkbox"> <span data-i18n="assistant.semanticToggle">${t("assistant.semanticToggle")}</span></label>
           <p id="ai-panel-semantic-status" class="setting-hint"></p>
+          <fieldset id="ai-panel-smart" class="ai-panel-smart">
+            <legend data-i18n="smart.featuresTitle">${t("smart.featuresTitle")}</legend>
+            <label class="setting-checkbox"><input type="checkbox" data-smart-feature="similar"> <span data-i18n="smart.featureSimilar">${t("smart.featureSimilar")}</span></label>
+            <label class="setting-checkbox"><input type="checkbox" data-smart-feature="answered"> <span data-i18n="smart.featureAnswered">${t("smart.featureAnswered")}</span></label>
+            <label class="setting-checkbox"><input type="checkbox" data-smart-feature="digest"> <span data-i18n="smart.featureDigest">${t("smart.featureDigest")}</span></label>
+            <label class="setting-checkbox"><input type="checkbox" data-smart-feature="suggest"> <span data-i18n="smart.featureSuggest">${t("smart.featureSuggest")}</span></label>
+            <p id="ai-panel-suggest-hint" class="setting-hint"></p>
+          </fieldset>
+          <fieldset id="ai-panel-topics" class="ai-panel-smart">
+            <legend data-i18n="smart.topicsTitle">${t("smart.topicsTitle")}</legend>
+            <p class="setting-hint" data-i18n="smart.topicsHint">${t("smart.topicsHint")}</p>
+            <form id="ai-panel-topic-form" class="thread-form">
+              <label class="sr-only" for="ai-panel-topic-input" data-i18n="smart.topicsInputLabel">${t("smart.topicsInputLabel")}</label>
+              <input id="ai-panel-topic-input" maxlength="120" autocomplete="off" data-i18n-placeholder="smart.topicsPlaceholder" placeholder="${t("smart.topicsPlaceholder")}">
+              <button data-i18n="smart.topicsAdd">${t("smart.topicsAdd")}</button>
+            </form>
+            <div id="ai-panel-topic-list" class="topic-chips"></div>
+            <label><span data-i18n="smart.sensitivity">${t("smart.sensitivity")}</span><select id="ai-panel-topic-sensitivity">
+              <option value="low" data-i18n="smart.sensitivityLow">${t("smart.sensitivityLow")}</option>
+              <option value="medium" data-i18n="smart.sensitivityMedium">${t("smart.sensitivityMedium")}</option>
+              <option value="high" data-i18n="smart.sensitivityHigh">${t("smart.sensitivityHigh")}</option>
+            </select></label>
+          </fieldset>
         </div>
         <div id="ai-panel-consents" class="dialog-form"></div>
       </details>

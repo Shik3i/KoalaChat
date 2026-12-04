@@ -59,6 +59,8 @@ export type Preferences = {
   autoLockMinutes: number;
   customCssVars: string;
   slashSnippets: SlashSnippet[];
+  /** Bundled extensions switched on or off by the owner; missing ids use the extension's default. */
+  extensions: Record<string, boolean>;
 };
 
 export const defaultPreferences: Preferences = {
@@ -108,6 +110,7 @@ export const defaultPreferences: Preferences = {
   autoLockMinutes: 0,
   customCssVars: "",
   slashSnippets: [],
+  extensions: {},
 };
 
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
@@ -201,6 +204,7 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.autoLockMinutes : 0,
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
     slashSnippets: parseSlashSnippets(input.slashSnippets),
+    extensions: parseExtensionSwitches(input.extensions),
   };
 }
 
@@ -237,4 +241,13 @@ export function applyPreferences(prefs: Preferences) {
     root.style.removeProperty("--accent-ink");
   }
   applyThemeV2(prefs);
+}
+
+function parseExtensionSwitches(value: unknown): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, boolean> = {};
+  for (const [id, enabled] of Object.entries(value as Record<string, unknown>).slice(0, 32)) {
+    if (/^[a-z0-9-]{2,40}$/u.test(id) && typeof enabled === "boolean") result[id] = enabled;
+  }
+  return result;
 }
