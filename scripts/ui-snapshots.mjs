@@ -125,7 +125,7 @@ try {
   await page.locator("#llm-profile-form button.primary").click();
   await page.locator("#llm-settings-status").getByText(/gespeichert/u).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+  await page.locator('[data-chip="all"]').click();
   for (mode of ["dark", "light"]) {
     await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await page.locator(`#rooms button[data-room-id="${roomId(100)}"]`).click();
@@ -160,10 +160,10 @@ try {
     await page.locator("#koala-tooltip.visible").waitFor();
     await shot("tooltip");
     await page.mouse.move(640, 400);
-    await page.locator('[data-activity="invites"]').click();
+    await page.locator('[data-chip="invites"]').click();
     await page.locator("#sidebar-empty-action").waitFor();
     await shot("empty-state");
-    await page.locator('[data-activity="all"]').click();
+    await page.locator('[data-chip="all"]').click();
   }
   console.log(`UI snapshots written to ${outDir}`);
 } finally {

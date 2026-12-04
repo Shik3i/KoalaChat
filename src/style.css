@@ -54,7 +54,7 @@
   --round: 12px;
   --density: 1;
   --reading: 53rem;
-  --sidebar-col: minmax(18rem, 23.5rem);
+  --sidebar-col: minmax(280px, 360px);
   --message-font: inherit;
   --code-font: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -1592,3 +1592,72 @@ article.keyword-match {
 .bundled-extensions { list-style: none; padding: 0; margin: 0 0 .8rem; display: grid; gap: var(--space-2); }
 .bundled-extensions li { padding: .5rem .6rem; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .link-button { padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; font-size: .8rem; }
+
+/* =============================================================================================
+   Redesign 2026-12, task 2: one chat list with chips (handoff README, "Seitenleiste").
+   ============================================================================================= */
+.sidebar { background: var(--rail); }
+.sidebar-head { padding: 16px 16px 8px 20px; min-height: 56px; }
+.sidebar-brand { gap: 10px; }
+.brand-mark { width: 28px; height: 28px; border-radius: var(--radius-md); }
+.sidebar h1, #section-title { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; }
+.sidebar-actions { gap: var(--space-1); }
+.sidebar-head .icon-button, .footer-actions .icon-button {
+  width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: var(--radius-md);
+  border-color: transparent; background: transparent; color: var(--muted);
+}
+.sidebar-head .icon-button svg, .footer-actions .icon-button svg { width: 18px; height: 18px; }
+.sidebar-head .icon-button:not(:disabled):hover, .footer-actions .icon-button:not(:disabled):hover { background: var(--hover); color: var(--ink); }
+.sidebar-head .icon-button[aria-pressed="true"] { background: var(--selected); color: var(--accent-text); }
+.icon-button.accent-outline { border: 1px solid var(--accent); color: var(--accent-text); background: transparent; }
+.icon-button.accent-outline:not(:disabled):hover { background: var(--selected); }
+.sidebar-tools { padding: 0; gap: 0; }
+.sidebar-tools > :not(.chat-chips) { margin-inline: 16px; }
+.sidebar-tools > :not(.chat-chips):not([hidden]) { margin-bottom: 8px; }
+
+.chat-chips { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); padding: 8px 12px 12px 16px; overflow-x: auto; scrollbar-width: none; }
+.chat-chips::-webkit-scrollbar { display: none; }
+.chat-chip {
+  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 32px; min-height: 32px; padding: 0 8px; border-radius: var(--radius-xl);
+  border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out), padding var(--dur-slow) var(--ease-out);
+}
+.chat-chip svg { width: 16px; height: 16px; flex: none; }
+.chat-chip .chip-label { max-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; transition: max-width var(--dur-slow) var(--ease-out), opacity var(--dur-med) var(--ease-out); }
+.chat-chip[aria-pressed="true"] { padding: 0 12px 0 10px; border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
+.chat-chip[aria-pressed="true"] .chip-label { max-width: 90px; opacity: 1; }
+.chat-chip:not([aria-pressed="true"]):not(:disabled):hover { background: var(--hover); color: var(--ink); }
+.chip-dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--rail); }
+.chip-dot:not([hidden]) { animation: koala-pop var(--dur-slow) var(--ease-spring); }
+.chip-subviews { display: flex; gap: var(--space-1); }
+.chip-subviews button { min-height: 28px; padding: 0 10px; border-radius: var(--radius-xl); font-size: 12.5px; border-color: var(--line); background: transparent; color: var(--muted); }
+.chip-subviews button[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
+.sidebar .search { min-height: 36px; background: var(--page); }
+
+/* Chat list rows */
+.sidebar-scroll { padding: 0 8px 8px; }
+#rooms { display: grid; gap: 2px; }
+.entry { min-height: 56px; padding: 8px 12px; gap: 10px; border-radius: var(--radius-md); border: 0; }
+.entry:not(:disabled):hover { background: var(--hover); }
+.entry[aria-current="true"] { background: var(--selected); border-color: transparent; }
+.entry[aria-current="true"]::before { display: none; }
+.entry strong { font-size: 14px; font-weight: 500; }
+.entry-caption { font-size: 13px; }
+.entry-meta { font-size: 12px; }
+.unread { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 18px; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--avatar-bg); color: var(--accent-text); font-size: 13px; font-weight: 500; }
+.avatar[data-color] { background: var(--avatar-bg); color: var(--accent-text); }
+#rooms .entry { animation: koala-msg-in var(--dur-slow) var(--ease-out) both; }
+#rooms .entry:nth-child(2) { animation-delay: 25ms; } #rooms .entry:nth-child(3) { animation-delay: 50ms; }
+#rooms .entry:nth-child(4) { animation-delay: 75ms; } #rooms .entry:nth-child(5) { animation-delay: 100ms; }
+#rooms .entry:nth-child(6) { animation-delay: 125ms; } #rooms .entry:nth-child(n+7) { animation-delay: 150ms; }
+
+/* Footer: account, command palette, settings */
+.account-footer { padding: 10px 12px 10px 16px; gap: 10px; }
+.account-footer > div:not(.footer-actions) { flex: 1; }
+.account-footer .avatar { width: 32px; height: 32px; }
+#account { font-size: 14px; font-weight: 500; }
+#sync { font-size: 12px; color: var(--muted); }
+.footer-actions { flex: none; display: flex; gap: 2px; }

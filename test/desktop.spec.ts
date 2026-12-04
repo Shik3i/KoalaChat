@@ -590,14 +590,15 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await nav.getByRole("button", { name: "Gruppen" }).click();
       await expect(alice.page.locator(invitation)).toBeVisible();
       await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toHaveCount(0);
-      await nav.getByRole("button", { name: "Kontakte" }).click();
+      await nav.getByRole("button", { name: "Direkt", exact: true }).click();
+      await alice.page.locator('#chip-subviews [data-subview="contacts"]').click();
       await alice.page.locator(`#contact-list [data-contact-id="${bobId}"]`).click();
       await expect(alice.page.locator("#room-members")).toHaveText("Direktchat");
       await alice.page.getByRole("searchbox").fill(accounts.bob);
       await alice.page.getByRole("button", { name: "Suchen", exact: true }).click();
       await expect(alice.page.locator("#rooms-label")).toHaveText("Kontakte und Suchtreffer");
       expect(directoryRequests).toBe(1);
-      await nav.getByRole("button", { name: "Zuletzt" }).click();
+      await nav.getByRole("button", { name: "Alle", exact: true }).click();
       await alice.page.locator(invitation).click();
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByRole("button", { name: "Zu Favoriten hinzufügen", exact: true }).click();
@@ -829,10 +830,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       original = undefined;
       const originalRoom = await bob.page.locator('#rooms [aria-current="true"]').getAttribute("data-room-id");
       const selectRoom = async (room: string) => {
-        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+        await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
         await bob.page.locator(`#rooms [data-room-id="${room}"]`).click();
       };
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       const otherRoom = originalRoom === id ?
         await bob.page.locator("#rooms .entry").filter({ hasText: "Projekt Koala" }).getAttribute("data-room-id") : id;
       expect(Boolean(otherRoom && originalRoom && otherRoom !== originalRoom)).toBe(true);
@@ -906,7 +907,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(waiting()).toContainText("Wartet");
       await expect(waiting().getByRole("button", { name: "Datei senden", exact: true })).toBeDisabled();
       await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+      await bob.page.locator("#open-search").click();
       await bob.page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill(retriedText);
       const cachedResult = bob.page.locator("#history-search-results button").filter({ hasText: retriedText });
       await expect(cachedResult).toHaveCount(1);
@@ -933,7 +934,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await test.step("Coalesce draft writes and retain drafts after a failed write and window close", async () => {
       const nav = (name: string) => bob.page.getByRole("navigation", { name: "Chatnavigation" })
         .getByRole("button", { name, exact: true });
-      await nav("Zuletzt").click();
+      await nav("Alle").click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       const input = () => bob.page.locator("#draft");
       const vault = join(directory, "bob", "vault");
@@ -980,7 +981,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await close(bob.running);
       bob = await launch("bob");
       await expect(input()).toHaveValue(groupDraft);
-      await nav("Zuletzt").click();
+      await nav("Alle").click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       await expect(input()).toHaveValue(unsaved);
       await input().fill("");
@@ -1048,7 +1049,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator(`#rooms [data-room-id="${id}"]`)).toBeVisible();
 
       await alice.page.locator(`#rooms [data-room-id="${id}"]`).click();
-      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+      await bob.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       await bob.page.locator(`#rooms [data-room-id="${id}"]`).click();
       await bob.page.getByLabel("Raumaktionen", { exact: true }).click();
       await bob.page.getByRole("button", { name: "Raum verlassen", exact: true }).click();
@@ -1074,7 +1075,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       parallelDirectCreates = [];
       const pairs = [[bob.page, charlieId], [charlie.page, bobId]] as const;
       await Promise.all(pairs.map(async ([page, peer]) => {
-        await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt" }).click();
+        await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
         await page.getByRole("button", { name: "Alle", exact: true }).click();
         await page.locator("#compose-room").click();
         await page.locator("#invitee").fill(peer);
@@ -1500,7 +1501,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByLabel("Raumaktionen", { exact: true }).click();
       await alice.page.getByRole("button", { name: "Erneut einladen", exact: true }).click();
       await expect(alice.page.locator("#send-status")).toHaveText("Einladung gesendet.");
-      await charlie.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+      await charlie.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
       await charlie.page.getByRole("button", { name: "Einladungen", exact: true }).click();
       await charlie.page.locator(`#rooms [data-room-id="${invite}"]`).click();
       await charlie.page.getByRole("button", { name: "Beitreten", exact: true }).click();

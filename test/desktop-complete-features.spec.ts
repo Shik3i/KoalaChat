@@ -489,8 +489,8 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#timeline .location-card")).toContainText("52.52, 13.40");
     await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Lesezeichen setzen" }).click();
-    await page.locator("#activity-more > summary").click();
-    await page.getByRole("button", { name: "Lesezeichen", exact: true }).click();
+    await page.locator("#open-search").click();
+    await page.locator('#chip-subviews [data-subview="bookmarks"]').click();
     await expect(page.locator("#history-search-results")).toContainText("example.org/spec");
     await page.getByRole("button", { name: "Alle", exact: true }).click();
 
@@ -513,17 +513,17 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#media-list")).toContainText("https://example.org/spec");
     await page.locator("#close-media").click();
 
-    await page.locator("#activity-more > summary").click();
-    await page.locator('[data-activity="inbox"]').click();
+    await page.locator('[data-chip="unread"]').click();
+    await page.locator('#chip-subviews [data-subview="inbox"]').click();
     await expect(page.locator(".inbox-row")).toContainText("Erwähnung");
     await expect(page.locator(".inbox-row")).toContainText("Siehe https://example.org/spec");
     await page.locator(".inbox-row").getByRole("button", { name: /Als erledigt markieren/ }).click();
     await expect(page.locator(".inbox-row")).toHaveCount(0);
     await expect(page.locator("#sidebar-empty")).toContainText("Keine neuen Einträge");
-    await page.locator('[data-activity="all"]').click();
+    await page.locator('[data-chip="all"]').click();
 
     // 3. Search date filters
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+    await page.locator("#open-search").click();
     await expect(page.locator("#filter")).toBeFocused();
     await expect(page.locator("#search-date-from")).toBeHidden();
     await page.locator("#search-filters > summary").click();
@@ -548,7 +548,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.locator("#filter").press("Enter");
     await expect(page.locator("#timeline article:focus")).toContainText("Berlin");
     await expect(page.locator("#filter")).toHaveValue("Berlin");
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
 
     // 4. Moderator redaction of Bob's message
     await page.locator("#timeline article", { hasText: "Standort: Berlin" }).click({ button: "right" });

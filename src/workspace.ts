@@ -9,6 +9,11 @@ const paths = {
   settings: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6"/>',
   add: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+  chats: '<path d="M8 15H6.5L4 17v-2.5A3.5 3.5 0 0 1 2.5 12V7A3.5 3.5 0 0 1 6 3.5h7A3.5 3.5 0 0 1 16.5 7v.5"/><path d="M11 10.5h7a3.5 3.5 0 0 1 3.5 3.5v3.5a3.5 3.5 0 0 1-1.5 2.9V22l-2.5-2H11a3.5 3.5 0 0 1-3.5-3.5V14a3.5 3.5 0 0 1 3.5-3.5Z"/>',
+  unread: '<path d="M20 11.5V15a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2V8a3 3 0 0 1 3-3h7.5"/><circle cx="18.5" cy="5.5" r="2.5"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+  envelope: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   send: '<path d="m3 11 17-7-7 17-2.5-7.5L3 11Zm7.5 2.5L20 4"/>',
@@ -45,43 +50,41 @@ export const viewNames: Record<View, string> = {
   get ai() { return t("sidebar.views.ai"); },
 };
 
+/** One chat list, filtered by chips (redesign task 2). Order and icons as in the handoff. */
+export type ChatChip = "all" | "unread" | "direct" | "group" | "invites" | "archived";
+export const chatChips: ReadonlyArray<{ chip: ChatChip; icon: keyof typeof paths; label: `sidebar.chips.${ChatChip}` }> = [
+  { chip: "all", icon: "chats", label: "sidebar.chips.all" },
+  { chip: "unread", icon: "unread", label: "sidebar.chips.unread" },
+  { chip: "direct", icon: "person", label: "sidebar.chips.direct" },
+  { chip: "group", icon: "group", label: "sidebar.chips.group" },
+  { chip: "invites", icon: "envelope", label: "sidebar.chips.invites" },
+  { chip: "archived", icon: "archive", label: "sidebar.chips.archived" },
+];
+
 export function renderWorkspaceTemplate(): string {
   return `
   <aside class="sidebar">
     <header class="sidebar-head">
       <div class="sidebar-brand">
-        <img class="brand-mark" src="/brand/icon.png" alt="" width="36" height="36">
-        <div><span class="wordmark" data-i18n="common.appName">${t("common.appName")}</span><h1 id="section-title">${t("sidebar.views.recent")}</h1></div>
+        <img class="brand-mark" src="/brand/icon.png" alt="" width="28" height="28">
+        <h1 id="section-title">${t("sidebar.chatsTitle")}</h1>
       </div>
       <div class="sidebar-actions">
-        <button id="open-command-palette" class="icon-button" type="button" data-i18n-aria-label="commands.openPaletteAria" data-i18n-title="commands.openPaletteAria" aria-label="${t("commands.openPaletteAria")}" title="${t("commands.openPaletteAria")}" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
-        <button id="open-settings" class="icon-button" type="button" data-i18n-aria-label="commands.openSettingsAria" data-i18n-title="commands.openSettingsAria" aria-label="${t("commands.openSettingsAria")}" title="${t("commands.openSettingsAria")}" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
-        <button id="compose-room" class="icon-button primary" type="button" data-i18n-aria-label="chat.openConversation" data-i18n-title="chat.openConversation" aria-label="${t("chat.openConversation")}" title="${t("chat.openConversation")}">${icon("add")}</button>
+        <button id="open-search" class="icon-button" type="button" data-i18n-aria-label="sidebar.views.search" data-i18n-title="sidebar.views.search" aria-label="${t("sidebar.views.search")}" title="${t("sidebar.views.search")}" aria-pressed="false">${icon("search")}</button>
+        <button id="compose-room" class="icon-button accent-outline" type="button" data-i18n-aria-label="chat.openConversation" data-i18n-title="chat.openConversation" aria-label="${t("chat.openConversation")}" title="${t("chat.openConversation")}">${icon("add")}</button>
       </div>
     </header>
     <div class="sidebar-tools">
-      <form id="sidebar-search" class="search">
+      <nav id="workspace-nav" class="chat-chips" data-i18n-aria-label="sidebar.chatNavigation" aria-label="${t("sidebar.chatNavigation")}">
+        ${chatChips.map(({ chip, icon: name, label }) =>
+          `<button type="button" class="chat-chip" data-chip="${chip}" data-i18n-aria-label="${label}" aria-label="${t(label)}" data-i18n-title="${label}" title="${t(label)}" aria-pressed="false">${icon(name)}<span class="chip-label" data-i18n="${label}">${t(label)}</span><span class="chip-dot" aria-hidden="true" hidden></span></button>`).join("")}
+      </nav>
+      <div id="chip-subviews" class="chip-subviews" role="group" hidden></div>
+      <form id="sidebar-search" class="search" hidden>
         ${icon("search")}<label class="sr-only" for="filter" data-i18n="sidebar.filterRooms">${t("sidebar.filterRooms")}</label>
         <input id="filter" type="search" data-i18n-placeholder="sidebar.filterRooms" placeholder="${t("sidebar.filterRooms")}" maxlength="128" autocomplete="off" aria-keyshortcuts="Control+k Meta+k">
         <button id="directory-search" type="submit" data-i18n="common.search" hidden>${t("common.search")}</button>
       </form>
-      <nav id="workspace-nav" class="view-tabs" data-i18n-aria-label="sidebar.chatNavigation" aria-label="${t("sidebar.chatNavigation")}">
-        ${(Object.keys(viewKeys) as View[]).map((v) =>
-          `<button type="button" data-view="${v}" data-i18n-aria-label="${viewKeys[v]}" aria-label="${viewNames[v]}" data-i18n-title="${viewKeys[v]}" title="${viewNames[v]}" aria-pressed="false">${icon(v)}</button>`).join("")}
-      </nav>
-      <div id="activity-filters" data-i18n-aria-label="sidebar.activityFilter" aria-label="${t("sidebar.activityFilter")}">
-        <button type="button" data-activity="all" data-i18n="common.all" aria-pressed="true">${t("common.all")}</button>
-        <button type="button" data-activity="unread" data-i18n="sidebar.unread" aria-pressed="false">${t("sidebar.unread")}</button>
-        <button type="button" data-activity="invites" data-i18n="sidebar.invites" aria-pressed="false">${t("sidebar.invites")}</button>
-        <details id="activity-more" class="disclosure-heading">
-          <summary class="icon-button" data-i18n-aria-label="sidebar.moreViews" data-i18n-title="sidebar.moreViews" aria-label="${t("sidebar.moreViews")}" title="${t("sidebar.moreViews")}">${icon("more")}<span id="activity-extra-label" hidden></span></summary>
-          <div class="room-action-list">
-            <button type="button" data-activity="inbox" data-i18n="sidebar.inbox" aria-pressed="false">${t("sidebar.inbox")}</button>
-            <button type="button" data-activity="archived" data-i18n="sidebar.archived" aria-pressed="false">${t("sidebar.archived")}</button>
-            <button type="button" data-activity="bookmarks" data-i18n="sidebar.bookmarks" aria-pressed="false">${t("sidebar.bookmarks")}</button>
-          </div>
-        </details>
-      </div>
       <div id="space-filter" class="space-filter" role="group" data-i18n-aria-label="sidebar.spaces" aria-label="${t("sidebar.spaces")}" hidden></div>
       <select id="folder-filter" class="folder-filter" data-i18n-aria-label="sidebar.folderFilter" aria-label="${t("sidebar.folderFilter")}" hidden></select>
       <div id="search-scope" class="search-scope" hidden>
@@ -131,6 +134,10 @@ export function renderWorkspaceTemplate(): string {
         <strong id="account"></strong>
         <span id="sync" role="status"></span>
         <div id="account-switcher" class="account-switcher" role="group" data-i18n-aria-label="sidebar.activeAccounts" aria-label="${t("sidebar.activeAccounts")}" hidden></div>
+      </div>
+      <div class="footer-actions">
+        <button id="open-command-palette" class="icon-button" type="button" data-i18n-aria-label="commands.openPaletteAria" data-i18n-title="commands.openPaletteAria" aria-label="${t("commands.openPaletteAria")}" title="${t("commands.openPaletteAria")}" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
+        <button id="open-settings" class="icon-button" type="button" data-i18n-aria-label="commands.openSettingsAria" data-i18n-title="commands.openSettingsAria" aria-label="${t("commands.openSettingsAria")}" title="${t("commands.openSettingsAria")}" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
       </div>
     </footer>
   </aside>

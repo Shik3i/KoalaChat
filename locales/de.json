@@ -176,7 +176,19 @@
     "emptyActionGroup": "Gruppe erstellen",
     "emptyActionCreate": "Unterhaltung starten",
     "emptyActionResetFilters": "Suchfilter zurücksetzen",
-    "emptyActionSemantic": "Nach Bedeutung suchen einrichten"
+    "emptyActionSemantic": "Nach Bedeutung suchen einrichten",
+    "chatsTitle": "Chats",
+    "chips": {
+      "all": "Alle",
+      "unread": "Ungelesen",
+      "direct": "Direkt",
+      "group": "Gruppen",
+      "invites": "Einladungen",
+      "archived": "Archiv",
+      "unreadChats": "Chats",
+      "directChats": "Chats",
+      "messages": "Nachrichten"
+    }
   },
   "chat": {
     "roomNotificationEffective": "Aktueller Modus: {mode}",

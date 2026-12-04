@@ -211,8 +211,7 @@ test("Encrypted search index persists offline beyond restart alongside folders, 
     await page.locator("#archive-room").click();
     await expect(page.locator(`#rooms [data-room-id="${room2}"]`)).toHaveCount(0);
 
-    await page.locator("#activity-more > summary").click();
-    await page.getByRole("button", { name: "Archiv", exact: true }).click();
+    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Archiv", exact: true }).click();
     await expect(page.locator(`#rooms [data-room-id="${room2}"]`)).toBeVisible();
     await page.getByRole("button", { name: "Alle", exact: true }).click();
 
@@ -225,7 +224,7 @@ test("Encrypted search index persists offline beyond restart alongside folders, 
     desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
     page = await desktop.firstWindow();
     await expect(page.locator("#sync")).toHaveText("Offline · gespeicherter Verlauf", { timeout: 20_000 });
-    await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Suche", exact: true }).click();
+    await page.locator("#open-search").click();
     await expect(page.locator("#search-stats")).toContainText("46 Nachrichten");
     await page.getByRole("searchbox", { name: "Nachrichten durchsuchen" }).fill("Architekturbeschluss");
     await expect(page.locator("#history-search-results button").filter({ hasText: "Uralter Architekturbeschluss" })).toBeVisible();

@@ -48,7 +48,7 @@ import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
-import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type View } from "./workspace";
+import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -113,6 +113,8 @@ let roomList: Conversation[] = [];
 let view: View = "recent";
 type ActivityFilter = "all" | "unread" | "invites" | "archived" | "bookmarks" | "inbox";
 let activityFilter: ActivityFilter = "all";
+/** Room-name filter field opened with Ctrl+K in list views. */
+let filterOpen = false;
 let directory: Contact[] = [];
 let directoryRequest = 0;
 let sidebarRevision = "";
@@ -1619,23 +1621,20 @@ function bindWorkspace() {
     element<HTMLDialogElement>("settings").close();
     changeView("ai");
   };
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-    button.onclick = () => {
-      const next = button.dataset.view as View;
-      if (next !== view) changeView(next);
-    };
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-chip]")) {
+    button.onclick = () => selectChip(button.dataset.chip as ChatChip);
   }
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
-    button.onclick = () => {
-      activityFilter = button.dataset.activity as ActivityFilter;
-      const menu = element<HTMLDetailsElement>("activity-more");
-      if (menu.open && menu.contains(button)) menu.querySelector("summary")?.focus();
-      menu.open = false;
-      renderSidebar();
-    };
-  }
+  element("open-search").onclick = () => {
+    if (view === "search" || (view === "recent" && activityFilter === "bookmarks")) selectChip("all");
+    else changeView("search");
+  };
   const search = element<HTMLInputElement>("filter");
   search.onkeydown = (event) => {
+    if (event.key === "Escape" && filterOpen && !search.value) {
+      filterOpen = false;
+      renderSidebar();
+      return;
+    }
     if (view !== "search" || event.key !== "Enter" || event.isComposing || event.repeat) return;
     const first = element("history-search-results").querySelector<HTMLButtonElement>("button.search-result");
     if (first) { event.preventDefault(); first.click(); }
@@ -1816,7 +1815,7 @@ function bindWorkspace() {
     lastActivityAt = Date.now();
     const menu = element<HTMLDetailsElement>("room-actions");
     if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
-    for (const id of ["composer-options", "activity-more"]) {
+    for (const id of ["composer-options"]) {
       const disclosure = element<HTMLDetailsElement>(id);
       if (event.target instanceof Node && !disclosure.contains(event.target)) disclosure.open = false;
     }
@@ -1832,7 +1831,7 @@ function bindWorkspace() {
   document.addEventListener("keydown", (event) => {
     lastActivityAt = Date.now();
     if (event.key === "Escape") {
-      for (const id of ["room-actions", "composer-options", "activity-more", "search-filters"]) {
+      for (const id of ["room-actions", "composer-options", "search-filters"]) {
         const disclosure = element<HTMLDetailsElement>(id);
         if (disclosure.open && disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
         disclosure.open = false;
@@ -1857,6 +1856,8 @@ function bindWorkspace() {
       lockApp();
     } else if (combo === shortcuts.filter) {
       event.preventDefault();
+      filterOpen = true;
+      renderSidebar();
       search.focus();
       search.select();
     } else if (combo === shortcuts.settings) {
@@ -1980,6 +1981,81 @@ function clearDirectory() {
   directoryRequest++;
   directory = [];
   element("directory-status").hidden = true;
+}
+
+/** Which chip a view/filter pair belongs to; undefined for search, AI and bookmarks. */
+function activeChip(): ChatChip | undefined {
+  if (view === "direct" || view === "contacts") return "direct";
+  if (view === "group") return "group";
+  if (view !== "recent") return undefined;
+  if (activityFilter === "unread" || activityFilter === "inbox") return "unread";
+  if (activityFilter === "invites" || activityFilter === "archived") return activityFilter;
+  return activityFilter === "bookmarks" ? undefined : "all";
+}
+
+/** The chips map onto the existing views and activity filters, so every list keeps its logic. */
+function selectChip(chip: ChatChip) {
+  activityFilter = chip === "unread" || chip === "invites" || chip === "archived" ? chip : "all";
+  const next: View = chip === "direct" ? "direct" : chip === "group" ? "group" : "recent";
+  filterOpen = false;
+  if (next !== view) changeView(next);
+  else {
+    element<HTMLInputElement>("filter").value = "";
+    renderSidebar();
+  }
+}
+
+/** Second level under a chip: unread chats or the inbox, direct chats or contacts, search or bookmarks. */
+function chipSubviews(): Array<{ key: string; label: string; pressed: boolean; run: () => void }> {
+  const chip = activeChip();
+  if (chip === "unread") return [
+    { key: "unread", label: t("sidebar.chips.unreadChats"), pressed: activityFilter === "unread", run: () => { activityFilter = "unread"; renderSidebar(); } },
+    { key: "inbox", label: t("sidebar.inbox"), pressed: activityFilter === "inbox", run: () => { activityFilter = "inbox"; renderSidebar(); } },
+  ];
+  if (chip === "direct") return [
+    { key: "direct", label: t("sidebar.chips.directChats"), pressed: view === "direct", run: () => changeView("direct") },
+    { key: "contacts", label: t("sidebar.views.contacts"), pressed: view === "contacts", run: () => changeView("contacts") },
+  ];
+  if (view === "search" || (view === "recent" && activityFilter === "bookmarks")) return [
+    { key: "search", label: t("sidebar.chips.messages"), pressed: view === "search", run: () => changeView("search") },
+    { key: "bookmarks", label: t("sidebar.bookmarks"), pressed: view === "recent", run: () => { activityFilter = "bookmarks"; if (view !== "recent") changeView("recent"); else renderSidebar(); } },
+  ];
+  return [];
+}
+
+let chipSubviewsKey = "";
+function renderChipBar(term: string) {
+  const chip = activeChip();
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-chip]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.chip === chip));
+    const dot = button.querySelector<HTMLElement>(".chip-dot");
+    if (dot) {
+      const kind = button.dataset.chip;
+      dot.hidden = kind === chip || !(kind === "unread" ? roomList.some((room) => room.unread > 0 && !room.invited)
+        : kind === "invites" ? roomList.some((room) => room.invited) : false);
+    }
+  }
+  const searching = view === "search" || (view === "recent" && activityFilter === "bookmarks");
+  element("open-search").setAttribute("aria-pressed", String(searching));
+  const options = chipSubviews();
+  const bar = element("chip-subviews");
+  bar.hidden = !options.length;
+  const key = JSON.stringify([getLocale(), options.map((option) => [option.key, option.pressed])]);
+  if (key !== chipSubviewsKey) {
+    chipSubviewsKey = key;
+    bar.replaceChildren(...options.map((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = option.label;
+      button.dataset.subview = option.key;
+      button.setAttribute("aria-pressed", String(option.pressed));
+      button.onclick = option.run;
+      return button;
+    }));
+  }
+  // The text field shows where it is the main control (search, contacts, bookmarks) or on Ctrl+K.
+  const form = element("sidebar-search");
+  form.hidden = !(searching || view === "contacts" || view === "ai" || filterOpen || term);
 }
 
 function changeView(next: View) {
@@ -2184,23 +2260,19 @@ function renderSidebar() {
   const searchView = view === "search";
   const inboxView = view === "recent" && activityFilter === "inbox";
   const bookmarksView = view === "recent" && activityFilter === "bookmarks";
-  element("section-title").textContent = viewNames[view];
+  element("section-title").textContent = view === "search" || bookmarksView ? viewNames.search : aiView ? viewNames.ai : t("sidebar.chatsTitle");
+  renderChipBar(term);
   const placeholder = aiView ? t("sidebar.filterAi") : searchView ? t("sidebar.filterSearch") : contactsView ? t("sidebar.filterContacts") :
     view === "group" ? t("sidebar.filterGroups") : t("sidebar.filterRooms");
   search.placeholder = placeholder;
   search.setAttribute("aria-label", placeholder);
   element("directory-search").hidden = !contactsView;
-  element("activity-filters").hidden = view !== "recent";
   element("search-scope").hidden = !searchView;
   if (!searchView) element("search-active-filters").hidden = true;
   element("search-filters").hidden = !searchView;
   if (!searchView) element<HTMLDetailsElement>("search-filters").open = false;
   const aiPane = element("ai-threads-pane");
   aiPane.hidden = !aiView;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-view]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.view === view));
-    if (button.dataset.view === "ai") button.hidden = !aiView && !llmUi?.hasProfiles();
-  }
   if (aiView) {
     element("folder-filter").hidden = true;
     element("space-filter").hidden = true;
@@ -2245,12 +2317,6 @@ function renderSidebar() {
     }));
   }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-activity]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.activity === activityFilter));
-  }
-  const extraView = element("activity-extra-label");
-  extraView.hidden = activityFilter !== "archived" && activityFilter !== "bookmarks" && !inboxView;
-  extraView.textContent = extraView.hidden ? "" : t(inboxView ? "sidebar.inbox" : activityFilter === "archived" ? "sidebar.archived" : "sidebar.bookmarks");
   element("history-search-results").hidden = !searchView && !bookmarksView && !inboxView;
   if (searchView) {
     renderHistorySearch(term);
@@ -2326,7 +2392,7 @@ function renderSidebar() {
     element("filter").focus();
   } };
   const createChat = (label: string) => ({ label, run: () => element("compose-room").click() });
-  const showAll = { label: t("sidebar.emptyActionShowAll"), run: () => document.querySelector<HTMLButtonElement>('[data-activity="all"]')?.click() };
+  const showAll = { label: t("sidebar.emptyActionShowAll"), run: () => selectChip("all") };
   if (term) showSidebarEmpty(t("sidebar.emptySearch"), "search", clearFilter);
   else if (contactsView) showSidebarEmpty(t("sidebar.emptyContacts"), "contacts", createChat(t("sidebar.emptyActionDirect")));
   else if (view === "group") showSidebarEmpty(t("sidebar.emptyGroups"), "group", createChat(t("sidebar.emptyActionGroup")));

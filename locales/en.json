@@ -176,7 +176,19 @@
     "emptyActionGroup": "Create a group",
     "emptyActionCreate": "Start a conversation",
     "emptyActionResetFilters": "Reset search filters",
-    "emptyActionSemantic": "Set up meaning search"
+    "emptyActionSemantic": "Set up meaning search",
+    "chatsTitle": "Chats",
+    "chips": {
+      "all": "All",
+      "unread": "Unread",
+      "direct": "Direct",
+      "group": "Groups",
+      "invites": "Invites",
+      "archived": "Archive",
+      "unreadChats": "Chats",
+      "directChats": "Chats",
+      "messages": "Messages"
+    }
   },
   "chat": {
     "roomNotificationEffective": "Current mode: {mode}",
