@@ -338,11 +338,11 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     // 2. Enable unverified device mode + set PIN lock in Settings
     await page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Alle", exact: true }).click();
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#pref-allow-unverified").check();
     await page.locator("#lock-pin-input").fill("1234");
     await page.locator("#save-lock-pin").click();
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();
 
     // 3. Encrypted room: TL;DR summary, Shared @ki Host, E2EE Checklist, E2EE Scratchpad, and Image Editor

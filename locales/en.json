@@ -1046,7 +1046,17 @@
     "removeProfile": "Remove local profile data",
     "confirmRemoveProfile": "Delete local profile data from this device and sign out? Drafts, cached history, and local room keys will be erased.",
     "removeProfileFailed": "Could not remove profile data. Check connection and local storage.",
-    "localSessionRemoveFailed": "Could not remove local session."
+    "localSessionRemoveFailed": "Could not remove local session.",
+    "groups": {
+      "appearance": "Appearance",
+      "behavior": "Notifications",
+      "calls": "Voice & video",
+      "security": "Security & devices",
+      "account": "Accounts",
+      "extensions": "Extensions & AI"
+    },
+    "appliesImmediately": "Changes apply immediately.",
+    "saved": "Saved."
   },
   "devices": {
     "identityTitle": "Device identity",

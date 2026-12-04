@@ -75,26 +75,40 @@ function renderLanguageOptions(): string {
   return `<option value="system">${sysLabel}</option>${explicit}`;
 }
 
+/** Six pages (redesign task 7); some pages show several sections one below the other. */
+const settingsGroups: Record<string, string[]> = {
+  appearance: ["appearance", "profiles"],
+  behavior: ["behavior"],
+  calls: ["calls"],
+  security: ["security", "devices", "recovery"],
+  account: ["account"],
+  extensions: ["extensions"],
+};
+const settingsSections = Object.values(settingsGroups).flat();
+const sectionsOf = (page: string) => settingsGroups[page] ?? [page];
+export function settingsGroupOf(section: string): string {
+  return Object.keys(settingsGroups).find((page) => settingsGroups[page].includes(section)) ?? section;
+}
+export let openSettingsAt: (target: string) => void = () => {};
+
 export function renderSettingsTemplate(): string {
   return `
   <dialog id="settings" class="settings" aria-labelledby="settings-title">
-    <header class="dialog-head"><h2 id="settings-title" data-i18n="settings.title">${t("settings.title")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <header class="dialog-head"><h2 id="settings-title" data-i18n="settings.title">${t("settings.title")}</h2><form method="dialog"><button id="settings-close" class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <div class="settings-layout">
       <nav id="settings-nav" data-i18n-aria-label="settings.navAria" aria-label="${t("settings.navAria")}">
         <input id="settings-search" type="search" data-i18n-aria-label="settings.searchSettings"
           aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
           placeholder="${t("common.search")}" autocomplete="off">
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
-        <button type="button" data-settings-page="appearance" data-i18n="settings.pages.appearance" aria-current="true">${t("settings.pages.appearance")}</button>
-        <button type="button" data-settings-page="behavior" data-i18n="settings.pages.behavior" aria-current="false">${t("settings.pages.behavior")}</button>
-        <button type="button" data-settings-page="calls" data-i18n="settings.pages.calls" aria-current="false">${t("settings.pages.calls")}</button>
-        <button type="button" data-settings-page="extensions" data-i18n="settings.pages.extensions" aria-current="false">${t("settings.pages.extensions")}</button>
-        <button type="button" data-settings-page="profiles" data-i18n="settings.pages.profiles" aria-current="false">${t("settings.pages.profiles")}</button>
-        <button type="button" data-settings-page="security" data-i18n="settings.pages.security" aria-current="false">${t("settings.pages.security")}</button>
-        <button type="button" data-settings-page="account" data-i18n="settings.pages.account" aria-current="false">${t("settings.pages.account")}</button>
-        <button type="button" data-settings-page="devices" data-i18n="settings.pages.devices" aria-current="false">${t("settings.pages.devices")}</button>
-        <button type="button" data-settings-page="recovery" data-i18n="settings.pages.recovery" aria-current="false">${t("settings.pages.recovery")}</button>
+        <button type="button" data-settings-page="appearance" data-i18n="settings.groups.appearance" aria-current="true">${t("settings.groups.appearance")}</button>
+        <button type="button" data-settings-page="behavior" data-i18n="settings.groups.behavior" aria-current="false">${t("settings.groups.behavior")}</button>
+        <button type="button" data-settings-page="calls" data-i18n="settings.groups.calls" aria-current="false">${t("settings.groups.calls")}</button>
+        <button type="button" data-settings-page="security" data-i18n="settings.groups.security" aria-current="false">${t("settings.groups.security")}</button>
+        <button type="button" data-settings-page="account" data-i18n="settings.groups.account" aria-current="false">${t("settings.groups.account")}</button>
+        <button type="button" data-settings-page="extensions" data-i18n="settings.groups.extensions" aria-current="false">${t("settings.groups.extensions")}</button>
       </nav>
+      <div id="settings-pages" class="settings-pages">
       <section id="settings-appearance" class="settings-content" data-i18n-aria-label="settings.pages.appearance" aria-label="${t("settings.pages.appearance")}">
         <div class="appearance-preview" data-i18n-aria-label="settings.previewAria" aria-label="${t("settings.previewAria")}">
           <span class="list-label" data-i18n="settings.previewLabel">${t("settings.previewLabel")}</span>
@@ -361,6 +375,7 @@ export function renderSettingsTemplate(): string {
         <ul id="snippet-list" class="snippet-list"></ul>
       </section>
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
         <h3 data-i18n="settings.presetsTitle">${t("settings.presetsTitle")}</h3>
         <div class="preset-list">
           <button type="button" data-preset="night"><span class="preset-swatch night"></span> <span data-i18n="settings.presetNight">${t("settings.presetNight")}</span></button>
@@ -452,6 +467,7 @@ export function renderSettingsTemplate(): string {
         <button id="remove-profile" type="button" class="danger" data-i18n="settings.removeProfile">${t("settings.removeProfile")}</button>
       </section>
       <section id="settings-devices" class="settings-content" data-i18n-aria-label="settings.pages.devices" aria-label="${t("settings.pages.devices")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.devices">${t("settings.pages.devices")}</h3>
         <h3 data-i18n="devices.identityTitle">${t("devices.identityTitle")}</h3>
         <p id="identity-status" role="status"></p>
         <button id="identity-start" type="button" data-i18n="devices.setupIdentity" hidden>${t("devices.setupIdentity")}</button>
@@ -465,6 +481,7 @@ export function renderSettingsTemplate(): string {
         <ul id="device-list"></ul>
       </section>
       <section id="settings-recovery" class="settings-content" data-i18n-aria-label="settings.pages.recovery" aria-label="${t("settings.pages.recovery")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.pages.recovery">${t("settings.pages.recovery")}</h3>
         <p id="recovery-status" role="status"></p>
         <button id="recovery-generate" type="button" data-i18n="recovery.generateKey" hidden>${t("recovery.generateKey")}</button>
         <form id="recovery-activate" class="dialog-form" hidden>
@@ -479,11 +496,11 @@ export function renderSettingsTemplate(): string {
         </form>
         <button id="recovery-refresh" type="button" data-i18n="recovery.refreshStatus">${t("recovery.refreshStatus")}</button>
       </section>
+      </div>
     </div>
     <footer class="settings-footer">
       <p id="settings-status" role="status"></p>
-      <form method="dialog"><button data-i18n="common.cancel">${t("common.cancel")}</button></form>
-      <button id="settings-save" class="primary" type="button" data-i18n="common.apply">${t("common.apply")}</button>
+      <span id="settings-autosave" class="settings-autosave">${t("settings.appliesImmediately")}</span>
     </footer>
   </dialog>`;
 }
@@ -515,7 +532,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const form = $<HTMLFormElement>("#appearance-form");
   const fields = Array.from(form.querySelectorAll("select"));
   const status = $<HTMLElement>("#settings-status");
-  const submit = $<HTMLButtonElement>("#settings-save");
   const file = $<HTMLInputElement>("#profile-import");
   const themeFile = $<HTMLInputElement>("#theme-pack-import");
   const navigation = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]"));
@@ -632,12 +648,42 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   let prefDraft = currentPrefs();
   let saving = false;
   let importRequest = 0;
+  // Settings apply immediately: every change is previewed and saved shortly after (no "Apply").
+  let loading = false;
+  let saveTimer: number | undefined;
+  let saveChain = Promise.resolve();
+  function scheduleSave() {
+    if (loading) return;
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(flushSave, 300);
+  }
+  function flushSave() {
+    if (saveTimer === undefined) return;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    const appearance = draft;
+    const prefs = prefDraft;
+    saveChain = saveChain.then(async () => {
+      saving = true;
+      try {
+        await save(appearance, prefs);
+        // A quiet confirmation next to the hint; #settings-status stays for messages of actions.
+        const note = $("#settings-autosave");
+        note.textContent = t("settings.saved");
+        window.setTimeout(() => { if (note.textContent === t("settings.saved")) note.textContent = t("settings.appliesImmediately"); }, 1800);
+      } catch {
+        status.textContent = t("settings.saveAppearanceFailed");
+      } finally {
+        saving = false;
+      }
+    });
+  }
 
   function filterSettings() {
     const term = search.value.trim().toLocaleLowerCase();
     for (const button of navigation) {
-      const section = $(`#settings-${button.dataset.settingsPage}`);
-      button.hidden = Boolean(term && !`${button.textContent} ${section.textContent}`.toLocaleLowerCase().includes(term));
+      const text = sectionsOf(button.dataset.settingsPage!).map((name) => $(`#settings-${name}`).textContent).join(" ");
+      button.hidden = Boolean(term && !`${button.textContent} ${text}`.toLocaleLowerCase().includes(term));
     }
     $("#settings-search-empty").hidden = navigation.some((button) => !button.hidden);
   }
@@ -789,16 +835,18 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }));
   }
 
-  function showPage(page: string) {
-    for (const button of navigation) {
-      const name = button.dataset.settingsPage!;
-      button.setAttribute("aria-current", String(name === page));
-      $(`#settings-${name}`).hidden = name !== page;
+  function showPage(target: string) {
+    const page = settingsGroupOf(target);
+    for (const button of navigation) button.setAttribute("aria-current", String(button.dataset.settingsPage === page));
+    for (const name of settingsSections) $(`#settings-${name}`).hidden = !sectionsOf(page).includes(name);
+    if (target !== page) $(`#settings-${target}`).scrollIntoView({ block: "start" });
+    else $("#settings-pages").scrollTop = 0;
+    if (page === "security") {
+      showDevices();
+      showRecovery();
     }
-    if (page === "devices") showDevices();
     if (page === "calls") void refreshCallDevices();
     else callTests.stop();
-    if (page === "recovery") showRecovery();
     if (page === "extensions") {
       refreshDynamicText();
       renderSnippets();
@@ -816,6 +864,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   function preview(value: Appearance, prefs = prefDraft) {
     draft = value;
     prefDraft = prefs;
+    scheduleSave();
     for (const select of fields) select.value = value[select.name as Choice];
     languageSelect.value = prefs.language;
     setLocale(prefs.language);
@@ -925,27 +974,41 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     status.textContent = "";
     search.value = "";
     filterSettings();
-    preview(current(), currentPrefs());
+    loading = true;
+    try {
+      preview(current(), currentPrefs());
+    } finally {
+      loading = false;
+    }
     showPage("appearance");
     dialog.showModal();
+    $("#settings-pages").scrollTop = 0;
   };
-  dialog.oncancel = (event) => { if (saving) event.preventDefault(); };
   dialog.onclose = () => {
+    flushSave();
     callTests.stop();
     importRequest++;
-    setLocale(currentPrefs().language);
-    applyAppearance(current());
-    applyPreferences(currentPrefs());
+    // Changes are saved already (or are being saved): keep showing what the owner chose.
+    setLocale(prefDraft.language);
+    applyAppearance(draft);
+    applyPreferences(prefDraft);
   };
   for (const button of navigation) button.onclick = () => {
     const page = button.dataset.settingsPage!;
     showPage(page);
     const term = search.value.trim().toLocaleLowerCase();
     if (term) {
-      for (const section of $(`#settings-${page}`).querySelectorAll<HTMLDetailsElement>(".settings-disclosure")) {
-        if (section.textContent?.toLocaleLowerCase().includes(term)) section.open = true;
+      for (const name of sectionsOf(page)) {
+        for (const section of $(`#settings-${name}`).querySelectorAll<HTMLDetailsElement>(".settings-disclosure")) {
+          if (section.textContent?.toLocaleLowerCase().includes(term)) section.open = true;
+        }
       }
     }
+  };
+  /** Opens settings on a page or a sub-section ("devices", "recovery", "profiles"). */
+  openSettingsAt = (target: string) => {
+    if (!dialog.open) document.querySelector<HTMLButtonElement>("#open-settings")!.click();
+    showPage(target);
   };
   form.onchange = () => {
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
@@ -1106,22 +1169,5 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   $<HTMLButtonElement>("#settings-copy-id").onclick = async () => {
     try { await platform.copy(user); status.textContent = t("settings.idCopied"); }
     catch { status.textContent = t("settings.idCopyFailed"); }
-  };
-  submit.onclick = async () => {
-    saving = true;
-    const allInputs = Array.from(dialog.querySelectorAll<HTMLButtonElement | HTMLSelectElement | HTMLInputElement | HTMLTextAreaElement>("button, select, input, textarea"));
-    for (const input of allInputs) input.disabled = true;
-    try {
-      await save(draft, prefDraft);
-      dialog.close();
-    } catch {
-      status.textContent = t("settings.saveAppearanceFailed");
-    } finally {
-      saving = false;
-      for (const input of allInputs) input.disabled = false;
-      callSpeaker.disabled = !canChooseOutput;
-      clearAccent.disabled = !prefDraft.customAccent;
-      clearThemeColors.disabled = !prefDraft.customBg && !prefDraft.customOwnBubble && !prefDraft.customOtherBubble;
-    }
   };
 }

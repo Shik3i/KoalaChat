@@ -29,7 +29,7 @@ test("Desktop OCR installs official language models and recognizes a selected im
     await page.locator("#password").fill(account + "-koalachat-lab");
     await page.locator("#login-form button[type=submit], #login-form button:not([type])").click();
     await page.locator("#open-settings").click();
-    await page.getByRole("button", { name: "Geräte", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.getByRole("button", { name: "Geräteidentität einrichten", exact: true }).click();
     const identity = page.locator("#identity-status");
     const password = page.getByLabel("Passwort zur Einrichtung");

@@ -136,7 +136,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
     await page.locator("#snippet-add").click();
     await expect(page.locator("#snippet-list")).toContainText("/gruss");
 
-    await page.locator('[data-settings-page="profiles"]').click();
+    await page.locator('[data-settings-page="appearance"]').click();
     await page.locator("#theme-pack-import").setInputFiles({
       name: "custom.koalatheme.json",
       mimeType: "application/json",
@@ -154,7 +154,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
       })),
     });
     await expect(page.locator("#settings-status")).toContainText("Theme-Paket geladen");
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
 
     // Verify theme applied safely without lowering device verification security
     const themeState = await page.evaluate(() => ({

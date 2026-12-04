@@ -213,9 +213,9 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
 
     // The mock homeserver has no cross-signing, so use the app's documented opt-in for unverified devices.
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#pref-allow-unverified").check();
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await page.keyboard.press("Escape");
     await expect(page.locator("#settings")).not.toBeVisible();
     await page.locator(`#rooms [data-room-id="${plainRoom}"]`).click();
@@ -289,7 +289,7 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#call-microphone-level")).toBeVisible();
     await page.locator("#test-call-microphone").click();
     await expect(page.locator("#call-microphone-level")).toBeHidden();
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();
     await page.locator("#start-audio-call").click();
     await expect(page.locator("#call-panel")).toBeVisible();

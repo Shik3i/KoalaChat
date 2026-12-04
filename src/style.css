@@ -1867,3 +1867,28 @@ article.keyword-match {
 #composer.plaintext-active #send.send-outline:not(:disabled) { border-color: var(--danger); color: var(--danger); }
 #composer > .actions .icon-button, #composer-options > summary.icon-button { border-color: transparent; background: transparent; color: var(--muted); }
 #composer > .actions .icon-button:hover, #composer-options > summary.icon-button:hover { background: var(--hover); color: var(--ink); }
+
+/* ---------------------------------------------------------------------------------------------
+   Redesign 2026-12, task 7: settings as a full view with six pages; changes apply immediately. */
+.settings {
+  width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0;
+  border: 0; border-radius: 0; background: var(--page);
+}
+.settings > .dialog-head { height: 64px; padding: 0 24px; box-sizing: border-box; display: flex; align-items: center; background: var(--rail); }
+.settings > .dialog-head h2 { font-size: 18px; font-weight: 600; }
+.settings-layout { flex: 1; grid-template-columns: 260px minmax(0, 1fr); }
+#settings-nav { gap: 2px; padding: 16px 12px; }
+#settings-nav button { min-height: 36px; padding: 0 12px; border-radius: var(--radius-md); color: var(--muted); font-weight: 500; }
+#settings-nav button:hover { background: var(--hover); color: var(--ink); }
+#settings-nav button[aria-current="true"] { color: var(--accent-text); background: var(--selected); }
+#settings-search { margin-bottom: 8px; }
+.settings-pages { min-width: 0; min-height: 0; overflow-y: auto; }
+.settings-pages > .settings-content { max-width: 760px; margin: 0 auto; padding: 24px 32px; overflow: visible; }
+.settings-pages > .settings-content + .settings-content:not([hidden]) { border-top: 1px solid var(--line); }
+.settings-section-title { font-size: 16px; font-weight: 600; }
+.settings-footer { padding: 10px 24px; background: var(--rail); }
+.settings-autosave { color: var(--muted); font-size: 12px; }
+@media (max-width: 760px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-pages > .settings-content { padding: 16px; }
+}

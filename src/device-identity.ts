@@ -57,7 +57,7 @@ export function bindDeviceIdentity(connector: MatrixConnector) {
   cancel.onclick = () => endChallenge()?.reject(cancelled);
   dialog.addEventListener("close", () => endChallenge()?.reject(cancelled));
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-settings-page]")) {
-    if (button.dataset.settingsPage !== "devices") {
+    if (button.dataset.settingsPage !== "security") {
       button.addEventListener("click", () => endChallenge()?.reject(cancelled));
     }
   }

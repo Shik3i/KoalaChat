@@ -140,16 +140,15 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const dialog = rect("#settings");
-      const cancel = rect(".settings-footer form button");
       return {
         dialog: { top: dialog.top, bottom: dialog.bottom, width: dialog.width },
-        apply: rect("#settings-save"), cancel, head: rect("#settings > .dialog-head"), search: rect("#settings-search"),
+        close: rect("#settings-close"), footer: rect(".settings-footer"), head: rect("#settings > .dialog-head"), search: rect("#settings-search"),
         viewport: window.innerHeight,
         rangeAppearance: getComputedStyle(document.querySelector("#pref-call-volume")!).appearance,
       };
     });
     expect(geometry.dialog.bottom).toBeLessThanOrEqual(geometry.viewport + 0.5);
-    for (const control of [geometry.apply, geometry.cancel]) {
+    for (const control of [geometry.close, geometry.footer]) {
       expect(control.top).toBeGreaterThanOrEqual(geometry.dialog.top);
       expect(control.bottom).toBeLessThanOrEqual(geometry.dialog.bottom + 0.5);
     }
@@ -196,7 +195,7 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
     await expect(page.locator("#shortcut-palette")).toBeHidden();
     await page.locator("#shortcut-options > summary").click();
     await page.locator("#shortcut-palette").press("Control+Shift+P");
-    await page.locator("#settings-save").click();
+    await page.locator("#settings-close").click();
     await expect(page.locator("#settings-title")).toBeHidden();
     await page.keyboard.press("Control+Shift+P");
     await expect(page.locator("#command-palette")).toBeVisible();
@@ -592,7 +591,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
 
     // 8. Settings diagnostics + media cache + keyboard shortcuts reference
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Bedienung", exact: true }).click();
+    await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
     await expect(page.locator("#settings-behavior")).toContainText("Tastenkürzel-Übersicht");
     await page.locator("#behavior-advanced > summary").click();
     await page.locator('[data-notification-profile="focus"]').click();
@@ -605,7 +604,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#pref-quiet-hours")).toBeChecked();
     await page.locator("#clear-media-cache").click();
     await expect(page.locator("#settings-status")).toContainText("Medien-Cache geleert.");
-    await page.getByRole("button", { name: "Sicherheit", exact: true }).click();
+    await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#copy-diagnostics").click();
     await expect(page.locator("#settings-status")).toContainText("Diagnosebericht kopiert.");
 

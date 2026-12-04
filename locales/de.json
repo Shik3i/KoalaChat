@@ -1046,7 +1046,17 @@
     "removeProfile": "Lokale Profildaten entfernen",
     "confirmRemoveProfile": "Lokale Profildaten dieses Geräts löschen und abmelden? Entwürfe, gespeicherte Verläufe und lokale Raumschlüssel werden gelöscht.",
     "removeProfileFailed": "Profildaten konnten nicht entfernt werden. Verbindung und lokalen Speicher prüfen.",
-    "localSessionRemoveFailed": "Die lokale Sitzung konnte nicht entfernt werden."
+    "localSessionRemoveFailed": "Die lokale Sitzung konnte nicht entfernt werden.",
+    "groups": {
+      "appearance": "Darstellung",
+      "behavior": "Benachrichtigungen",
+      "calls": "Sprache & Video",
+      "security": "Sicherheit & Geräte",
+      "account": "Konten",
+      "extensions": "Erweiterungen & KI"
+    },
+    "appliesImmediately": "Änderungen gelten sofort.",
+    "saved": "Gespeichert."
   },
   "devices": {
     "identityTitle": "Geräteidentität",

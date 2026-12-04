@@ -49,7 +49,7 @@ import { bindDeviceVerification, renderVerificationTemplate } from "./device-ver
 import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance } from "./settings";
+import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
@@ -692,8 +692,7 @@ async function open(session: Session) {
     currentDevice: () => session.deviceId,
     startVerification,
     openDeviceSettings: () => {
-      element("open-settings").click();
-      document.querySelector<HTMLButtonElement>('[data-settings-page="devices"]')!.click();
+      openSettingsAt("devices");
     },
     restoreStrict: async () => {
       state.preferences = { ...(state.preferences ?? defaultPreferences), allowUnverifiedDevices: false };
@@ -1036,8 +1035,7 @@ async function open(session: Session) {
     }
   };
   element("open-room-recovery").onclick = () => {
-    element<HTMLButtonElement>("open-settings").click();
-    app.querySelector<HTMLButtonElement>('[data-settings-page="recovery"]')!.click();
+    openSettingsAt("recovery");
   };
   element("unlock-plaintext").onclick = async () => {
     const room = selected;
