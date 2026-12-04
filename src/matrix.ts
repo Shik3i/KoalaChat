@@ -1,8 +1,8 @@
 import { matrixMentionIds } from "./mentions";
 import { collectInbox } from "./inbox";
 import {
-  AuthType, ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
-  MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
+  AuthType, ClientEvent, ConditionKind, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
+  MatrixEventEvent, MatrixError, Method, MsgType, Preset, PushRuleKind, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
@@ -306,7 +306,7 @@ export class MatrixConnector implements ChatProvider {
       roomChanged(room);
     });
     client.on(ClientEvent.AccountData, (event) => {
-      if (event.getType() === EventType.Direct) connector.roomSnapshots.clear();
+      if (event.getType() === EventType.Direct || event.getType() === EventType.PushRules) connector.roomSnapshots.clear();
       update();
     });
     client.on(RoomEvent.Name, roomChanged);
@@ -907,6 +907,10 @@ export class MatrixConnector implements ChatProvider {
           const failure = event.decryptionFailureReason;
           const senderName = room.getMember(sender)?.name;
           const missingKeys = event.isDecryptionFailure();
+          // The server's push rules decide whether this event notifies (room mutes and keyword rules set in other clients).
+          const pushActions = sender && sender !== this.account ? this.client.getPushActionsForEvent(event) : null;
+          const notify = pushActions ? pushActions.notify : undefined;
+          const highlight = pushActions?.tweaks?.highlight === true ? true : undefined;
           const canReply = evType === EventType.RoomMessage ? this.canReplyTo(event) : false;
           const canEdit = evType === EventType.RoomMessage && content.msgtype === MsgType.Text && this.canEdit(event);
           const canRemove = evType === EventType.RoomMessage ? this.canRemove(event) : false;
@@ -956,7 +960,7 @@ export class MatrixConnector implements ChatProvider {
             })) : undefined;
           const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, event.isEncrypted(), missingKeys, failure, canReply, canEdit, canRemove,
-            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt];
+            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
           const message: Message = {
@@ -970,6 +974,7 @@ export class MatrixConnector implements ChatProvider {
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
             replyTo, threadRootId: event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
             edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
+            ...(notify === false ? { notify } : {}), ...(highlight ? { highlight } : {}),
           };
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
@@ -1101,6 +1106,7 @@ export class MatrixConnector implements ChatProvider {
           createdAt: room.currentState.getStateEvents(EventType.RoomCreate, "")?.getTs(),
           directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
+          pushMuted: this.roomPushMuted(room.roomId) || undefined,
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
           markedUnread: room.getAccountData(EventType.MarkedUnread)?.getContent().unread === true,
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
@@ -1241,6 +1247,25 @@ export class MatrixConnector implements ChatProvider {
 
   private canAcknowledge(event: MatrixEvent): boolean {
     return Boolean(event.getSender() && event.getSender() !== this.account && this.canReplyTo(event));
+  }
+
+  /** A room override rule without notify actions is how Element and other clients mute a room. */
+  private roomPushMuted(roomId: string): boolean {
+    const rule = this.client.pushRules?.global?.override?.find((item) => item.rule_id === roomId);
+    return Boolean(rule?.enabled && !rule.actions.some((action) => action === "notify"));
+  }
+
+  async setRoomMuted(roomId: string, muted: boolean): Promise<void> {
+    if (!this.ready) throw new Error(t("errors.roomCurrentlyUnavailable"));
+    if (muted) {
+      await this.client.addPushRule("global", PushRuleKind.Override, roomId, {
+        actions: [], conditions: [{ kind: ConditionKind.EventMatch, key: "room_id", pattern: roomId }],
+      });
+    } else if (this.client.pushRules?.global?.override?.some((item) => item.rule_id === roomId)) {
+      await this.client.deletePushRule("global", PushRuleKind.Override, roomId);
+    }
+    this.client.pushRules = await this.client.getPushRules();
+    this.roomSnapshots.delete(roomId);
   }
 
   async setMarkedUnread(roomId: string, unread: boolean): Promise<void> {

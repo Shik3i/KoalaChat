@@ -1097,10 +1097,18 @@ async function open(session: Session) {
     const room = selected;
     if (!room) return;
     const muted = new Set(state.mutedRooms ?? []);
-    if (muted.has(room.id)) muted.delete(room.id);
-    else muted.add(room.id);
+    const mute = !roomMuted(room);
+    if (mute) muted.add(room.id);
+    else muted.delete(room.id);
     state.mutedRooms = Array.from(muted);
     await persist();
+    render();
+    // Stored as a server push rule too, so other devices and clients stay quiet (and phones get no push).
+    try {
+      await registry.connectorForRoom(room.id, room.accountId).setRoomMuted?.(room.id, mute);
+    } catch (error) {
+      console.warn("Room push rule could not be saved", error);
+    }
     render();
   };
   element<HTMLSelectElement>("room-notifications").onchange = async (event) => {
@@ -3467,7 +3475,7 @@ function renderCallPanel(fresh: boolean) {
     const quiet = callPreferences.quietHoursEnabled && isWithinQuietHours(
       now.getHours() * 60 + now.getMinutes(), callPreferences.quietHoursStart, callPreferences.quietHoursEnd);
     const rule = state.roomNotificationRules?.[call.roomId];
-    if (!appLocked && callPreferences.callRing && !quiet && !(state.mutedRooms ?? []).includes(call.roomId) &&
+    if (!appLocked && callPreferences.callRing && !quiet && !mutedRoomIds().includes(call.roomId) &&
         rule?.mode !== "off" && (rule?.mutedUntil ?? 0) <= now.getTime()) {
       void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100, true).catch(() => {});
     }
@@ -3812,9 +3820,17 @@ function openForwardMessagesDialog(sourceRoom: string, messages: Message[]) {
   dialog.showModal();
 }
 
+function roomMuted(room: Conversation): boolean {
+  return Boolean(room.pushMuted) || (state.mutedRooms ?? []).includes(room.id);
+}
+
+function mutedRoomIds(): string[] {
+  return [...new Set([...(state.mutedRooms ?? []), ...roomList.filter((room) => room.pushMuted).map((room) => room.id)])];
+}
+
 function updateNotifications(fresh: boolean) {
   notificationTracker.update(
-    fresh, roomList, state.mutedRooms ?? [], registry.readyAccounts(),
+    fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
   );
 }
@@ -3980,7 +3996,7 @@ function updateControls() {
   leave.textContent = room?.invited ? t("chat.declineInvite") : t("chat.leaveRoom");
   const mute = element<HTMLButtonElement>("mute-room");
   mute.hidden = !ownerReady || !room || room.invited;
-  mute.textContent = room && (state.mutedRooms ?? []).includes(room.id) ? t("chat.unmute") : t("chat.mute");
+  mute.textContent = room && roomMuted(room) ? t("chat.unmute") : t("chat.mute");
   const roomRule = room ? state.roomNotificationRules?.[room.id] : undefined;
   element("room-notifications-field").hidden = !room || room.invited;
   element("room-mute-field").hidden = !room || room.invited;
@@ -3989,7 +4005,7 @@ function updateControls() {
   const preferences = state.preferences ?? defaultPreferences;
   const quiet = preferences.quietHoursEnabled && isWithinQuietHours(
     now.getHours() * 60 + now.getMinutes(), preferences.quietHoursStart, preferences.quietHoursEnd);
-  const muted = room && (state.mutedRooms ?? []).includes(room.id);
+  const muted = room && roomMuted(room);
   const mode = quiet || muted ? "off" : roomNotificationMode(preferences.desktopNotifications, roomRule, now.getTime());
   element("room-notification-effective").textContent = t("chat.roomNotificationEffective", {
     mode: t(mode === "all" ? "settings.notifyAll" : mode === "mentions" ? "settings.notifyMentions" : "settings.notifyOff"),
