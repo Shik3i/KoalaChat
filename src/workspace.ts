@@ -230,6 +230,7 @@ export function renderWorkspaceTemplate(): string {
     </header>
     <div id="chat-empty" class="chat-empty">
       <div class="empty-icon">${icon("direct")}</div>
+      <button id="koala-pet" class="koala-pet" type="button" data-i18n-aria-label="koala.petLabel" data-i18n-title="koala.petLabel" aria-label="${t("koala.petLabel")}" title="${t("koala.petLabel")}"><span class="koala" data-koala="idle" aria-hidden="true"></span></button>
       <h2 data-i18n="chat.yourConversations">${t("chat.yourConversations")}</h2>
       <p data-i18n="chat.emptyStateHint">${t("chat.emptyStateHint")}</p>
       <button id="empty-compose" class="primary" type="button" data-i18n="chat.openConversation">${t("chat.openConversation")}</button>
@@ -248,6 +249,7 @@ export function renderWorkspaceTemplate(): string {
       <audio id="call-remote-audio" autoplay></audio>
       <div id="call-group-participants" class="call-group-participants" hidden></div>
       <div id="call-videos" class="call-videos" hidden>
+        <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span></div>
         <video id="call-remote-video" autoplay muted playsinline></video>
         <video id="call-local-video" autoplay muted playsinline></video>
       </div>

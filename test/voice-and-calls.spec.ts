@@ -215,6 +215,15 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
     await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#pref-allow-unverified").check();
+    // The koala pet in the empty chat view can be switched off under Appearance and comes back.
+    await page.locator('[data-settings-page="appearance"]').click();
+    await page.locator("#appearance-advanced summary").click();
+    await expect(page.locator("#pref-koala-pet")).toBeChecked();
+    await page.locator("#pref-koala-pet").uncheck();
+    await expect(page.locator("html")).toHaveAttribute("data-koala-pet", "false");
+    await expect(page.locator("#koala-pet")).toBeHidden();
+    await page.locator("#pref-koala-pet").check();
+    await expect(page.locator("html")).toHaveAttribute("data-koala-pet", "true");
     await page.locator("#settings-close").click();
     await page.keyboard.press("Escape");
     await expect(page.locator("#settings")).not.toBeVisible();
@@ -296,6 +305,11 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("html")).toHaveAttribute("data-test-call-microphone", "test-mic");
     await expect(page.locator("#call-remote-audio")).toHaveAttribute("data-test-call-speaker", "test-speaker");
     await expect(page.locator("#call-status-label")).toContainText("Klingelt");
+    // No picture in an audio call: the koala rings instead of an empty video element.
+    await expect(page.locator("#call-koala")).toBeVisible();
+    await expect(page.locator("#call-koala .koala")).toHaveAttribute("data-koala", "calling");
+    await expect(page.locator("#call-remote-video")).toBeHidden();
+    await page.locator("#call-panel").screenshot({ path: testInfo.outputPath("call-koala-calling.png") });
     await page.locator("#call-toggle-mic").click();
     await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon aktivieren");
     await expect.poll(() => encryptedSends.filter((s) => s.type === "m.room.encrypted").length).toBeGreaterThanOrEqual(2);

@@ -186,6 +186,7 @@ export function renderSettingsTemplate(): string {
             <input id="pref-bubble-radius" type="range" min="0" max="22" step="1" value="0">
           </label>
           <label class="setting-checkbox"><input id="pref-reduce-motion" type="checkbox"> <span data-i18n="settings.reduceMotion">${t("settings.reduceMotion")}</span></label>
+          <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox"> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
           <div class="accent-picker-row">
             <label class="setting-field"><span data-i18n="settings.bgColor">${t("settings.bgColor")}</span><input id="pref-custom-bg" type="color" value="#14151e"></label>
             <label class="setting-field"><span data-i18n="settings.ownBubbleColor">${t("settings.ownBubbleColor")}</span><input id="pref-custom-own-bubble" type="color" value="#2c284a"></label>
@@ -615,6 +616,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const wallpaperDim = $<HTMLInputElement>("#pref-wallpaper-dim");
   const bubbleRadius = $<HTMLInputElement>("#pref-bubble-radius");
   const reduceMotion = $<HTMLInputElement>("#pref-reduce-motion");
+  const koalaPet = $<HTMLInputElement>("#pref-koala-pet");
   const fontFamily = $<HTMLSelectElement>("#pref-font-family");
   const codeFont = $<HTMLSelectElement>("#pref-code-font");
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
@@ -929,6 +931,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     wallpaperDim.value = String(prefs.wallpaperDim);
     bubbleRadius.value = String(prefs.bubbleRadius);
     reduceMotion.checked = prefs.reduceMotion;
+    koalaPet.checked = prefs.koalaPet;
     fontFamily.value = prefs.fontFamily;
     codeFont.value = prefs.codeFont;
     customCssVars.value = prefs.customCssVars;
@@ -986,6 +989,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       wallpaperDim: Number(wallpaperDim.value),
       bubbleRadius: Number(bubbleRadius.value),
       reduceMotion: reduceMotion.checked,
+      koalaPet: koalaPet.checked,
       fontFamily: fontFamily.value,
       codeFont: codeFont.value,
       customCssVars: customCssVars.value,
@@ -1067,7 +1071,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
       readOnOpen, messageTtl,
-      chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion,
+      chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {

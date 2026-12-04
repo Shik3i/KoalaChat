@@ -46,3 +46,13 @@ Die Erweiterungsoberfläche (Einstellungen → Erweiterungen & KI) zeigt Karten 
 ## Bedienung und Bewegung
 
 Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).
+
+### Pixel-Koala
+
+Ein eigener animierter Pixel-Koala (32×32-Sprites, `public/koala/koala-sprites.png`, erzeugt von `scripts/build-koala-sprites.mjs`, Logik in `src/koala.ts`, Stile in `src/koala.css`) erscheint an drei Stellen:
+
+- **Startbildschirm:** winkender Koala in `index.html`, bis Login oder Arbeitsbereich gerendert sind. Er verzögert den Start nicht.
+- **Anrufe:** Ohne echtes Videobild zeigt das Anrufpanel den Koala statt eines leeren Videos: ausgehend klingelnd/verbindend (telefoniert), eingehend klingelnd (Telefon klingelt), verbunden (spricht), beendet (traurig). Gruppenkacheln ohne Video zeigen einen kleinen Koala. Echtes Kamerabild hat Vorrang. Grenze: Schaltet die Gegenseite ihre Kamera aus, sendet WebRTC schwarze Frames statt eines stummen Tracks; dann bleibt das Videobild stehen.
+- **Begleiter:** In der leeren Chatansicht lebt ein Koala, der blinzelt, nach einer Minute ohne Eingabe einschläft, bei Klick und neuen ungelesenen Nachrichten hüpft. Abschaltbar unter *Einstellungen → Darstellung → Erweitert* („Koala-Begleiter …“, Standard an).
+
+Bei „Animationen reduzieren“ (System oder App) bleibt jeder Koala beim ersten Frame stehen, und der Begleiter reagiert nicht. Nach Änderungen an den Sprites `node scripts/build-koala-sprites.mjs` ausführen und das PNG mit einchecken.

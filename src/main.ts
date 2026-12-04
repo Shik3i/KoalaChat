@@ -17,6 +17,7 @@ import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywor
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { dissolveMessage, replay, restoreMessage } from "./motion";
+import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, setKoalaState, type KoalaPet } from "./koala";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -277,7 +278,11 @@ function scheduleDraftWrite() {
   }, 180);
 }
 
+let koalaPet: KoalaPet | undefined;
+
 function showLogin(prefillServer = "", prefillUser = "") {
+  koalaPet?.dispose();
+  koalaPet = undefined;
   const preLoginSetting = detectPreLoginLanguageSetting();
   const locale = setLocale(preLoginSetting);
   void platform.configureDesktop?.({ locale });
@@ -532,6 +537,8 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  koalaPet?.dispose();
+  koalaPet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"));
   app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
@@ -3415,6 +3422,8 @@ function render() {
   }
   renderPinnedBar();
   renderCallPanel(fresh);
+  koalaPet?.setEnabled(state.preferences?.koalaPet !== false);
+  koalaPet?.noticeUnread(roomList.reduce((sum, room) => sum + (room.unread || 0), 0));
   renderOutboxBar();
   syncMultiSelectBar();
   if (fresh) void flushOutbox();
@@ -3454,6 +3463,7 @@ function renderCallPanel(fresh: boolean) {
   panel.hidden = !call;
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
+    element("call-koala").hidden = true;
     const remoteVid = element<HTMLVideoElement>("call-remote-video");
     const localVid = element<HTMLVideoElement>("call-local-video");
     remoteAudio.srcObject = null;
@@ -3497,7 +3507,6 @@ function renderCallPanel(fresh: boolean) {
   const localVid = element<HTMLVideoElement>("call-local-video");
   const directRemote = call.group ? null : streams.remote ?? null;
   if (remoteVid.srcObject !== directRemote) remoteVid.srcObject = directRemote;
-  remoteVid.hidden = Boolean(call.group);
   const participantsById = new Map(streams.group.map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) tile.remove();
@@ -3515,10 +3524,12 @@ function renderCallPanel(fresh: boolean) {
       video.srcObject = stream;
       const caption = document.createElement("figcaption");
       caption.textContent = userId;
-      tile.append(video, caption);
+      tile.append(video, createKoala("talking", "koala-small"), caption);
       participants.append(tile);
     }
-    tile.querySelector("video")!.hidden = !stream.getVideoTracks().some((track) => !track.muted);
+    const tileHasVideo = stream.getVideoTracks().some((track) => !track.muted);
+    tile.querySelector("video")!.hidden = !tileHasVideo;
+    tile.querySelector<HTMLElement>(".koala")!.hidden = tileHasVideo;
   }
   const outputId = callPreferences.callAudioOutput;
   remoteAudio.volume = callPreferences.callOutputVolume / 100;
@@ -3533,9 +3544,16 @@ function renderCallPanel(fresh: boolean) {
     if (remoteAudio.paused) void remoteAudio.play().catch(() => {});
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
-  const hasVideo = call.kind === "video" || call.screenSharing ||
-    Boolean(directRemote?.getVideoTracks().some((track) => !track.muted) || streams.local?.getVideoTracks().length);
-  element("call-videos").hidden = !hasVideo;
+  // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
+  const remoteHasVideo = !call.group && hasLiveVideo(directRemote);
+  const localHasVideo = Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
+  const showKoala = call.group ? participants.childElementCount === 0 : !remoteHasVideo;
+  remoteVid.hidden = !remoteHasVideo;
+  localVid.hidden = !localHasVideo;
+  const callKoala = element("call-koala");
+  callKoala.hidden = !showKoala;
+  setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));
+  element("call-videos").hidden = !(showKoala || remoteHasVideo || localHasVideo);
   const audioSelect = element<HTMLSelectElement>("call-audio-input");
   audioSelect.hidden = incomingRinging || call.phase === "ended";
   if (!audioSelect.hidden && lastAudioDevicesCallId !== call.callId) {
@@ -4723,6 +4741,7 @@ async function forgetSession() {
 }
 
 setLocale(detectPreLoginLanguageSetting());
+app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"));
 bindTooltips();
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>

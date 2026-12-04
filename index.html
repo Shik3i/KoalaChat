@@ -4,10 +4,16 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/png" href="/brand/icon.png">
+    <link rel="stylesheet" href="/src/koala.css">
     <title>KoalaChat</title>
   </head>
   <body>
-    <main id="app"></main>
+    <main id="app">
+      <div class="koala-splash" role="status" aria-label="KoalaChat">
+        <span class="koala koala-large" data-koala="wave" aria-hidden="true"></span>
+        <span aria-hidden="true">KoalaChat</span>
+      </div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -887,6 +887,7 @@
     "wallpaperDim": "Hintergrund-Abdunkelung (%)",
     "bubbleRadius": "Blasen-Rundung (px, 0 = Standard)",
     "reduceMotion": "Animationen reduzieren (Sanfter Modus)",
+    "koalaPet": "Koala-Begleiter in der leeren Chatansicht anzeigen",
     "bgColor": "Hintergrundfarbe",
     "ownBubbleColor": "Eigene Blase",
     "otherBubbleColor": "Fremde Blase",
@@ -1691,5 +1692,9 @@
     "noDevices": "Keine Geräte bekannt.",
     "devicesFailed": "Geräte konnten nicht geladen werden.",
     "openProfile": "Profil ansehen"
+  },
+  "koala": {
+    "petLabel": "Koala streicheln",
+    "loading": "KoalaChat startet …"
   }
 }
