@@ -203,6 +203,8 @@ export type ActiveCallState = {
   screenSharing: boolean;
   participants: string[];
   group?: boolean;
+  /** MatrixRTC call: the camera can be switched on in an audio call. */
+  rtc?: boolean;
   error?: string;
 };
 

@@ -1223,6 +1223,9 @@
     "tableVal2": "Wert 2"
   },
   "calls": {
+    "rtcNoPermission": "Du darfst in diesem Raum keinem Anruf beitreten. Ein Raumadmin muss Mitgliedern Anrufe erlauben.",
+    "rtcUnavailable": "Dein Homeserver bietet keinen MatrixRTC-Dienst (LiveKit) für Anrufe an.",
+    "rtcEncryptionError": "Ein Teil der Anrufmedien konnte nicht entschlüsselt werden.",
     "joinGroup": "Gruppenanruf beitreten",
     "startGroupAudio": "Gruppen-Sprachanruf starten",
     "startGroupVideo": "Gruppen-Videoanruf starten",

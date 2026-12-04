@@ -42,3 +42,4 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Redesign: offene Seiten](redesign-followup-2026-12-04.md) | 4. Dezember 2026 | Erweiterungen & KI als Karten, Darstellungsoptionen, „Dieses Gerät“, Personenseite |
 | [Audit vor Release 0.2.0](release-audit-2026-12-04.md) | 4. Dezember 2026 | Sicherheit, Edge Cases, Performance und Abhängigkeiten vor 0.2.0 |
 | [Härtung vor dem Produktivtest](hardening-2026-12-04.md) | 4. Dezember 2026 | OAuth/MAS, Anruf- und Verifizierungs-Interop mit Element, Schlüsselverteilung, Push-Regeln, Grenzen bei Element X |
+| [MatrixRTC-Anrufe](matrixrtc-2026-12-04.md) | 4. Dezember 2026 | Element-Call/Element-X-kompatible Anrufe über LiveKit mit Medien-E2EE, Netzwerkfreigaben, Labor und Interop-Nachweis |

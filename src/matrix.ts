@@ -214,7 +214,8 @@ export class MatrixConnector implements ChatProvider {
     private readonly platform?: Platform,
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
     private readonly cryptoDatabasePrefix?: string) {
-    this.calls = new MatrixCallManager(client, session.userId, onUpdate);
+    this.calls = new MatrixCallManager(client, session.userId, onUpdate,
+      platform?.rtcToken ? (request) => platform.rtcToken!(session.userId, request) : undefined);
   }
 
   static async open(session: Session, key: string, update: () => void, expired: () => void,
@@ -1164,6 +1165,8 @@ export class MatrixConnector implements ChatProvider {
     }
     return this.createEncrypted({
       name: name.trim(), invite,
+      // Every member may join MatrixRTC calls (Element Call, Element X), as Element sets it up.
+      power_level_content_override: { events: { [EventType.GroupCallMemberPrefix]: 0 } },
       initial_state: [{
         type: EventType.RoomHistoryVisibility, state_key: "", content: { history_visibility: HistoryVisibility.Joined },
       }],

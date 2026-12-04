@@ -95,8 +95,71 @@ services:
       interval: 3s
       timeout: 5s
       retries: 30
+  # Optional MatrixRTC lab (LiveKit SFU + JWT service, like Element Call deployments):
+  # docker compose --profile rtc up -d --wait synapse-rtc lk-jwt
+  init-rtc-data:
+    profiles: [rtc]
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    user: "0:0"
+    entrypoint: ["chown", "991:991", "/data"]
+    volumes:
+      - synapse-rtc-data:/data
+  synapse-rtc:
+    profiles: [rtc]
+    image: ghcr.io/element-hq/synapse:v1.166.0
+    environment:
+      SYNAPSE_CONFIG_PATH: /lab/homeserver-rtc.yaml
+    volumes:
+      - ./lab:/lab:ro
+      - synapse-rtc-data:/data
+    ports:
+      - "127.0.0.1:8028:8008"
+    depends_on:
+      init-rtc-data:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8008/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  # The JWT service checks OpenID tokens over federation (https, port 8448) at the server name.
+  rtc-federation:
+    profiles: [rtc]
+    image: caddy:2.10.2-alpine
+    command: ["caddy", "reverse-proxy", "--from", "koalachat-rtc.test:8448", "--to", "synapse-rtc:8008", "--internal-certs", "--disable-redirects"]
+    networks:
+      default:
+        aliases: [koalachat-rtc.test]
+  livekit:
+    profiles: [rtc]
+    image: livekit/livekit-server:v1.13.11
+    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+      # lk-jwt shares this network namespace so LIVEKIT_URL works for clients and the service.
+      - "127.0.0.1:8070:8080"
+  lk-jwt:
+    profiles: [rtc]
+    image: ghcr.io/element-hq/lk-jwt-service:0.4.1
+    network_mode: "service:livekit"
+    environment:
+      LIVEKIT_URL: ws://localhost:7880
+      LIVEKIT_KEY: devkey
+      LIVEKIT_SECRET: secret
+      LIVEKIT_FULL_ACCESS_HOMESERVERS: koalachat-rtc.test
+      LIVEKIT_INSECURE_SKIP_VERIFY_TLS: YES_I_KNOW_WHAT_I_AM_DOING
+    depends_on:
+      livekit:
+        condition: service_started
+      rtc-federation:
+        condition: service_started
+      synapse-rtc:
+        condition: service_healthy
 volumes:
   synapse-data:
   synapse-mas-data:
   mas-db:
   mas-keys:
+  synapse-rtc-data:

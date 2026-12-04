@@ -1223,6 +1223,9 @@
     "tableVal2": "Value 2"
   },
   "calls": {
+    "rtcNoPermission": "You may not join calls in this room. A room admin has to allow calls for members.",
+    "rtcUnavailable": "Your homeserver offers no MatrixRTC service (LiveKit) for calls.",
+    "rtcEncryptionError": "Some call media could not be decrypted.",
     "joinGroup": "Join group call",
     "startGroupAudio": "Start group voice call",
     "startGroupVideo": "Start group video call",

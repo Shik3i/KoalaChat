@@ -3488,7 +3488,7 @@ function renderCallPanel(fresh: boolean) {
   element("call-hangup").hidden = incomingRinging || call.phase === "ended";
   element("call-toggle-mic").hidden = incomingRinging || call.phase === "ended";
   element("call-toggle-mic").textContent = call.mutedAudio ? t("calls.micUnmute") : t("calls.micMute");
-  element("call-toggle-cam").hidden = incomingRinging || call.phase === "ended" || (call.kind !== "video" && !call.screenSharing);
+  element("call-toggle-cam").hidden = incomingRinging || call.phase === "ended" || (call.kind !== "video" && !call.screenSharing && !call.rtc);
   element("call-toggle-cam").textContent = call.mutedVideo ? t("calls.camOn") : t("calls.camOff");
   element("call-toggle-screen").hidden = incomingRinging || call.phase === "ended";
   element("call-toggle-screen").textContent = call.screenSharing ? t("calls.screenStop") : t("calls.screenShare");

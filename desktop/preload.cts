@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   removeExtraSession: (userId: string) => ipcRenderer.invoke("session:remove-extra", userId),
   refreshSession: (userId: string) => ipcRenderer.invoke("session:refresh", userId),
   revokeSession: (userId: string) => ipcRenderer.invoke("session:revoke", userId),
+  rtcToken: (userId: string, request: unknown) => ipcRenderer.invoke("rtc:token", userId, request),
   openAccountPage: (userId: string, action: string, deviceId?: string) =>
     ipcRenderer.invoke("session:account-url", userId, action, deviceId),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
