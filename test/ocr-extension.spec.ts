@@ -95,7 +95,7 @@ test("Desktop OCR installs official language models and recognizes a selected im
     });
     await page.getByRole("button", { name: "Wartende Dateien senden" }).click();
     await expect(page.locator("#attachment-queue li").filter({ hasText: "ocr-fixture.png" })).toContainText("Vom Server angenommen");
-    await page.getByRole("button", { name: "Öffnen: ocr-fixture.png", exact: true }).click();
+    await page.getByRole("button", { name: "Bild öffnen: ocr-fixture.png", exact: true }).click();
     await page.locator("#attachment-ocr").click();
     await expect(page.locator("#attachment-text")).toHaveText("KoalaChat reads this text");
     await expect(page.locator("#attachment-copy")).toBeVisible();

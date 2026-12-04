@@ -472,7 +472,6 @@
     "checklistFallbackTitle": "Checklist",
     "checklistEmptyError": "At least one checklist item is required.",
     "openOsm": "Open on OpenStreetMap",
-    "previewPrefix": "Preview: {name}",
     "openAttachmentPrefix": "Open: {name}",
     "saveAudioPrefix": "Save: {name}",
     "playAudio": "Play",
@@ -518,7 +517,8 @@
     "stateRead": "Read",
     "stateSending": "Sending …",
     "notSent": "Not sent",
-    "resend": "Send again"
+    "resend": "Send again",
+    "openImage": "Open image: {name}"
   },
   "panels": {
     "membersTitle": "Members & room",

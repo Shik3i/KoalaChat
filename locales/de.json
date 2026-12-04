@@ -472,7 +472,6 @@
     "checklistFallbackTitle": "Checkliste",
     "checklistEmptyError": "Mindestens ein Listenpunkt erforderlich.",
     "openOsm": "Auf OpenStreetMap öffnen",
-    "previewPrefix": "Vorschau: {name}",
     "openAttachmentPrefix": "Öffnen: {name}",
     "saveAudioPrefix": "Speichern: {name}",
     "playAudio": "Abspielen",
@@ -518,7 +517,8 @@
     "stateRead": "Gelesen",
     "stateSending": "Wird gesendet …",
     "notSent": "Nicht gesendet",
-    "resend": "Erneut senden"
+    "resend": "Erneut senden",
+    "openImage": "Bild öffnen: {name}"
   },
   "panels": {
     "membersTitle": "Mitglieder & Raum",
