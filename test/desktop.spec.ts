@@ -89,7 +89,6 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   let image: Buffer | undefined;
   let mediaUploads = 0;
   let previewId: string | undefined;
-  let failPreviewRead = false;
   let damagePreview = false;
   let transportWrites = 0;
   let disconnected = false;
@@ -259,12 +258,6 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
           return;
         }
         uploadInspected = true;
-      }
-      if (failPreviewRead && previewId && request.method === "GET" && url.pathname.endsWith("/download/koalachat.test/" + previewId)) {
-        response.writeHead(502, {
-          "content-type": "application/json", "access-control-allow-origin": "*",
-        }).end(JSON.stringify({ errcode: "M_UNKNOWN", error: "Injected preview download fault" }));
-        return;
       }
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) {
@@ -777,31 +770,24 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(fileRow("beleg.bin")).toContainText("Wartet");
       await expect(fileRow("bild.png")).toContainText("Wartet");
       await expect(fileRow("erstes.png")).toContainText("Wartet");
+      // Alice's thumbnail download arrives altered: it must fail the integrity check and not show.
+      damagePreview = true;
       await bob.page.getByRole("button", { name: "Wartende Dateien senden" }).click();
       await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
       await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
       await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
-      const openImage = alice.page.getByRole("button", { name: "Öffnen: bild.png" });
+      // Images show as a thumbnail only: no caption, no extra open button; a click opens the original.
+      const openImage = alice.page.getByRole("button", { name: "Bild öffnen: bild.png", exact: true });
       await expect(openImage).toHaveCount(1);
       expect(previewId).toBeTruthy();
-      const preview = alice.page.getByRole("button", { name: "Vorschau: bild.png", exact: true });
+      await expect(openImage).not.toHaveClass(/has-thumbnail/u);
+      await expect(openImage.locator(".inline-image-label")).toHaveText("bild.png");
+      await expect(alice.page.getByRole("button", { name: "Öffnen: bild.png", exact: true })).toHaveCount(0);
+      damagePreview = false;
       const imageElement = alice.page.locator("#attachment-image");
-      failPreviewRead = true;
-      await preview.click();
-      await expect(alice.page.locator("#attachment-status")).toHaveText("Vorschau konnte nicht geladen werden.");
-      await alice.page.getByRole("button", { name: "Original öffnen", exact: true }).click();
+      await openImage.click();
       await expect(alice.page.getByRole("img", { name: "bild.png" })).toBeVisible();
       expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(640);
-      await alice.page.getByRole("button", { name: "Schließen" }).click();
-      failPreviewRead = false;
-      damagePreview = true;
-      await preview.click();
-      await expect(alice.page.locator("#attachment-status")).toHaveText("Die Datei konnte nicht entschlüsselt werden.");
-      await alice.page.getByRole("button", { name: "Schließen" }).click();
-      damagePreview = false;
-      await preview.click();
-      await expect(alice.page.getByRole("img", { name: "bild.png – Vorschau" })).toBeVisible();
-      expect(await imageElement.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
       await alice.page.getByRole("button", { name: "Schließen" }).click();
 
       await close(bob.running);
@@ -814,7 +800,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(fileRow("erstes.png")).toContainText("Vom Server angenommen");
       expect(mediaUploads).toBe(6);
       await expect(openImage).toHaveCount(1);
-      await expect(alice.page.getByRole("button", { name: "Öffnen: erstes.png" })).toHaveCount(1);
+      await expect(alice.page.getByRole("button", { name: "Bild öffnen: erstes.png", exact: true })).toHaveCount(1);
+      await expect(alice.page.getByRole("button", { name: "Bild öffnen: erstes.png", exact: true })).toHaveClass(/has-thumbnail/u);
       const openFile = alice.page.getByRole("button", { name: "Öffnen: beleg.bin" });
       await expect(openFile).toHaveCount(1);
       await openFile.click();
@@ -1121,6 +1108,9 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Einstellungen", exact: true }).click();
       await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByRole("button", { name: "Von diesem Gerät abmelden", exact: true }).click();
+      // Bob has encrypted rooms but no key backup: signing out says what is lost.
+      await expect(bob.page.locator("#confirm-dialog-message")).toContainText("nicht vollständig gesichert");
+      await expect(bob.page.locator("#confirm-dialog [data-confirm-accept]")).toHaveText("Trotzdem abmelden");
       await answerConfirm(bob.page, true);
       await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
       expect(browserLogouts).toBe(1);
@@ -1402,7 +1392,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.page.getByRole("button", { name: "Anhänge auswählen", exact: true }).click();
       await (await chooser).setFiles({ name: "sicherung.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await alice.page.getByRole("button", { name: "Datei senden", exact: true }).click();
-      await expect(alice.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true })).toBeVisible();
+      await expect(alice.page.getByRole("button", { name: "Bild öffnen: sicherung.png", exact: true })).toBeVisible();
       await expect.poll(async () => Object.keys((await backup("keys?version=" + encodeURIComponent(version)))
         .rooms?.[room!]?.sessions ?? {}).length).toBeGreaterThan(0);
 
@@ -1422,7 +1412,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(recoveryStatus(restored.page)).toHaveText(/^Identität wiederhergestellt\. [1-9][0-9]* von [1-9][0-9]* Raumschlüsseln importiert\.$/);
       await restored.page.locator("#settings-close").click();
       await expect(received).toBeVisible();
-      await restored.page.getByRole("button", { name: "Öffnen: sicherung.png", exact: true }).click();
+      await restored.page.getByRole("button", { name: "Bild öffnen: sicherung.png", exact: true }).click();
       await expect(restored.page.getByRole("img", { name: "sicherung.png", exact: true })).toBeVisible();
       expect((await backup("version")).version).toBe(version);
       await close(restored.running);

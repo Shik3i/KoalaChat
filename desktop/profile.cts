@@ -4,6 +4,7 @@ import { BlockList, isIP } from "node:net";
 import { get as httpsGet } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
+import { discoverOAuth, oauthUrl, type OAuthSessionInfo } from "./oauth.cjs";
 
 export type Session = {
   baseUrl: string;
@@ -11,7 +12,25 @@ export type Session = {
   deviceId: string;
   accessToken: string;
   storagePassword: string;
+  /** OAuth 2.0 sessions (MAS). The refresh token stays in the main process. */
+  refreshToken?: string;
+  expiresAt?: number;
+  oauth?: OAuthSessionInfo;
 };
+
+/** What the renderer may see: no refresh token, no client details. */
+export type PublicSession = Omit<Session, "refreshToken" | "oauth"> & {
+  refreshable?: true; accountUrl?: string;
+};
+
+export function publicSession(session: Session): PublicSession {
+  const { refreshToken, oauth, ...rest } = session;
+  return {
+    ...rest,
+    ...(oauth && refreshToken ? { refreshable: true as const } : {}),
+    ...(oauth?.accountUrl ? { accountUrl: oauth.accountUrl } : {}),
+  };
+}
 
 const nonPublicIpv4 = new BlockList();
 const nonPublicIpv6 = new BlockList();
@@ -56,7 +75,25 @@ export function parseSession(text: string): Session {
     (key) => typeof session[key] === "string" && session[key].length > 0 && session[key].length <= 8192,
   ) || !/^@[^\s:]+:[^\s]+$/u.test(session.userId)) throw new Error("Invalid Matrix session");
   homeserver(session.baseUrl);
-  return session;
+  const parsed: Session = {
+    baseUrl: session.baseUrl, userId: session.userId, deviceId: session.deviceId,
+    accessToken: session.accessToken, storagePassword: session.storagePassword,
+  };
+  if (session.oauth !== undefined) {
+    const info = session.oauth;
+    if (!info || typeof info !== "object" || typeof info.clientId !== "string" || !info.clientId ||
+        info.clientId.length > 512) throw new Error("Invalid Matrix session");
+    parsed.oauth = { issuer: oauthUrl(info.issuer), clientId: info.clientId, tokenEndpoint: oauthUrl(info.tokenEndpoint) };
+    if (info.revocationEndpoint !== undefined) parsed.oauth.revocationEndpoint = oauthUrl(info.revocationEndpoint);
+    if (info.accountUrl !== undefined) parsed.oauth.accountUrl = oauthUrl(info.accountUrl);
+  }
+  if (session.refreshToken !== undefined) {
+    if (typeof session.refreshToken !== "string" || !session.refreshToken || session.refreshToken.length > 8192 ||
+        !parsed.oauth) throw new Error("Invalid Matrix session");
+    parsed.refreshToken = session.refreshToken;
+  }
+  if (typeof session.expiresAt === "number" && Number.isFinite(session.expiresAt)) parsed.expiresAt = session.expiresAt;
+  return parsed;
 }
 
 export function profileKeys({ baseUrl, userId, deviceId }: Session) {
@@ -180,15 +217,27 @@ export async function login(server: unknown, user: unknown, password: unknown): 
   }));
 }
 
-export async function discoverLoginFlows(server: unknown): Promise<{ baseUrl: string; password: boolean; sso: boolean }> {
+export type LoginFlows = { baseUrl: string; password: boolean; sso: boolean; oauth: boolean };
+
+/**
+ * Servers that delegate auth to an OAuth 2.0 server (MAS, e.g. matrix.org) are signed in
+ * natively over OAuth; `/login` may then be missing or only offer the compatibility layer.
+ */
+export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
   const baseUrl = await resolveHomeserver(homeserver(server));
-  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
-    redirect: "error", signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error("Failed to query login flows");
-  const data = await response.json() as { flows?: Array<{ type?: unknown }> };
-  const types = new Set((data.flows ?? []).map((f) => String(f?.type ?? "")));
-  return { baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso") };
+  const [oauth, response] = await Promise.all([
+    discoverOAuth(baseUrl),
+    fetch(baseUrl + "/_matrix/client/v3/login", { redirect: "error", signal: AbortSignal.timeout(10_000) })
+      .catch(() => undefined),
+  ]);
+  let types = new Set<string>();
+  if (response?.ok) {
+    const data = await response.json().catch(() => ({})) as { flows?: Array<{ type?: unknown }> };
+    types = new Set((data.flows ?? []).map((f) => String(f?.type ?? "")));
+  } else if (!oauth) {
+    throw new Error("Failed to query login flows");
+  }
+  return { baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso"), oauth: Boolean(oauth) };
 }
 
 export async function loginWithToken(baseUrl: string, loginToken: string): Promise<Session> {

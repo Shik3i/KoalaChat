@@ -367,10 +367,10 @@ async function checkDirectMessaging(primary, peer) {
   await primary.page.getByRole("button", { name: "Datei senden", exact: true }).click();
   await expect(primary.page.locator("#attachment-queue li").filter({ hasText: pngName })).toContainText("Vom Server angenommen", { timeout: 30_000 });
 
-  await peer.page.getByRole("button", { name: `Vorschau: ${pngName}`, exact: true }).click();
-  await expect(peer.page.locator("#attachment-image")).toBeVisible({ timeout: 30_000 });
-  expect(await peer.page.locator("#attachment-image").evaluate((img) => img.naturalWidth)).toBe(320);
-  await peer.page.getByRole("button", { name: "Original öffnen", exact: true }).click();
+  const thumbnail = peer.page.getByRole("button", { name: `Bild öffnen: ${pngName}`, exact: true });
+  await expect(thumbnail).toHaveClass(/has-thumbnail/u, { timeout: 30_000 });
+  expect(await thumbnail.locator("img").evaluate((img) => img.naturalWidth)).toBe(320);
+  await thumbnail.click();
   await expect(peer.page.getByRole("img", { name: pngName, exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await peer.page.locator("#attachment-image").evaluate((img) => img.naturalWidth)).toBe(480);
   await peer.page.getByRole("button", { name: "Schließen", exact: true }).click();
@@ -431,9 +431,8 @@ async function checkDirectMessaging(primary, peer) {
     console.log("   Live audio call passed.");
     await checkDirectCall(peer, primary, "video");
     console.log("   Live video call passed.");
-    await peer.page.locator('[data-view="recent"]').click();
-    await peer.page.locator("#activity-more > summary").click();
-    await peer.page.locator('[data-activity="inbox"]').click();
+    await peer.page.locator('[data-chip="unread"]').click();
+    await peer.page.locator('#chip-subviews [data-subview="inbox"]').click();
     const missed = peer.page.locator(".inbox-row").filter({ hasText: "Verpasster Anruf" });
     const before = await missed.count();
     await primary.page.locator("#start-audio-call").click();
@@ -441,7 +440,7 @@ async function checkDirectMessaging(primary, peer) {
     await primary.page.locator("#call-hangup").click();
     await expect(peer.page.locator("#call-panel")).toBeHidden({ timeout: 15_000 });
     await expect(missed).toHaveCount(before + 1, { timeout: 15_000 });
-    await peer.page.locator('[data-activity="all"]').click();
+    await peer.page.locator('[data-chip="all"]').click();
     console.log("   Missed call appeared in the live inbox.");
   }
 }
@@ -472,12 +471,17 @@ try {
     await primary.page.getByLabel("Matrix-IDs, durch Komma getrennt")
       .fill([peer.userId, groupOne.userId, groupTwo.userId].join(", "));
     await primary.page.getByRole("button", { name: "Gruppe erstellen", exact: true }).click();
-    await expect(primary.page.locator("#room-title")).toHaveText(groupName, { timeout: 30_000 });
+    try {
+      await expect(primary.page.locator("#room-title")).toHaveText(groupName, { timeout: 30_000 });
+    } catch (error) {
+      console.error("Group creation status:", await primary.page.locator("#create-status").textContent().catch(() => ""));
+      await primary.page.screenshot({ path: join(profilesRoot, "group-create-failure.png") }).catch(() => {});
+      throw error;
+    }
     createdGroupId = (await primary.page.locator("#rooms [aria-current='true']").getAttribute("data-room-id")) ?? "";
 
     for (const member of [peer, groupOne, groupTwo]) {
-      await member.page.getByRole("navigation", { name: "Chatnavigation" }).getByRole("button", { name: "Zuletzt", exact: true }).click();
-      await member.page.getByRole("button", { name: "Einladungen", exact: true }).click();
+      await member.page.locator('[data-chip="invites"]').click();
       const inviteRow = member.page.locator(`#rooms [data-room-id="${createdGroupId}"]`);
       await expect(inviteRow).toBeVisible({ timeout: 30_000 });
       await inviteRow.click();

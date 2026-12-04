@@ -77,7 +77,10 @@
     "deactivated": "Dieses Konto wurde vom Server deaktiviert.",
     "unreachable": "Der Server ist nicht erreichbar. Adresse und Internetverbindung prüfen.",
     "notMatrix": "Unter dieser Adresse läuft kein Matrix-Server.",
-    "invalidServer": "Bitte eine gültige Serveradresse eingeben, z. B. matrix.org."
+    "invalidServer": "Bitte eine gültige Serveradresse eingeben, z. B. matrix.org.",
+    "oauth": "Weiter mit {host}",
+    "oauthHint": "Die Anmeldung läuft auf der Seite des Servers im Browser.",
+    "oauthStarted": "Anmeldeseite im Browser geöffnet …"
   },
   "sidebar": {
     "inbox": "Eingang",
@@ -216,6 +219,7 @@
     "groupInviteesPlaceholder": "@name:server, @name:server",
     "createGroup": "Gruppe erstellen",
     "createGroupError": "Gruppe konnte nicht erstellt werden. Gruppenname, Matrix-IDs und Verbindung prüfen.",
+    "createGroupRateLimited": "Der Server lässt gerade keine weiteren Räume zu. Bitte in einigen Minuten erneut versuchen.",
     "joinAliasOrId": "Raum-Alias oder ID",
     "joinTargetPlaceholder": "#raum:server oder !id:server",
     "join": "Beitreten",
@@ -469,7 +473,6 @@
     "checklistFallbackTitle": "Checkliste",
     "checklistEmptyError": "Mindestens ein Listenpunkt erforderlich.",
     "openOsm": "Auf OpenStreetMap öffnen",
-    "previewPrefix": "Vorschau: {name}",
     "openAttachmentPrefix": "Öffnen: {name}",
     "saveAudioPrefix": "Speichern: {name}",
     "playAudio": "Abspielen",
@@ -515,7 +518,8 @@
     "stateRead": "Gelesen",
     "stateSending": "Wird gesendet …",
     "notSent": "Nicht gesendet",
-    "resend": "Erneut senden"
+    "resend": "Erneut senden",
+    "openImage": "Bild öffnen: {name}"
   },
   "panels": {
     "membersTitle": "Mitglieder & Raum",
@@ -1067,7 +1071,9 @@
     "thisDeviceChecking": "Wird geprüft …",
     "thisDeviceVerified": "Bestätigt",
     "thisDeviceUnverified": "Nicht bestätigt",
-    "thisDeviceId": "Geräte-ID {id}"
+    "thisDeviceId": "Geräte-ID {id}",
+    "logoutKeysAtRisk": "Achtung: Deine Raumschlüssel sind nicht vollständig gesichert. Nach dem Abmelden kannst du ältere verschlüsselte Nachrichten nur noch über ein anderes angemeldetes Gerät lesen. Richte vorher unter „Sicherheit & Geräte“ die Wiederherstellung ein.",
+    "logoutAnyway": "Trotzdem abmelden"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -1108,7 +1114,8 @@
     "revoked": "Sitzung widerrufen.",
     "wrongPassword": "Bestätigung fehlgeschlagen. Passwort prüfen.",
     "passwordRequired": "Der Homeserver verlangt dein Passwort.",
-    "revokeFailed": "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen."
+    "revokeFailed": "Sitzung konnte nicht widerrufen werden. Verbindung oder Anmeldemethode prüfen.",
+    "revokeInBrowser": "Die Kontoseite des Servers ist im Browser geöffnet. Bestätige dort das Abmelden und aktualisiere danach die Liste."
   },
   "verification": {
     "title": "Gerät verifizieren",

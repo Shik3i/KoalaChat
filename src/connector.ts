@@ -50,6 +50,10 @@ export type Message = {
   html?: string;
   encrypted?: boolean;
   missingKeys?: boolean;
+  /** false when the server's push rules say this event does not notify. */
+  notify?: boolean;
+  /** The push rules marked this event as a mention or keyword hit. */
+  highlight?: boolean;
   trustIssue?: "recipient" | "sender" | "unknown-sender" | "identity";
   replyTo?: string;
   threadRootId?: string;
@@ -100,6 +104,8 @@ export type Conversation = {
   updatedAt: number;
   unread: number;
   markedUnread?: boolean;
+  /** Muted by a server push rule (also from other clients). */
+  pushMuted?: boolean;
   canSend: boolean;
   unencrypted?: boolean;
   unsupportedEncryption?: boolean;
@@ -212,6 +218,7 @@ export interface Connector {
   leave(room: string): Promise<void>;
   setFavorite(room: string, favorite: boolean): Promise<void>;
   setMarkedUnread(room: string, unread: boolean): Promise<void>;
+  setRoomMuted?(room: string, muted: boolean): Promise<void>;
   loadOlder(room: string): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   saveReadPosition(room: string, event: string): Promise<void>;

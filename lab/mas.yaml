@@ -1,0 +1,28 @@
+# Lab overlay for MAS. Listeners, keys and password schemes come from the config generated
+# into the mas-keys volume at start; lists in this file would be appended, not replaced.
+http:
+  public_base: http://localhost:8090/
+  issuer: http://localhost:8090/
+database:
+  uri: postgresql://mas:mas-lab@mas-db/mas
+email:
+  from: '"KoalaChat Lab" <lab@localhost>'
+  reply_to: '"KoalaChat Lab" <lab@localhost>'
+  transport: blackhole
+passwords:
+  enabled: true
+  minimum_complexity: 0
+matrix:
+  kind: synapse
+  homeserver: koalachat-mas.test
+  secret: koalachat-local-lab-mas-only
+  endpoint: http://synapse-mas:8008/
+policy:
+  data:
+    client_registration:
+      allow_insecure_uris: true
+      allow_host_mismatch: true
+      allow_missing_client_uri: true
+# Short-lived access tokens so the lab exercises refresh within a test run (default 300 s).
+experimental:
+  access_token_ttl: 75

@@ -111,6 +111,10 @@ export function bindDeviceSettings(connector: MatrixConnector, currentDevice: st
           refreshButton.focus();
           return;
         }
+        if ("external" in result) {
+          status.textContent = t("devices.revokeInBrowser");
+          return;
+        }
         session = result.session;
         form.hidden = false;
         status.textContent = authentication ? t("devices.wrongPassword") : t("devices.passwordRequired");

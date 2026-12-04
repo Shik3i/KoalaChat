@@ -244,7 +244,9 @@ export function createMessageArticle(
       const preview = document.createElement("button");
       preview.type = "button";
       preview.className = "inline-image-card";
-      preview.setAttribute("aria-label", t("timeline.previewPrefix", { name: attachment.name }));
+      // Like every chat app: the thumbnail is the message, a click opens the full image.
+      preview.setAttribute("aria-label", t("timeline.openImage", { name: attachment.name }));
+      preview.title = attachment.name;
       preview.disabled = !connector.ready;
       const box = document.createElement("span");
       box.className = "inline-preview-box";
@@ -253,7 +255,8 @@ export function createMessageArticle(
       img.alt = "";
       const label = document.createElement("span");
       label.className = "inline-image-label";
-      label.textContent = t("timeline.previewPrefix", { name: attachment.name });
+      // Only when no thumbnail is shown (not loaded yet, auto-load off, or failed).
+      label.textContent = attachment.name;
       const cacheKey = `preview:${room}:${message.id}`;
       const cachedUrl = getCachedMediaUrl(cacheKey);
       const pw = attachment.previewWidth ?? attachment.width;
@@ -268,6 +271,7 @@ export function createMessageArticle(
         img.src = cachedUrl;
         img.hidden = false;
         box.hidden = false;
+        label.hidden = true;
       } else {
         img.hidden = true;
         box.hidden = !(shouldAutoLoad && pw && ph);
@@ -284,17 +288,21 @@ export function createMessageArticle(
             img.onload = () => {
               img.hidden = false;
               box.hidden = false;
+              label.hidden = true;
+              preview.classList.add("has-thumbnail");
             };
             img.onerror = () => {
               box.hidden = true;
+              label.hidden = false;
             };
             img.src = objectUrl;
           });
         }
       }
+      if (cachedUrl) preview.classList.add("has-thumbnail");
       box.append(img);
       preview.append(box, label);
-      preview.onclick = () => void context.showAttachment(room, message, "preview");
+      preview.onclick = () => void context.showAttachment(room, message);
       attachmentsRow.append(preview);
     }
     if (attachment.audioType) {
@@ -388,7 +396,7 @@ export function createMessageArticle(
       card.append(playVidBtn, videoEl);
       attachmentsRow.append(card);
     }
-    if (!attachment.audioType) {
+    if (!attachment.audioType && !attachment.previewType) {
       const open = document.createElement("button");
       open.type = "button";
       open.className = "attachment-open";

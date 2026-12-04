@@ -104,9 +104,10 @@ export class NotificationTracker {
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
         if (locked || mode === "off" || quiet || document.hasFocus() || room.invited ||
-            accounts.has(message.sender) || message.missingKeys) continue;
+            accounts.has(message.sender) || message.missingKeys ||
+            message.notify === false) continue;
         if (mode === "mentions") {
-          const mentioned = Array.from(accounts).some((id) => message.body.includes(id)) ||
+          const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
             shortAccounts.some((short) => message.body.includes(short));
           if (!mentioned) continue;
         }

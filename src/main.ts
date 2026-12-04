@@ -50,7 +50,7 @@ import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
 import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
@@ -295,7 +295,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       <form id="login-form" novalidate>
         <label><span data-i18n="login.homeserver">${t("login.homeserver")}</span><input id="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="off" aria-describedby="server-check" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${t("login.homeserverPlaceholder")}" required></label>
         <p id="server-check" class="field-hint" aria-live="polite" data-state="idle">${t("login.serverHint")}</p>
-        <label><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
+        <label id="user-field"><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
         <label id="password-field"><span data-i18n="login.password">${t("login.password")}</span><input id="password" type="password" autocomplete="current-password" aria-describedby="caps-hint" required></label>
         <p id="caps-hint" class="field-hint" data-state="warn" hidden>${t("login.capsLock")}</p>
         <label><span data-i18n="login.language">${t("login.language")}</span><select id="login-language">${langOptions}</select></label>
@@ -309,6 +309,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const userInput = element<HTMLInputElement>("user");
   const passwordInput = element<HTMLInputElement>("password");
   const passwordField = element("password-field");
+  const userField = element("user-field");
   const passwordButton = element<HTMLButtonElement>("password-login");
   const serverCheck = element("server-check");
   const loginStatus = element("login-status");
@@ -325,13 +326,22 @@ function showLogin(prefillServer = "", prefillUser = "") {
       : state.kind === "paused" ? t("login.serverPaused", { seconds: state.seconds })
       : hostOf(state.result.baseUrl) === state.host ? t("login.serverFound", { host: state.host })
       : t("login.serverFoundAt", { host: state.host, target: hostOf(state.result.baseUrl) });
-    const ssoOnly = state.kind === "ok" && !state.result.password && state.result.sso;
+    // OAuth 2.0 servers (MAS, e.g. matrix.org) sign in on their own page, like Element does.
+    const oauth = state.kind === "ok" && Boolean(state.result.oauth) && Boolean(platform.loginSso);
+    const ssoOnly = oauth || (state.kind === "ok" && !state.result.password && state.result.sso);
     passwordField.hidden = ssoOnly;
     passwordButton.hidden = ssoOnly;
     passwordInput.required = !ssoOnly;
+    userField.hidden = oauth;
     const ssoButton = document.getElementById("sso-login");
-    if (ssoButton) ssoButton.hidden = state.kind === "ok" && !state.result.sso;
-    if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
+    if (ssoButton) {
+      ssoButton.hidden = state.kind === "ok" && !state.result.sso && !oauth;
+      ssoButton.classList.toggle("primary", oauth);
+      ssoButton.dataset.i18n = oauth ? "login.oauth" : "login.sso";
+      ssoButton.textContent = oauth ? t("login.oauth", { host: state.kind === "ok" ? state.host : "" }) : t("login.sso");
+    }
+    if (oauth) serverCheck.textContent += " " + t("login.oauthHint");
+    else if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
   };
   const checker = platform.loginFlows
     ? createHomeserverChecker((url) => platform.loginFlows!(url), (state) => { checkState = state; renderCheck(); })
@@ -387,7 +397,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       const url = serverUrl();
       if (!url) return;
       ssoBtn.disabled = true;
-      loginStatus.textContent = t("login.ssoStarted");
+      loginStatus.textContent = t(checkState.kind === "ok" && checkState.result.oauth ? "login.oauthStarted" : "login.ssoStarted");
       try {
         await open(await platform.loginSso!(url));
       } catch {
@@ -648,8 +658,14 @@ async function open(session: Session) {
   notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status(t("settings.localSessionRemoveFailed")));
   const logout = element<HTMLButtonElement>("logout");
   const removeProfile = element<HTMLButtonElement>("remove-profile");
+  // Signing out without a recoverable key backup loses encrypted history: say so before, plainly.
+  const confirmSignOut = async (message: string, label: string, danger: boolean) => {
+    const atRisk = await sessionConnector.keysAtRiskOnLogout();
+    return confirmAction(atRisk ? `${message}\n\n${t("settings.logoutKeysAtRisk")}` : message,
+      { confirmLabel: atRisk ? t("settings.logoutAnyway") : label, danger: danger || atRisk });
+  };
   logout.onclick = async () => {
-    if (!await confirmAction(t("settings.confirmLogout"), { confirmLabel: t("settings.logout") })) return;
+    if (!await confirmSignOut(t("settings.confirmLogout"), t("settings.logout"), false)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();
@@ -661,7 +677,7 @@ async function open(session: Session) {
     }
   };
   removeProfile.onclick = async () => {
-    if (!await confirmAction(t("settings.confirmRemoveProfile"), { confirmLabel: t("settings.removeProfile"), danger: true })) return;
+    if (!await confirmSignOut(t("settings.confirmRemoveProfile"), t("settings.removeProfile"), true)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
       registry.stopAll();
@@ -717,6 +733,7 @@ async function open(session: Session) {
     loadAvatar: (url) => loadAvatar(url),
     status,
   });
+  setDiagnosticsProvider(() => sessionConnector.diagnostics());
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
@@ -942,8 +959,11 @@ async function open(session: Session) {
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
       status(t("chat.createGroup") + " · " + t("chat.inviteSent"));
-    } catch {
-      element("create-status").textContent = t("chat.createGroupError");
+    } catch (error) {
+      const code = (error as { errcode?: unknown })?.errcode;
+      console.warn("Group creation failed", code ?? error);
+      element("create-status").textContent = code === "M_LIMIT_EXCEEDED" ? t("chat.createGroupRateLimited")
+        : t("chat.createGroupError") + (typeof code === "string" && /^M_[A-Z_]{1,40}$/u.test(code) ? ` (${code})` : "");
     } finally {
       submit.disabled = false;
     }
@@ -1080,10 +1100,18 @@ async function open(session: Session) {
     const room = selected;
     if (!room) return;
     const muted = new Set(state.mutedRooms ?? []);
-    if (muted.has(room.id)) muted.delete(room.id);
-    else muted.add(room.id);
+    const mute = !roomMuted(room);
+    if (mute) muted.add(room.id);
+    else muted.delete(room.id);
     state.mutedRooms = Array.from(muted);
     await persist();
+    render();
+    // Stored as a server push rule too, so other devices and clients stay quiet (and phones get no push).
+    try {
+      await registry.connectorForRoom(room.id, room.accountId).setRoomMuted?.(room.id, mute);
+    } catch (error) {
+      console.warn("Room push rule could not be saved", error);
+    }
     render();
   };
   element<HTMLSelectElement>("room-notifications").onchange = async (event) => {
@@ -3450,7 +3478,7 @@ function renderCallPanel(fresh: boolean) {
     const quiet = callPreferences.quietHoursEnabled && isWithinQuietHours(
       now.getHours() * 60 + now.getMinutes(), callPreferences.quietHoursStart, callPreferences.quietHoursEnd);
     const rule = state.roomNotificationRules?.[call.roomId];
-    if (!appLocked && callPreferences.callRing && !quiet && !(state.mutedRooms ?? []).includes(call.roomId) &&
+    if (!appLocked && callPreferences.callRing && !quiet && !mutedRoomIds().includes(call.roomId) &&
         rule?.mode !== "off" && (rule?.mutedUntil ?? 0) <= now.getTime()) {
       void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100, true).catch(() => {});
     }
@@ -3795,9 +3823,17 @@ function openForwardMessagesDialog(sourceRoom: string, messages: Message[]) {
   dialog.showModal();
 }
 
+function roomMuted(room: Conversation): boolean {
+  return Boolean(room.pushMuted) || (state.mutedRooms ?? []).includes(room.id);
+}
+
+function mutedRoomIds(): string[] {
+  return [...new Set([...(state.mutedRooms ?? []), ...roomList.filter((room) => room.pushMuted).map((room) => room.id)])];
+}
+
 function updateNotifications(fresh: boolean) {
   notificationTracker.update(
-    fresh, roomList, state.mutedRooms ?? [], registry.readyAccounts(),
+    fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
   );
 }
@@ -3963,7 +3999,7 @@ function updateControls() {
   leave.textContent = room?.invited ? t("chat.declineInvite") : t("chat.leaveRoom");
   const mute = element<HTMLButtonElement>("mute-room");
   mute.hidden = !ownerReady || !room || room.invited;
-  mute.textContent = room && (state.mutedRooms ?? []).includes(room.id) ? t("chat.unmute") : t("chat.mute");
+  mute.textContent = room && roomMuted(room) ? t("chat.unmute") : t("chat.mute");
   const roomRule = room ? state.roomNotificationRules?.[room.id] : undefined;
   element("room-notifications-field").hidden = !room || room.invited;
   element("room-mute-field").hidden = !room || room.invited;
@@ -3972,7 +4008,7 @@ function updateControls() {
   const preferences = state.preferences ?? defaultPreferences;
   const quiet = preferences.quietHoursEnabled && isWithinQuietHours(
     now.getHours() * 60 + now.getMinutes(), preferences.quietHoursStart, preferences.quietHoursEnd);
-  const muted = room && (state.mutedRooms ?? []).includes(room.id);
+  const muted = room && roomMuted(room);
   const mode = quiet || muted ? "off" : roomNotificationMode(preferences.desktopNotifications, roomRule, now.getTime());
   element("room-notification-effective").textContent = t("chat.roomNotificationEffective", {
     mode: t(mode === "all" ? "settings.notifyAll" : mode === "mentions" ? "settings.notifyMentions" : "settings.notifyOff"),

@@ -568,6 +568,12 @@ export type ExtraAccountsHandler = {
   disconnect(userId: string): Promise<void>;
 };
 
+let diagnosticsProvider: (() => Promise<Record<string, unknown>>) | undefined;
+/** Adds account and crypto state (counts and flags only) to "Copy diagnostics". */
+export function setDiagnosticsProvider(provider: () => Promise<Record<string, unknown>>) {
+  diagnosticsProvider = provider;
+}
+
 export function bindSettings(platform: Platform, current: () => Appearance,
   currentPrefs: () => Preferences,
   save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
@@ -683,8 +689,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   copyDiagnostics.hidden = !platform.exportDiagnostics;
   copyDiagnostics.onclick = async () => {
     try {
-      const report = await platform.exportDiagnostics!();
-      await platform.copy(report);
+      const report = JSON.parse(await platform.exportDiagnostics!()) as Record<string, unknown>;
+      const account = await diagnosticsProvider?.().catch(() => undefined);
+      await platform.copy(JSON.stringify({ ...report, ...(account ? { account } : {}) }, null, 2));
       status.textContent = t("settings.diagnosticsCopied");
     } catch {
       status.textContent = t("settings.diagnosticsFailed");

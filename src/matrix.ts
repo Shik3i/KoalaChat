@@ -1,8 +1,8 @@
 import { matrixMentionIds } from "./mentions";
 import { collectInbox } from "./inbox";
 import {
-  AuthType, ClientEvent, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
-  MatrixEventEvent, MatrixError, Method, MsgType, Preset, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
+  AuthType, ClientEvent, ConditionKind, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
+  MatrixEventEvent, MatrixError, Method, MsgType, Preset, PushRuleKind, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
   type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
@@ -57,6 +57,11 @@ export type Session = {
   deviceId: string;
   accessToken: string;
   storagePassword: string;
+  /** Set for OAuth 2.0 (MAS) sessions; the main process holds the refresh token. */
+  refreshable?: true;
+  /** Account page of the OAuth 2.0 server, for device removal and password changes. */
+  accountUrl?: string;
+  expiresAt?: number;
 };
 
 /**
@@ -92,14 +97,80 @@ export function createKeyQueryGuard(
 }
 
 // Enforce the wire invariant independently of the SDK's room-state decision.
-function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean): typeof fetch {
+/**
+ * Access tokens of OAuth 2.0 sessions expire. The main process holds the refresh token and
+ * refreshes on request; this keeps the current access token for the renderer.
+ */
+export class AccessTokenRefresher {
+  private refreshing?: Promise<string | undefined>;
+  private timer?: ReturnType<typeof setTimeout>;
+  onToken?: (token: string) => void;
+
+  constructor(public current: string, private readonly refresh: () => Promise<{ accessToken: string; expiresAt?: number }>,
+    expiresAt?: number) {
+    this.schedule(expiresAt);
+  }
+
+  /** New token, or undefined when the server ended the session. Transient failures throw. */
+  renew(stale: string): Promise<string | undefined> {
+    if (stale !== this.current) return Promise.resolve(this.current);
+    this.refreshing ??= (async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const { accessToken, expiresAt } = await this.refresh();
+          this.current = accessToken;
+          this.schedule(expiresAt);
+          this.onToken?.(accessToken);
+          return accessToken;
+        } catch (error) {
+          if (String(error instanceof Error ? error.message : error).includes("OAUTH_REFRESH_REVOKED")) return undefined;
+          if (attempt >= 2) throw new TypeError("Token refresh failed");
+          await new Promise((done) => setTimeout(done, 1000 * 2 ** attempt));
+        }
+      }
+    })().finally(() => { this.refreshing = undefined; });
+    return this.refreshing;
+  }
+
+  stop(): void { clearTimeout(this.timer); }
+
+  private schedule(expiresAt?: number): void {
+    clearTimeout(this.timer);
+    if (!expiresAt) return;
+    // Refresh a minute early so requests rarely meet an expired token.
+    const delay = Math.max(5_000, expiresAt - Date.now() - 60_000);
+    this.timer = setTimeout(() => { void this.renew(this.current).catch(() => {}); }, Math.min(delay, 2 ** 31 - 1));
+  }
+}
+
+function bearerOf(headers: HeadersInit | undefined): string | undefined {
+  const value = new Headers(headers).get("authorization");
+  return value?.startsWith("Bearer ") ? value.slice(7) : undefined;
+}
+
+export function createGuardedFetch(allowPlaintextRoom: (roomId: string) => boolean, tokens?: AccessTokenRefresher,
+  origin?: string, fetchImpl: typeof fetch = fetch): typeof fetch {
   const keyQueryGuard = createKeyQueryGuard();
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     checkMatrixSend(url, init?.body, allowPlaintextRoom);
     checkBackupRequest(url, init?.method ?? (input instanceof Request ? input.method : "GET"));
     if (url.pathname.endsWith("/keys/query")) await keyQueryGuard(init?.body, init?.signal);
-    return fetch(input, { ...init, redirect: "error" });
+    const used = bearerOf(init?.headers);
+    if (!tokens || !used || url.origin !== origin) return fetchImpl(input, { ...init, redirect: "error" });
+    const send = (token: string) => {
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", "Bearer " + token);
+      return fetchImpl(input, { ...init, headers, redirect: "error" });
+    };
+    // Requests built before a refresh still carry the old token.
+    const token = used === tokens.current ? used : tokens.current;
+    const response = await send(token);
+    if (response.status !== 401) return response;
+    const error = await response.clone().json().catch(() => undefined) as { errcode?: unknown } | undefined;
+    if (error?.errcode !== "M_UNKNOWN_TOKEN") return response;
+    const fresh = await tokens.renew(token);
+    return fresh ? send(fresh) : response;
   };
 }
 
@@ -118,6 +189,7 @@ async function identityKey(parts: string[]): Promise<string> {
 
 export class MatrixConnector implements ChatProvider {
   readonly providerId = "matrix";
+  tokens?: AccessTokenRefresher;
   readonly capabilities: ProviderCapabilities = {
     e2ee: true, reactions: true, typing: true, profileEdit: true,
     directorySearch: true, deviceVerification: true, keyBackup: true,
@@ -149,7 +221,12 @@ export class MatrixConnector implements ChatProvider {
     platform?: Platform): Promise<MatrixConnector> {
     const recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>();
     const unlockedPlaintextRooms = new Set<string>();
-    const client = createClient({ ...session, fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId)),
+    const tokens = session.refreshable && platform?.refreshSession
+      ? new AccessTokenRefresher(session.accessToken, () => platform.refreshSession!(session.userId), session.expiresAt)
+      : undefined;
+    const { baseUrl, userId, deviceId, accessToken } = session;
+    const client = createClient({ baseUrl, userId, deviceId, accessToken,
+      fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId), tokens, new URL(baseUrl).origin),
       logger, timelineSupport: true,
       verificationMethods: [
         VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
@@ -164,8 +241,16 @@ export class MatrixConnector implements ChatProvider {
     });
     const cryptoDatabasePrefix = "koala-" + key;
     const connector = new MatrixConnector(client, session, unlockedPlaintextRooms, update, platform, recoveryKeys, cryptoDatabasePrefix);
+    if (tokens) {
+      connector.tokens = tokens;
+      tokens.onToken = (token) => { client.setAccessToken(token); };
+    }
     await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
+    // Every start is an initial sync (no persisted sync token), which carries no device-list changes.
+    // Devices that contacts added while KoalaChat was closed would never get room keys (they see
+    // "Unable to decrypt" and calls do not ring there), so re-query every tracked user once.
+    await (crypto as unknown as CryptoBackend).markAllTrackedUsersAsDirty();
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
     let deviceStatusRequest = 0;
     const refreshCurrentDevice = async () => {
@@ -221,7 +306,7 @@ export class MatrixConnector implements ChatProvider {
       roomChanged(room);
     });
     client.on(ClientEvent.AccountData, (event) => {
-      if (event.getType() === EventType.Direct) connector.roomSnapshots.clear();
+      if (event.getType() === EventType.Direct || event.getType() === EventType.PushRules) connector.roomSnapshots.clear();
       update();
     });
     client.on(RoomEvent.Name, roomChanged);
@@ -363,6 +448,15 @@ export class MatrixConnector implements ChatProvider {
     this.client.on(CryptoEvent.VerificationRequestReceived, (request) => {
       if (request.isSelfVerification && !request.roomId) receive(request);
     });
+    // A request that arrived before this listener (e.g. a new Element login waiting while this
+    // app started and ran its first sync) would otherwise be lost until it times out.
+    const offerPending = () => {
+      for (const request of this.client.getCrypto()?.getVerificationRequestsToDeviceInProgress(this.account) ?? []) {
+        if (request.isSelfVerification && !request.roomId && !request.initiatedByMe && request.pending) receive(request);
+      }
+    };
+    offerPending();
+    this.client.once(ClientEvent.Sync, () => offerPending());
   }
 
   async requestDeviceVerification(id: string): Promise<VerificationRequest> {
@@ -425,6 +519,53 @@ export class MatrixConnector implements ChatProvider {
     const canResume = Boolean(state.defaultKey && !state.backupReady && localIdentity &&
       (!state.backup || (trust?.trusted && trust.matchesDecryptionKey)));
     return { defaultKey: state.defaultKey, backupVersion: state.backup?.version, backupReady: state.backupReady, localIdentity, canResume };
+  }
+
+  /** State for bug reports: counts and flags only, no IDs, names or content. */
+  async diagnostics(): Promise<Record<string, unknown>> {
+    const crypto = this.client.getCrypto();
+    const joined = this.client.getRooms().filter((room) => room.getMyMembership() === "join");
+    const encrypted = joined.filter((room) => room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+    const undecryptable = joined.reduce((sum, room) =>
+      sum + room.getLiveTimeline().getEvents().filter((event) => event.isDecryptionFailure()).length, 0);
+    const settle = <T>(value: Promise<T> | undefined) => value?.catch(() => undefined);
+    const [versions, crossSigning, secretStorage, backup] = await Promise.all([
+      settle(this.client.getVersions()), settle(crypto?.isCrossSigningReady()), settle(crypto?.isSecretStorageReady()),
+      settle(crypto?.getActiveSessionBackupVersion()),
+    ]);
+    return {
+      sync: this.client.getSyncState(),
+      login: this.session.refreshable ? "oauth2" : "matrix",
+      serverSpecVersions: versions?.versions?.slice(-3),
+      joinedRooms: joined.length,
+      encryptedRooms: encrypted.length,
+      invites: this.client.getRooms().filter((room) => room.getMyMembership() === "invite").length,
+      undecryptableLoadedEvents: undecryptable,
+      deviceSignedByOwner: this.currentDeviceSigned,
+      crossSigningReady: crossSigning,
+      secretStorageReady: secretStorage,
+      keyBackupActive: Boolean(backup),
+      cryptoVersion: crypto?.getVersion(),
+      activeCall: Boolean(this.calls.activeCall()),
+    };
+  }
+
+  /**
+   * True when signing out would leave room keys only on this device: no recoverable server backup,
+   * or this device does not upload to it. Unknown (offline) counts as not at risk.
+   */
+  async keysAtRiskOnLogout(): Promise<boolean> {
+    const crypto = this.client.getCrypto();
+    if (!crypto) return false;
+    try {
+      const encryptedRooms = this.client.getRooms().some((room) => room.getMyMembership() === "join" &&
+        room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+      if (!encryptedRooms) return false;
+      const [state, active] = await Promise.all([this.recoveryStateFromServer(), crypto.getActiveSessionBackupVersion()]);
+      return !state.backupReady || !active;
+    } catch {
+      return false;
+    }
   }
 
   async generateRecoveryKey() {
@@ -566,8 +707,14 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async revokeDevice(id: string, authentication?: { session: string; password: string }):
-    Promise<{ revoked: true } | { revoked: false; session: string }> {
+    Promise<{ revoked: true } | { revoked: false; session: string } | { revoked: false; external: true }> {
     if (!id || id === this.session.deviceId) throw new Error(t("errors.currentDeviceSignOutViaAccount"));
+    if (this.session.accountUrl && this.platform?.openAccountPage) {
+      // OAuth 2.0 servers (MAS) end other sessions only on their own account page.
+      if (await this.platform.openAccountPage(this.session.userId, "org.matrix.session_end", id)) {
+        return { revoked: false, external: true };
+      }
+    }
     try {
       await this.client.deleteDevice(id, authentication && {
         type: AuthType.Password,
@@ -596,11 +743,17 @@ export class MatrixConnector implements ChatProvider {
   }
 
   async logout(): Promise<void> {
-    try {
-      await this.client.logout();
-    } catch (error) {
-      if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
+    if (this.session.refreshable && this.platform?.revokeSession) {
+      // OAuth 2.0 sessions end at the authorization server; revoking also removes the device.
+      await this.platform.revokeSession(this.session.userId);
+    } else {
+      try {
+        await this.client.logout();
+      } catch (error) {
+        if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
+      }
     }
+    this.tokens?.stop();
     this.synced = false;
     this.client.stopClient();
   }
@@ -754,6 +907,10 @@ export class MatrixConnector implements ChatProvider {
           const failure = event.decryptionFailureReason;
           const senderName = room.getMember(sender)?.name;
           const missingKeys = event.isDecryptionFailure();
+          // The server's push rules decide whether this event notifies (room mutes and keyword rules set in other clients).
+          const pushActions = sender && sender !== this.account ? this.client.getPushActionsForEvent(event) : null;
+          const notify = pushActions ? pushActions.notify : undefined;
+          const highlight = pushActions?.tweaks?.highlight === true ? true : undefined;
           const canReply = evType === EventType.RoomMessage ? this.canReplyTo(event) : false;
           const canEdit = evType === EventType.RoomMessage && content.msgtype === MsgType.Text && this.canEdit(event);
           const canRemove = evType === EventType.RoomMessage ? this.canRemove(event) : false;
@@ -803,7 +960,7 @@ export class MatrixConnector implements ChatProvider {
             })) : undefined;
           const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, event.isEncrypted(), missingKeys, failure, canReply, canEdit, canRemove,
-            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt];
+            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
           const message: Message = {
@@ -817,6 +974,7 @@ export class MatrixConnector implements ChatProvider {
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
             replyTo, threadRootId: event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
             edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
+            ...(notify === false ? { notify } : {}), ...(highlight ? { highlight } : {}),
           };
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
@@ -948,6 +1106,7 @@ export class MatrixConnector implements ChatProvider {
           createdAt: room.currentState.getStateEvents(EventType.RoomCreate, "")?.getTs(),
           directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
+          pushMuted: this.roomPushMuted(room.roomId) || undefined,
           memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
           markedUnread: room.getAccountData(EventType.MarkedUnread)?.getContent().unread === true,
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
@@ -1088,6 +1247,25 @@ export class MatrixConnector implements ChatProvider {
 
   private canAcknowledge(event: MatrixEvent): boolean {
     return Boolean(event.getSender() && event.getSender() !== this.account && this.canReplyTo(event));
+  }
+
+  /** A room override rule without notify actions is how Element and other clients mute a room. */
+  private roomPushMuted(roomId: string): boolean {
+    const rule = this.client.pushRules?.global?.override?.find((item) => item.rule_id === roomId);
+    return Boolean(rule?.enabled && !rule.actions.some((action) => action === "notify"));
+  }
+
+  async setRoomMuted(roomId: string, muted: boolean): Promise<void> {
+    if (!this.ready) throw new Error(t("errors.roomCurrentlyUnavailable"));
+    if (muted) {
+      await this.client.addPushRule("global", PushRuleKind.Override, roomId, {
+        actions: [], conditions: [{ kind: ConditionKind.EventMatch, key: "room_id", pattern: roomId }],
+      });
+    } else if (this.client.pushRules?.global?.override?.some((item) => item.rule_id === roomId)) {
+      await this.client.deletePushRule("global", PushRuleKind.Override, roomId);
+    }
+    this.client.pushRules = await this.client.getPushRules();
+    this.roomSnapshots.delete(roomId);
   }
 
   async setMarkedUnread(roomId: string, unread: boolean): Promise<void> {
@@ -1825,7 +2003,7 @@ export class MatrixConnector implements ChatProvider {
 
   private async fetchMedia(url: string): Promise<Uint8Array> {
     const response = await fetch(url, {
-      headers: { Authorization: "Bearer " + this.session.accessToken }, redirect: "error",
+      headers: { Authorization: "Bearer " + (this.client.getAccessToken() ?? this.session.accessToken) }, redirect: "error",
     });
     if (!response.ok || !response.body) throw new Error(t("desktop.downloadFailed"));
     const reader = response.body.getReader();
