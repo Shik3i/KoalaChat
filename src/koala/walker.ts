@@ -15,6 +15,8 @@
  */
 import { prefersReducedMotion } from "../motion";
 import { KoalaAnimator } from "./animator";
+import { ATLAS, prefetch } from "./atlas";
+import type { ClipName } from "./engine";
 import { KoalaSprite, setAwake, type Tickable } from "./sprite";
 
 export type WalkerOptions = {
@@ -23,8 +25,9 @@ export type WalkerOptions = {
   onWindowMove?: (handler: ((x: number, y: number) => void) | undefined) => void;
 };
 
+/** Margin around the frame (design units) and target size (CSS pixels per design unit). */
 const PAD = 14;
-const SCALE = 2;
+const SCALE = 2.8;
 const GRAVITY = 2600;
 /** Half width of the koala's body in sprite pixels, for wall collisions and hit tests. */
 const BODY_HALF = 24;
@@ -131,11 +134,15 @@ export class KoalaWalker implements Tickable {
       this.cleanup.push(() => options.onWindowMove?.(undefined));
     }
     this.place();
-    if (!prefersReducedMotion()) setAwake(this, true);
+    if (!prefersReducedMotion()) {
+      setAwake(this, true);
+      prefetch(Object.keys(ATLAS.clips) as ClipName[]);
+    }
   }
 
+  /** CSS pixels per design unit as displayed. */
   private get scale() {
-    return this.sprite.displayScale;
+    return this.sprite.displayScale * ATLAS.unit;
   }
   private get half() {
     return BODY_HALF * this.scale;
@@ -313,8 +320,9 @@ export class KoalaWalker implements Tickable {
 
   private hit(event: PointerEvent) {
     const box = this.sprite.canvas.getBoundingClientRect();
-    const lx = (event.clientX - box.left) / this.scale - PAD - 36;
-    const ly = (event.clientY - box.top) / this.scale - PAD;
+    const margin = this.sprite.margin / ATLAS.unit;
+    const lx = (event.clientX - box.left) / this.scale - margin - 36;
+    const ly = (event.clientY - box.top) / this.scale - margin;
     return Math.abs(lx) < BODY_HALF + 6 && ly > 0 && ly < 72;
   }
 
@@ -426,12 +434,14 @@ export class KoalaWalker implements Tickable {
 
   private place() {
     const s = this.scale;
-    const box = this.sprite.box * s;
-    const feet = (PAD + 67) * s;
+    const px = this.sprite.displayScale;
+    const box = this.sprite.box * px;
+    const feet = (this.sprite.margin + ATLAS.ground) * px;
     const hop = this.hop >= 0.14 && this.hop <= 0.56 ? Math.sin(((this.hop - 0.14) / 0.42) * Math.PI) * 18 : 0;
-    // Snap to whole sprite pixels so the koala moves on the pixel grid like the art.
-    const left = Math.round((this.x - box / 2) / s) * s;
-    const top = Math.round((this.y - feet - hop) / s) * s;
+    // Sub-pixel motion every frame, snapped to whole device pixels so the sprite stays crisp.
+    const dpr = window.devicePixelRatio || 1;
+    const left = Math.round((this.x - box / 2) * dpr) / dpr;
+    const top = Math.round((this.y - feet - hop) * dpr) / dpr;
     this.sprite.canvas.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     this.sprite.rotation = this.rot;
     this.sprite.squashX = 1 + this.squash * 0.9;

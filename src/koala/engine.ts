@@ -1,20 +1,26 @@
 /**
- * KoalaChat's pixel koala, drawn procedurally: every frame the rig is rasterised into a 72×72 pixel
- * buffer (ordered-dither shading, outer and inner outlines) from a continuous pose. The animator turns
- * states plus time into poses with easing, squash and stretch, spring-driven ears and blinking, so
- * motion stays smooth while every pixel stays square. No DOM and no imports: the build script renders
- * the start-screen still with the same code in Node.
+ * KoalaChat's pixel koala, drawn procedurally. The rig lives in a 72×72 design space ("units");
+ * every frame is rasterised onto a KOALA_SIZE pixel grid: shapes with bounding boxes, a light vector
+ * with seven-tone ramps and fine ordered dither, strand noise for fur, fuzzy fur silhouettes,
+ * selective outlines (each part outlined in a darker shade of itself, lighter on the lit side),
+ * hand-style corner anti-aliasing and particles built from signed shapes instead of pixel glyphs.
+ * The animator turns states plus time into poses with easing, squash and stretch, spring-driven ears
+ * and blinking. No DOM and no imports: the build script bakes the sprite sheets in Node.
  */
 
-export const KOALA_SIZE = 72;
+/** Sprite size in pixels (square). */
+export const KOALA_SIZE = 160;
+/** Pixels per design unit. */
+export const KOALA_UNIT = KOALA_SIZE / 72;
+const U = KOALA_UNIT;
 const W = KOALA_SIZE;
 const H = KOALA_SIZE;
+/** Design space: horizontal centre, ground line and rotation pivot (units). */
 const CX = 36;
-/** Feet rest on this row. */
-export const KOALA_GROUND = 67;
-/** Rotation pivot (roughly the middle of the koala). */
+const G0 = 67;
 const PIVOT_Y = 40;
-
+/** Feet rest on this pixel row. */
+export const KOALA_GROUND = Math.round(G0 * U);
 
 export type Eyes = "open" | "happy" | "closed" | "wide" | "dizzy" | "sad";
 export type Mouth = "smile" | "open" | "o" | "flat" | "frown" | "grin";
@@ -50,58 +56,71 @@ export function basePose(): Pose {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Palette
+// Palette: per material seven tones (dark → light) plus its outline shade.
 
 type Rgba = [number, number, number, number];
 const hex = (value: string, alpha = 255): Rgba => [
   parseInt(value.slice(1, 3), 16), parseInt(value.slice(3, 5), 16), parseInt(value.slice(5, 7), 16), alpha,
 ];
+const mix = (a: Rgba, b: Rgba, t: number): Rgba => [0, 1, 2, 3].map((k) => Math.round(a[k] + (b[k] - a[k]) * t)) as Rgba;
 
 const MATERIALS = ["fur", "light", "nose", "phone", "screen", "eye", "white", "blush", "mouth", "tongue",
-  "tear", "star", "heart", "zz", "wave", "outline", "rim"] as const;
+  "tear", "star", "heart", "zz", "wave", "outline", "rim", "inner"] as const;
 type Material = typeof MATERIALS[number];
 const MAT = Object.fromEntries(MATERIALS.map((name, index) => [name, index])) as Record<Material, number>;
+const TONES = 7;
+const STRIDE = 8;
+const LINE = 7;
+/** Flag on a colour index: corner anti-aliasing pixel, drawn at partial opacity. */
+const AA = 0x4000;
 
-export type KoalaPalette = { theme: "light" | "dark"; colors: Uint32Array };
+export type KoalaPalette = { theme: "light" | "dark"; colors: Uint32Array; rim: number };
 
 function packColor([r, g, b, a]: Rgba): number {
   return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
 }
 
-/** Four tones per material, dark to light; little-endian RGBA for an ImageData-backed Uint32Array. */
+/** Little-endian RGBA colours for an ImageData-backed Uint32Array. */
 export function koalaPalette(theme: "light" | "dark"): KoalaPalette {
-  const tones: Record<Material, Rgba[]> = {
-    fur: ["#545970", "#73788f", "#9499b0", "#b8bccf"].map((c) => hex(c)),
-    light: ["#aeb1c4", "#cbcedd", "#e4e6f0", "#f8f9fd"].map((c) => hex(c)),
-    nose: ["#17182a", "#262839", "#383b52", "#62678a"].map((c) => hex(c)),
-    phone: ["#3e3384", "#5c4fb6", "#7f71da", "#aca1f6"].map((c) => hex(c)),
-    screen: ["#3b9576", "#69c9a1", "#a3e8ca", "#e6fff4"].map((c) => hex(c)),
-    eye: ["#0f101c", "#0f101c", "#1b1d2e", "#1b1d2e"].map((c) => hex(c)),
-    white: ["#ffffff", "#ffffff", "#ffffff", "#ffffff"].map((c) => hex(c)),
-    blush: ["#e07e9c", "#e98aa6", "#f29db6", "#f7b5c8"].map((c) => hex(c)),
-    mouth: ["#2e1622", "#3b1e2c", "#4a2638", "#4a2638"].map((c) => hex(c)),
-    tongue: ["#c8506f", "#e06a8a", "#ef8aa5", "#f6a9bf"].map((c) => hex(c)),
-    tear: ["#4ea8e0", "#7cc6f2", "#a9dcfa", "#e2f5ff"].map((c) => hex(c)),
-    star: ["#e2a325", "#f6c445", "#ffdc72", "#fff2bf"].map((c) => hex(c)),
-    heart: ["#c73d63", "#e8577f", "#f8829f", "#ffc0d0"].map((c) => hex(c)),
-    zz: theme === "dark"
-      ? ["#7d90cc", "#9fb2ea", "#c2d0f7", "#e6ecff"].map((c) => hex(c))
-      : ["#4b5ea6", "#6176c4", "#8395db", "#aab8ee"].map((c) => hex(c)),
-    wave: ["#3f9c7a", "#5cc297", "#8fdcbc", "#c7f3df"].map((c) => hex(c)),
-    outline: theme === "dark"
-      ? ["#0b0c14", "#0b0c14", "#0b0c14", "#0b0c14"].map((c) => hex(c))
-      : ["#24253a", "#24253a", "#24253a", "#24253a"].map((c) => hex(c)),
-    rim: theme === "dark"
-      ? ["#a7acd0", "#a7acd0", "#a7acd0", "#a7acd0"].map((c) => hex(c, 70))
-      : ["#ffffff", "#ffffff", "#ffffff", "#ffffff"].map((c) => hex(c, 0)),
+  const dark = theme === "dark";
+  const keys: Record<Material, string[]> = {
+    fur: ["#4a4e66", "#6a6f88", "#8d92aa", "#b9bdd0"],
+    light: ["#a9adc2", "#c9ccdc", "#e5e7f1", "#fbfbff"],
+    inner: ["#c7a7b6", "#dcbfcb", "#ecd6df", "#f8ecf1"],
+    nose: ["#141526", "#232539", "#3a3d57", "#6d7396"],
+    phone: ["#3a2f7d", "#5a4cb3", "#7f71da", "#b1a7f7"],
+    screen: ["#348a6c", "#61c29a", "#9fe5c6", "#e8fff5"],
+    eye: ["#07080f", "#10121f", "#1f2440", "#3c4677"],
+    white: ["#ffffff", "#ffffff", "#ffffff", "#ffffff"],
+    blush: ["#de7a99", "#e88aa6", "#f29db6", "#f8b8ca"],
+    mouth: ["#2a1320", "#3a1b2b", "#4a2638", "#5a3245"],
+    tongue: ["#c24c6b", "#dc6787", "#ec88a3", "#f6abbf"],
+    tear: ["#3f9ad6", "#72c0ef", "#a6dbf9", "#e3f6ff"],
+    star: ["#d9971c", "#f4c240", "#ffdc72", "#fff4c6"],
+    heart: ["#bf355b", "#e45379", "#f7819d", "#ffc3d2"],
+    zz: dark ? ["#7a8dca", "#9db0e9", "#c2d0f7", "#e8eeff"] : ["#45579f", "#5c70c0", "#7f92da", "#a9b7ee"],
+    wave: ["#36916f", "#55bd91", "#8edbbb", "#c9f4e0"],
+    outline: dark ? ["#090a12", "#090a12", "#090a12", "#090a12"] : ["#20213a", "#20213a", "#20213a", "#20213a"],
+    rim: ["#a7acd0", "#a7acd0", "#a7acd0", "#a7acd0"],
   };
-  const colors = new Uint32Array(MATERIALS.length * 4);
-  MATERIALS.forEach((name, index) => tones[name].forEach((tone, t) => { colors[index * 4 + t] = packColor(tone); }));
-  return { theme, colors };
+  const ink = hex(dark ? "#06070d" : "#1d1e33");
+  const colors = new Uint32Array(MATERIALS.length * STRIDE);
+  MATERIALS.forEach((name, index) => {
+    const key = keys[name].map((c) => hex(c));
+    for (let t = 0; t < TONES; t++) {
+      const at = (t / (TONES - 1)) * 3;
+      const lo = Math.min(2, Math.floor(at));
+      colors[index * STRIDE + t] = packColor(mix(key[lo], key[lo + 1], at - lo));
+    }
+    // Selective outline: the material's darkest tone pulled towards the ink colour.
+    colors[index * STRIDE + LINE] = packColor(mix(key[0], ink, name === "outline" ? 0 : dark ? 0.62 : 0.5));
+  });
+  const rim = dark ? packColor(hex("#a7acd0", 64)) : 0;
+  return { theme, colors, rim };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Rasteriser
+// Shapes (design units)
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16 - 0.47);
 const LIGHT = (() => {
@@ -110,11 +129,14 @@ const LIGHT = (() => {
   return [x / length, y / length, z / length];
 })();
 
+type Box = [number, number, number, number];
+type Test = ((x: number, y: number) => number | undefined) & { box?: Box };
+
 type Shape = {
   z: number;
   part: number;
   mat: number;
-  /** Fixed tone instead of shading. */
+  /** Fixed tone 0..6 instead of shading. */
   tone?: number;
   shade?: boolean;
   /** Only draw where this part already is (belly on body, face on head). */
@@ -127,13 +149,13 @@ type Shape = {
   /** Ordered-dither coverage 0..1 (soft blush). */
   coverage?: number;
   fur?: boolean;
-  test(x: number, y: number): number | undefined; // returns shading intensity -1..1, undefined if outside
+  test: Test;
 };
 
-type Frame = { color: Int16Array; part: Int16Array; z: Float32Array };
+type Frame = { color: Int16Array; part: Int16Array; z: Float32Array; result: Int16Array };
 
 function newFrame(): Frame {
-  return { color: new Int16Array(W * H), part: new Int16Array(W * H), z: new Float32Array(W * H) };
+  return { color: new Int16Array(W * H), part: new Int16Array(W * H), z: new Float32Array(W * H), result: new Int16Array(W * H) };
 }
 
 function lightOf(u: number, v: number): number {
@@ -148,10 +170,32 @@ function hash(a: number, b: number, c: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
-function ellipse(cx: number, cy: number, rx: number, ry: number, rot = 0, fluff = 0, seed = 0) {
+/** Smooth value noise in 0..1. */
+function vnoise(x: number, y: number, seed: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const fx = x - xi;
+  const fy = y - yi;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash(xi, yi, seed);
+  const b = hash(xi + 1, yi, seed);
+  const c = hash(xi, yi + 1, seed);
+  const d = hash(xi + 1, yi + 1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+const withBox = (test: Test, x0: number, y0: number, x1: number, y1: number): Test => {
+  test.box = [x0, y0, x1, y1];
+  return test;
+};
+
+/** Ellipse with optional low-frequency wobble (`fluff`) and high-frequency fur fuzz. */
+function ellipse(cx: number, cy: number, rx: number, ry: number, rot = 0, fluff = 0, seed = 0, fuzz = 0): Test {
   const cos = Math.cos(rot);
   const sin = Math.sin(rot);
-  return (x: number, y: number): number | undefined => {
+  const ext = Math.max(rx, ry) * (1 + fluff + fuzz) + 0.6;
+  return withBox((x: number, y: number): number | undefined => {
     const dx = x - cx;
     const dy = y - cy;
     const lx = dx * cos + dy * sin;
@@ -159,37 +203,38 @@ function ellipse(cx: number, cy: number, rx: number, ry: number, rot = 0, fluff 
     let u = lx / rx;
     let v = ly / ry;
     let d = u * u + v * v;
-    if (fluff) {
+    if (d > (1 + fluff + fuzz) ** 2) return undefined;
+    if (fluff || fuzz) {
       const angle = Math.atan2(ly, lx);
-      const r = 1 + fluff * (Math.sin(angle * 7 + seed) * 0.6 + Math.sin(angle * 13 + seed * 2.1) * 0.4);
+      const r = 1 + fluff * (Math.sin(angle * 7 + seed) * 0.6 + Math.sin(angle * 13 + seed * 2.1) * 0.4) +
+        fuzz * (Math.sin(angle * 29 + seed * 3) * 0.55 + Math.sin(angle * 43 + seed * 1.3) * 0.45);
       d /= r * r;
       u /= r;
       v /= r;
     }
     if (d > 1) return undefined;
     return lightOf(u, v);
-  };
+  }, cx - ext, cy - ext, cx + ext, cy + ext);
 }
 
-function capsule(ax: number, ay: number, bx: number, by: number, r: number) {
+function capsule(ax: number, ay: number, bx: number, by: number, r: number): Test {
   const vx = bx - ax;
   const vy = by - ay;
   const len2 = vx * vx + vy * vy || 1;
-  return (x: number, y: number): number | undefined => {
+  return withBox((x: number, y: number): number | undefined => {
     const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / len2));
-    const px = ax + vx * t;
-    const py = ay + vy * t;
-    const dx = x - px;
-    const dy = y - py;
+    const dx = x - (ax + vx * t);
+    const dy = y - (ay + vy * t);
     if (dx * dx + dy * dy > r * r) return undefined;
     return lightOf(dx / r, dy / r);
-  };
+  }, Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r);
 }
 
-function roundRect(cx: number, cy: number, w: number, h: number, radius: number, rot: number) {
+function roundRect(cx: number, cy: number, w: number, h: number, radius: number, rot: number): Test {
   const cos = Math.cos(rot);
   const sin = Math.sin(rot);
-  return (x: number, y: number): number | undefined => {
+  const ext = Math.hypot(w, h) / 2 + 0.5;
+  return withBox((x: number, y: number): number | undefined => {
     const dx = x - cx;
     const dy = y - cy;
     const lx = dx * cos + dy * sin;
@@ -199,58 +244,96 @@ function roundRect(cx: number, cy: number, w: number, h: number, radius: number,
     const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
     if (outside > 0) return undefined;
     return lightOf((lx / w) * 1.2, (ly / h) * 1.2);
-  };
+  }, cx - ext, cy - ext, cx + ext, cy + ext);
 }
 
-/** Pixel glyphs, "#" = filled. Drawn in screen space, centred on (x, y). */
-const GLYPHS: Record<string, string[]> = {
-  z1: ["####", "..#.", ".#..", "####"],
-  z2: ["#####", "...#.", "..#..", ".#...", "#####"],
-  star: ["..#..", ".###.", "#####", ".###.", "..#.."],
-  starSmall: [".#.", "###", ".#."],
-  heart: [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."],
-  heartSmall: ["##.##", "#####", ".###.", "..#.."],
-  dizzyA: ["####.", "#..#.", "#.##.", "#....", "#####"],
-  dizzyB: ["#####", "....#", ".##.#", ".#..#", ".####"],
-  sweat: [".#.", "###", "###", ".#."],
-  tear: [".#.", "###", "###"],
-};
-
-function glyph(name: string, cx: number, cy: number) {
-  const rows = GLYPHS[name];
-  const h = rows.length;
-  const w = rows[0].length;
-  const x0 = Math.round(cx - w / 2);
-  const y0 = Math.round(cy - h / 2);
-  return (x: number, y: number): number | undefined => {
-    const gx = Math.floor(x) - x0;
-    const gy = Math.floor(y) - y0;
-    if (gx < 0 || gy < 0 || gx >= w || gy >= h || rows[gy][gx] !== "#") return undefined;
-    return 0.4 - (gy / h) * 0.6;
-  };
+/** Partial ring (sound waves, closed eyes), angle range in radians, `width` = half line width. */
+function arc(cx: number, cy: number, radius: number, from: number, to: number, width = 0.6): Test {
+  const ext = radius + width + 0.5;
+  return withBox((x: number, y: number): number | undefined => {
+    const dx = x - cx;
+    const dy = y - cy;
+    if (Math.abs(Math.hypot(dx, dy) - radius) > width) return undefined;
+    const a = Math.atan2(dy, dx);
+    return a >= from && a <= to ? 0.5 : undefined;
+  }, cx - ext, cy - ext, cx + ext, cy + ext);
 }
 
-/** Partial ring (sound waves), angle range in radians. */
-function arc(cx: number, cy: number, radius: number, from: number, to: number) {
-  return (x: number, y: number): number | undefined => {
+function union(...tests: Test[]): Test {
+  const boxes = tests.map((t) => t.box!);
+  return withBox((x, y) => {
+    for (const test of tests) {
+      const v = test(x, y);
+      if (v !== undefined) return v;
+    }
+    return undefined;
+  }, Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])),
+  Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3])));
+}
+
+function star(cx: number, cy: number, r: number, spin = 0): Test {
+  return withBox((x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const a = Math.atan2(dy, dx) + Math.PI / 2 + spin;
+    const edge = r * (0.42 + 0.58 * Math.abs(Math.cos(a * 2.5)) ** 2.2);
+    const d = Math.hypot(dx, dy);
+    return d <= edge ? 0.7 - (dy / r) * 0.4 - (d / r) * 0.3 : undefined;
+  }, cx - r, cy - r, cx + r, cy + r);
+}
+
+function heart(cx: number, cy: number, s: number): Test {
+  return withBox((x, y) => {
+    const u = (x - cx) / s;
+    const v = -(y - cy) / s + 0.25;
+    const f = (u * u + v * v - 1) ** 3 - u * u * v * v * v;
+    return f <= 0 ? lightOf(Math.max(-1, Math.min(1, u * 0.6)), Math.max(-1, Math.min(1, -v * 0.6))) : undefined;
+  }, cx - s * 1.3, cy - s * 1.4, cx + s * 1.3, cy + s * 1.4);
+}
+
+function zLetter(cx: number, cy: number, s: number): Test {
+  const w = 0.28 * s + 0.25;
+  return union(capsule(cx - s, cy - s, cx + s, cy - s, w), capsule(cx + s, cy - s, cx - s, cy + s, w), capsule(cx - s, cy + s, cx + s, cy + s, w));
+}
+
+function drop(cx: number, cy: number, r: number): Test {
+  const round = ellipse(cx, cy + r * 0.35, r, r);
+  return withBox((x, y) => {
+    const v = round(x, y);
+    if (v !== undefined) return v;
+    const tip = cy - r * 1.5;
+    const k = (y - tip) / (cy + r * 0.35 - tip);
+    return k >= 0 && k <= 1 && Math.abs(x - cx) <= r * k ? lightOf(((x - cx) / r) * 0.8, -0.4) : undefined;
+  }, cx - r - 0.5, cy - r * 1.6, cx + r + 0.5, cy + r * 1.5);
+}
+
+/** Two-turn spiral (dizzy eyes). */
+function spiral(cx: number, cy: number, r: number, phase: number, width = 0.42): Test {
+  return withBox((x, y) => {
     const dx = x - cx;
     const dy = y - cy;
     const d = Math.hypot(dx, dy);
-    if (Math.abs(d - radius) > 0.75) return undefined;
-    const a = Math.atan2(dy, dx);
-    return a >= from && a <= to ? 0.5 : undefined;
-  };
+    if (d > r + width) return undefined;
+    const a = (Math.atan2(dy, dx) + phase + Math.PI * 4) % (Math.PI * 2);
+    for (let turn = 0; turn < 2; turn++) {
+      const target = ((a / (Math.PI * 2)) + turn) * (r / 2);
+      if (Math.abs(d - target) <= width) return 0.3;
+    }
+    return undefined;
+  }, cx - r - 1, cy - r - 1, cx + r + 1, cy + r + 1);
 }
 
 let partCounter = 0;
 const nextPart = () => ++partCounter;
+/** Legacy four-step tone (0..3) to the seven-step ramp. */
+const T = (tone: number) => tone * 2;
 
-/** Builds the list of shapes for a pose. Coordinates are relative to the feet at (CX, GROUND). */
+/** Builds the list of shapes for a pose. Coordinates are relative to the feet at (CX, G0). */
 function buildShapes(pose: Pose, time: number): Shape[] {
   partCounter = 0;
   const shapes: Shape[] = [];
   const add = (shape: Shape) => { shapes.push(shape); return shape.part; };
-  const G = KOALA_GROUND;
+  const G = G0;
   const sit = pose.sit;
   const turn = pose.turn;
   const fur = MAT.fur;
@@ -258,19 +341,25 @@ function buildShapes(pose: Pose, time: number): Shape[] {
   // Body.
   const bodyY = G - 17 + 3.5 * sit;
   const body = add({ z: 2, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
-    test: ellipse(CX + turn * 0.8, bodyY, 13 * (1 + 0.06 * sit), 14 * (1 - 0.1 * sit), 0, 0.025, 3) });
-  add({ z: 2.1, part: body, mat: MAT.light, shade: true, clip: body, decal: true,
-    test: ellipse(CX + turn * 2.6, bodyY + 2.5, 8.6, 10, 0, 0.05, 1) });
+    test: ellipse(CX + turn * 0.8, bodyY, 13 * (1 + 0.06 * sit), 14 * (1 - 0.1 * sit), 0, 0.022, 3, 0.012) });
+  add({ z: 2.1, part: body, mat: MAT.light, shade: true, clip: body, decal: true, fur: true,
+    test: ellipse(CX + turn * 2.6, bodyY + 2.5, 8.6, 10, 0, 0.05, 1, 0.035) });
 
   // Feet: forward and outward when sitting, lifted and striding when walking.
   const footSpread = 7 + 2.8 * sit;
   for (const side of [-1, 1]) {
     const lift = side < 0 ? pose.legL : pose.legR;
     const stride = side < 0 ? pose.strideL : pose.strideR;
-    const part = add({ z: 3, part: nextPart(), mat: fur, shade: true, outline: true,
-      test: ellipse(CX + side * footSpread + stride + turn * 1.5, G - 2.7 - lift + 0.4 * sit, 5.3 + 0.6 * sit, 3.3, 0, 0.03, side) });
-    add({ z: 3.1, part, mat: MAT.light, tone: 1, clip: part, decal: true,
-      test: ellipse(CX + side * footSpread + stride + turn * 1.5, G - 1.6 - lift + 0.4 * sit, 3, 1.2) });
+    const fx = CX + side * footSpread + stride + turn * 1.5;
+    const part = add({ z: 3, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
+      test: ellipse(fx, G - 2.7 - lift + 0.4 * sit, 5.3 + 0.6 * sit, 3.3, 0, 0.03, side, 0.01) });
+    add({ z: 3.1, part, mat: MAT.light, tone: 2, clip: part, decal: true,
+      test: ellipse(fx, G - 1.5 - lift + 0.4 * sit, 3.2, 1.2) });
+    // Toe pads.
+    for (const toe of [-1.6, 0, 1.6]) {
+      add({ z: 3.2, part, mat: MAT.nose, tone: 3, clip: part, decal: true,
+        test: ellipse(fx + toe, G - 1 - lift + 0.4 * sit, 0.55, 0.45) });
+    }
   }
 
   // Head with ears and face.
@@ -291,27 +380,31 @@ function buildShapes(pose: Pose, time: number): Shape[] {
     const [ex, ey] = rotate(Math.cos(angle) * dist * 0.92 + turn * 2.5, Math.sin(angle) * dist * 0.72 + 2);
     const r = 10.2 * pose.perk * far;
     const part = add({ z: 1, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
-      test: ellipse(ex, ey, r, r, tilt + droop * side, 0.07, side * 2 + earWiggle * 0.05) });
-    add({ z: 1.1, part, mat: MAT.light, shade: true, clip: part, decal: true,
-      test: ellipse(ex - side * 1.2, ey + 1.2, r * 0.6, r * 0.58, tilt, 0.12, side * 5) });
+      test: ellipse(ex, ey, r, r, tilt + droop * side, 0.06, side * 2 + earWiggle * 0.05, 0.045) });
+    // Pale inner ear with long tufts of hair.
+    add({ z: 1.1, part, mat: MAT.light, shade: true, clip: part, decal: true, fur: true,
+      test: ellipse(ex + side * 1.6, ey - 0.6, r * 0.7, r * 0.66, tilt, 0.05, side * 9, 0.16) });
+    add({ z: 1.2, part, mat: MAT.inner, shade: true, clip: part, decal: true,
+      test: ellipse(ex + side * 0.6, ey + 0.8, r * 0.34, r * 0.34, tilt, 0.08, side * 5) });
   }
   const head = add({ z: 5, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
-    test: ellipse(hx, hy, 18, 15, tilt, 0.018, 7) });
+    test: ellipse(hx, hy, 18, 15, tilt, 0.016, 7, 0.01) });
   // Fluffy tuft on top.
-  for (const [dx, lean] of [[-2.2, -0.5], [0.4, 0.15], [2.6, 0.6]]) {
-    const [tx, ty] = rotate(dx + turn * 2, -14.6);
+  for (const [dx, lean, len] of [[-2.4, -0.55, 2.6], [-0.4, -0.1, 3.3], [1.6, 0.3, 3], [3.3, 0.7, 2.3]]) {
+    const [tx, ty] = rotate(dx + turn * 2, -14.4);
     add({ z: 5, part: head, mat: fur, shade: true, outline: true,
-      test: ellipse(tx, ty, 1.4, 3, tilt + lean + pose.tuft) });
+      test: ellipse(tx, ty, 1.15, len, tilt + lean + pose.tuft) });
   }
-  // Light chin and cheeks.
+  // Light muzzle, chin and cheeks.
   {
-    const [cx, cy] = rotate(turn * 3.2, 8.8);
-    add({ z: 5.1, part: head, mat: MAT.light, shade: true, clip: head, decal: true, test: ellipse(cx, cy, 9.5, 5.2, tilt, 0.08, 2) });
+    const [cx, cy] = rotate(turn * 3.2, 8.6);
+    add({ z: 5.1, part: head, mat: MAT.light, shade: true, clip: head, decal: true, fur: true,
+      test: ellipse(cx, cy, 10, 5.6, tilt, 0.08, 2, 0.05) });
   }
   // Blush.
   for (const side of [-1, 1]) {
     const [bx, by] = rotate(side * 11.5 + turn * 3.4, 5.6);
-    add({ z: 5.2, part: head, mat: MAT.blush, tone: 1, clip: head, decal: true, coverage: 0.55, test: ellipse(bx, by, 2.8, 1.6, tilt) });
+    add({ z: 5.2, part: head, mat: MAT.blush, shade: true, clip: head, decal: true, test: ellipse(bx, by, 2.6, 1.45, tilt) });
   }
   // Eyes.
   const faceShift = turn * 3.6;
@@ -323,16 +416,20 @@ function buildShapes(pose: Pose, time: number): Shape[] {
   if (pose.brow > 0.05) {
     for (const side of [-1, 1]) {
       const [bx, by] = rotate(side * 7.6 + faceShift, -5.4 - pose.brow * 0.5);
-      add({ z: 5.4, part: head, mat: MAT.outline, tone: 0, clip: head, decal: true,
-        test: capsule(bx - side * 2.2, by + 1.1 * pose.brow, bx + side * 1.6, by - 0.6 * pose.brow, 0.62) });
+      add({ z: 5.4, part: head, mat: MAT.fur, tone: 0, clip: head, decal: true,
+        test: capsule(bx - side * 2.2, by + 1.1 * pose.brow, bx + side * 1.6, by - 0.6 * pose.brow, 0.5) });
     }
   }
-  // Big koala nose.
+  // Big koala nose with a glossy highlight.
   {
     const [nx, ny] = rotate(turn * 5.2, 4.2);
-    add({ z: 5.5, part: nextPart(), mat: MAT.nose, shade: true, outline: false, decal: false,
+    add({ z: 5.5, part: nextPart(), mat: MAT.nose, shade: true, outline: false,
       test: ellipse(nx, ny, 4.9 - Math.abs(turn) * 0.6, 5.8, tilt) });
-    add({ z: 5.6, part: head, mat: MAT.nose, tone: 3, decal: true, test: ellipse(nx - 1.6, ny - 2.6, 1.1, 1.5, tilt) });
+    add({ z: 5.6, part: head, mat: MAT.nose, tone: 6, decal: true, test: ellipse(nx - 1.7, ny - 2.7, 1.05, 1.5, tilt - 0.3) });
+    add({ z: 5.6, part: head, mat: MAT.white, tone: 0, decal: true, test: ellipse(nx - 1.9, ny - 3, 0.42, 0.55, tilt - 0.3) });
+    for (const side of [-1, 1]) {
+      add({ z: 5.6, part: head, mat: MAT.nose, tone: 0, decal: true, test: ellipse(nx + side * 1.7, ny + 3.4, 0.7, 0.5, tilt) });
+    }
   }
   // Mouth.
   {
@@ -349,12 +446,20 @@ function buildShapes(pose: Pose, time: number): Shape[] {
     const py = G + (side < 0 ? pose.pawLY : pose.pawRY);
     const part = add({ z: armZ, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
       test: capsule(sx, shoulderY, px, py, 3.5) });
-    add({ z: armZ, part, mat: fur, shade: true, outline: true, test: ellipse(px, py, 3.9, 3.7) });
+    add({ z: armZ, part, mat: fur, shade: true, outline: true, fur: true, test: ellipse(px, py, 3.9, 3.7, 0, 0, side, 0.03) });
     const dx = px - sx;
     const dy = py - shoulderY;
     const len = Math.hypot(dx, dy) || 1;
-    add({ z: armZ + 0.1, part, mat: MAT.light, tone: 0, clip: part, decal: true,
-      test: ellipse(px + (dx / len) * 2.2, py + (dy / len) * 2.2, 1.6, 1.6) });
+    const cx = px + (dx / len) * 1.8;
+    const cy = py + (dy / len) * 1.8;
+    add({ z: armZ + 0.1, part, mat: MAT.light, tone: 1, clip: part, decal: true, test: ellipse(cx, cy, 2, 1.8) });
+    // Little claws at the tip.
+    for (const k of [-1, 0, 1]) {
+      const nx = -dy / len;
+      const ny = dx / len;
+      add({ z: armZ + 0.2, part, mat: MAT.nose, tone: 2, clip: part, decal: true,
+        test: ellipse(px + (dx / len) * 3.2 + nx * k * 1.25, py + (dy / len) * 3.2 + ny * k * 1.25, 0.42, 0.42) });
+    }
   }
 
   // Phone.
@@ -363,13 +468,15 @@ function buildShapes(pose: Pose, time: number): Shape[] {
     const py = G + pose.phoneY;
     const part = add({ z: pose.phone === "ear" ? 6 : 6.5, part: nextPart(), mat: MAT.phone, shade: true, outline: true,
       test: roundRect(px, py, 8, 12.5, 2.2, pose.phoneRot) });
-    add({ z: 6.6, part, mat: MAT.screen, tone: pose.glow > 0.5 ? 3 : 1 + Math.round(pose.glow), clip: part, decal: true,
+    add({ z: 6.6, part, mat: MAT.screen, tone: pose.glow > 0.5 ? 6 : 2 + Math.round(pose.glow * 2), clip: part, decal: true,
       test: roundRect(px, py - 0.6, 5, 7.6, 0.8, pose.phoneRot) });
+    add({ z: 6.65, part, mat: MAT.white, tone: 0, clip: part, decal: true, coverage: 0.35,
+      test: roundRect(px - 1.2, py - 2.4, 1.2, 3.2, 0.5, pose.phoneRot + 0.5) });
     if (pose.phone === "front") {
       // Paws hold the phone on both sides: draw them above it.
       for (const side of [-1, 1]) {
-        add({ z: 7, part: nextPart(), mat: fur, shade: true, outline: true,
-          test: ellipse(px + side * 4.6, py + 2, 3.4, 3.3) });
+        add({ z: 7, part: nextPart(), mat: fur, shade: true, outline: true, fur: true,
+          test: ellipse(px + side * 4.6, py + 2, 3.4, 3.3, 0, 0, side, 0.03) });
       }
     }
   }
@@ -384,29 +491,39 @@ function addEye(shapes: Shape[], pose: Pose, ex: number, ey: number, side: numbe
   const base = { z: 5.3, part: head, clip: head, decal: true } as const;
   const blink = pose.eyes === "closed" ? 1 : pose.blink;
   if (pose.eyes === "dizzy") {
-    const name = Math.floor(time * 8 + (side > 0 ? 2 : 0)) % 2 ? "dizzyA" : "dizzyB";
-    add({ ...base, mat: MAT.eye, tone: 0, test: glyph(name, ex, ey) });
+    add({ ...base, mat: MAT.eye, tone: 0, test: spiral(ex, ey, 2.6, time * 9 * side) });
     return;
   }
   if (pose.eyes === "happy") {
-    add({ ...base, mat: MAT.eye, tone: 0, test: arc(ex, ey + 1.6, 2.6, -Math.PI * 0.95, -Math.PI * 0.05) });
+    add({ ...base, mat: MAT.eye, tone: 1, test: arc(ex, ey + 1.6, 2.5, -Math.PI * 0.92, -Math.PI * 0.08, 0.5) });
     return;
   }
   if (blink > 0.72) {
-    // Closed: a soft downward curve.
-    add({ ...base, mat: MAT.eye, tone: 0, test: arc(ex, ey - 1.2, 2.4, Math.PI * 0.12, Math.PI * 0.88) });
+    // Closed: a soft downward curve with lashes.
+    add({ ...base, mat: MAT.eye, tone: 1, test: arc(ex, ey - 1.3, 2.4, Math.PI * 0.14, Math.PI * 0.86, 0.48) });
+    add({ ...base, mat: MAT.eye, tone: 1, test: capsule(ex + side * 2.1, ey - 0.3, ex + side * 2.9, ey - 0.9, 0.3) });
     return;
   }
-  const wide = pose.eyes === "wide" ? 1.25 : 1;
-  const ry = 2.5 * wide * (1 - blink);
-  add({ ...base, mat: MAT.eye, tone: 0, test: ellipse(ex, ey, 1.85 * wide, Math.max(0.8, ry)) });
+  const wide = pose.eyes === "wide" ? 1.22 : 1;
+  const rx = 1.9 * wide;
+  const ry = Math.max(0.7, 2.55 * wide * (1 - blink));
+  // Glossy bead: darker at the top, a cool reflection towards the bottom.
+  const bead = ellipse(ex, ey, rx, ry);
+  add({ ...base, mat: MAT.eye, test: withBox((x, y) => {
+    if (bead(x, y) === undefined) return undefined;
+    return (y - ey) / ry;
+  }, ex - rx - 1, ey - ry - 1, ex + rx + 1, ey + ry + 1) });
+  // Tone from the vertical position (set below in the rasteriser via `shade` = false, tone mapped here).
+  shapes[shapes.length - 1].tone = undefined;
+  shapes[shapes.length - 1].shade = true;
   if (ry > 1.4) {
-    add({ ...base, z: 5.35, mat: MAT.white, tone: 0, test: ellipse(ex - 0.6, ey - 1.1 * wide, 0.75, 0.75) });
-    if (wide > 1) add({ ...base, z: 5.35, mat: MAT.white, tone: 0, test: ellipse(ex + 0.9, ey + 1.2, 0.5, 0.5) });
+    add({ ...base, z: 5.35, mat: MAT.white, tone: 0, test: ellipse(ex - 0.65 * wide, ey - 1.05 * wide, 0.78, 0.72) });
+    add({ ...base, z: 5.35, mat: MAT.white, tone: 0, coverage: 0.75, test: ellipse(ex + 0.85 * wide, ey + 1.15 * wide, 0.42, 0.42) });
   }
   if (pose.eyes === "sad") {
     // Upper lid cut diagonally.
-    add({ ...base, z: 5.36, mat: MAT.fur, tone: 2, test: (x, y) => (y < ey - 0.4 + (x - ex) * side * -0.55 && Math.hypot(x - ex, y - ey) < 3.2 ? 0 : undefined) });
+    add({ ...base, z: 5.36, mat: MAT.fur, tone: 4, test: withBox((x, y) => (y < ey - 0.4 + (x - ex) * side * -0.55 && Math.hypot(x - ex, y - ey) < 3.2 ? 0 : undefined),
+      ex - 3.5, ey - 3.5, ex + 3.5, ey + 3.5) });
   }
 }
 
@@ -418,148 +535,185 @@ function addMouth(shapes: Shape[], pose: Pose, mx: number, my: number, head: num
     case "grin": {
       const rx = (pose.mouth === "grin" ? 2.8 : 1.6) + 1.1 * open;
       const ry = 0.9 + 2.4 * open;
-      shapes.push({ ...base, mat: MAT.mouth, tone: 1, test: ellipse(mx, my + ry * 0.4, rx, ry) });
-      if (open > 0.3) shapes.push({ ...base, z: 5.65, mat: MAT.tongue, tone: 1, test: ellipse(mx, my + ry * 0.9, rx * 0.65, ry * 0.45) });
+      shapes.push({ ...base, mat: MAT.mouth, tone: 2, test: ellipse(mx, my + ry * 0.4, rx, ry) });
+      if (open > 0.3) shapes.push({ ...base, z: 5.65, mat: MAT.tongue, shade: true, test: ellipse(mx, my + ry * 0.9, rx * 0.65, ry * 0.45) });
       break;
     }
     case "o":
-      shapes.push({ ...base, mat: MAT.mouth, tone: 1, test: ellipse(mx, my + 1, 1.3 + open, 1.5 + open * 1.2) });
+      shapes.push({ ...base, mat: MAT.mouth, tone: 2, test: ellipse(mx, my + 1, 1.3 + open, 1.5 + open * 1.2) });
       break;
     case "flat":
-      shapes.push({ ...base, mat: MAT.outline, tone: 0, test: capsule(mx - 1.6, my + 0.5, mx + 1.6, my + 0.5, 0.55) });
+      shapes.push({ ...base, mat: MAT.mouth, tone: 0, test: capsule(mx - 1.6, my + 0.5, mx + 1.6, my + 0.5, 0.45) });
       break;
     case "frown":
-      shapes.push({ ...base, mat: MAT.outline, tone: 0, test: arc(mx, my + 3, 2.6, -Math.PI * 0.8, -Math.PI * 0.2) });
+      shapes.push({ ...base, mat: MAT.mouth, tone: 0, test: arc(mx, my + 3, 2.6, -Math.PI * 0.8, -Math.PI * 0.2, 0.45) });
       break;
     default:
-      shapes.push({ ...base, mat: MAT.outline, tone: 0, test: arc(mx, my - 1.2, 2.5, Math.PI * 0.2, Math.PI * 0.8) });
+      shapes.push({ ...base, mat: MAT.mouth, tone: 0, test: arc(mx, my - 1.2, 2.5, Math.PI * 0.2, Math.PI * 0.8, 0.45) });
   }
 }
 
 function addParticle(shapes: Shape[], particle: Particle, time: number) {
   const z = 9;
   const base = { z, part: nextPart(), screen: true, outline: true } as const;
-  const { x, y } = { x: CX + particle.x, y: KOALA_GROUND + particle.y };
+  const x = CX + particle.x;
+  const y = G0 + particle.y;
   const size = particle.size ?? 1;
   switch (particle.kind) {
-    case "z": shapes.push({ ...base, mat: MAT.zz, tone: 2, test: glyph(size > 0.7 ? "z2" : "z1", x, y) }); break;
-    case "star": shapes.push({ ...base, mat: MAT.star, tone: Math.floor(time * 10 + (particle.phase ?? 0)) % 2 ? 2 : 3,
-      test: glyph(size > 0.7 ? "star" : "starSmall", x, y) }); break;
-    case "heart": shapes.push({ ...base, mat: MAT.heart, shade: true, test: glyph(size > 0.7 ? "heart" : "heartSmall", x, y) }); break;
-    case "tear": shapes.push({ ...base, mat: MAT.tear, shade: true, outline: false, test: glyph("tear", x, y) }); break;
-    case "sweat": shapes.push({ ...base, mat: MAT.tear, shade: true, test: glyph("sweat", x, y) }); break;
-    case "dot": shapes.push({ ...base, mat: MAT.zz, tone: 1, outline: false, test: ellipse(x, y, 0.9 * size, 0.9 * size) }); break;
+    case "z": shapes.push({ ...base, mat: MAT.zz, tone: 4, test: zLetter(x, y, 1.3 + size * 1.2) }); break;
+    case "star": shapes.push({ ...base, mat: MAT.star, shade: true,
+      test: star(x, y, (size > 0.7 ? 2.8 : 1.8) * (0.85 + 0.15 * Math.sin(time * 14 + (particle.phase ?? 0) * 2)), time * 2) }); break;
+    case "heart": shapes.push({ ...base, mat: MAT.heart, shade: true, test: heart(x, y, size > 0.7 ? 2.6 : 1.8) }); break;
+    case "tear": shapes.push({ ...base, mat: MAT.tear, shade: true, outline: false, test: drop(x, y, 1.05) }); break;
+    case "sweat": shapes.push({ ...base, mat: MAT.tear, shade: true, test: drop(x, y, 1.3) }); break;
+    case "dot": shapes.push({ ...base, mat: MAT.zz, tone: 2, outline: false, test: ellipse(x, y, 0.9 * size, 0.9 * size) }); break;
     case "wave": {
       const r = 2 + size * 7;
-      shapes.push({ ...base, mat: MAT.wave, tone: size > 0.7 ? 1 : 2, outline: false, test: arc(x, y, r, -0.9, 0.9) });
+      shapes.push({ ...base, mat: MAT.wave, tone: size > 0.7 ? 2 : 4, outline: false, test: arc(x, y, r, -0.9, 0.9, 0.55) });
       break;
     }
     case "ring": {
       const r = 2 + size * 4;
       const dir = particle.phase ?? 1;
-      const from = dir > 0 ? -0.8 : Math.PI - 0.8;
-      shapes.push({ ...base, mat: MAT.wave, tone: 1, outline: false,
-        test: dir > 0 ? arc(x, y, r, from, from + 1.6) : (px, py) => {
+      shapes.push({ ...base, mat: MAT.wave, tone: 3, outline: false,
+        test: dir > 0 ? arc(x, y, r, -0.8, 0.8, 0.55) : withBox((px, py) => {
           const d = Math.hypot(px - x, py - y);
           const a = Math.atan2(py - y, px - x);
-          return Math.abs(d - r) <= 0.75 && (a > Math.PI - 0.8 || a < -Math.PI + 0.8) ? 0.5 : undefined;
-        } });
+          return Math.abs(d - r) <= 0.55 && (a > Math.PI - 0.8 || a < -Math.PI + 0.8) ? 0.5 : undefined;
+        }, x - r - 1, y - r - 1, x + r + 1, y + r + 1) });
       break;
     }
   }
 }
 
 /**
- * Renders a pose into `out` (W×H little-endian RGBA). `time` drives noise-free details such as
- * twinkling stars; the result for equal inputs is always identical.
+ * Rasterises a pose into palette indices (`frame.result`; -1 = transparent, AA flag = partial
+ * corner pixel). Deterministic for equal inputs, independent of the theme.
  */
-export function renderKoala(out: Uint32Array, pose: Pose, palette: KoalaPalette, time = 0, frame: Frame = newFrame()) {
+export function rasterKoala(pose: Pose, time = 0, frame: Frame = newFrame()): Int16Array {
   const shapes = buildShapes(pose, time).sort((a, b) => a.z - b.z);
-  const { color, part, z } = frame;
+  const { color, part, z, result } = frame;
   color.fill(-1);
   part.fill(0);
   z.fill(-1);
   const cosR = Math.cos(-pose.rot);
   const sinR = Math.sin(-pose.rot);
-  const pivotX = CX;
-  const pivotY = PIVOT_Y;
   const outline = new Uint8Array(shapes.length + 2);
-  const shapeOfPart = new Float32Array(64);
-  for (let i = 0; i < W * H; i++) {
-    const px = (i % W) + 0.5;
-    const py = Math.floor(i / W) + 0.5;
-    // Inverse of: squash around the feet, rotate around the pivot, translate.
-    let bx = px - pose.x - pivotX;
-    let by = py - pose.y - pivotY;
-    const rx = bx * cosR - by * sinR + pivotX;
-    const ry = bx * sinR + by * cosR + pivotY;
-    bx = (rx - CX) / pose.sx + CX;
-    by = (ry - KOALA_GROUND) / pose.sy + KOALA_GROUND;
-    const bayer = BAYER[((i % W) & 3) + (((i / W) | 0) & 3) * 4];
-    for (const shape of shapes) {
-      const sx = shape.screen ? px : bx;
-      const sy = shape.screen ? py : by;
-      if (shape.clip !== undefined && part[i] !== shape.clip) continue;
-      const light = shape.test(sx, sy);
-      if (light === undefined) continue;
-      if (shape.coverage !== undefined && bayer + 0.5 > shape.coverage) continue;
-      let tone = shape.tone ?? 2;
-      if (shape.shade) {
-        tone = Math.floor(((light + 0.38) / 1.38) * 3.999 + bayer * 0.9);
-        if (shape.fur && hash(Math.round(sx * 1.3), Math.round(sy * 1.1), shape.part) < 0.06) tone -= 1;
-        tone = Math.max(0, Math.min(3, tone));
-      }
-      color[i] = shape.mat * 4 + tone;
-      if (!shape.decal) {
-        part[i] = shape.part;
-        z[i] = shape.z;
-        if (shape.outline) outline[shape.part] = 1;
-        shapeOfPart[shape.part] = shape.z;
+  const boxes = shapes.map((s) => s.test.box);
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const i = py * W + px;
+      const ux = (px + 0.5) / U;
+      const uy = (py + 0.5) / U;
+      // Inverse of: squash around the feet, rotate around the pivot, translate.
+      let bx = ux - pose.x - CX;
+      let by = uy - pose.y - PIVOT_Y;
+      const rx = bx * cosR - by * sinR + CX;
+      const ry = bx * sinR + by * cosR + PIVOT_Y;
+      bx = (rx - CX) / pose.sx + CX;
+      by = (ry - G0) / pose.sy + G0;
+      const bayer = BAYER[(px & 3) + (py & 3) * 4];
+      for (let s = 0; s < shapes.length; s++) {
+        const shape = shapes[s];
+        const sx = shape.screen ? ux : bx;
+        const sy = shape.screen ? uy : by;
+        const box = boxes[s];
+        if (box && (sx < box[0] || sy < box[1] || sx > box[2] || sy > box[3])) continue;
+        if (shape.clip !== undefined && part[i] !== shape.clip) continue;
+        const light = shape.test(sx, sy);
+        if (light === undefined) continue;
+        if (shape.coverage !== undefined && bayer + 0.5 > shape.coverage) continue;
+        let tone = shape.tone ?? 4;
+        if (shape.shade) {
+          let t = ((light + 0.38) / 1.38) * (TONES - 1) + bayer * 0.42;
+          if (shape.fur) {
+            // Strands: stretched noise along the fur plus sparse dark flecks.
+            const strand = vnoise(sx * 3.2 + sy * 0.4, sy * 0.7, shape.part) - 0.5;
+            const clump = vnoise(sx * 0.9, sy * 0.9, shape.part + 31) - 0.5;
+            t += strand * 1.1 + clump * 0.8;
+            if (hash(px, py, shape.part) < 0.012) t -= 1;
+          }
+          tone = Math.max(0, Math.min(TONES - 1, Math.round(t)));
+        }
+        color[i] = shape.mat * STRIDE + tone;
+        if (!shape.decal) {
+          part[i] = shape.part;
+          z[i] = shape.z;
+          if (shape.outline) outline[shape.part] = 1;
+        }
       }
     }
   }
-  // Inner outlines where a part overlaps one further back, then the outer silhouette.
-  const result = new Int16Array(color);
-  const outlineColor = MAT.outline * 4;
+  result.set(color);
+  const lineOf = (c: number) => {
+    const mat = (c / STRIDE) | 0;
+    const tone = c % STRIDE;
+    // Selout: lit edges get a dark tone of the material, shaded edges its outline shade.
+    return mat * STRIDE + (tone >= 5 ? 1 : LINE);
+  };
+  // Inner outlines where a part overlaps one further back.
   for (let i = 0; i < W * H; i++) {
     const p = part[i];
     if (!p || !outline[p]) continue;
     const x = i % W;
     const y = (i / W) | 0;
-    for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-      const j = ny * W + nx;
+    for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) {
+      if (j < 0) continue;
       const q = part[j];
-      if (q && q !== p && z[j] < z[i] - 0.45) { result[i] = outlineColor; break; }
+      if (q && q !== p && z[j] < z[i] - 0.45) { result[i] = ((color[i] / STRIDE) | 0) * STRIDE + LINE; break; }
     }
   }
+  // Outer silhouette.
+  const outer = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) {
     if (color[i] >= 0) continue;
     const x = i % W;
     const y = (i / W) | 0;
-    let edge = false;
-    for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-      const j = ny * W + nx;
-      if (color[j] >= 0 && (outline[part[j]] || part[j] === 0)) { edge = true; break; }
+    for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) {
+      if (j < 0 || color[j] < 0 || !(outline[part[j]] || part[j] === 0)) continue;
+      result[i] = lineOf(color[j]);
+      outer[i] = 1;
+      break;
     }
-    if (edge) result[i] = outlineColor;
   }
-  // Soft rim around the outline (dark theme only: keeps the silhouette readable on dark panels).
-  const rim = MAT.rim * 4;
-  const rimColor = palette.colors[rim];
+  // Corner anti-aliasing: an empty pixel tucked into a step of the outline gets a partial pixel.
   for (let i = 0; i < W * H; i++) {
-    out[i] = result[i] >= 0 ? palette.colors[result[i]] : 0;
+    if (result[i] >= 0) continue;
+    const x = i % W;
+    const y = (i / W) | 0;
+    const l = x > 0 && outer[i - 1] ? i - 1 : -1;
+    const r = x < W - 1 && outer[i + 1] ? i + 1 : -1;
+    const u = y > 0 && outer[i - W] ? i - W : -1;
+    const d = y < H - 1 && outer[i + W] ? i + W : -1;
+    const h = l >= 0 ? l : r;
+    const v = u >= 0 ? u : d;
+    if (h >= 0 && v >= 0) result[i] = (result[h] | AA);
   }
-  if (rimColor >>> 24) {
-    for (let i = 0; i < W * H; i++) {
-      if (result[i] >= 0) continue;
-      const x = i % W;
-      const y = (i / W) | 0;
-      if ((x > 0 && result[i - 1] === outlineColor) || (x < W - 1 && result[i + 1] === outlineColor) ||
-          (y > 0 && result[i - W] === outlineColor) || (y < H - 1 && result[i + W] === outlineColor)) out[i] = rimColor;
-    }
+  return result;
+}
+
+/** Maps palette indices to colours; the dark theme adds a faint rim around the silhouette. */
+export function colorizeKoala(indices: Int16Array, palette: KoalaPalette, out: Uint32Array) {
+  for (let i = 0; i < W * H; i++) {
+    const c = indices[i];
+    if (c < 0) out[i] = 0;
+    else if (c & AA) {
+      const base = palette.colors[c & ~AA];
+      out[i] = ((base & 0xffffff) | (0x78 << 24)) >>> 0;
+    } else out[i] = palette.colors[c];
   }
+  if (!palette.rim) return;
+  for (let i = 0; i < W * H; i++) {
+    if (indices[i] >= 0) continue;
+    const x = i % W;
+    const y = (i / W) | 0;
+    const near = (j: number) => indices[j] >= 0 && !(indices[j] & AA);
+    if ((x > 0 && near(i - 1)) || (x < W - 1 && near(i + 1)) || (y > 0 && near(i - W)) || (y < H - 1 && near(i + W))) out[i] = palette.rim;
+  }
+}
+
+export function renderKoala(out: Uint32Array, pose: Pose, palette: KoalaPalette, time = 0, frame: Frame = newFrame()) {
+  colorizeKoala(rasterKoala(pose, time, frame), palette, out);
 }
 
 export function createFrameBuffers() {
@@ -612,7 +766,7 @@ export type ClipName = typeof CLIP_NAMES[number];
 
 export const CLIPS: Record<ClipName, Clip> = {
   idle: {
-    length: 4, loop: true, fps: 20,
+    length: 4, loop: true, fps: 24,
     pose(p, t) {
       rest(p);
       breathe(p, t);
@@ -624,7 +778,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   look: {
-    length: 3.2, loop: false, fps: 20,
+    length: 3.2, loop: false, fps: 24,
     pose(p, t) {
       rest(p);
       breathe(p, t);
@@ -637,7 +791,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   curious: {
-    length: 2, loop: true, fps: 20,
+    length: 2, loop: true, fps: 24,
     pose(p, t) {
       rest(p);
       breathe(p, t, 1);
@@ -652,7 +806,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   walk: {
-    length: 0.625, loop: true, fps: 24,
+    length: 0.625, loop: true, fps: 30,
     pose(p, t) {
       const phase = (t * TAU) / 0.625;
       const s = Math.sin(phase);
@@ -675,7 +829,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   sitDown: {
-    length: 0.5, loop: false, fps: 24,
+    length: 0.5, loop: false, fps: 30,
     pose(p, t) {
       const k = easeOutBack(t / 0.45);
       sitPose(p, k);
@@ -684,7 +838,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   sit: {
-    length: 4, loop: true, fps: 15,
+    length: 4, loop: true, fps: 24,
     pose(p, t) {
       sitPose(p, 1);
       breathe(p, t, 4, 1.3);
@@ -693,7 +847,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   yawn: {
-    length: 2.6, loop: false, fps: 20,
+    length: 2.6, loop: false, fps: 30,
     pose(p, t) {
       sitPose(p, 1);
       const open = t < 0.5 ? easeInOut(t / 0.5) * 0.4 : t < 1.7 ? 0.4 + easeOutCubic((t - 0.5) / 0.6) * 0.6 : 1 - easeInOut((t - 1.7) / 0.7);
@@ -713,7 +867,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   sleep: {
-    length: 4, loop: true, fps: 15,
+    length: 4, loop: true, fps: 24,
     pose(p, t) {
       sitPose(p, 1);
       const b = Math.sin((t * TAU) / 4);
@@ -732,7 +886,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   happy: {
-    length: 1.05, loop: false, fps: 24,
+    length: 1.05, loop: false, fps: 30,
     pose(p, t) {
       p.eyes = "happy";
       p.mouth = "grin";
@@ -765,7 +919,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   wave: {
-    length: 2, loop: true, fps: 20,
+    length: 2, loop: true, fps: 30,
     pose(p, t) {
       rest(p);
       breathe(p, t, 1);
@@ -782,7 +936,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   calling: {
-    length: 3.2, loop: true, fps: 20,
+    length: 3.2, loop: true, fps: 24,
     pose(p, t) {
       breathe(p, t, 1.6);
       p.pawLX = -10; p.pawLY = -13;
@@ -805,7 +959,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   ringing: {
-    length: 1.25, loop: true, fps: 24,
+    length: 1.25, loop: true, fps: 30,
     pose(p, t) {
       const burst = t < 0.8;
       const jitter = burst ? Math.sign(Math.sin(t * 70)) * 0.9 : 0;
@@ -828,7 +982,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   talking: {
-    length: 4, loop: true, fps: 20,
+    length: 4, loop: true, fps: 25,
     pose(p, t) {
       breathe(p, t, 2);
       const talking = t < 2.8;
@@ -848,7 +1002,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   ended: {
-    length: 2.8, loop: true, fps: 20,
+    length: 2.8, loop: true, fps: 24,
     pose(p, t) {
       const sigh = Math.sin((t * TAU) / 2.8);
       p.sy *= 1 + 0.022 * sigh;
@@ -868,7 +1022,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   fall: {
-    length: 0.5, loop: true, fps: 24,
+    length: 0.5, loop: true, fps: 30,
     pose(p, t) {
       p.eyes = "wide"; p.mouth = "o"; p.open = 0.8;
       const f = Math.sin(t * TAU * 4);
@@ -884,7 +1038,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   grabbed: {
-    length: 1, loop: true, fps: 20,
+    length: 1, loop: true, fps: 30,
     pose(p, t) {
       p.eyes = "wide";
       p.mouth = "o"; p.open = 0.35 + 0.1 * Math.sin(t * TAU);
@@ -900,7 +1054,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   land: {
-    length: 0.5, loop: false, fps: 24,
+    length: 0.5, loop: false, fps: 30,
     pose(p, t) {
       const k = t / 0.5;
       const wobble = Math.exp(-k * 4) * Math.cos(k * 14);
@@ -913,7 +1067,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   dizzy: {
-    length: 1.5, loop: true, fps: 20,
+    length: 1.5, loop: true, fps: 30,
     pose(p, t) {
       sitPose(p, 1);
       const a = (t * TAU) / 1.5;
@@ -929,7 +1083,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   getup: {
-    length: 1.3, loop: false, fps: 24,
+    length: 1.3, loop: false, fps: 30,
     pose(p, t) {
       const up = easeOutBack(t / 0.45);
       sitPose(p, 1 - clamp(up));
@@ -943,7 +1097,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   coverIn: {
-    length: 0.35, loop: false, fps: 24,
+    length: 0.35, loop: false, fps: 30,
     pose(p, t) {
       const ease = easeOutBack(t / 0.35);
       rest(p);
@@ -956,7 +1110,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   cover: {
-    length: 3, loop: true, fps: 20,
+    length: 3, loop: true, fps: 24,
     pose(p, t) {
       breathe(p, t, 1.5);
       const peek = t > 2 && t < 2.7 ? Math.sin(((t - 2) / 0.7) * Math.PI) : 0;
@@ -973,7 +1127,7 @@ export const CLIPS: Record<ClipName, Clip> = {
     },
   },
   wobble: {
-    length: 0.5, loop: true, fps: 24,
+    length: 0.5, loop: true, fps: 30,
     pose(p, t) {
       rest(p);
       const w = Math.sin(t * TAU * 2);

@@ -7,6 +7,7 @@
 import type { ActiveCallState } from "./connector";
 import { prefersReducedMotion } from "./motion";
 import { KoalaAnimator, type KoalaMode } from "./koala/animator";
+import { prefetch } from "./koala/atlas";
 import { KoalaSprite, type SpriteOptions } from "./koala/sprite";
 import { KoalaWalker, type WalkerOptions } from "./koala/walker";
 
@@ -90,6 +91,7 @@ const sleepAfterMs = 60_000;
 export function bindKoalaPet(button: HTMLButtonElement): KoalaPet {
   const sprite = button.querySelector<HTMLElement>(".koala") ?? button.appendChild(createKoala("idle"));
   const actor = upgradeKoala(sprite);
+  prefetch(["look", "wave", "happy", "sitDown", "sleep", "getup"]);
   let enabled = true;
   let sleepTimer: number | undefined;
   let lastUnread = -1;

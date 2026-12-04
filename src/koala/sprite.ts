@@ -12,7 +12,7 @@
  *   hidden, and the ticker stops when nothing is awake.
  */
 import { prefersReducedMotion } from "../motion";
-import { ATLAS, FRAME, currentTheme, frameAt, onAtlasChange, sheet } from "./atlas";
+import { ATLAS, FRAME, clipInfo, currentTheme, frameAt, onAtlasChange, sheet } from "./atlas";
 import type { ClipName } from "./engine";
 
 export type Tickable = { tick(dt: number, now: number): void };
@@ -60,11 +60,14 @@ function unobserveVisibility(element: Element) {
 }
 
 export type SpriteOptions = {
-  /** CSS pixels per sprite pixel (rounded to whole device pixels), or "fit" to fill the host box. */
+  /**
+   * Target CSS pixels per design unit (the koala is 72 units tall and wide), rounded so every sprite
+   * pixel covers a whole number of device pixels; or "fit" to fill the host box.
+   */
   scale?: number | "fit";
-  /** Largest scale in fit mode. */
+  /** Largest scale in fit mode (CSS pixels per design unit). */
   maxScale?: number;
-  /** Transparent margin in sprite pixels around the frame, room for rotation and particles. */
+  /** Transparent margin in design units around the frame, room for rotation and particles. */
   pad?: number;
 };
 
@@ -97,7 +100,7 @@ export class KoalaSprite {
   private readonly releaseAtlas: () => void;
 
   constructor(private readonly host: HTMLElement, private readonly options: SpriteOptions = {}) {
-    this.pad = options.pad ?? 0;
+    this.pad = Math.round((options.pad ?? 0) * ATLAS.unit);
     this.size = FRAME + this.pad * 2;
     this.canvas = document.createElement("canvas");
     this.canvas.width = this.canvas.height = this.size;
@@ -147,27 +150,31 @@ export class KoalaSprite {
 
   /** Draws the current state if anything visible changed. */
   draw() {
-    const image = sheet(currentTheme());
+    const theme = currentTheme();
+    const image = sheet(theme, this.current.clip);
+    // While a clip's sheet is still loading, keep showing what is on the canvas.
+    if (!image) return;
     const frame = frameAt(this.current.clip, this.current.time);
-    const prevFrame = this.previous ? frameAt(this.previous.clip, this.previous.time) : -1;
-    const blend = this.previous ? Math.round((1 - this.fade / this.fadeLength) * 8) : 0;
-    const key = `${image?.src}|${frame}|${prevFrame}|${blend}|${this.facing}|${this.rotation.toFixed(2)}|${this.squashX.toFixed(3)}|${this.squashY.toFixed(3)}`;
+    const prevImage = this.previous ? sheet(theme, this.previous.clip) : null;
+    const prevFrame = this.previous && prevImage ? frameAt(this.previous.clip, this.previous.time) : -1;
+    const blend = prevFrame >= 0 ? Math.round((1 - this.fade / this.fadeLength) * 12) : 0;
+    const key = `${theme}|${this.current.clip}|${frame}|${this.previous?.clip}|${prevFrame}|${blend}|${this.facing}|` +
+      `${this.rotation.toFixed(3)}|${this.squashX.toFixed(3)}|${this.squashY.toFixed(3)}`;
     if (key === this.drawn) return;
     this.drawn = key;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.size, this.size);
-    if (!image) return;
     ctx.imageSmoothingEnabled = false;
-    if (prevFrame >= 0 && blend > 0) {
-      ctx.globalAlpha = blend / 8;
-      this.blit(image, prevFrame);
+    if (prevImage && prevFrame >= 0 && blend > 0) {
+      ctx.globalAlpha = blend / 12;
+      this.blit(prevImage, this.previous!.clip, prevFrame);
     }
     ctx.globalAlpha = 1;
-    this.blit(image, frame);
+    this.blit(image, this.current.clip, frame);
   }
 
-  private blit(image: HTMLImageElement, frame: number) {
+  private blit(image: HTMLImageElement, clip: ClipName, frame: number) {
     const ctx = this.ctx;
     const pivotY = this.pad + ATLAS.ground;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -175,12 +182,14 @@ export class KoalaSprite {
     ctx.translate(this.size / 2, pivotY);
     ctx.scale(this.squashX * this.facing, this.squashY);
     if (this.rotation) {
-      ctx.translate(0, -27);
+      const pivot = 27 * ATLAS.unit;
+      ctx.translate(0, -pivot);
       ctx.rotate(this.rotation * this.facing);
-      ctx.translate(0, 27);
+      ctx.translate(0, pivot);
     }
-    const sx = (frame % ATLAS.columns) * FRAME;
-    const sy = Math.floor(frame / ATLAS.columns) * FRAME;
+    const columns = clipInfo(clip).columns;
+    const sx = (frame % columns) * FRAME;
+    const sy = Math.floor(frame / columns) * FRAME;
     ctx.drawImage(image, sx, sy, FRAME, FRAME, -FRAME / 2, -ATLAS.ground, FRAME, FRAME);
   }
 
@@ -191,9 +200,10 @@ export class KoalaSprite {
     if (this.options.scale === "fit") {
       const box = this.host.getBoundingClientRect();
       const room = Math.min(box.width, box.height) * dpr;
-      devicePx = Math.max(1, Math.min(Math.floor(room / this.size), Math.round((this.options.maxScale ?? 4) * dpr)));
+      const most = Math.max(1, Math.round(((this.options.maxScale ?? 4) * dpr) / ATLAS.unit));
+      devicePx = Math.max(1, Math.min(Math.floor(room / this.size), most));
     } else {
-      devicePx = Math.max(1, Math.round((this.options.scale ?? 2) * dpr));
+      devicePx = Math.max(1, Math.round(((this.options.scale ?? 2) * dpr) / ATLAS.unit));
     }
     const css = `${(this.size * devicePx) / dpr}px`;
     if (this.canvas.style.width !== css) {
@@ -208,6 +218,10 @@ export class KoalaSprite {
   }
   get box(): number {
     return this.size;
+  }
+  /** Margin around the frame in sprite pixels. */
+  get margin(): number {
+    return this.pad;
   }
 
   /** Calls `callback` whenever the view scrolls in or out of sight. */
