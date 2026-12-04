@@ -521,6 +521,35 @@ export class MatrixConnector implements ChatProvider {
     return { defaultKey: state.defaultKey, backupVersion: state.backup?.version, backupReady: state.backupReady, localIdentity, canResume };
   }
 
+  /** State for bug reports: counts and flags only, no IDs, names or content. */
+  async diagnostics(): Promise<Record<string, unknown>> {
+    const crypto = this.client.getCrypto();
+    const joined = this.client.getRooms().filter((room) => room.getMyMembership() === "join");
+    const encrypted = joined.filter((room) => room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+    const undecryptable = joined.reduce((sum, room) =>
+      sum + room.getLiveTimeline().getEvents().filter((event) => event.isDecryptionFailure()).length, 0);
+    const settle = <T>(value: Promise<T> | undefined) => value?.catch(() => undefined);
+    const [versions, crossSigning, secretStorage, backup] = await Promise.all([
+      settle(this.client.getVersions()), settle(crypto?.isCrossSigningReady()), settle(crypto?.isSecretStorageReady()),
+      settle(crypto?.getActiveSessionBackupVersion()),
+    ]);
+    return {
+      sync: this.client.getSyncState(),
+      login: this.session.refreshable ? "oauth2" : "matrix",
+      serverSpecVersions: versions?.versions?.slice(-3),
+      joinedRooms: joined.length,
+      encryptedRooms: encrypted.length,
+      invites: this.client.getRooms().filter((room) => room.getMyMembership() === "invite").length,
+      undecryptableLoadedEvents: undecryptable,
+      deviceSignedByOwner: this.currentDeviceSigned,
+      crossSigningReady: crossSigning,
+      secretStorageReady: secretStorage,
+      keyBackupActive: Boolean(backup),
+      cryptoVersion: crypto?.getVersion(),
+      activeCall: Boolean(this.calls.activeCall()),
+    };
+  }
+
   /**
    * True when signing out would leave room keys only on this device: no recoverable server backup,
    * or this device does not upload to it. Unknown (offline) counts as not at risk.

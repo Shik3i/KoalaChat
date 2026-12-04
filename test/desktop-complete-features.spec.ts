@@ -609,6 +609,12 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
     await page.locator("#copy-diagnostics").click();
     await expect(page.locator("#settings-status")).toContainText("Diagnosebericht kopiert.");
+    // Useful for bug reports, but counts and flags only: no IDs, names or server address.
+    const report = await desktop.evaluate(({ clipboard }) => clipboard.readText());
+    const diagnostics = JSON.parse(report) as { account?: Record<string, unknown> };
+    expect(diagnostics.account).toMatchObject({ sync: expect.any(String), login: "matrix", joinedRooms: expect.any(Number) });
+    expect(report).not.toContain("koalachat.test");
+    expect(report).not.toContain("admin");
 
     await test.step("A protected vault locks even when saving the workspace fails", async () => {
       const passphrase = "audit-only-passphrase";

@@ -50,7 +50,7 @@ import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
 import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 
 type DraftText = { text: string; markdown: boolean };
@@ -733,6 +733,7 @@ async function open(session: Session) {
     loadAvatar: (url) => loadAvatar(url),
     status,
   });
+  setDiagnosticsProvider(() => sessionConnector.diagnostics());
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
