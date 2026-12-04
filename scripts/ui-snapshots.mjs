@@ -170,6 +170,8 @@ try {
     await page.locator("#ai-panel-entries .ai-panel-actions").last().waitFor();
     await shot("ai-panel");
     await page.locator("#close-ai-panel").click();
+    // The conversation widens again (340 ms); its layout scroll would hide a tooltip right away.
+    await page.waitForTimeout(450);
     await page.locator("#compose-room").hover();
     await page.locator("#koala-tooltip.visible").waitFor();
     await shot("tooltip");

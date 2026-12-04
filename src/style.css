@@ -1892,3 +1892,22 @@ article.keyword-match {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-pages > .settings-content { padding: 16px; }
 }
+
+/* ---------------------------------------------------------------------------------------------
+   Redesign 2026-12, task 6: the AI panel is a 340 px column next to the chat, not an overlay.
+   The conversation makes room with a width transition; privacy lines stay visible in the panel. */
+.conversation { transition: padding-right var(--dur-slow) var(--ease-out); }
+@media (min-width: 900px) {
+  .conversation:has(> #ai-panel:not([hidden])) { padding-right: 340px; }
+  .side-panel.ai-panel { top: 0; width: 340px; box-shadow: none; }
+}
+.side-panel.ai-panel { padding: 0 16px 16px; gap: 12px; background: var(--rail); border-left: 1px solid var(--line); }
+.ai-panel > .dialog-head { height: 52px; margin: 0 -16px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+.ai-panel > .dialog-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.ai-panel-settings select { min-height: 32px; border-radius: var(--radius-md); }
+#ai-panel-privacy { padding: 8px 10px; border-radius: var(--radius-md); background: var(--popover); color: var(--muted); font-size: 12px; line-height: 1.45; }
+.ai-panel-entry { padding: 12px; border-radius: var(--radius-lg); border-color: var(--line); background: var(--popover); }
+.ai-panel-actions button { border-radius: var(--radius-md); }
+.ai-panel-actions button:first-child { border-color: var(--accent); background: transparent; color: var(--accent-text); }
+#toggle-ai-panel[aria-expanded="true"] { border-color: var(--accent); background: var(--selected); color: var(--accent-text); }
+.chat-subtitle { flex-wrap: nowrap !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
