@@ -11,7 +11,7 @@
 import data from "./atlas.json" with { type: "json" };
 
 export type ClipName =
-  | "idle" | "walk" | "look-around" | "happy"
+  | "idle" | "walk" | "walk-start" | "walk-stop" | "look-around" | "happy"
   | "grabbed" | "grabbed-left" | "grabbed-right" | "grabbed-struggle"
   | "fall-start" | "fall-start-left" | "fall-start-right" | "fall" | "land" | "dizzy" | "getup"
   | "cover-eyes" | "cover-eyes-exit"
