@@ -78,13 +78,12 @@ export class KoalaAnimator implements Tickable {
   facing = 1;
   private reaction: { name: Reaction; until: number } | undefined;
   private clock = 0;
-  /** Accumulated seconds spent idling (interlude eligibility). */
+  /** Consecutive seconds spent idling (interlude eligibility). */
   private idleTime = 0;
   /** Last user activity (sleep). */
   private activeAt = 0;
   private lastPlayed = new Map<ClipName, number>();
   private interludeEnd = -Infinity;
-  private queued: ClipName | undefined;
   private heldSince = 0;
   private dizzySince = 0;
   private landDizzy = true;
@@ -109,6 +108,7 @@ export class KoalaAnimator implements Tickable {
   }
 
   set(changes: Partial<KoalaParams>) {
+    const wasHeld = this.params.held;
     let changed = false;
     for (const [key, value] of Object.entries(changes) as [keyof KoalaParams, never][]) {
       if (this.params[key] !== value) {
@@ -116,7 +116,7 @@ export class KoalaAnimator implements Tickable {
         changed = true;
       }
     }
-    if (changes.held && changed) this.heldSince = this.clock;
+    if (changes.held && !wasHeld) this.heldSince = this.clock;
     if (changed) this.wake();
   }
 
@@ -124,7 +124,8 @@ export class KoalaAnimator implements Tickable {
   reset() {
     Object.assign(this.params, { held: false, airborne: false, covering: false, call: undefined, speaking: false, moving: false, sleeping: false });
     this.reaction = undefined;
-    this.queued = undefined;
+    this.idleTime = 0;
+    this.activeAt = this.clock;
     this.enter("idle");
     this.render();
   }
@@ -137,6 +138,7 @@ export class KoalaAnimator implements Tickable {
 
   /** User activity: postpones dozing off and wakes a sleeping koala. */
   nudge() {
+    this.idleTime = 0;
     this.activeAt = this.clock;
     this.wake();
   }
@@ -226,13 +228,21 @@ export class KoalaAnimator implements Tickable {
   /** Advances the state machine and the sprite; used directly by drivers such as the walker. */
   step(dt: number) {
     this.clock += dt;
+    const clip = this.sprite.clip;
+    const time = this.sprite.time;
     this.sprite.advance(dt);
+    const loopSeconds = clip === "idle" || clip === "grabbed" ? clipDuration(clip) : 0;
+    const loopEnded = loopSeconds > 0 &&
+      Math.floor(time / loopSeconds) < Math.floor(this.sprite.time / loopSeconds);
     if (this.reaction && this.reaction.until < this.clock) this.reaction = undefined;
     const goal = this.goal();
     // Busy (walking, reacting, on the phone, …) is not quiet: the doze-off count starts afterwards.
-    if (goal !== "idle" && goal !== "sleep") this.activeAt = this.clock;
+    if (this.params.held || this.params.airborne || (goal !== "idle" && goal !== "sleep")) {
+      this.activeAt = this.clock;
+      this.idleTime = 0;
+    }
     if (prefersReducedMotion()) return;
-    this.decide(goal, dt);
+    this.decide(goal, dt, loopEnded ? loopSeconds : 0);
   }
 
   private get drowsy(): boolean {
@@ -252,7 +262,7 @@ export class KoalaAnimator implements Tickable {
     return "idle";
   }
 
-  private decide(goal: Goal, dt: number) {
+  private decide(goal: Goal, dt: number, completedLoop: number) {
     const s = this.sprite;
     const c = s.clip;
     const p = this.params;
@@ -261,7 +271,7 @@ export class KoalaAnimator implements Tickable {
       if (!HANG.has(c)) this.enter("grabbed");
       else if (c !== "grabbed") {
         if (s.finished) this.enter("grabbed");
-      } else this.maybeStruggle(dt);
+      } else if (completedLoop) this.maybeStruggle(completedLoop);
       return;
     }
     if (p.airborne) {
@@ -336,14 +346,29 @@ export class KoalaAnimator implements Tickable {
         else if (goal === "cover" || goal === "call-in" || goal === "call-out" || goal === "talking") this.enterGoal(goal);
         else if (s.finished) this.rest();
         return;
+      case "walk-start":
+        if (goal !== "walk") {
+          if (goal === "idle") s.seek(s.time, -1);
+          else this.enterGoal(goal);
+          if (goal === "idle" && s.finished) this.rest();
+        } else if (s.rate < 0) s.seek(s.time, 1);
+        else if (s.finished) this.enter("walk", { facing: s.facing });
+        return;
+      case "walk-stop":
+        if (goal === "walk") this.enterGoal(goal);
+        else if (goal !== "idle") this.enterGoal(goal);
+        else if (s.finished) this.rest();
+        return;
       case "walk":
         if (goal === "walk") {
           if (s.facing !== this.facing) s.facingNow = this.facing;
+        } else if (goal === "idle") {
+          if (this.exitWait(0.5) !== "wait") this.enter("walk-stop", { facing: s.facing });
         } else this.enterGoal(goal);
         return;
       case "idle":
         this.idleTime += dt;
-        if (goal === "idle") return this.interlude(dt);
+        if (goal === "idle") return this.interlude(completedLoop);
         if (goal === "sleep" && this.dozeFirst()) return;
         // Wanted things cut in at once; only falling asleep waits for a matching breath.
         if (goal === "sleep" && !this.atExit()) return;
@@ -416,11 +441,12 @@ export class KoalaAnimator implements Tickable {
   private enterGoal(goal: Goal) {
     const clip = this.entryFor(goal);
     if (REACTIONS.has(clip)) this.reaction = undefined;
-    this.enter(clip, clip === "walk" ? { facing: this.facing } : {});
+    this.enter(clip, clip === "walk-start" ? { facing: this.facing } : {});
   }
 
   private entryFor(goal: Goal): ClipName {
     switch (goal) {
+      case "walk": return "walk-start";
       case "cover": return "cover-eyes";
       case "call-out": return "call-out-start";
       case "call-in": return "call-in-start";
@@ -470,25 +496,21 @@ export class KoalaAnimator implements Tickable {
 
   // ---- Scattered extras ----------------------------------------------------------------------------
 
-  /** Idle interludes: each becomes due at random (exponential waits), within its hint's limits. */
-  private interlude(dt: number) {
-    if (!this.options.interludes) return;
-    if (!this.queued && this.clock - this.interludeEnd >= 2) {
-      for (const name of INTERLUDES) {
-        const hint = clipInfo(name).trigger!;
-        if (this.idleTime < hint.min || this.clock - (this.lastPlayed.get(name) ?? -Infinity) < hint.cooldown) continue;
-        const mean = hint.rare ? 60 : Math.max(4, hint.cooldown * 0.35);
-        if (Math.random() < dt / mean) {
-          this.queued = name;
-          break;
-        }
+  /** Roll each eligible interlude once when the idle loop completes. */
+  private interlude(loopSeconds: number) {
+    if (!loopSeconds || !this.options.interludes || this.clock - this.interludeEnd < 2) return;
+    let roll: number | undefined;
+    for (const name of INTERLUDES) {
+      const hint = clipInfo(name).trigger!;
+      if (this.idleTime < hint.min || this.clock - (this.lastPlayed.get(name) ?? -Infinity) < hint.cooldown) continue;
+      const mean = hint.rare ? 60 : Math.max(4, hint.cooldown * 0.35);
+      const probability = -Math.expm1(-loopSeconds / mean);
+      roll ??= Math.random();
+      if (roll < probability) {
+        this.play(name);
+        return;
       }
-    }
-    // Interludes start and end on the idle pose: start one only on a matching breath.
-    if (this.queued && this.atExit()) {
-      const clip = this.queued;
-      this.queued = undefined;
-      this.play(clip);
+      roll = (roll - probability) / (1 - probability);
     }
   }
 
@@ -508,11 +530,11 @@ export class KoalaAnimator implements Tickable {
   }
 
   /** A rare protest after hanging for a while. */
-  private maybeStruggle(dt: number) {
+  private maybeStruggle(loopSeconds: number) {
     const hint = clipInfo("grabbed-struggle").trigger;
     if (!hint || this.clock - this.heldSince < hint.min) return;
     if (this.clock - (this.lastPlayed.get("grabbed-struggle") ?? -Infinity) < hint.cooldown) return;
-    if (Math.random() < dt / 6 && this.atExit()) {
+    if (Math.random() < -Math.expm1(-loopSeconds / 6)) {
       this.lastPlayed.set("grabbed-struggle", this.clock);
       this.enter("grabbed-struggle");
     }

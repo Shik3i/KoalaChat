@@ -168,7 +168,7 @@ export class KoalaWalker implements Tickable {
     if (!prefersReducedMotion()) {
       this.sprite.canvas.style.visibility = "hidden";
       setAwake(this, true);
-      prefetch([...ENTRANCE, "walk", "idle-blink", "cover-eyes", "cover-eyes-exit", "grabbed", "fall-start", "dizzy"]);
+      prefetch([...ENTRANCE, "walk-start", "walk", "walk-stop", "idle-blink", "cover-eyes", "cover-eyes-exit", "grabbed", "fall-start", "dizzy"]);
       // Everything the sign-in koala can play; phone and agent clips stay unloaded here.
       prefetch(CLIP_NAMES.filter((clip) => !/^(call-|talking|hangup|agent-)/.test(clip)));
     }
@@ -405,7 +405,7 @@ export class KoalaWalker implements Tickable {
   private wander(dt: number) {
     this.y = this.floorY;
     const clip = this.animator.current;
-    const free = clip === "idle" || clip === "walk" || clipInfo(clip).trigger?.event === "idle";
+    const free = clip === "idle" || clip === "walk-start" || clip === "walk" || clip === "walk-stop" || clipInfo(clip).trigger?.event === "idle";
     const p = this.animator.params;
     if (!free || p.covering || p.call) {
       if (p.moving) this.animator.set({ moving: false });
