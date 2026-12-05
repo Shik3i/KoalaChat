@@ -3,6 +3,8 @@ import type { ActiveCallState, AudioDeviceInfo } from "./connector";
 import { t } from "./i18n";
 import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
+import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
+import { webRtcReady } from "./webrtc-warmup";
 
 const callTtlMs = 60_000;
 
@@ -35,32 +37,45 @@ export class MatrixCallManager {
   private readonly handledEvents = new Set<string>();
   private readonly startedAt = Date.now();
   private readonly group: GroupCallManager;
+  private readonly rtc: RtcCallManager;
 
   constructor(
     private readonly client: MatrixClient,
     private readonly account: string,
     private readonly onUpdate: () => void,
+    rtcToken?: RtcTokenFetcher,
   ) {
     this.group = new GroupCallManager(client, account, onUpdate,
       (video) => this.acquireMedia(video), () => this.fetchIceServers());
+    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMedia(video), rtcToken);
   }
 
   activeCall(): ActiveCallState | undefined {
-    return this.group.activeCall() ?? (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
+    return this.rtc.activeCall() ?? this.group.activeCall() ??
+      (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
   }
 
   streams() {
+    if (this.rtc.activeCall()) return this.rtc.streams();
     return this.group.activeCall()
       ? this.group.streams()
       : { local: this.screenStream ?? this.localStream, remote: this.remoteStream, group: [] };
   }
 
   groupAvailable(roomId: string): boolean {
-    return this.group.available(roomId);
+    return this.rtc.available(roomId) || this.group.available(roomId);
   }
 
   async joinGroup(roomId: string, kind: "audio" | "video"): Promise<void> {
-    if (this.mediaRequest || (this.state && this.state.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
+    if (this.mediaRequest || this.rtc.isOpening() || (this.state && this.state.phase !== "ended")) {
+      throw new Error(t("calls.alreadyActive"));
+    }
+    // MatrixRTC (Element Call, Element X) when a call runs there or our server has an SFU.
+    if (await this.rtc.usable(roomId)) {
+      this.group.dismiss();
+      await this.rtc.join(roomId, kind);
+      return;
+    }
     await this.group.join(roomId, kind);
   }
 
@@ -85,7 +100,7 @@ export class MatrixCallManager {
   }
 
   private async createPeer(roomId: string, callId: string): Promise<RTCPeerConnection> {
-    const iceServers = await this.fetchIceServers();
+    const [iceServers] = await Promise.all([this.fetchIceServers(), webRtcReady()]);
     const pc = new RTCPeerConnection({ iceServers });
     pc.ontrack = (event) => {
       if (this.peer !== pc) return;
@@ -236,8 +251,12 @@ export class MatrixCallManager {
 
   async startCall(roomId: string, kind: "audio" | "video"): Promise<void> {
     const active = this.activeCall();
-    if (this.group.isOpening() || (active && active.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
+    if (this.group.isOpening() || this.rtc.isOpening() || (active && active.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
     this.assertEncryptedRoom(roomId);
+    if (await this.rtc.usable(roomId)) {
+      await this.rtc.join(roomId, kind, { ring: !this.rtc.available(roomId) });
+      return;
+    }
     const callId = crypto.randomUUID();
     const stream = await this.acquireCallMedia(kind === "video");
     if (!stream) return;
@@ -285,6 +304,11 @@ export class MatrixCallManager {
   }
 
   async acceptCall(): Promise<void> {
+    const rtcCall = this.rtc.activeCall();
+    if (rtcCall?.phase === "ringing" && rtcCall.direction === "incoming") {
+      await this.rtc.join(rtcCall.roomId, rtcCall.kind);
+      return;
+    }
     const groupCall = this.group.activeCall();
     if (groupCall?.phase === "ringing") {
       await this.joinGroup(groupCall.roomId, groupCall.kind);
@@ -339,6 +363,7 @@ export class MatrixCallManager {
   }
 
   async rejectCall(): Promise<void> {
+    if (this.rtc.activeCall()?.direction === "incoming") { this.rtc.dismiss(); return; }
     if (this.group.activeCall()) { this.group.dismiss(); return; }
     if (!this.state) { this.mediaRequest = undefined; return; }
     const { roomId, callId } = this.state;
@@ -347,6 +372,8 @@ export class MatrixCallManager {
   }
 
   async hangupCall(): Promise<void> {
+    if (this.rtc.activeCall()?.direction === "incoming") this.rtc.dismiss();
+    await this.rtc.leave();
     this.group.leave();
     if (!this.state) { this.mediaRequest = undefined; return; }
     const { roomId, callId } = this.state;
@@ -360,6 +387,7 @@ export class MatrixCallManager {
   }
 
   async toggleAudio(): Promise<boolean> {
+    if (this.rtc.activeCall()) return this.rtc.toggleAudio();
     if (this.group.activeCall()) return this.group.toggleAudio();
     if (!this.state || !this.localStream) return false;
     this.state.mutedAudio = !this.state.mutedAudio;
@@ -370,6 +398,7 @@ export class MatrixCallManager {
   }
 
   async toggleVideo(): Promise<boolean> {
+    if (this.rtc.activeCall()) return this.rtc.toggleVideo();
     if (this.group.activeCall()) return this.group.toggleVideo();
     if (!this.state || !this.localStream) return false;
     this.state.mutedVideo = !this.state.mutedVideo;
@@ -379,6 +408,7 @@ export class MatrixCallManager {
   }
 
   async toggleScreenShare(): Promise<boolean> {
+    if (this.rtc.activeCall()) return this.rtc.toggleScreenShare();
     if (this.group.activeCall()) return this.group.toggleScreenShare();
     const call = this.state;
     const peer = this.peer;
@@ -433,6 +463,7 @@ export class MatrixCallManager {
 
   async selectAudioInput(deviceId: string): Promise<void> {
     this.selectedAudioDeviceId = deviceId || undefined;
+    if (this.rtc.activeCall()) return this.rtc.selectAudioInput(this.audioInputConstraints());
     if (this.group.activeCall()) return this.group.selectAudioInput(this.audioInputConstraints());
     const state = this.state;
     const peer = this.peer;
@@ -477,6 +508,7 @@ export class MatrixCallManager {
     const roomId = event.getRoomId();
     const resolvedRoom = room ?? (roomId ? this.client.getRoom(roomId) : undefined);
     if (resolvedRoom) this.group.handle(event, resolvedRoom, Boolean(this.state && this.state.phase !== "ended"));
+    if (resolvedRoom) this.rtc.handle(event, resolvedRoom, Boolean((this.state && this.state.phase !== "ended") || this.group.activeCall()));
     if (!evId || !type.startsWith("m.call.")) return;
     if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     if (!roomId) return;
@@ -561,6 +593,7 @@ export class MatrixCallManager {
   }
 
   stop() {
+    this.rtc.stop();
     this.group.leave();
     this.earlyCandidates.clear();
     this.cleanup();

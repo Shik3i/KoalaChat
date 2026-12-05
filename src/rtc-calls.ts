@@ -1,0 +1,459 @@
+// MatrixRTC calls (MSC4143) over a LiveKit SFU, compatible with Element Call and Element X.
+// The SDK's MatrixRTCSession keeps the call membership and exchanges per-device media keys
+// over encrypted to-device messages; this manager connects the media and maps those keys
+// into LiveKit's end-to-end encryption.
+import {
+  BaseKeyProvider, ConnectionState, createKeyMaterialFromBuffer, Room as LiveKitRoom, RoomEvent, Track,
+  type LocalTrackPublication, type Participant, type RemoteTrack,
+} from "livekit-client";
+import { EventType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
+import {
+  MatrixRTCSessionEvent, MatrixRTCSessionManagerEvents, selectLivekitTransport,
+  type CallMembership, type MatrixRTCSession, type Transport,
+} from "matrix-js-sdk/lib/matrixrtc/index.js";
+import type { ActiveCallState } from "./connector";
+import { t } from "./i18n";
+import { webRtcReady } from "./webrtc-warmup";
+
+const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
+const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
+const maxRingMs = 2 * 60_000;
+const outgoingRingMs = 60_000;
+
+export type RtcTokenFetcher = (request: { roomId: string; memberId: string; transport: Record<string, unknown> }) =>
+  Promise<{ url: string; jwt: string }>;
+
+/** LiveKit keys per participant, fed from MatrixRTC's to-device key exchange (as Element Call does). */
+class MatrixKeyProvider extends BaseKeyProvider {
+  constructor() { super({ ratchetWindowSize: 10, keyringSize: 256 }); }
+  async setKey(key: Uint8Array, index: number, identity: string) {
+    const raw = key.buffer.slice(key.byteOffset, key.byteOffset + key.byteLength) as ArrayBuffer;
+    this.onSetEncryptionKey(await createKeyMaterialFromBuffer(raw), identity, index);
+  }
+}
+
+type RtcSession = {
+  roomId: string;
+  kind: "audio" | "video";
+  direct: boolean;
+  rtc: MatrixRTCSession;
+  livekit: LiveKitRoom;
+  keys: MatrixKeyProvider;
+  local: MediaStream;
+  screen?: MediaStream;
+  remote: Map<string, { userId: string; stream: MediaStream }>;
+  audio: MediaStream;
+  phase: ActiveCallState["phase"];
+  sawRemote: boolean;
+  error?: string;
+  timer?: ReturnType<typeof setTimeout>;
+  cleanup: (() => void)[];
+};
+
+type Ringing = { state: ActiveCallState; sender: string; expiresAt: number; since: number; timer: ReturnType<typeof setTimeout> };
+
+function intentKind(intent: unknown): "audio" | "video" {
+  return intent === "m.video" || intent === "video" ? "video" : "audio";
+}
+
+export class RtcCallManager {
+  private session?: RtcSession;
+  private opening = false;
+  private ringing?: Ringing;
+  private transports?: Promise<Transport[]>;
+  private readonly declined = new Set<string>();
+  private readonly startedAt = Date.now();
+
+  constructor(
+    private readonly client: MatrixClient,
+    private readonly account: string,
+    private readonly update: () => void,
+    private readonly acquire: (video: boolean) => Promise<MediaStream>,
+    private readonly token: RtcTokenFetcher | undefined,
+  ) {
+    const changed = () => {
+      this.checkRinging();
+      this.update();
+    };
+    // Test doubles and very old SDK clients have no MatrixRTC manager: the RTC path then stays off.
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionStarted, changed);
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionEnded, changed);
+  }
+
+  isOpening(): boolean { return this.opening; }
+
+  private roomSession(roomId: string): MatrixRTCSession | undefined {
+    const room = this.client.getRoom(roomId);
+    return room ? this.client.matrixRTC?.getRoomSession(room) : undefined;
+  }
+
+  private othersIn(rtc: MatrixRTCSession | undefined): CallMembership[] {
+    const device = this.client.getDeviceId();
+    return (rtc?.memberships ?? []).filter((member) => !(member.sender === this.account && member.deviceId === device));
+  }
+
+  /** Someone is in a MatrixRTC call in this room that we could join. */
+  available(roomId: string): boolean {
+    return this.session?.roomId !== roomId && this.othersIn(this.roomSession(roomId)).length > 0;
+  }
+
+  private ownTransports(): Promise<Transport[]> {
+    this.transports ??= this.client.getRTCTransports().catch(() => {
+      this.transports = undefined;
+      return [];
+    });
+    return this.transports;
+  }
+
+  private mayJoin(roomId: string): boolean {
+    const room = this.client.getRoom(roomId);
+    return Boolean(room?.currentState.maySendStateEvent(EventType.GroupCallMemberPrefix, this.account));
+  }
+
+  /** MatrixRTC is the call system for this room: a call is running, or our server offers an SFU we may use here. */
+  async usable(roomId: string): Promise<boolean> {
+    if (!this.token || !this.client.matrixRTC) return false;
+    if (this.available(roomId)) return true;
+    return this.mayJoin(roomId) && Boolean(selectLivekitTransport(await this.ownTransports()));
+  }
+
+  activeCall(): ActiveCallState | undefined {
+    const session = this.session;
+    if (!session) return this.ringing ? { ...this.ringing.state } : undefined;
+    const local = session.livekit.localParticipant;
+    const mic = local.getTrackPublication(Track.Source.Microphone);
+    const camera = local.getTrackPublication(Track.Source.Camera);
+    return {
+      roomId: session.roomId, callId: "rtc:" + session.roomId, direction: "outgoing", kind: session.kind,
+      phase: session.phase, group: !session.direct, rtc: true,
+      peerName: session.direct ? Array.from(session.remote.values())[0]?.userId : undefined,
+      participants: [this.account, ...new Set(Array.from(session.remote.values(), (item) => item.userId))],
+      mutedAudio: !mic || mic.isMuted,
+      mutedVideo: !camera || camera.isMuted,
+      screenSharing: Boolean(session.screen),
+      error: session.error,
+    };
+  }
+
+  streams() {
+    const session = this.session;
+    if (!session) return { local: undefined, remote: undefined, group: [] as { id: string; userId: string; stream: MediaStream }[] };
+    const remote = Array.from(session.remote, ([id, item]) => ({ id, userId: item.userId, stream: item.stream }));
+    return {
+      local: session.screen ?? session.local,
+      // 1:1 calls show the other side directly, group calls as tiles with one shared audio stream.
+      remote: session.direct ? remote[0]?.stream ?? session.audio : session.audio,
+      group: session.direct ? [] : remote,
+    };
+  }
+
+  async join(roomId: string, kind: "audio" | "video", options: { ring?: boolean } = {}) {
+    if (this.session || this.opening) throw new Error(t("calls.alreadyActive"));
+    if (!this.token) throw new Error(t("calls.rtcUnavailable"));
+    const room = this.client.getRoom(roomId);
+    if (room?.getMyMembership() !== "join") throw new Error(t("calls.roomUnavailable"));
+    if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) throw new Error(t("calls.encryptedOnly"));
+    if (!this.mayJoin(roomId)) throw new Error(t("calls.rtcNoPermission"));
+    this.opening = true;
+    const ringing = this.ringing;
+    this.stopRinging();
+    let local: MediaStream | undefined;
+    let livekit: LiveKitRoom | undefined;
+    try {
+      const rtc = this.client.matrixRTC.getRoomSession(room);
+      await rtc.initialMembershipCalculated;
+      // Everyone meets on the SFU of the oldest membership; a new call uses our server's SFU.
+      const oldest = this.othersIn(rtc)[0];
+      const transport = (oldest ? selectLivekitTransport(oldest.transports) : undefined) ??
+        selectLivekitTransport(await this.ownTransports());
+      if (!transport) throw new Error(t("calls.rtcUnavailable"));
+      const deviceId = this.client.getDeviceId()!;
+      const memberId = `${this.account}:${deviceId}`;
+      const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
+      local = await this.acquire(kind === "video");
+      const keys = new MatrixKeyProvider();
+      // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
+      const { default: E2EEWorker } = await import("livekit-client/e2ee-worker?worker");
+      livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker: new E2EEWorker() } });
+      await livekit.setE2EEEnabled(true);
+      const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
+      const session: RtcSession = {
+        roomId, kind, direct, rtc, livekit, keys, local, audio: new MediaStream(), remote: new Map(),
+        phase: "connecting", sawRemote: false, cleanup: [],
+      };
+      this.session = session;
+      this.wire(session);
+      rtc.join({ userId: this.account, deviceId, memberId }, [transport], {
+        manageMediaKeys: true,
+        callIntent: kind === "video" ? "m.video" : "m.audio",
+        notificationType: options.ring ? "ring" : "notification",
+      });
+      rtc.reemitEncryptionKeys();
+      await webRtcReady();
+      if (this.session !== session) return;
+      await livekit.connect(sfu.url, sfu.jwt, { autoSubscribe: true });
+      if (this.session !== session) return;
+      for (const track of local.getTracks()) {
+        await livekit.localParticipant.publishTrack(track, {
+          source: track.kind === "audio" ? Track.Source.Microphone : Track.Source.Camera,
+        });
+      }
+      session.phase = direct && !session.sawRemote ? "ringing" : "connected";
+      if (direct && !session.sawRemote) {
+        session.timer = setTimeout(() => {
+          if (this.session === session && !session.sawRemote) void this.leave();
+        }, outgoingRingMs);
+      }
+      this.update();
+    } catch (error) {
+      if (this.session?.livekit === livekit) await this.leave();
+      else {
+        for (const track of local?.getTracks() ?? []) track.stop();
+        await livekit?.disconnect().catch(() => {});
+      }
+      throw error;
+    } finally {
+      this.opening = false;
+      this.update();
+    }
+  }
+
+  private wire(session: RtcSession) {
+    const { rtc, livekit } = session;
+    const onKey = (key: Uint8Array, index: number, _member: unknown, identity: string) => {
+      void session.keys.setKey(key, index, identity);
+    };
+    const onMembers = () => {
+      if (this.session !== session) return;
+      // A 1:1 call ends when the other side left the call.
+      if (session.direct && session.sawRemote && this.othersIn(rtc).length === 0) void this.leave();
+      this.update();
+    };
+    const onFailed = () => {
+      if (this.session !== session) return;
+      session.error = t("calls.callFailed");
+      void this.leave();
+    };
+    rtc.on(MatrixRTCSessionEvent.MembershipManagerError, onFailed);
+    session.cleanup.push(() => rtc.off(MatrixRTCSessionEvent.MembershipManagerError, onFailed));
+    rtc.on(MatrixRTCSessionEvent.EncryptionKeyChanged, onKey);
+    rtc.on(MatrixRTCSessionEvent.MembershipsChanged, onMembers);
+    session.cleanup.push(() => {
+      rtc.off(MatrixRTCSessionEvent.EncryptionKeyChanged, onKey);
+      rtc.off(MatrixRTCSessionEvent.MembershipsChanged, onMembers);
+    });
+    const userOf = (participant: Participant) => {
+      const member = rtc.memberships.find((item) =>
+        item.backendIdentities.includes(participant.identity) || item.rtcBackendIdentity === participant.identity);
+      return member?.sender ?? participant.identity.replace(/:[^:]+$/u, "");
+    };
+    const entry = (participant: Participant) => {
+      let item = session.remote.get(participant.identity);
+      if (!item) {
+        item = { userId: userOf(participant), stream: new MediaStream() };
+        session.remote.set(participant.identity, item);
+      }
+      if (!session.sawRemote) {
+        session.sawRemote = true;
+        clearTimeout(session.timer);
+        if (session.phase === "ringing") session.phase = "connected";
+      }
+      return item;
+    };
+    livekit.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant) => {
+      if (this.session !== session) return;
+      const media = track.mediaStreamTrack;
+      entry(participant).stream.addTrack(media);
+      if (media.kind === "audio") session.audio.addTrack(media);
+      this.update();
+    });
+    livekit.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _publication, participant) => {
+      const media = track.mediaStreamTrack;
+      session.remote.get(participant.identity)?.stream.removeTrack(media);
+      session.audio.removeTrack(media);
+      this.update();
+    });
+    // Participants already in the call do not raise ParticipantConnected.
+    livekit.on(RoomEvent.Connected, () => {
+      if (this.session !== session) return;
+      for (const participant of livekit.remoteParticipants.values()) entry(participant);
+      this.update();
+    });
+    livekit.on(RoomEvent.ParticipantConnected, (participant) => {
+      if (this.session !== session) return;
+      entry(participant);
+      session.sawRemote = true;
+      clearTimeout(session.timer);
+      if (session.phase === "ringing" || session.phase === "connecting") session.phase = "connected";
+      this.update();
+    });
+    livekit.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      session.remote.delete(participant.identity);
+      if (this.session === session && session.direct && session.sawRemote && session.remote.size === 0) void this.leave();
+      this.update();
+    });
+    livekit.on(RoomEvent.TrackMuted, () => this.update());
+    livekit.on(RoomEvent.TrackUnmuted, () => this.update());
+    livekit.on(RoomEvent.EncryptionError, () => {
+      session.error = t("calls.rtcEncryptionError");
+      this.update();
+    });
+    livekit.on(RoomEvent.Disconnected, () => {
+      if (this.session === session) void this.leave();
+    });
+    livekit.on(RoomEvent.ConnectionStateChanged, (state) => {
+      if (this.session !== session) return;
+      if (state === ConnectionState.Reconnecting) session.phase = "connecting";
+      else if (state === ConnectionState.Connected && session.phase === "connecting") {
+        session.phase = session.direct && !session.sawRemote ? "ringing" : "connected";
+      }
+      this.update();
+    });
+  }
+
+  async leave() {
+    const session = this.session;
+    if (!session) return;
+    this.session = undefined;
+    clearTimeout(session.timer);
+    for (const fn of session.cleanup) fn();
+    for (const track of [...session.local.getTracks(), ...(session.screen?.getTracks() ?? [])]) track.stop();
+    await Promise.allSettled([session.rtc.leave(5000), session.livekit.disconnect()]);
+    this.update();
+  }
+
+  /** Declines a ringing call (MSC4310) without joining. */
+  dismiss() {
+    const ringing = this.ringing;
+    if (!ringing) return;
+    this.declined.add(ringing.state.callId);
+    this.stopRinging();
+    void this.client.sendEvent(ringing.state.roomId, "org.matrix.msc4310.rtc.decline" as never, {
+      "m.relates_to": { rel_type: "m.reference", event_id: ringing.state.callId },
+    } as never).catch(() => {});
+    this.update();
+  }
+
+  private publication(source: Track.Source): LocalTrackPublication | undefined {
+    return this.session?.livekit.localParticipant.getTrackPublication(source);
+  }
+
+  async toggleAudio(): Promise<boolean> {
+    const mic = this.publication(Track.Source.Microphone);
+    if (!mic?.track) return true;
+    if (mic.isMuted) await mic.unmute(); else await mic.mute();
+    this.update();
+    return mic.isMuted;
+  }
+
+  async toggleVideo(): Promise<boolean> {
+    const session = this.session;
+    if (!session) return true;
+    const camera = this.publication(Track.Source.Camera);
+    if (camera?.track) {
+      if (camera.isMuted) await camera.unmute(); else await camera.mute();
+      this.update();
+      return camera.isMuted;
+    }
+    const stream = await this.acquire(true);
+    for (const track of stream.getAudioTracks()) track.stop();
+    const video = stream.getVideoTracks()[0];
+    if (!video || this.session !== session) { video?.stop(); return true; }
+    session.local.addTrack(video);
+    await session.livekit.localParticipant.publishTrack(video, { source: Track.Source.Camera });
+    this.update();
+    return false;
+  }
+
+  async selectAudioInput(constraints: MediaTrackConstraints) {
+    const mic = this.publication(Track.Source.Microphone);
+    const session = this.session;
+    if (!mic?.track || !session) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+    const next = stream.getAudioTracks()[0];
+    if (!next || this.session !== session) { next?.stop(); return; }
+    const previous = mic.track.mediaStreamTrack;
+    await mic.track.replaceTrack(next, { userProvidedTrack: true });
+    session.local.removeTrack(previous);
+    session.local.addTrack(next);
+    previous.stop();
+  }
+
+  async toggleScreenShare(): Promise<boolean> {
+    const session = this.session;
+    if (!session) return false;
+    if (session.screen) {
+      const shared = this.publication(Track.Source.ScreenShare);
+      if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track);
+      for (const track of session.screen.getTracks()) track.stop();
+      session.screen = undefined;
+      this.update();
+      return false;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
+    const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    const track = display.getVideoTracks()[0];
+    if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
+    session.screen = display;
+    track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare(); };
+    await session.livekit.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
+    this.update();
+    return true;
+  }
+
+  /** Incoming ring (MSC4075) from Element X, Element Call or KoalaChat. */
+  handle(event: MatrixEvent, room: Room, busy: boolean) {
+    const type = event.getType();
+    if (declineTypes.has(type)) return;
+    if (!notificationTypes.has(type) || event.getSender() === this.account || event.isDecryptionFailure()) return;
+    const id = event.getId();
+    if (!id || this.declined.has(id) || this.session || busy || this.ringing?.state.callId === id) return;
+    const content = event.getContent() as Record<string, unknown>;
+    const kindOfNotice = content.notification_type ?? content.notify_type;
+    if (kindOfNotice !== "ring") return;
+    const mentions = content["m.mentions"] as { user_ids?: unknown; room?: unknown } | undefined;
+    const mentioned = mentions?.room === true ||
+      (Array.isArray(mentions?.user_ids) && mentions.user_ids.includes(this.account));
+    if (!mentioned) return;
+    const senderTs = typeof content.sender_ts === "number" ? content.sender_ts : event.getTs();
+    const basis = senderTs - event.getTs() > 20_000 ? event.getTs() : senderTs;
+    const lifetime = typeof content.lifetime === "number" ? Math.min(content.lifetime, maxRingMs) : 30_000;
+    const expiresAt = basis + lifetime;
+    if (expiresAt <= Date.now() || event.getTs() < this.startedAt - maxRingMs) return;
+    if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) return;
+    const intent = content["m.call.intent"] ?? (content as { intent?: unknown }).intent;
+    const sender = event.getSender()!;
+    this.stopRinging();
+    const state: ActiveCallState = {
+      roomId: room.roomId, callId: id, direction: "incoming", kind: intentKind(intent), phase: "ringing",
+      peerName: room.getMember(sender)?.name ?? sender, mutedAudio: false, mutedVideo: intentKind(intent) !== "video",
+      screenSharing: false, participants: [sender], group: room.getJoinedMemberCount() > 2,
+    };
+    this.ringing = {
+      state, sender, expiresAt, since: Date.now(),
+      timer: setTimeout(() => { if (this.ringing?.state === state) { this.stopRinging(); this.update(); } },
+        Math.max(0, expiresAt - Date.now())),
+    };
+    this.update();
+  }
+
+  /** Stop ringing once the caller left the call (hung up before we answered). */
+  private checkRinging() {
+    const ringing = this.ringing;
+    if (!ringing) return;
+    const rtc = this.roomSession(ringing.state.roomId);
+    if (Date.now() - ringing.since > 5_000 && !rtc?.memberships.some((member) => member.sender === ringing.sender)) {
+      this.stopRinging();
+    }
+  }
+
+  private stopRinging() {
+    if (this.ringing) clearTimeout(this.ringing.timer);
+    this.ringing = undefined;
+  }
+
+  stop() {
+    this.stopRinging();
+    void this.leave();
+  }
+}

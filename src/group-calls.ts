@@ -1,6 +1,7 @@
 import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
+import { webRtcReady } from "./webrtc-warmup";
 
 const eventType = "im.koalachat.group_call.v1";
 const heartbeatMs = 12_000;
@@ -134,7 +135,7 @@ export class GroupCallManager {
     this.opening = true;
     const generation = ++this.generation;
     try {
-      const iceServers = await this.iceServers();
+      const [iceServers] = await Promise.all([this.iceServers(), webRtcReady()]);
       if (generation !== this.generation) return;
       const local = await this.acquire(kind === "video");
       if (generation !== this.generation) {

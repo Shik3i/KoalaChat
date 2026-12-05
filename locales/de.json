@@ -887,6 +887,7 @@
     "wallpaperDim": "Hintergrund-Abdunkelung (%)",
     "bubbleRadius": "Blasen-Rundung (px, 0 = Standard)",
     "reduceMotion": "Animationen reduzieren (Sanfter Modus)",
+    "koalaPet": "Koala-Begleiter in der leeren Chatansicht anzeigen",
     "bgColor": "Hintergrundfarbe",
     "ownBubbleColor": "Eigene Blase",
     "otherBubbleColor": "Fremde Blase",
@@ -1223,6 +1224,9 @@
     "tableVal2": "Wert 2"
   },
   "calls": {
+    "rtcNoPermission": "Du darfst in diesem Raum keinem Anruf beitreten. Ein Raumadmin muss Mitgliedern Anrufe erlauben.",
+    "rtcUnavailable": "Dein Homeserver bietet keinen MatrixRTC-Dienst (LiveKit) für Anrufe an.",
+    "rtcEncryptionError": "Ein Teil der Anrufmedien konnte nicht entschlüsselt werden.",
     "joinGroup": "Gruppenanruf beitreten",
     "startGroupAudio": "Gruppen-Sprachanruf starten",
     "startGroupVideo": "Gruppen-Videoanruf starten",
@@ -1254,7 +1258,10 @@
     "acceptFailed": "Anruf konnte nicht angenommen werden.",
     "screenShareUnsupported": "Bildschirmfreigabe wird nicht unterstützt.",
     "screenShareFailed": "Bildschirmfreigabe fehlgeschlagen.",
-    "connectionEnded": "Verbindung beendet"
+    "connectionEnded": "Verbindung beendet",
+    "controlsAria": "Anrufsteuerung",
+    "devicesAria": "Audiogeräte",
+    "you": "Du"
   },
   "voice": {
     "pause": "Pausieren",
@@ -1691,5 +1698,9 @@
     "noDevices": "Keine Geräte bekannt.",
     "devicesFailed": "Geräte konnten nicht geladen werden.",
     "openProfile": "Profil ansehen"
+  },
+  "koala": {
+    "petLabel": "Koala streicheln",
+    "loading": "KoalaChat startet …"
   }
 }

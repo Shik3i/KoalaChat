@@ -25,6 +25,7 @@ import {
   type StoredLlmProfile,
 } from "./llm.cjs";
 import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
+import { fetchSfuToken, sfuOrigins, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, profileKeys, publicSession, type Session } from "./profile.cjs";
 import {
   accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
@@ -49,7 +50,7 @@ const csp = [
   "worker-src 'self'",
   "style-src 'self'",
   "font-src 'self'",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
   "img-src 'self' blob:",
   "media-src 'self' blob:",
   "base-uri 'none'",
@@ -164,6 +165,12 @@ async function open() {
     window.webContents.setAudioMuted(true);
   }
   if (initialBounds.maximized) window.maximize();
+  // Live window position for the sign-in koala's shake reaction (renderer: platform.onWindowMove).
+  window.on("move", () => {
+    if (window.isDestroyed()) return;
+    const [x, y] = window.getPosition();
+    window.webContents.send("window:moved", x, y);
+  });
   if (!process.env.KOALA_LAB_PROFILE) {
     let boundsTimer: NodeJS.Timeout | undefined;
     const scheduleBoundsSave = () => {
@@ -378,6 +385,8 @@ async function open() {
   }
   let active: { origin: string; keys: ReturnType<typeof profileKeys>; session: Session } | undefined;
   let extraSessions: Session[] = [];
+  // SFU origins returned by a MatrixRTC token exchange in this session (see rtc:token).
+  const rtcOrigins = new Set<string>();
   let llmProfiles: StoredLlmProfile[] = [];
   const llmStreams = new Map<string, AbortController>();
   const visibleNotifications = new Set<Notification>();
@@ -499,6 +508,7 @@ async function open() {
     visibleNotifications.clear();
     active = undefined;
     extraSessions = [];
+    rtcOrigins.clear();
     llmProfiles = [];
     sessionReadError = undefined;
   }
@@ -587,7 +597,8 @@ async function open() {
     const allowedOrigin = active?.origin === target.origin ||
       extraSessions.some((item) => new URL(item.baseUrl).origin === target.origin);
     const matrix = allowedOrigin && ["https:", "http:"].includes(target.protocol);
-    callback({ cancel: !local && !matrix });
+    const rtc = rtcOrigins.has(target.origin === "null" ? `${target.protocol}//${target.host}` : target.origin);
+    callback({ cancel: !local && !matrix && !rtc });
   });
   ipcMain.handle("session:login", async (event, server: unknown, user: unknown, password: unknown) => {
     validateSender(event);
@@ -784,6 +795,20 @@ async function open() {
     const url = accountActionUrl(session.oauth.accountUrl, action as "org.matrix.session_end", deviceId as string | undefined);
     void shell.openExternal(url);
     return url;
+  });
+  // MatrixRTC calls: the token exchange happens here so only the SFU it names becomes reachable.
+  ipcMain.handle("rtc:token", async (event, userId: unknown, request: unknown) => {
+    validateSender(event);
+    const session = ownSession(userId);
+    if (!request || typeof request !== "object") throw new Error("Invalid RTC request");
+    const raw = request as Record<string, unknown>;
+    const transport = raw.transport && typeof raw.transport === "object" ? raw.transport as Record<string, unknown> : {};
+    const token = await fetchSfuToken(session, {
+      roomId: raw.roomId as string, memberId: raw.memberId as string,
+      transport: { livekit_service_url: transport.livekit_service_url, url: transport.url, server_name: transport.server_name },
+    } satisfies RtcTokenRequest);
+    for (const origin of sfuOrigins(token.url)) rtcOrigins.add(origin);
+    return { url: token.url, jwt: token.jwt };
   });
   ipcMain.handle("session:list-extra", (event) => {
     validateSender(event);

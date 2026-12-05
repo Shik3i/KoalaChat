@@ -887,6 +887,7 @@
     "wallpaperDim": "Background dim (%)",
     "bubbleRadius": "Bubble radius (px, 0 = default)",
     "reduceMotion": "Reduce animations (gentle motion)",
+    "koalaPet": "Show the koala companion in the empty chat view",
     "bgColor": "Background color",
     "ownBubbleColor": "Own bubble",
     "otherBubbleColor": "Other bubble",
@@ -1223,6 +1224,9 @@
     "tableVal2": "Value 2"
   },
   "calls": {
+    "rtcNoPermission": "You may not join calls in this room. A room admin has to allow calls for members.",
+    "rtcUnavailable": "Your homeserver offers no MatrixRTC service (LiveKit) for calls.",
+    "rtcEncryptionError": "Some call media could not be decrypted.",
     "joinGroup": "Join group call",
     "startGroupAudio": "Start group voice call",
     "startGroupVideo": "Start group video call",
@@ -1254,7 +1258,10 @@
     "acceptFailed": "Could not accept call.",
     "screenShareUnsupported": "Screen sharing is not supported.",
     "screenShareFailed": "Screen sharing failed.",
-    "connectionEnded": "Connection ended"
+    "connectionEnded": "Connection ended",
+    "controlsAria": "Call controls",
+    "devicesAria": "Audio devices",
+    "you": "You"
   },
   "voice": {
     "pause": "Pause",
@@ -1691,5 +1698,9 @@
     "noDevices": "No devices known.",
     "devicesFailed": "Could not load devices.",
     "openProfile": "View profile"
+  },
+  "koala": {
+    "petLabel": "Pet the koala",
+    "loading": "KoalaChat is starting …"
   }
 }

@@ -1,0 +1,32 @@
+# Lab homeserver with a MatrixRTC transport (LiveKit SFU + lk-jwt-service), as Element Call and
+# Element X expect it. Open registration is for this local lab only (bound to 127.0.0.1).
+server_name: koalachat-rtc.test
+public_baseurl: http://localhost:8028/
+report_stats: false
+pid_file: /data/homeserver.pid
+signing_key_path: /data/koalachat-rtc.test.signing.key
+media_store_path: /data/media_store
+enable_registration: true
+enable_registration_without_verification: true
+trusted_key_servers: []
+max_upload_size: 20M
+rc_login:
+  address: { per_second: 100, burst_count: 1000 }
+  account: { per_second: 100, burst_count: 1000 }
+rc_message: { per_second: 100, burst_count: 1000 }
+rc_registration: { per_second: 100, burst_count: 1000 }
+matrix_rtc:
+  transports:
+    - type: livekit
+      livekit_service_url: http://localhost:8070
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    resources:
+      # openid serves /_matrix/federation/v1/openid/userinfo for the JWT service.
+      - names: [client, openid]
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db

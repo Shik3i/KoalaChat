@@ -85,12 +85,16 @@ export interface Platform {
   refreshSession?(userId: string): Promise<{ accessToken: string; expiresAt?: number }>;
   /** Revokes an OAuth 2.0 session at the server. Returns false for classic sessions. */
   revokeSession?(userId: string): Promise<boolean>;
+  /** MatrixRTC: LiveKit SFU URL and token for a call transport (desktop main process). */
+  rtcToken?(userId: string, request: { roomId: string; memberId: string; transport: Record<string, unknown> }): Promise<{ url: string; jwt: string }>;
   /** Opens the account page of an OAuth 2.0 server for an action the client cannot do itself. */
   openAccountPage?(userId: string, action: "org.matrix.session_end" | "org.matrix.sessions_list" | "org.matrix.profile",
     deviceId?: string): Promise<string | null>;
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
   onOpenRoom?(handler: (roomId: string) => void): void;
+  /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
+  onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
   setBadge?(count: number): Promise<void>;
   loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean }>;

@@ -16,7 +16,8 @@ import { confirmAction } from "./confirm-dialog";
 import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
-import { dissolveMessage, replay, restoreMessage } from "./motion";
+import { dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
+import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -52,6 +53,7 @@ import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
+import { warmUpWebRtc } from "./webrtc-warmup";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -277,7 +279,13 @@ function scheduleDraftWrite() {
   }, 180);
 }
 
+let koalaPet: KoalaPet | undefined;
+let loginKoala: { dispose(): void } | undefined;
+let callDeviceMenuBound = false;
+
 function showLogin(prefillServer = "", prefillUser = "") {
+  koalaPet?.dispose();
+  koalaPet = undefined;
   const preLoginSetting = detectPreLoginLanguageSetting();
   const locale = setLocale(preLoginSetting);
   void platform.configureDesktop?.({ locale });
@@ -308,6 +316,8 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const serverInput = element<HTMLInputElement>("server");
   const userInput = element<HTMLInputElement>("user");
   const passwordInput = element<HTMLInputElement>("password");
+  loginKoala?.dispose();
+  loginKoala = mountLoginKoala({ password: passwordInput, onWindowMove: platform.onWindowMove?.bind(platform) });
   const passwordField = element("password-field");
   const userField = element("user-field");
   const passwordButton = element<HTMLButtonElement>("password-login");
@@ -532,6 +542,12 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  loginKoala?.dispose();
+  loginKoala = undefined;
+  koalaPet?.dispose();
+  koalaPet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"));
+  // Ready before the first call, so its phone clips are loaded when it rings.
+  upgradeKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
   app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
@@ -569,6 +585,7 @@ async function open(session: Session) {
       }
     },
     status,
+    onStreaming: (active) => koalaPet?.speak(active),
   });
   await llmUi.load("llm-" + deviceKey);
   llmProfilesLoaded = true;
@@ -1359,8 +1376,16 @@ async function open(session: Session) {
     void registry.activeCallConnector()?.toggleScreenShare()
       .catch((error) => status(error instanceof Error ? error.message : t("calls.screenShareFailed")));
   };
+  if (!callDeviceMenuBound) {
+    callDeviceMenuBound = true;
+    document.addEventListener("pointerdown", (event) => {
+      const menu = document.getElementById("call-device-menu") as HTMLDetailsElement | null;
+      if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
+    });
+  }
   element<HTMLSelectElement>("call-audio-input").onchange = (event) => {
     const id = (event.target as HTMLSelectElement).value;
+    element<HTMLDetailsElement>("call-device-menu").open = false;
     void registry.activeCallConnector()?.selectAudioInput(id).catch(() => {});
   };
   element("close-members").onclick = () => {
@@ -2511,6 +2536,9 @@ function renderSidebar() {
       rooms: rooms.filter((room) => !room.invited && !pinnedSet.has(room.id) && !room.favorite) },
   ];
   let restoreFocus: HTMLButtonElement | undefined;
+  const rowKey = (row: HTMLElement) => `${row.dataset.roomId}|${row.dataset.accountId ?? ""}`;
+  const previousRows = new Map(Array.from(nav.querySelectorAll<HTMLElement>(".entry[data-room-id]"))
+    .map((row) => [rowKey(row), row.getBoundingClientRect().top]));
   nav.replaceChildren(...sections.flatMap(({ label, rooms }) => {
     if (!rooms.length) return [];
     const section = document.createElement("section");
@@ -2526,11 +2554,20 @@ function renderSidebar() {
       const button = roomRow(room, active, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text), showIdentity(room),
         (u) => loadAvatar(u, room.accountId), accountBadge);
       button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed")));
+      button.dataset.accountId = room.accountId;
+      if (previousRows.size) button.classList.add(previousRows.has(rowKey(button)) ? "entry-kept" : "entry-new");
       if (room.id === focused) restoreFocus = button;
       return button;
     }));
     return [section];
   }));
+  if (previousRows.size && !prefersReducedMotion()) {
+    for (const row of nav.querySelectorAll<HTMLElement>(".entry-kept")) {
+      const delta = (previousRows.get(rowKey(row)) ?? 0) - row.getBoundingClientRect().top;
+      if (Math.abs(delta) > 1) row.animate([{ transform: `translateY(${delta}px)` }, { transform: "none" }],
+        { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    }
+  }
   restoreFocus?.focus({ preventScroll: true });
 }
 
@@ -3038,6 +3075,7 @@ async function select(room: string, accountId?: string) {
   state.selectedAccount = owner.account;
   if (owner.ready) owner.ensureRoomMembers(room);
   render();
+  if (opening) replay(element("timeline"), "room-switch");
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   const visibility = state.preferences?.readOnOpen;
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
@@ -3415,6 +3453,8 @@ function render() {
   }
   renderPinnedBar();
   renderCallPanel(fresh);
+  koalaPet?.setEnabled(state.preferences?.koalaPet !== false);
+  koalaPet?.noticeUnread(roomList.reduce((sum, room) => sum + (room.unread || 0), 0));
   renderOutboxBar();
   syncMultiSelectBar();
   if (fresh) void flushOutbox();
@@ -3454,6 +3494,11 @@ function renderCallPanel(fresh: boolean) {
   panel.hidden = !call;
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
+    element("call-koala").hidden = true;
+    // The next call starts from the rest pose, not from where this one ended.
+    resetKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
+    updateCallDuration(undefined);
+    element<HTMLDetailsElement>("call-device-menu").open = false;
     const remoteVid = element<HTMLVideoElement>("call-remote-video");
     const localVid = element<HTMLVideoElement>("call-local-video");
     remoteAudio.srcObject = null;
@@ -3483,42 +3528,65 @@ function renderCallPanel(fresh: boolean) {
       void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100, true).catch(() => {});
     }
   }
+  const ended = call.phase === "ended";
+  const inCall = !incomingRinging && !ended;
+  panel.dataset.phase = incomingRinging ? "incoming" : call.phase;
+  panel.dataset.layout = call.group ? "group" : "direct";
   element("call-accept").hidden = !incomingRinging;
   element("call-reject").hidden = !incomingRinging;
-  element("call-hangup").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-mic").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-mic").textContent = call.mutedAudio ? t("calls.micUnmute") : t("calls.micMute");
-  element("call-toggle-cam").hidden = incomingRinging || call.phase === "ended" || (call.kind !== "video" && !call.screenSharing);
-  element("call-toggle-cam").textContent = call.mutedVideo ? t("calls.camOn") : t("calls.camOff");
-  element("call-toggle-screen").hidden = incomingRinging || call.phase === "ended";
-  element("call-toggle-screen").textContent = call.screenSharing ? t("calls.screenStop") : t("calls.screenShare");
+  element("call-hangup").hidden = !inCall;
+  setCallToggle("call-toggle-mic", !inCall, call.mutedAudio, call.mutedAudio ? t("calls.micUnmute") : t("calls.micMute"));
+  setCallToggle("call-toggle-cam", !inCall || (call.kind !== "video" && !call.screenSharing && !call.rtc),
+    call.mutedVideo, call.mutedVideo ? t("calls.camOn") : t("calls.camOff"));
+  setCallToggle("call-toggle-screen", !inCall, false, call.screenSharing ? t("calls.screenStop") : t("calls.screenShare"));
+  element("call-toggle-screen").setAttribute("aria-pressed", String(call.screenSharing));
+  updateCallDuration(call.phase === "connected" ? call.callId : undefined);
   const streams = callOwner.callStreams();
   const remoteVid = element<HTMLVideoElement>("call-remote-video");
   const localVid = element<HTMLVideoElement>("call-local-video");
   const directRemote = call.group ? null : streams.remote ?? null;
   if (remoteVid.srcObject !== directRemote) remoteVid.srcObject = directRemote;
-  remoteVid.hidden = Boolean(call.group);
   const participantsById = new Map(streams.group.map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) tile.remove();
   }
+  const callRoom = roomList.find((r) => r.id === call.roomId);
   for (const { id, userId, stream } of streams.group) {
     let tile = Array.from(participants.children).find((child) =>
       (child as HTMLElement).dataset.participant === id) as HTMLElement | undefined;
     if (!tile) {
       tile = document.createElement("figure");
+      tile.className = "call-tile";
       tile.dataset.participant = id;
       const video = document.createElement("video");
       video.autoplay = true;
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
+      const placeholder = document.createElement("div");
+      placeholder.className = "call-koala";
+      placeholder.append(createKoala("talking", "koala-small"));
       const caption = document.createElement("figcaption");
-      caption.textContent = userId;
-      tile.append(video, caption);
+      caption.className = "call-tile-name";
+      const avatar = document.createElement("span");
+      avatar.className = "avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      caption.append(avatar, document.createElement("span"));
+      tile.append(placeholder, video, caption);
       participants.append(tile);
     }
-    tile.querySelector("video")!.hidden = !stream.getVideoTracks().some((track) => !track.muted);
+    const member = callRoom?.members?.find((entry) => entry.userId === userId);
+    const name = callMemberName(userId, member?.displayName);
+    const label = tile.querySelector<HTMLElement>(".call-tile-name > span:last-child")!;
+    if (label.textContent !== name) {
+      label.textContent = name;
+      tile.title = userId;
+      setAvatar(tile.querySelector<HTMLElement>(".call-tile-name .avatar")!, name, userId, member?.avatarUrl,
+        (url) => loadAvatar(url, callRoom?.accountId));
+    }
+    const tileHasVideo = hasLiveVideo(stream);
+    tile.querySelector("video")!.hidden = !tileHasVideo;
+    tile.querySelector<HTMLElement>(".call-koala")!.hidden = tileHasVideo;
   }
   const outputId = callPreferences.callAudioOutput;
   remoteAudio.volume = callPreferences.callOutputVolume / 100;
@@ -3533,21 +3601,75 @@ function renderCallPanel(fresh: boolean) {
     if (remoteAudio.paused) void remoteAudio.play().catch(() => {});
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
-  const hasVideo = call.kind === "video" || call.screenSharing ||
-    Boolean(directRemote?.getVideoTracks().some((track) => !track.muted) || streams.local?.getVideoTracks().length);
-  element("call-videos").hidden = !hasVideo;
+  // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
+  const remoteHasVideo = !call.group && hasLiveVideo(directRemote);
+  const localHasVideo = inCall && Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
+  const showMainTile = !call.group || participants.childElementCount === 0;
+  remoteVid.hidden = !remoteHasVideo;
+  element("call-self-tile").hidden = !localHasVideo;
+  const callKoala = element("call-koala");
+  callKoala.hidden = remoteHasVideo;
+  setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));
+  element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
+  element("call-videos").hidden = !showMainTile;
+  const deviceMenu = element<HTMLDetailsElement>("call-device-menu");
   const audioSelect = element<HTMLSelectElement>("call-audio-input");
-  audioSelect.hidden = incomingRinging || call.phase === "ended";
-  if (!audioSelect.hidden && lastAudioDevicesCallId !== call.callId) {
+  if (!inCall) {
+    deviceMenu.hidden = true;
+    deviceMenu.open = false;
+  } else if (lastAudioDevicesCallId !== call.callId) {
     lastAudioDevicesCallId = call.callId;
+    deviceMenu.hidden = true;
     void callOwner.listAudioInputs().then((devices) => {
       audioSelect.replaceChildren(new Option(t("settings.callDeviceDefault"), ""),
         ...devices.filter((device) => device.deviceId && device.deviceId !== "default")
           .map((device) => new Option(device.label, device.deviceId)));
       audioSelect.value = state.preferences?.callAudioInput ?? "";
-      audioSelect.hidden = !devices.length;
+      deviceMenu.hidden = !devices.length;
     }).catch(() => {});
   }
+}
+
+/** Round call button: icon plus a visually hidden label that is also its tooltip. */
+function setCallToggle(id: string, hidden: boolean, off: boolean, label: string) {
+  const button = element(id);
+  button.hidden = hidden;
+  button.toggleAttribute("data-off", off);
+  const text = button.querySelector<HTMLElement>(".sr-only")!;
+  if (text.textContent !== label) text.textContent = label;
+  if (button.title !== label) button.title = label;
+}
+
+function callMemberName(userId: string, displayName?: string): string {
+  if (registry.readyAccounts().has(userId)) return t("calls.you");
+  return displayName?.trim() || userId.replace(/^@/u, "").split(":")[0];
+}
+
+let callDuration: { callId: string; since: number; timer: number } | undefined;
+
+/** Shows how long the connected call has been running, ticking once a second. */
+function updateCallDuration(connectedCallId: string | undefined) {
+  const label = element("call-duration");
+  if (!connectedCallId) {
+    if (callDuration) clearInterval(callDuration.timer);
+    callDuration = undefined;
+    label.hidden = true;
+    label.textContent = "";
+    return;
+  }
+  if (callDuration?.callId !== connectedCallId) {
+    if (callDuration) clearInterval(callDuration.timer);
+    const tick = () => {
+      if (!callDuration || !label.isConnected) return;
+      const seconds = Math.floor((Date.now() - callDuration.since) / 1000);
+      const hours = Math.floor(seconds / 3600);
+      const clock = `${String(Math.floor(seconds / 60) % 60).padStart(hours ? 2 : 1, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+      label.textContent = hours ? `${hours}:${clock}` : clock;
+    };
+    callDuration = { callId: connectedCallId, since: Date.now(), timer: window.setInterval(tick, 1000) };
+    tick();
+  }
+  label.hidden = false;
 }
 
 function renderPinnedBar() {
@@ -4723,7 +4845,12 @@ async function forgetSession() {
 }
 
 setLocale(detectPreLoginLanguageSetting());
+app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"));
+const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
+if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
+// Off the critical path: the GPU encoder query would otherwise freeze the first call for ~1 s.
+setTimeout(() => void warmUpWebRtc(), 2000);
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
     <p>${t("login.insecureContext")}</p></section>`;
