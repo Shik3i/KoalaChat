@@ -2244,3 +2244,57 @@ article.keyword-match {
   .person-body { grid-template-columns: minmax(0, 1fr); }
   .person-main { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+/* UI audit 2026-12-05: every surface that appears now arrives with motion. Keyframes use the
+   individual translate/scale properties so they never clobber an element's own transform or
+   transitions; the reduced-motion rules above shorten all of them to an instant. */
+@keyframes reveal-down { from { opacity: 0; translate: 0 -5px; } }
+@keyframes reveal-up { from { opacity: 0; translate: 0 8px; } }
+@keyframes reveal-fade { from { opacity: 0; } }
+@keyframes reveal-zoom { from { opacity: 0; scale: .94; } }
+@keyframes reveal-pop { 0% { opacity: 0; scale: .5; } 70% { opacity: 1; scale: 1.08; } 100% { scale: 1; } }
+@keyframes reveal-shake { 0%, 100% { translate: 0; } 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
+@keyframes reveal-backdrop { from { opacity: 0; backdrop-filter: blur(0); } }
+@keyframes room-switch-in { from { opacity: .35; translate: 0 6px; } }
+
+/* Inline panels, filters and forms unfold from above. */
+#chip-subviews, #sidebar-search, #space-filter, #search-scope, #search-filters, #search-active-filters,
+#account-switcher, #invite-member, #room-edit-form, #direct-contact-tools, #banned-section, #member-topic,
+#create-group, #join-directory-pane, #ttl-chips, label.composer-option, #file-caption-label,
+#whisper-workbench, #ocr-workbench, .ext-detail, #ext-own, #identity-setup, #recovery-activate, #recovery-restore,
+#call-camera-preview, #call-microphone-level, #whisper-download-progress, #ocr-download-progress {
+  animation: reveal-down var(--dur-med) var(--ease-out);
+}
+/* Notices and live content rise into place. */
+#missing-room-keys, #pending-send, #typing-indicator, #preview, #attachment-queue, #voice-review,
+#expired-session, #person-warning, #directory-status {
+  animation: reveal-up var(--dur-med) var(--ease-out);
+}
+/* View swaps and empty states cross-fade. */
+#ai-threads-pane, #contact-list, #direct-histories, #chat-empty, #person-rooms-empty, #rooms-label,
+#settings-search-empty, #ext-empty, #call-duration, #call-videos, #call-group-participants {
+  animation: reveal-fade var(--dur-med) var(--ease-out);
+}
+/* Menus and media zoom from their anchor. */
+#call-device-menu { transform-origin: bottom center; animation: reveal-zoom var(--dur-fast) var(--ease-snappy); }
+#attachment-image { animation: reveal-zoom var(--dur-slow) var(--ease-out); }
+#attachment-zoom-bar { animation: reveal-up var(--dur-med) var(--ease-out) 80ms both; }
+#call-koala, #call-self-tile { animation: reveal-zoom var(--dur-slow) var(--ease-spring); }
+/* Counters and badges pop. */
+#search-filter-count, #room-mute-current, #draft-length { animation: reveal-pop var(--dur-med) var(--ease-out); }
+/* Verification: emojis and numbers appear one after another. */
+#verification-qr { animation: reveal-zoom var(--dur-slow) var(--ease-spring); }
+#verification-emojis, #verification-numbers { animation: reveal-fade var(--dur-fast) var(--ease-out); }
+#verification-emojis > *, #verification-numbers > * { animation: reveal-pop var(--dur-med) var(--ease-out) both; }
+#verification-emojis > :nth-child(2), #verification-numbers > :nth-child(2) { animation-delay: 45ms; }
+#verification-emojis > :nth-child(3), #verification-numbers > :nth-child(3) { animation-delay: 90ms; }
+#verification-emojis > :nth-child(4) { animation-delay: 135ms; } #verification-emojis > :nth-child(5) { animation-delay: 180ms; }
+#verification-emojis > :nth-child(6) { animation-delay: 225ms; } #verification-emojis > :nth-child(7) { animation-delay: 270ms; }
+/* Lock screen fades in with its blur; a wrong passphrase shakes the error. */
+#app-lock-overlay { animation: reveal-backdrop var(--dur-slow) var(--ease-out); }
+#vault-lock-error { animation: reveal-shake 360ms var(--ease-out); }
+/* Room list: only new rows fade in; kept rows stay calm (moved rows slide, see main.ts). */
+#rooms .entry.entry-kept { animation: none; }
+#rooms .entry.entry-new { animation: reveal-down var(--dur-med) var(--ease-out); animation-delay: 0ms; }
+/* Switching rooms eases the new conversation in. */
+#timeline.room-switch { animation: room-switch-in var(--dur-med) var(--ease-out); }

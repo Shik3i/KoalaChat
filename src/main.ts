@@ -16,7 +16,7 @@ import { confirmAction } from "./confirm-dialog";
 import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
-import { dissolveMessage, replay, restoreMessage } from "./motion";
+import { dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
@@ -2536,6 +2536,9 @@ function renderSidebar() {
       rooms: rooms.filter((room) => !room.invited && !pinnedSet.has(room.id) && !room.favorite) },
   ];
   let restoreFocus: HTMLButtonElement | undefined;
+  const rowKey = (row: HTMLElement) => `${row.dataset.roomId}|${row.dataset.accountId ?? ""}`;
+  const previousRows = new Map(Array.from(nav.querySelectorAll<HTMLElement>(".entry[data-room-id]"))
+    .map((row) => [rowKey(row), row.getBoundingClientRect().top]));
   nav.replaceChildren(...sections.flatMap(({ label, rooms }) => {
     if (!rooms.length) return [];
     const section = document.createElement("section");
@@ -2551,11 +2554,20 @@ function renderSidebar() {
       const button = roomRow(room, active, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text), showIdentity(room),
         (u) => loadAvatar(u, room.accountId), accountBadge);
       button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed")));
+      button.dataset.accountId = room.accountId;
+      if (previousRows.size) button.classList.add(previousRows.has(rowKey(button)) ? "entry-kept" : "entry-new");
       if (room.id === focused) restoreFocus = button;
       return button;
     }));
     return [section];
   }));
+  if (previousRows.size && !prefersReducedMotion()) {
+    for (const row of nav.querySelectorAll<HTMLElement>(".entry-kept")) {
+      const delta = (previousRows.get(rowKey(row)) ?? 0) - row.getBoundingClientRect().top;
+      if (Math.abs(delta) > 1) row.animate([{ transform: `translateY(${delta}px)` }, { transform: "none" }],
+        { duration: 260, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    }
+  }
   restoreFocus?.focus({ preventScroll: true });
 }
 
@@ -3063,6 +3075,7 @@ async function select(room: string, accountId?: string) {
   state.selectedAccount = owner.account;
   if (owner.ready) owner.ensureRoomMembers(room);
   render();
+  if (opening) replay(element("timeline"), "room-switch");
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   const visibility = state.preferences?.readOnOpen;
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
