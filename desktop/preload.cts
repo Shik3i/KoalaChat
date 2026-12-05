@@ -4,6 +4,7 @@ let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
 let openRoomHandler: ((roomId: string) => void) | undefined;
 let llmStreamHandler: ((event: unknown) => void) | undefined;
+let windowMoveHandler: ((x: number, y: number) => void) | undefined;
 let downloadProgress: ((id: "whisper" | "ocr", received: number, total: number) => void) | undefined;
 ipcRenderer.on("drafts:close-request", (_event, id: number) => {
   void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
@@ -12,6 +13,9 @@ ipcRenderer.on("drafts:close-request", (_event, id: number) => {
 ipcRenderer.on("drafts:close-cancelled", () => cancelClose?.());
 ipcRenderer.on("notification:open-room", (_event, roomId: unknown) => {
   if (typeof roomId === "string") openRoomHandler?.(roomId);
+});
+ipcRenderer.on("window:moved", (_event, x: unknown, y: unknown) => {
+  if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) windowMoveHandler?.(x, y);
 });
 ipcRenderer.on("llm:stream-event", (_event, payload: unknown) => {
   llmStreamHandler?.(payload);
@@ -70,6 +74,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
     ipcRenderer.invoke("session:download-media", url, userId, deviceId),
   notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
+  onWindowMove: (handler: ((x: number, y: number) => void) | undefined) => {
+    windowMoveHandler = typeof handler === "function" ? handler : undefined;
+  },
   configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }) =>
     ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),

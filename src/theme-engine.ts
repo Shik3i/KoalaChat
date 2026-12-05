@@ -46,6 +46,7 @@ export function applyThemeV2(prefs: Preferences) {
   root.dataset.fontFamily = prefs.fontFamily;
   root.dataset.codeFont = prefs.codeFont;
   root.dataset.reduceMotion = String(prefs.reduceMotion);
+  root.dataset.koalaPet = String(prefs.koalaPet);
   setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
   setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
   setOrRemove(style, "--custom-page", prefs.customBg);

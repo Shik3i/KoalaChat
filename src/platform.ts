@@ -93,6 +93,8 @@ export interface Platform {
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
   onOpenRoom?(handler: (roomId: string) => void): void;
+  /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
+  onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
   setBadge?(count: number): Promise<void>;
   loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean }>;

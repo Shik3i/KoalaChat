@@ -46,3 +46,35 @@ Die Erweiterungsoberfläche (Einstellungen → Erweiterungen & KI) zeigt Karten 
 ## Bedienung und Bewegung
 
 Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).
+
+### Anrufpanel
+
+Das Anrufpanel ist eine Karte im Redesign-Stil: Kopfzeile mit Statuspunkt, Status, Dauer (ab Verbindung) und Teilnehmerzahl; darunter eine Bühne mit Kacheln (16:9, Name mit Avatar statt Matrix-ID, eigene Person als „Du“). Im 1:1-Anruf liegt das eigene Bild als Picture-in-Picture über der Gegenstelle, im Gruppenanruf ist es eine Kachel im responsiven Grid. Die Steuerleiste nutzt runde Icon-Buttons (Mikrofon, Kamera, Bildschirm, Gerätemenü, roter Auflegen-Button); ausgeschaltete Geräte sind rot markiert, laufende Bildschirmfreigabe akzentfarben. Eingehende Anrufe zeigen „Ablehnen“ und „Annehmen“ als beschriftete Pillen. Die Mikrofonwahl steckt im kompakten Gerätemenü. Bei MatrixRTC-Anrufen (`ActiveCallState.rtc`) bleibt die Kamera auch im Audioanruf schaltbar.
+
+### Pixel-Koala
+
+Ein handgezeichneter Pixel-Koala, aufgebaut wie ein 2D-Spiel-Sprite:
+
+- **Kunst und Import:** Die Übergabe-Art liegt lokal und ignoriert in `.local/koala-art/`: 47 Animationen mit 1712 Frames in 256×256-Zellen, Palette mit 30 Farben, binäres Alpha und `manifest.json` (Raster, Framezahl, fps, Loop-Bereich, Folge-Clips, Kanten- und Overlay-Anker, Trigger-Hinweise). `node scripts/build-koala-sprites.mjs [--from <dir>]` prüft jedes Sheet gegen das Manifest und kopiert die Pixel 1:1. Dabei beschneidet es jede Zelle auf die gemeinsame Bounding Box des Clips (indiziertes PNG, zusammen 3,2 MiB, dekodiert ca. 175 MB). Es schreibt `public/koala/sprites/<clip>.png`, `public/koala/koala-still.png` und `src/koala/atlas.json`. Zusätzlich berechnet es, an welchen Loop-Frames ein Clip ohne Sprung verlassen werden kann und welche Übergänge pixelgleich anschließen. Der Paket-Build nutzt nur die eingecheckten Ausgaben. Vorschauen, Entwürfe und Roh-Sheets bleiben lokal.
+- **Darstellung:** `src/koala/sprite.ts` zeigt die Zellen mit ganzzahligen Gerätepixeln je Sprite-Pixel (mindestens 1) ohne Glättung. Jeder sichtbare Pixel hat damit eine Palettenfarbe. Clipwechsel sind harte Schnitte ohne Alpha-Überblendung, es entstehen also keine Mischfarben und kein Ghosting. Clips laufen vorwärts und rückwärts. Sheets laden beim ersten Bedarf. Bis ein Sheet dekodiert ist, läuft der vorige Clip weiter. Ein gemeinsamer `requestAnimationFrame`-Ticker zeichnet nur bei Frame-Wechsel und pausiert außerhalb des Sichtbereichs.
+- **State Machine:** `src/koala/animator.ts` priorisiert in dieser Reihenfolge: gehalten > in der Luft bzw. Lande-Kette > Augen zu > Telefon > Reaktion (`happy`, `yes`, `no`) > Agent spricht > Laufen > Schlafen > Idle. One-Shots folgen ihrem `next`. Loops werden an Frames ihrer Ruhepose verlassen. Wo das zu lange dauern würde, und bei Greifen, Passwort, Aufwachen und Telefon, wird sofort geschnitten. Idle-Interludes (`idle-blink`, `idle-ear-twitch`, `look-around`, `idle-scratch`, `idle-sneeze`, `idle-doze-jolt`) werden zufällig gezogen: Nach der angesammelten Idle-Zeit aus dem Trigger-Hinweis sind sie zugelassen, danach gilt ihr Cooldown. Vor dem Einschlafen nickt der Koala mit `idle-doze-jolt` weg, dann schläft er (Intro, danach Loop 48–95). `wake` reagiert sofort. Alles läuft über die Animationsuhr, es gibt keine Timer, die in einen neuen Zustand feuern.
+
+Er erscheint an vier Stellen:
+
+- **Startbildschirm:** Ein Standbild (`public/koala/koala-still.png`) steht in `index.html`. Sobald das Bundle läuft, wird er animiert.
+- **Anmeldung (`src/koala/walker.ts`):** Physik mit festem Zeitschritt (120 Hz). Der Koala erscheint erst, wenn die Auftritts-Sheets dekodiert sind, fällt von oben ins Fenster und läuft mit 120 Sprite-Pixeln pro Sekunde. Das passt zur Laufvorlage, ohne dass die Pfoten rutschen. Ein Klick wechselt zwischen `happy`, `yes` und `no`.
+  - **Halten:** Halten oder Ziehen hebt ihn am Nacken hoch. Dann hängt er (`grabbed`), schwingt beim seitlichen Ziehen (`grabbed-left`/`-right`, der Körper bleibt zurück) und protestiert nach mindestens 3 s Halten gelegentlich (`grabbed-struggle`, Cooldown 35 s laut Manifest). Beim Loslassen beginnt der Fall zur Bewegungsseite (`fall-start`, `fall-start-left`, `fall-start-right`), danach folgt `fall`. Der Fall-Loop ist so phasenversetzt, dass sein erstes Frame, das zugleich das erste von `land` ist, den Boden trifft. Danach kommen `land`, `dizzy` und `getup`.
+  - **Fenster bewegen:** Ein Ruck am Fenster (Desktop: `move`-Ereignisse über `platform.onWindowMove`, Web: Abfrage von `screenX`/`screenY`) wirft ihn entgegen der Bewegung zur Kante der stärkeren Achse. Der Wurf-Clip endet genau beim Kontakt, und der Kanten-Anker aus dem Manifest liegt dabei auf dem Fensterrand. Danach kommen `impact-*` und `impact-*-exit`. Links, rechts und oben rutscht er ab und fällt, unten wird er schwindelig. Richtungswechsel im Flug lösen einen neuen Wurf aus. Er verlässt nie die sichtbare Fläche.
+  - **Passwort:** Während das Passwortfeld den Fokus hat, hält er sich die Augen zu. Gelesen wird nur der Fokuszustand, nie der Inhalt. Lässt man sehr früh los, laufen die Pfoten rückwärts herunter. Danach läuft `cover-eyes-exit`. Erneuter Fokus während des Exits spielt ihn rückwärts zurück.
+  - **Karte und Ruhe:** Über der Anmeldekarte ist er klickdurchlässig und läuft aus dem Weg. Nach 30 s ohne Eingabe hört er auf zu wandern und schläft nach dem Idle-Hinweis des Manifests ein (300 s). Jede Eingabe weckt ihn.
+- **Anrufe:** Ohne echtes Videobild zeigt das Anrufpanel den Koala, gekoppelt an die echten Anrufphasen:
+  - ausgehend `call-out-start` → `call-out`;
+  - eingehend `call-in-start` → `call-in`;
+  - angenommen einmal `call-*-accepted`, dann `talking`;
+  - beendet `hangup`;
+  - abgelehnt oder abgebrochen: Der Hebe-Clip läuft rückwärts zu `idle`.
+
+  Echtes Kamerabild hat Vorrang.
+- **Begleiter:** In der leeren Chatansicht idlet ein Koala mit Interludes und schläft nach dem Idle-Hinweis ein. Klicks lösen `happy`, `yes` und `no` aus, neue ungelesene Nachrichten `happy`. Solange die KI-Assistenz eine Antwort streamt (`onLlmStreamEvent`), spricht er (`agent-speak`) mit Gedankenblase am Overlay-Anker (128, 48). Die Blase ist ein eigenes Element. Abschaltbar unter *Einstellungen → Darstellung → Erweitert* („Koala-Begleiter …“, Standard an).
+
+Bei „Animationen reduzieren“ (System oder App) zeigt jeder Koala ein Standbild des jeweiligen Zustands. Der Anmelde-Koala bewegt sich dann nicht und lässt sich nicht werfen. Nach einer neuen Art-Übergabe `node scripts/build-koala-sprites.mjs` ausführen und `public/koala/`, Standbild und `atlas.json` mit einchecken.

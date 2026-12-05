@@ -165,6 +165,12 @@ async function open() {
     window.webContents.setAudioMuted(true);
   }
   if (initialBounds.maximized) window.maximize();
+  // Live window position for the sign-in koala's shake reaction (renderer: platform.onWindowMove).
+  window.on("move", () => {
+    if (window.isDestroyed()) return;
+    const [x, y] = window.getPosition();
+    window.webContents.send("window:moved", x, y);
+  });
   if (!process.env.KOALA_LAB_PROFILE) {
     let boundsTimer: NodeJS.Timeout | undefined;
     const scheduleBoundsSave = () => {

@@ -60,6 +60,8 @@ export type Preferences = {
   codeFont: CodeFontChoice;
   bubbleRadius: number;
   reduceMotion: boolean;
+  /** Pixel koala companion in the empty chat view. */
+  koalaPet: boolean;
   keywordHighlights: string;
   lockPinHash: string;
   autoLockMinutes: number;
@@ -113,6 +115,7 @@ export const defaultPreferences: Preferences = {
   codeFont: "mono-system",
   bubbleRadius: 0,
   reduceMotion: false,
+  koalaPet: true,
   keywordHighlights: "",
   lockPinHash: "",
   autoLockMinutes: 0,
@@ -207,6 +210,7 @@ export function parsePreferences(value: unknown): Preferences {
     bubbleRadius: typeof input.bubbleRadius === "number" && Number.isFinite(input.bubbleRadius) && input.bubbleRadius >= 4
       ? Math.max(4, Math.min(22, Math.round(input.bubbleRadius))) : 0,
     reduceMotion: typeof input.reduceMotion === "boolean" ? input.reduceMotion : defaultPreferences.reduceMotion,
+    koalaPet: typeof input.koalaPet === "boolean" ? input.koalaPet : defaultPreferences.koalaPet,
     keywordHighlights: typeof input.keywordHighlights === "string" ? input.keywordHighlights.slice(0, 500) : "",
     lockPinHash: typeof input.lockPinHash === "string" && /^[0-9a-f]{64}$/i.test(input.lockPinHash)
       ? input.lockPinHash.toLowerCase() : "",

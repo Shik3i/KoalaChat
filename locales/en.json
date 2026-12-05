@@ -887,6 +887,7 @@
     "wallpaperDim": "Background dim (%)",
     "bubbleRadius": "Bubble radius (px, 0 = default)",
     "reduceMotion": "Reduce animations (gentle motion)",
+    "koalaPet": "Show the koala companion in the empty chat view",
     "bgColor": "Background color",
     "ownBubbleColor": "Own bubble",
     "otherBubbleColor": "Other bubble",
@@ -1257,7 +1258,10 @@
     "acceptFailed": "Could not accept call.",
     "screenShareUnsupported": "Screen sharing is not supported.",
     "screenShareFailed": "Screen sharing failed.",
-    "connectionEnded": "Connection ended"
+    "connectionEnded": "Connection ended",
+    "controlsAria": "Call controls",
+    "devicesAria": "Audio devices",
+    "you": "You"
   },
   "voice": {
     "pause": "Pause",
@@ -1694,5 +1698,9 @@
     "noDevices": "No devices known.",
     "devicesFailed": "Could not load devices.",
     "openProfile": "View profile"
+  },
+  "koala": {
+    "petLabel": "Pet the koala",
+    "loading": "KoalaChat is starting …"
   }
 }
