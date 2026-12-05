@@ -103,6 +103,8 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 - **Reproduktion:** Zeiger über eine Nachricht führen, weg und wieder hin.
 - **Vermutung:** `.message-foot` startet zusammengeklappt (`max-width: 0` bzw. `max-height: 0`, `opacity: 0`) und klappt beim Hovern auf `max-width: 320px` bzw. `max-height: 20px` mit `margin-top: 4px` auf (`src/style.css:1875–1888`). In der Block-Variante ist es `float: none; display: flex; justify-content: flex-end`, belegt also eine eigene Zeile, die beim Hovern Platz bekommt, statt über dem Text zu schweben. Wann die Block-Variante greift, entscheidet `src/timeline-item.ts:470–474`: alles, was nicht reiner Text ist (Anhänge, Umfragen, Checklisten), landet in einer eigenen Zeile.
 - **Offene Frage:** Tritt es bei allen Nachrichten auf oder nur bei solchen mit Anhang, Umfrage oder Checkliste bzw. erst ab einer bestimmten Textlänge?
+- **Nachtrag 5. Dezember 2026:** Antwort: „ja“.
+- **Nachtrag 5. Dezember 2026:** Klarstellung: „Ja, bei allen“ — der Sprung tritt bei allen Nachrichten auf.
 
 ### F-06 — Statusmeldungen bleiben als Zeile unter dem Eingabefeld stehen
 
@@ -166,6 +168,7 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 - **Reproduktion:** Einstellungen → Anrufe öffnen und die beiden Auswahlfelder aufklappen.
 - **Vermutung:** `renderCallDevices()` verwirft jeden Eintrag ohne echte Kennung (`src/settings.ts:786` filtert auf `device.deviceId && device.deviceId !== "default"`), und `refreshCallDevices()` ruft `enumerateDevices()` auf, ohne vorher eine Medienfreigabe anzufordern (`src/settings.ts:800`). Chromium liefert ohne erteilte Freigabe nur Platzhalter mit leerer Kennung und leerem Namen — die fallen alle durch diesen Filter. Dass auch keine Ersatznamen auftauchen („Audiogerät 1“, `locales/de.json:902`), spricht dafür, dass nicht die Namen fehlen, sondern die Einträge selbst. Die Berechtigungen sind in `desktop/main.cts:210–218` erlaubt und decken `media` sowie `speaker-selection` ab; angefordert werden sie erst durch den Mikrofon-Test (`src/call-settings.ts:78`).
 - **Offene Frage:** Erscheinen die Geräte, wenn du vorher „Mikrofon testen“ drückst und die Liste danach neu lädst? Das würde die Vermutung bestätigen.
+- **Nachtrag 5. Dezember 2026:** Antwort: „nein“.
 
 ### F-10 — Diagnose-Export ausbauen (Wunsch)
 
@@ -238,6 +241,7 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
   2. **Mehr Optionen.** Zoom/Textgröße der Oberfläche, Zeit- und Datumsformat, Rechtschreibprüfung, Speicherbelegung mit Aufräumen je Raum, Vorgaben je Raum (Stummschaltung mit Dauer, Ton aus, Erwähnungen durchlassen), Standardverhalten für neue Räume.
 - **Reproduktion:** Einstellungen öffnen und die sechs Seiten durchgehen.
 - **Offene Frage:** Soll die Seite künftig als Dialog bleiben oder ein eigener Vollbildbereich werden? Bei der Zahl an Optionen, die dazukommen, spricht vieles für den Vollbildbereich.
+- **Nachtrag 5. Dezember 2026:** Antwort: „Vollbild, aber es ist jetzt auch quasi Vollbild, weil es als Vollbild-Dialog gehandhabt wird von der Größe.“
 
 ### F-16 — Klingel-, Nachrichten- und Benachrichtigungstöne auswählbar machen (Wunsch)
 
@@ -262,6 +266,7 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 - **Reproduktion:** Einstellungen → Darstellung → Vorlagen ansehen und die drei Kacheln ausprobieren.
 - **Vermutung:** Belegt in `src/settings.ts:555–559`: `night` ist nichts weiter als `defaultAppearance`, `paper` setzt `mode: "light"` mit Akzent blau, `native` setzt `mode: "system"` mit Akzent mint. Drei Einträge, zwei Achsen. Freie Farben gibt es bereits einzeln (`customAccent`, `customBg`, `customOwnBubble`, `customOtherBubble`), und Theme-Packs lassen sich als JSON importieren und exportieren (`src/theme-engine.ts`) — mitgeliefert wird aber kein einziges Pack. `customCssVars` ist ein Rohtextfeld für Variablen und damit kein Ersatz für eine Vorlage.
 - **Offene Frage:** Sollen Vorlagen farbige Paletten bleiben oder ganze Packs mit Rundung, Dichte und Schrift umfassen?
+- **Nachtrag 5. Dezember 2026:** Antwort: „Sowohl als auch.“
 
 ### F-18 — Schriftauswahl ist zu dünn
 
