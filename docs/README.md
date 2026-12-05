@@ -25,6 +25,12 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Implementierungsplan](implementation-plan.md) | Phasenplan ab dem Desktop-Audit vom 29. November 2026 mit Umsetzungsvermerken |
 | [Nächste Desktop-Meilensteine](desktop-next-roadmap.md) | Reihenfolge vor der Alpha und Status der Auditkorrekturen, Stand 3. Dezember 2026 |
 
+## Laufender Produktivtest
+
+| Dokument | Stand |
+| --- | --- |
+| [Produktivtest: Fehler und Anmerkungen](production-test-findings.md) | Fortlaufendes Protokoll ab 5. Dezember 2026, Version 0.4.0 |
+
 ## Berichte und Audits
 
 | Dokument | Datum | Status |
