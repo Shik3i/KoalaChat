@@ -53,6 +53,7 @@ import { bindFormatBar } from "./composer-format";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
+import { warmUpWebRtc } from "./webrtc-warmup";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -4835,6 +4836,8 @@ app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"
 const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
 if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
+// Off the critical path: the GPU encoder query would otherwise freeze the first call for ~1 s.
+setTimeout(() => void warmUpWebRtc(), 2000);
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
     <p>${t("login.insecureContext")}</p></section>`;

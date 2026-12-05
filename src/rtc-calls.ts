@@ -14,6 +14,7 @@ import {
 } from "matrix-js-sdk/lib/matrixrtc/index.js";
 import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
+import { webRtcReady } from "./webrtc-warmup";
 
 const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
@@ -186,6 +187,8 @@ export class RtcCallManager {
         notificationType: options.ring ? "ring" : "notification",
       });
       rtc.reemitEncryptionKeys();
+      await webRtcReady();
+      if (this.session !== session) return;
       await livekit.connect(sfu.url, sfu.jwt, { autoSubscribe: true });
       if (this.session !== session) return;
       for (const track of local.getTracks()) {

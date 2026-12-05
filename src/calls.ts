@@ -4,6 +4,7 @@ import { t } from "./i18n";
 import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
 import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
+import { webRtcReady } from "./webrtc-warmup";
 
 const callTtlMs = 60_000;
 
@@ -99,7 +100,7 @@ export class MatrixCallManager {
   }
 
   private async createPeer(roomId: string, callId: string): Promise<RTCPeerConnection> {
-    const iceServers = await this.fetchIceServers();
+    const [iceServers] = await Promise.all([this.fetchIceServers(), webRtcReady()]);
     const pc = new RTCPeerConnection({ iceServers });
     pc.ontrack = (event) => {
       if (this.peer !== pc) return;
