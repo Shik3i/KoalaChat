@@ -83,6 +83,8 @@ export function createLlmController(opts: {
   switchToAiView: () => void;
   shareToRoom: (text: string) => Promise<void>;
   status: (message: string) => void;
+  /** An answer starts or stops streaming in (any request); drives the pet's speech animation. */
+  onStreaming?: (active: boolean) => void;
 }): LlmController {
   let vaultKey = "";
   let vaultData: LlmVaultData = { threads: [], hostRooms: {} };
@@ -90,7 +92,30 @@ export function createLlmController(opts: {
   let streamingThreadId = "";
   let streamingRequestId = "";
   let renderedMessages: { list: HTMLElement; threadId: string; locale: string; entries: LlmMessage[] } | undefined;
-  const activeStreams = new Map<string, StreamTarget>();
+  const streams = new Map<string, StreamTarget>();
+  let streamingNow = false;
+  const announce = () => {
+    if (streamingNow === streams.size > 0) return;
+    streamingNow = streams.size > 0;
+    opts.onStreaming?.(streamingNow);
+  };
+  const activeStreams = {
+    get: (id: string) => streams.get(id),
+    set: (id: string, target: StreamTarget) => {
+      streams.set(id, target);
+      announce();
+    },
+    delete: (id: string) => {
+      const had = streams.delete(id);
+      announce();
+      return had;
+    },
+    keys: () => streams.keys(),
+    clear: () => {
+      streams.clear();
+      announce();
+    },
+  };
   let loadGeneration = 0;
   const roomAsksInFlight = new Map<string, string>();
 

@@ -17,7 +17,7 @@ import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywor
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { dissolveMessage, replay, restoreMessage } from "./motion";
-import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
+import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -545,6 +545,8 @@ async function open(session: Session) {
   loginKoala = undefined;
   koalaPet?.dispose();
   koalaPet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"));
+  // Ready before the first call, so its phone clips are loaded when it rings.
+  upgradeKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
   app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
@@ -582,6 +584,7 @@ async function open(session: Session) {
       }
     },
     status,
+    onStreaming: (active) => koalaPet?.speak(active),
   });
   await llmUi.load("llm-" + deviceKey);
   llmProfilesLoaded = true;
@@ -3478,6 +3481,8 @@ function renderCallPanel(fresh: boolean) {
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
     element("call-koala").hidden = true;
+    // The next call starts from the rest pose, not from where this one ended.
+    resetKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
     updateCallDuration(undefined);
     element<HTMLDetailsElement>("call-device-menu").open = false;
     const remoteVid = element<HTMLVideoElement>("call-remote-video");

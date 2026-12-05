@@ -1,82 +1,111 @@
 /**
- * Animation state machine of the koala, in the style of a 2D engine's animator: game code sets
- * parameters (grounded, moving, grabbed, covering, …) and fires triggers (happy, land, …); the
- * animator picks the state with the highest priority, routes through entry clips (sit down, get up,
- * cover eyes), lets one-shot clips finish unless something more important happens, and cross-fades
- * every switch on the sprite.
+ * Animation state machine of the koala, in the style of a 2D engine's animator. Game code sets
+ * parameters (held, airborne, covering, call, speaking, moving, sleeping), queues reactions and
+ * sends physics events (swing, drop, fly, hit, land). The animator plays the clip graph from the
+ * art manifest with hard cuts, as pixel art does:
+ *
+ * - one-shots follow their `next` clip (the importer verified which follow-ups continue the pose
+ *   pixel for pixel); loops are left at frames that match their rest pose, waiting a moment for the
+ *   next one where that is cheap; events that must feel immediate (grab, password, wake, phone)
+ *   cut right away;
+ * - priorities: held > airborne / landing chain > covering > call > reaction > speaking > walking >
+ *   sleeping > idle; phone, password and direct interaction always win over idle interludes;
+ * - idle interludes are drawn at random (exponential waits) within the manifest's trigger hints:
+ *   eligible after that many seconds of accumulated idle time, never twice within the cooldown,
+ *   never on a fixed beat. Combinations: a long quiet spell nods off with the doze-jolt before the
+ *   koala falls asleep; a long hold ends in the rare struggle;
+ * - everything runs from the animation clock in `step`; there are no timers that could fire into a
+ *   state that has moved on.
  */
 import { prefersReducedMotion } from "../motion";
-import { clipDuration } from "./atlas";
-import type { ClipName } from "./engine";
-import { KoalaSprite, setAwake, type Tickable } from "./sprite";
+import { CLIP_NAMES, clipDuration, clipInfo, timeOf, type ClipName } from "./atlas";
+import { KoalaSprite, setAwake, type PlayOptions, type Tickable } from "./sprite";
 
-export type KoalaMode = "calling" | "ringing" | "talking" | "ended" | "wave" | "sleep" | "sit";
+export type CallMode = "out" | "in" | "talking";
+export type Reaction = "happy" | "yes" | "no";
+export type Edge = "left" | "right" | "up" | "down";
+
 export type KoalaParams = {
-  /** Fixed pose shown while nothing more important happens (call states, greeting, …). */
-  mode: KoalaMode | undefined;
-  grounded: boolean;
-  grabbed: boolean;
-  moving: boolean;
+  /** Picked up by the pointer. */
+  held: boolean;
+  /** In the air (released, thrown or knocked off by a window move); physics events drive the clips. */
+  airborne: boolean;
+  /** Password field focused: covers its eyes. */
   covering: boolean;
-  dizzy: boolean;
-  shaken: boolean;
-  sitting: boolean;
+  /** Phone: ringing out, ringing in, or talking. */
+  call: CallMode | undefined;
+  /** Agent speech loop with the thought bubble. */
+  speaking: boolean;
+  moving: boolean;
   sleeping: boolean;
-  curious: boolean;
 };
-export type KoalaTrigger = "happy" | "wave" | "look" | "yawn" | "land";
 
-const PRIORITY: Record<ClipName, number> = {
-  idle: 0, sit: 0, sleep: 0, look: 1, curious: 1, walk: 1, sitDown: 2, yawn: 2,
-  calling: 3, ringing: 3, talking: 3, ended: 3, wave: 4, happy: 5, coverIn: 5, cover: 5,
-  dizzy: 6, getup: 6, wobble: 6, land: 7, fall: 8, grabbed: 9,
+type Goal = "cover" | "call-out" | "call-in" | "talking" | Reaction | "agent-speak" | "walk" | "sleep" | "idle";
+
+const HANG = new Set<ClipName>(["grabbed", "grabbed-left", "grabbed-right", "grabbed-struggle"]);
+const AIR = new Set<ClipName>([
+  "fall-start", "fall-start-left", "fall-start-right", "fall",
+  "throw-left", "throw-right", "throw-up", "throw-down",
+  "impact-left", "impact-right", "impact-up", "impact-left-exit", "impact-right-exit", "impact-up-exit",
+]);
+/** Landing and recovery on the ground; only grabbing or a new flight interrupts it. */
+const RECOVER = new Set<ClipName>(["land", "dizzy", "getup", "impact-down", "impact-down-exit"]);
+const REACTIONS = new Set<ClipName>(["happy", "yes", "no"]);
+const INTERLUDES = CLIP_NAMES.filter((name) => clipInfo(name).trigger?.event === "idle" && !clipInfo(name).loop);
+const START: Record<"out" | "in", ClipName> = { out: "call-out-start", in: "call-in-start" };
+const RING: Record<"out" | "in", ClipName> = { out: "call-out", in: "call-in" };
+const ACCEPT: Record<"out" | "in", ClipName> = { out: "call-out-accepted", in: "call-in-accepted" };
+
+/** How long a loop may run on to reach a clean exit frame before it is cut. */
+const EXIT_WAIT = 0.35;
+const REACTION_LIFETIME = 1.5;
+const DIZZY_TIME = 1.6;
+/** User inactivity before the koala dozes off (manifest: sleep trigger hint). */
+const SLEEP_AFTER = clipInfo("sleep").trigger?.min ?? 300;
+
+export type AnimatorOptions = {
+  /** Idle interludes and dozing off after the manifest's idle time. */
+  interludes?: boolean;
+  /** Ticked by a driver (the walker) instead of its own visibility-aware ticker. */
+  driven?: boolean;
 };
-/** Clips that play once and then hand over. */
-const ONCE = new Set<ClipName>(["look", "sitDown", "yawn", "happy", "land", "getup", "coverIn"]);
-/** Clips drawn sitting; leaving them for a standing clip goes through "getup". */
-const SEATED = new Set<ClipName>(["sitDown", "sit", "sleep", "yawn", "dizzy"]);
-/** Clips that cut in directly from anywhere. */
-const DIRECT = new Set<ClipName>(["fall", "grabbed", "land", "wobble", "dizzy"]);
-const TRIGGER_LIFETIME = 1.6;
-
-function fadeFor(from: ClipName, to: ClipName): number {
-  if (to === "land") return 0;
-  if (to === "fall" || to === "grabbed" || to === "wobble" || to === "happy") return 0.07;
-  if (from === "land") return 0.06;
-  if (from === "walk" || to === "walk") return 0.1;
-  return 0.14;
-}
 
 export class KoalaAnimator implements Tickable {
   readonly params: KoalaParams = {
-    mode: undefined, grounded: true, grabbed: false, moving: false, covering: false,
-    dizzy: false, shaken: false, sitting: false, sleeping: false, curious: false,
+    held: false, airborne: false, covering: false, call: undefined, speaking: false, moving: false, sleeping: false,
   };
-  private triggers = new Map<KoalaTrigger, number>();
-  private state: ClipName;
-  private stateTime = 0;
-  private onceLength = 0;
+  /** Facing of the walk cycle (drawn facing right). */
+  facing = 1;
+  private reaction: { name: Reaction; until: number } | undefined;
   private clock = 0;
+  /** Accumulated seconds spent idling (interlude eligibility). */
+  private idleTime = 0;
+  /** Last user activity (sleep). */
+  private activeAt = 0;
+  private lastPlayed = new Map<ClipName, number>();
+  private interludeEnd = -Infinity;
+  private queued: ClipName | undefined;
+  private heldSince = 0;
+  private dizzySince = 0;
+  private landDizzy = true;
   private visible = true;
-  private nextFidget = 0;
-  /** Called after each state change. */
-  onState?: (state: ClipName) => void;
+  /** Called after each clip change. */
+  onClip?: (clip: ClipName) => void;
 
-  constructor(readonly sprite: KoalaSprite, private readonly options: { fidget?: boolean; driven?: boolean } = {}) {
-    this.state = this.select();
-    sprite.play(this.state, 0);
-    this.scheduleFidget();
+  constructor(readonly sprite: KoalaSprite, private readonly options: AnimatorOptions = {}) {
+    sprite.play("idle");
     if (!options.driven) {
       sprite.watchVisibility((visible) => {
         this.visible = visible;
         this.wake();
       });
     }
+    this.wake();
     this.render();
   }
 
   get current(): ClipName {
-    return this.state;
+    return this.sprite.clip;
   }
 
   set(changes: Partial<KoalaParams>) {
@@ -87,28 +116,45 @@ export class KoalaAnimator implements Tickable {
         changed = true;
       }
     }
+    if (changes.held && changed) this.heldSince = this.clock;
     if (changed) this.wake();
   }
 
-  trigger(name: KoalaTrigger) {
-    this.triggers.set(name, this.clock + TRIGGER_LIFETIME);
+  /** Back to the rest pose at once, all parameters cleared (e.g. when its view was hidden). */
+  reset() {
+    Object.assign(this.params, { held: false, airborne: false, covering: false, call: undefined, speaking: false, moving: false, sleeping: false });
+    this.reaction = undefined;
+    this.queued = undefined;
+    this.enter("idle");
+    this.render();
+  }
+
+  /** One-shot reaction from idle; dropped if something more important keeps it from playing soon. */
+  react(name: Reaction) {
+    this.reaction = { name, until: this.clock + REACTION_LIFETIME };
+    this.nudge();
+  }
+
+  /** User activity: postpones dozing off and wakes a sleeping koala. */
+  nudge() {
+    this.activeAt = this.clock;
     this.wake();
   }
 
-  /** Joins or leaves the shared ticker; reduced motion shows a still frame of the target state. */
+  /** Joins or leaves the shared ticker; reduced motion shows a still pose of the target state. */
   wake() {
     if (prefersReducedMotion()) {
       setAwake(this, false);
-      this.triggers.clear();
-      const target = this.select();
-      if (target !== this.state || this.sprite.time !== 0) {
-        this.state = target;
-        this.sprite.play(target, 0);
-      }
+      const still = this.stillFor(this.goal());
+      if (this.sprite.clip !== still || this.sprite.time !== 0) this.sprite.play(still);
       this.sprite.draw();
       return;
     }
-    if (!this.options.driven) setAwake(this, this.visible && this.sprite.canvas.isConnected);
+    if (this.options.driven) return;
+    // The observer reports late when a hidden view (the call panel) is shown together with a state
+    // change: a rendered canvas counts as visible right away.
+    const canvas = this.sprite.canvas;
+    setAwake(this, canvas.isConnected && (this.visible || canvas.getClientRects().length > 0));
   }
 
   tick(dt: number) {
@@ -120,83 +166,367 @@ export class KoalaAnimator implements Tickable {
     this.render();
   }
 
-  /** Advances the state machine and the sprite; used directly by drivers such as the walker. */
-  step(dt: number) {
-    this.clock += dt;
-    this.stateTime += dt;
-    for (const [name, until] of this.triggers) if (until < this.clock) this.triggers.delete(name);
-    this.fidget();
-    const target = this.select();
-    const finished = this.onceLength > 0 && this.stateTime >= this.onceLength;
-    if (target !== this.state) {
-      const busy = this.onceLength > 0 && !finished && PRIORITY[target] <= PRIORITY[this.state];
-      if (!busy) this.enter(this.route(this.state, target));
-    } else if (finished) {
-      // A one-shot that is still the target (wave greeting): keep playing it as a loop.
-      this.onceLength = 0;
-    }
-    this.sprite.advance(dt);
-  }
-
   render() {
     this.sprite.draw();
   }
 
-  private enter(state: ClipName, once?: number) {
-    const from = this.state;
-    this.state = state;
-    this.stateTime = 0;
-    for (const name of ["happy", "wave", "look", "yawn", "land"] as const) {
-      if (state === name) this.triggers.delete(name);
-    }
-    this.onceLength = once ?? (ONCE.has(state) ? clipDuration(state) : state === "wave" && this.params.mode !== "wave" ? 2 : 0);
-    this.sprite.play(state, fadeFor(from, state));
-    this.scheduleFidget();
-    this.onState?.(state);
+  // ---- Physics events (sent by the walker) ---------------------------------------------------------
+
+  /** Pendulum swing while held: the body lags behind the pointer, so moving right swings it left. */
+  swing(side: "left" | "right") {
+    if (!this.params.held || this.sprite.clip !== "grabbed") return;
+    // Swings start and end on the hanging pose; wait for it unless it is far away.
+    if (this.atExit() || this.exitWait(0.1) === "cut") this.enter(side === "left" ? "grabbed-left" : "grabbed-right");
   }
 
-  private route(from: ClipName, target: ClipName): ClipName {
-    if (DIRECT.has(target)) return target;
-    if (target === "cover") return from === "cover" || from === "coverIn" ? "cover" : "coverIn";
-    const seatedTarget = target === "sit" || target === "sleep" || target === "yawn";
-    if (seatedTarget && !SEATED.has(from)) return "sitDown";
-    if (!seatedTarget && SEATED.has(from)) return "getup";
-    return target;
+  /** Let go: the fall starts towards the side the body is moving to (or straight down). */
+  drop(side: "left" | "right" | undefined) {
+    this.enter(side === "left" ? "fall-start-left" : side === "right" ? "fall-start-right" : "fall-start");
   }
 
-  /** The state the parameters ask for, highest priority first. */
-  private select(): ClipName {
+  /** Thrown towards an edge by a window move; the throw pose is reached when it hits `flightTime` later. */
+  fly(edge: Edge, flightTime: number) {
+    const clip = `throw-${edge}` as ClipName;
+    const time = Math.max(0, clipDuration(clip) - flightTime);
+    if (this.sprite.clip === clip) this.sprite.seek(Math.max(this.sprite.time, time), 1);
+    else this.enter(clip, { time });
+  }
+
+  /** Keeps the throw on schedule while the window keeps moving: never later than the contact. */
+  flying(remaining: number) {
+    const clip = this.sprite.clip;
+    if (!clip.startsWith("throw-")) return;
+    const time = clipDuration(clip) - remaining;
+    if (time > this.sprite.time) this.sprite.seek(time, 1);
+  }
+
+  /** Contact with a window edge: the impact's first frame continues the throw's last. */
+  hit(edge: Edge) {
+    this.enter(`impact-${edge}` as ClipName);
+  }
+
+  /** Keeps the fall loop phased so its first frame (= the landing's first frame) meets the floor. */
+  falling(timeToImpact: number) {
+    if (this.sprite.clip !== "fall") return;
+    const length = clipDuration("fall");
+    const want = (((-timeToImpact) % length) + length) % length;
+    let off = Math.abs(want - (this.sprite.time % length));
+    off = Math.min(off, length - off);
+    if (off > 1.5 / clipInfo("fall").fps) this.sprite.seek(want);
+  }
+
+  /** Touchdown; a hard landing ends dizzy, a soft one gets up right away. */
+  land(dizzy: boolean) {
+    this.landDizzy = dizzy;
+    this.enter("land");
+  }
+
+  // ---- State machine -------------------------------------------------------------------------------
+
+  /** Advances the state machine and the sprite; used directly by drivers such as the walker. */
+  step(dt: number) {
+    this.clock += dt;
+    this.sprite.advance(dt);
+    if (this.reaction && this.reaction.until < this.clock) this.reaction = undefined;
+    const goal = this.goal();
+    // Busy (walking, reacting, on the phone, …) is not quiet: the doze-off count starts afterwards.
+    if (goal !== "idle" && goal !== "sleep") this.activeAt = this.clock;
+    if (prefersReducedMotion()) return;
+    this.decide(goal, dt);
+  }
+
+  private get drowsy(): boolean {
+    return Boolean(this.options.interludes) && this.clock - this.activeAt >= SLEEP_AFTER;
+  }
+
+  private goal(): Goal {
     const p = this.params;
-    const has = (name: KoalaTrigger) => this.triggers.has(name);
-    if (p.grabbed) return "grabbed";
-    if (!p.grounded) return "fall";
-    if (has("land")) return "land";
-    if (p.dizzy) return "dizzy";
-    if (p.shaken) return "wobble";
     if (p.covering) return "cover";
-    if (has("happy")) return "happy";
-    if (p.mode && p.mode !== "sit" && p.mode !== "sleep") return p.mode;
-    if (has("wave")) return "wave";
+    if (p.call === "out") return "call-out";
+    if (p.call === "in") return "call-in";
+    if (p.call === "talking") return "talking";
+    if (this.reaction) return this.reaction.name;
+    if (p.speaking) return "agent-speak";
     if (p.moving) return "walk";
-    if (p.sleeping || p.mode === "sleep") return "sleep";
-    const seated = p.sitting || p.mode === "sit";
-    if (seated && has("yawn")) return "yawn";
-    if (seated) return "sit";
-    if (has("look")) return "look";
-    if (p.curious) return "curious";
+    if (p.sleeping || this.drowsy) return "sleep";
     return "idle";
   }
 
-  private scheduleFidget() {
-    this.nextFidget = this.clock + 5 + Math.random() * 6;
+  private decide(goal: Goal, dt: number) {
+    const s = this.sprite;
+    const c = s.clip;
+    const p = this.params;
+
+    if (p.held) {
+      if (!HANG.has(c)) this.enter("grabbed");
+      else if (c !== "grabbed") {
+        if (s.finished) this.enter("grabbed");
+      } else this.maybeStruggle(dt);
+      return;
+    }
+    if (p.airborne) {
+      const flying = AIR.has(c) || c === "impact-down" || c === "impact-down-exit";
+      if (!flying) this.enter(HANG.has(c) ? "fall-start" : "fall");
+      else if (s.finished && !clipInfo(c).hold) this.follow(c);
+      return;
+    }
+    if (AIR.has(c)) {
+      // Back on the ground without a landing event (e.g. the window grew under it).
+      this.enter("land");
+      return;
+    }
+    if (HANG.has(c)) {
+      this.rest();
+      return;
+    }
+    if (RECOVER.has(c)) {
+      if (c === "dizzy") {
+        if (this.clock - this.dizzySince >= DIZZY_TIME && this.atExit()) this.enter("getup");
+      } else if (s.finished) {
+        if (c === "land") this.enter(this.landDizzy ? "dizzy" : "getup");
+        else if (c === "getup") this.rest();
+        else this.follow(c);
+      }
+      return;
+    }
+
+    switch (c) {
+      case "cover-eyes":
+        return this.coverEyes(goal);
+      case "cover-eyes-exit":
+        // Covering again while the paws come down: the exit plays back up (its first frame is the
+        // covered pose), then the cover holds; letting go again turns it forward once more.
+        if (goal === "cover") {
+          if (s.rate > 0) s.seek(s.time, -1);
+          if (s.finished) this.enter("cover-eyes", { time: clipDuration("cover-eyes") });
+        } else {
+          if (s.rate < 0) s.seek(s.time, 1);
+          if (s.finished) this.rest();
+        }
+        return;
+      case "call-out-start":
+      case "call-in-start":
+        return this.callStart(c === "call-out-start" ? "out" : "in", goal);
+      case "call-out":
+      case "call-in":
+        return this.ringing(c === "call-out" ? "out" : "in", goal);
+      case "call-out-accepted":
+      case "call-in-accepted":
+        // The accept animation runs exactly once, whatever happens to the call meanwhile.
+        if (s.finished) this.enter("talking");
+        return;
+      case "talking":
+        // The hang-up starts from the talking rest pose; waiting for it beats a visible jump.
+        if (goal !== "talking") this.leaveLoop("hangup", 1.2);
+        return;
+      case "hangup":
+        if (s.finished) this.rest();
+        return;
+      case "agent-speak":
+        if (goal !== "agent-speak") this.leaveLoop("idle", 1);
+        return;
+      case "sleep":
+        if (goal === "sleep") return;
+        // Woken during the settling-in: back up; once asleep: the wake clip, right away.
+        if (s.frame < (clipInfo("sleep").loopRange?.[0] ?? 0)) this.rest();
+        else this.enter("wake");
+        return;
+      case "wake":
+        if (goal === "sleep") this.enter("sleep", { time: timeOf("sleep", clipInfo("sleep").loopRange?.[0] ?? 0) });
+        else if (goal === "cover" || goal === "call-in" || goal === "call-out" || goal === "talking") this.enterGoal(goal);
+        else if (s.finished) this.rest();
+        return;
+      case "walk":
+        if (goal === "walk") {
+          if (s.facing !== this.facing) s.facingNow = this.facing;
+        } else this.enterGoal(goal);
+        return;
+      case "idle":
+        this.idleTime += dt;
+        if (goal === "idle") return this.interlude(dt);
+        if (goal === "sleep" && this.dozeFirst()) return;
+        // Wanted things cut in at once; only falling asleep waits for a matching breath.
+        if (goal === "sleep" && !this.atExit()) return;
+        return this.enterGoal(goal);
+    }
+    // Reactions and interludes: more important goals interrupt them, otherwise they finish.
+    if (INTERLUDES.includes(c)) this.idleTime += dt;
+    const interrupt = INTERLUDES.includes(c)
+      ? goal !== "idle" && !(goal === "sleep" && c === "idle-doze-jolt")
+      : goal === "cover" || goal === "call-out" || goal === "call-in" || goal === "talking";
+    if (interrupt) this.enterGoal(goal);
+    else if (s.finished) this.rest();
   }
 
-  /** Small idle variations so a koala left alone never looks frozen. */
-  private fidget() {
-    if (!this.options.fidget || this.clock < this.nextFidget) return;
-    this.scheduleFidget();
-    if (this.state === "idle") this.trigger(Math.random() < 0.8 ? "look" : "wave");
-    else if (this.state === "sit") this.trigger("yawn");
+  private coverEyes(goal: Goal) {
+    const s = this.sprite;
+    const info = clipInfo("cover-eyes");
+    if (goal === "cover") {
+      if (s.rate < 0) s.seek(s.time, 1);
+      return;
+    }
+    if (s.rate < 0) {
+      // Let go early: the paws go back down the way they came; frame 0 is the idle pose.
+      if (s.finished) this.rest();
+      return;
+    }
+    if (s.frame < (info.pivot ?? 0)) {
+      s.seek(s.time, -1);
+      return;
+    }
+    // From a covered pose the exit continues seamlessly. From the half-open peek the exit starts
+    // with the paws closing again, so the cut is one pose change, not a jump back and forth.
+    this.enter("cover-eyes-exit");
+  }
+
+  private callStart(side: "out" | "in", goal: Goal) {
+    const s = this.sprite;
+    const wanted = goal === "call-out" || goal === "call-in" || goal === "talking";
+    if (!wanted) {
+      // Rejected or aborted while lifting the phone: put it back down (frame 0 is the idle pose).
+      if (s.rate > 0) s.seek(s.time, -1);
+      if (s.finished) this.rest();
+      return;
+    }
+    if (s.rate < 0) s.seek(s.time, 1);
+    if (!s.finished) return;
+    // The start's last frame is the ring loop's and the accept clip's first.
+    if (goal === "talking") this.enter(ACCEPT[side]);
+    else this.enter(RING[goal === "call-in" ? "in" : "out"]);
+  }
+
+  private ringing(side: "out" | "in", goal: Goal) {
+    if (goal === `call-${side}`) return;
+    if (goal === "talking") return this.leaveLoop(ACCEPT[side], 0.25);
+    if (goal === "call-out" || goal === "call-in") {
+      this.enter(RING[goal === "call-in" ? "in" : "out"]);
+      return;
+    }
+    // Rejected or aborted: back down through the lifting clip, played backwards.
+    if (this.exitWait(0.25) !== "wait") this.enter(START[side], { rate: -1 });
+  }
+
+  /** Leaves the current loop at its next clean frame, or cuts if that is too far away. */
+  private leaveLoop(to: ClipName, wait = EXIT_WAIT) {
+    if (this.exitWait(wait) === "wait") return;
+    if (to === "idle") this.rest();
+    else this.enter(to);
+  }
+
+  private enterGoal(goal: Goal) {
+    const clip = this.entryFor(goal);
+    if (REACTIONS.has(clip)) this.reaction = undefined;
+    this.enter(clip, clip === "walk" ? { facing: this.facing } : {});
+  }
+
+  private entryFor(goal: Goal): ClipName {
+    switch (goal) {
+      case "cover": return "cover-eyes";
+      case "call-out": return "call-out-start";
+      case "call-in": return "call-in-start";
+      // Joining a call that is already connected: lift the phone, then talk.
+      case "talking": return "call-out-start";
+      default: return goal;
+    }
+  }
+
+  private rest() {
+    this.enter("idle");
+  }
+
+  /** Follows the clip's `next` (one-shots). */
+  private follow(clip: ClipName) {
+    const next = clipInfo(clip).next;
+    if (!next) return;
+    if (next === "idle") this.rest();
+    else this.enter(next);
+  }
+
+  /** True on a frame where the current loop matches its rest pose. */
+  private atExit(): boolean {
+    const exits = clipInfo(this.sprite.clip).exits;
+    return !exits || exits.includes(this.sprite.frame);
+  }
+
+  /** "go" at a clean exit frame, "wait" while the next one is near, "cut" when it is too far. */
+  private exitWait(wait: number): "go" | "wait" | "cut" {
+    const s = this.sprite;
+    const info = clipInfo(s.clip);
+    if (!info.exits || info.exits.includes(s.frame)) return "go";
+    const [start, end] = info.loopRange ?? [0, info.frames];
+    for (let k = 1; k <= wait * info.fps; k++) {
+      let f = s.frame + k;
+      if (f >= end) f = start + ((f - start) % (end - start));
+      if (info.exits.includes(f)) return "wait";
+    }
+    return "cut";
+  }
+
+  private enter(clip: ClipName, options: PlayOptions = {}) {
+    if (clip === "dizzy") this.dizzySince = this.clock;
+    this.sprite.play(clip, options);
+    this.onClip?.(clip);
+  }
+
+  // ---- Scattered extras ----------------------------------------------------------------------------
+
+  /** Idle interludes: each becomes due at random (exponential waits), within its hint's limits. */
+  private interlude(dt: number) {
+    if (!this.options.interludes) return;
+    if (!this.queued && this.clock - this.interludeEnd >= 2) {
+      for (const name of INTERLUDES) {
+        const hint = clipInfo(name).trigger!;
+        if (this.idleTime < hint.min || this.clock - (this.lastPlayed.get(name) ?? -Infinity) < hint.cooldown) continue;
+        const mean = hint.rare ? 60 : Math.max(4, hint.cooldown * 0.35);
+        if (Math.random() < dt / mean) {
+          this.queued = name;
+          break;
+        }
+      }
+    }
+    // Interludes start and end on the idle pose: start one only on a matching breath.
+    if (this.queued && this.atExit()) {
+      const clip = this.queued;
+      this.queued = undefined;
+      this.play(clip);
+    }
+  }
+
+  private play(clip: ClipName) {
+    this.lastPlayed.set(clip, this.clock);
+    this.interludeEnd = this.clock + clipDuration(clip);
+    this.enter(clip);
+  }
+
+  /** Nodding off first: the doze-jolt plays once before the koala falls asleep. */
+  private dozeFirst(): boolean {
+    if (!this.options.interludes || this.params.sleeping) return false;
+    if (this.clock - (this.lastPlayed.get("idle-doze-jolt") ?? -Infinity) < 30) return false;
+    if (!this.atExit()) return true;
+    this.play("idle-doze-jolt");
+    return true;
+  }
+
+  /** A rare protest after hanging for a while. */
+  private maybeStruggle(dt: number) {
+    const hint = clipInfo("grabbed-struggle").trigger;
+    if (!hint || this.clock - this.heldSince < hint.min) return;
+    if (this.clock - (this.lastPlayed.get("grabbed-struggle") ?? -Infinity) < hint.cooldown) return;
+    if (Math.random() < dt / 6 && this.atExit()) {
+      this.lastPlayed.set("grabbed-struggle", this.clock);
+      this.enter("grabbed-struggle");
+    }
+  }
+
+  /** Pose shown with reduced motion. */
+  private stillFor(goal: Goal): ClipName {
+    if (this.params.held) return "grabbed";
+    if (goal === "cover") return "cover-eyes-exit";
+    if (goal === "talking") return "talking";
+    if (goal === "call-out") return "call-out";
+    if (goal === "call-in") return "call-in";
+    if (goal === "sleep") return "wake";
+    return "idle";
   }
 
   dispose() {

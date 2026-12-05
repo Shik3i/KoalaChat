@@ -1,19 +1,17 @@
 /**
  * Canvas view of the koala, drawn from the shared atlas like a 2D engine draws a sprite:
  *
- * - the canvas is kept at logical (sprite) resolution with smoothing off and scaled by CSS with
- *   `image-rendering: pixelated` to a whole number of device pixels per sprite pixel, so pixels stay
- *   square and crisp on any display scale;
- * - flip, rotation and squash are applied at logical resolution (nearest neighbour), so even a
- *   tumbling koala stays pixel art;
- * - clip changes cross-fade: the outgoing pose fades out under the incoming one;
- * - one shared requestAnimationFrame ticker drives every view; a view redraws only when its frame,
- *   transform or fade changed, sleeps while offscreen (IntersectionObserver) or while the document is
- *   hidden, and the ticker stops when nothing is awake.
+ * - the hand-drawn cells are shown at a whole number (at least one) of device pixels per sprite
+ *   pixel with smoothing off and `image-rendering: pixelated`: every pixel keeps its palette colour
+ *   and stays crisp on any display scale;
+ * - clips play forwards or backwards and switch with a hard cut, as pixel art does: no blending,
+ *   so no in-between colours, ghosting or shimmer; the animator times the cuts to matching frames;
+ * - while a clip's sheet is still loading, the previous clip keeps playing instead of freezing;
+ * - one shared requestAnimationFrame ticker drives every view; a view redraws only when its frame
+ *   changed, sleeps while offscreen (IntersectionObserver) or while the document is hidden,
+ *   and the ticker stops when nothing is awake.
  */
-import { prefersReducedMotion } from "../motion";
-import { ATLAS, FRAME, clipInfo, currentTheme, frameAt, onAtlasChange, sheet } from "./atlas";
-import type { ClipName } from "./engine";
+import { CELL, clipDuration, frameAt, onAtlasChange, sheet, clipInfo, type ClipName } from "./atlas";
 
 export type Tickable = { tick(dt: number, now: number): void };
 
@@ -59,19 +57,20 @@ function unobserveVisibility(element: Element) {
   visibilityTargets.delete(element);
 }
 
+/** Part of the cell a view shows, in sprite pixels: x, y, width, height. */
+export type Crop = [number, number, number, number];
+
 export type SpriteOptions = {
-  /**
-   * Target CSS pixels per design unit (the koala is 72 units tall and wide), rounded so every sprite
-   * pixel covers a whole number of device pixels; or "fit" to fill the host box.
-   */
+  /** Target CSS pixels per sprite pixel (rounded to whole device pixels), or "fit" to the host box. */
   scale?: number | "fit";
-  /** Largest scale in fit mode (CSS pixels per design unit). */
+  /** Largest scale in fit mode (CSS pixels per sprite pixel). */
   maxScale?: number;
-  /** Transparent margin in design units around the frame, room for rotation and particles. */
-  pad?: number;
+  /** Shown part of the cell; default the whole cell. Keep it symmetric around x = CELL / 2. */
+  crop?: Crop;
 };
 
-type Layer = { clip: ClipName; time: number };
+export type PlayOptions = { time?: number; rate?: number; facing?: number };
+type Layer = { clip: ClipName; time: number; rate: number; facing: number };
 
 const sprites = new Set<KoalaSprite>();
 if (typeof window !== "undefined") {
@@ -84,26 +83,17 @@ if (typeof window !== "undefined") {
 export class KoalaSprite {
   readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly size: number;
-  private readonly pad: number;
-  private current: Layer = { clip: "idle", time: 0 };
-  private previous: Layer | undefined;
-  private fade = 0;
-  private fadeLength = 0;
-  /** Horizontal facing: 1 = as drawn, -1 = mirrored. */
-  facing = 1;
-  rotation = 0;
-  squashX = 1;
-  squashY = 1;
+  readonly crop: Crop;
+  private current: Layer = { clip: "idle", time: 0, rate: 1, facing: 1 };
+  /** Shown while the current clip's sheet loads. */
+  private fallback: Layer | undefined;
   private drawn = "";
   private resize?: ResizeObserver;
   private readonly releaseAtlas: () => void;
 
-  constructor(private readonly host: HTMLElement, private readonly options: SpriteOptions = {}) {
-    this.pad = Math.round((options.pad ?? 0) * ATLAS.unit);
-    this.size = FRAME + this.pad * 2;
+  constructor(readonly host: HTMLElement, private readonly options: SpriteOptions = {}) {
+    this.crop = options.crop ?? [0, 0, CELL, CELL];
     this.canvas = document.createElement("canvas");
-    this.canvas.width = this.canvas.height = this.size;
     this.canvas.className = "koala-canvas";
     this.ctx = this.canvas.getContext("2d")!;
     host.append(this.canvas);
@@ -122,24 +112,48 @@ export class KoalaSprite {
   get time(): number {
     return this.current.time;
   }
-
-  /** Switches clip, cross-fading over `fade` seconds (0 = cut). */
-  play(clip: ClipName, fade = 0.12, time = 0) {
-    if (fade > 0 && !prefersReducedMotion()) {
-      this.previous = { ...this.current };
-      this.fade = 0;
-      this.fadeLength = fade;
-    } else this.previous = undefined;
-    this.current = { clip, time };
+  get rate(): number {
+    return this.current.rate;
+  }
+  get facing(): number {
+    return this.current.facing;
+  }
+  get frame(): number {
+    return frameAt(this.current.clip, this.current.time);
+  }
+  /** One-shot clip played to its end (or back to its start when reversed). */
+  get finished(): boolean {
+    const { clip, time, rate } = this.current;
+    if (clipInfo(clip).loop) return false;
+    return rate < 0 ? time <= 0 : time >= clipDuration(clip);
   }
 
-  /** Advances clip time; the fading-out clip keeps playing so the blend stays in motion. */
+  /** Switches clip (a cut); reversed clips start at their end. */
+  play(clip: ClipName, options: PlayOptions = {}) {
+    const rate = options.rate ?? 1;
+    if (!sheet(clip)) this.fallback = sheet(this.current.clip) ? { ...this.current } : this.fallback;
+    else this.fallback = undefined;
+    this.current = { clip, rate, facing: options.facing ?? 1, time: options.time ?? (rate < 0 ? clipDuration(clip) - 1e-4 : 0) };
+  }
+
+  /** Jumps within the current clip (e.g. to phase a loop or to resume a reversed clip). */
+  seek(time: number, rate = this.current.rate) {
+    this.current.time = time;
+    this.current.rate = rate;
+  }
+
+  set facingNow(facing: number) {
+    this.current.facing = facing;
+  }
+
+  /** Advances clip time (and the stand-in clip while the current sheet loads). */
   advance(dt: number) {
-    this.current.time += dt;
-    if (this.previous) {
-      this.previous.time += dt;
-      this.fade += dt;
-      if (this.fade >= this.fadeLength) this.previous = undefined;
+    const cur = this.current;
+    cur.time += dt * cur.rate;
+    if (!clipInfo(cur.clip).loop) cur.time = Math.min(clipDuration(cur.clip), Math.max(0, cur.time));
+    if (this.fallback) {
+      this.fallback.time += dt * this.fallback.rate;
+      if (!clipInfo(this.fallback.clip).loop) this.fallback.time = Math.min(clipDuration(this.fallback.clip), Math.max(0, this.fallback.time));
     }
   }
 
@@ -150,78 +164,69 @@ export class KoalaSprite {
 
   /** Draws the current state if anything visible changed. */
   draw() {
-    const theme = currentTheme();
-    const image = sheet(theme, this.current.clip);
-    // While a clip's sheet is still loading, keep showing what is on the canvas.
-    if (!image) return;
-    const frame = frameAt(this.current.clip, this.current.time);
-    const prevImage = this.previous ? sheet(theme, this.previous.clip) : null;
-    const prevFrame = this.previous && prevImage ? frameAt(this.previous.clip, this.previous.time) : -1;
-    const blend = prevFrame >= 0 ? Math.round((1 - this.fade / this.fadeLength) * 12) : 0;
-    const key = `${theme}|${this.current.clip}|${frame}|${this.previous?.clip}|${prevFrame}|${blend}|${this.facing}|` +
-      `${this.rotation.toFixed(3)}|${this.squashX.toFixed(3)}|${this.squashY.toFixed(3)}`;
+    let cur = this.current;
+    let image = sheet(cur.clip);
+    if (!image) {
+      // Keep the previous clip moving until the new sheet is decoded.
+      if (!this.fallback || !(image = sheet(this.fallback.clip))) return;
+      cur = this.fallback;
+    } else this.fallback = undefined;
+    const frame = frameAt(cur.clip, cur.time);
+    const key = `${cur.clip}|${frame}|${cur.facing}|${this.canvas.width}`;
     if (key === this.drawn) return;
     this.drawn = key;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.size, this.size);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.imageSmoothingEnabled = false;
-    if (prevImage && prevFrame >= 0 && blend > 0) {
-      ctx.globalAlpha = blend / 12;
-      this.blit(prevImage, this.previous!.clip, prevFrame);
-    }
-    ctx.globalAlpha = 1;
-    this.blit(image, this.current.clip, frame);
+    this.blit(ctx, image, cur, frame);
   }
 
-  private blit(image: HTMLImageElement, clip: ClipName, frame: number) {
-    const ctx = this.ctx;
-    const pivotY = this.pad + ATLAS.ground;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // Squash and stretch around the feet, rotation around the belly, flip around the centre line.
-    ctx.translate(this.size / 2, pivotY);
-    ctx.scale(this.squashX * this.facing, this.squashY);
-    if (this.rotation) {
-      const pivot = 27 * ATLAS.unit;
-      ctx.translate(0, -pivot);
-      ctx.rotate(this.rotation * this.facing);
-      ctx.translate(0, pivot);
-    }
-    const columns = clipInfo(clip).columns;
-    const sx = (frame % columns) * FRAME;
-    const sy = Math.floor(frame / columns) * FRAME;
-    ctx.drawImage(image, sx, sy, FRAME, FRAME, -FRAME / 2, -ATLAS.ground, FRAME, FRAME);
+  private blit(ctx: CanvasRenderingContext2D, image: ImageBitmap, layer: Layer, frame: number) {
+    const [cx, cy, cw] = this.crop;
+    const info = clipInfo(layer.clip);
+    const [bx, by, bw, bh] = info.box;
+    const sx = (frame % info.columns) * bw;
+    const sy = Math.floor(frame / info.columns) * bh;
+    // Mirror around the cell's centre line (the crop is symmetric).
+    ctx.setTransform(layer.facing, 0, 0, 1, layer.facing < 0 ? cw : 0, 0);
+    ctx.drawImage(image, sx, sy, bw, bh, bx - cx, by - cy, bw, bh);
   }
 
-  /** Whole device pixels per sprite pixel, so the upscale never blurs or distorts pixels. */
+  /** Whole device pixels per sprite pixel (at least one): the art is never resampled. */
   applyScale() {
     const dpr = window.devicePixelRatio || 1;
-    let devicePx: number;
+    const [, , cw, ch] = this.crop;
+    let res: number;
     if (this.options.scale === "fit") {
       const box = this.host.getBoundingClientRect();
-      const room = Math.min(box.width, box.height) * dpr;
-      const most = Math.max(1, Math.round(((this.options.maxScale ?? 4) * dpr) / ATLAS.unit));
-      devicePx = Math.max(1, Math.min(Math.floor(room / this.size), most));
-    } else {
-      devicePx = Math.max(1, Math.round(((this.options.scale ?? 2) * dpr) / ATLAS.unit));
+      if (!box.width || !box.height) return;
+      const room = Math.min((box.width * dpr) / cw, (box.height * dpr) / ch);
+      res = Math.max(1, Math.min(Math.floor(room), Math.round((this.options.maxScale ?? 2) * dpr)));
+    } else res = Math.max(1, Math.round((this.options.scale ?? 1) * dpr));
+    if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+      this.drawn = "";
     }
-    const css = `${(this.size * devicePx) / dpr}px`;
-    if (this.canvas.style.width !== css) {
-      this.canvas.style.width = css;
-      this.canvas.style.height = css;
+    const cssW = `${(cw * res) / dpr}px`;
+    const cssH = `${(ch * res) / dpr}px`;
+    if (this.canvas.style.width !== cssW || this.canvas.style.height !== cssH) {
+      this.canvas.style.width = cssW;
+      this.canvas.style.height = cssH;
     }
+    this.draw();
   }
 
   /** CSS pixels per sprite pixel as currently displayed. */
   get displayScale(): number {
-    return (parseFloat(this.canvas.style.width) || this.size) / this.size;
+    return (parseFloat(this.canvas.style.width) || this.crop[2]) / this.crop[2];
   }
-  get box(): number {
-    return this.size;
-  }
-  /** Margin around the frame in sprite pixels. */
-  get margin(): number {
-    return this.pad;
+
+  /** Position of a cell point in CSS pixels relative to the canvas' top-left corner (unmirrored). */
+  pointInView(x: number, y: number): { x: number; y: number } {
+    const s = this.displayScale;
+    return { x: (x - this.crop[0]) * s, y: (y - this.crop[1]) * s };
   }
 
   /** Calls `callback` whenever the view scrolls in or out of sight. */
