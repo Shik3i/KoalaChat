@@ -6,7 +6,6 @@ import {
   BaseKeyProvider, ConnectionState, createKeyMaterialFromBuffer, Room as LiveKitRoom, RoomEvent, Track,
   type LocalTrackPublication, type Participant, type RemoteTrack,
 } from "livekit-client";
-import E2EEWorker from "livekit-client/e2ee-worker?worker";
 import { EventType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import {
   MatrixRTCSessionEvent, MatrixRTCSessionManagerEvents, selectLivekitTransport,
@@ -76,15 +75,16 @@ export class RtcCallManager {
       this.checkRinging();
       this.update();
     };
-    client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionStarted, changed);
-    client.matrixRTC.on(MatrixRTCSessionManagerEvents.SessionEnded, changed);
+    // Test doubles and very old SDK clients have no MatrixRTC manager: the RTC path then stays off.
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionStarted, changed);
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionEnded, changed);
   }
 
   isOpening(): boolean { return this.opening; }
 
   private roomSession(roomId: string): MatrixRTCSession | undefined {
     const room = this.client.getRoom(roomId);
-    return room ? this.client.matrixRTC.getRoomSession(room) : undefined;
+    return room ? this.client.matrixRTC?.getRoomSession(room) : undefined;
   }
 
   private othersIn(rtc: MatrixRTCSession | undefined): CallMembership[] {
@@ -112,7 +112,7 @@ export class RtcCallManager {
 
   /** MatrixRTC is the call system for this room: a call is running, or our server offers an SFU we may use here. */
   async usable(roomId: string): Promise<boolean> {
-    if (!this.token) return false;
+    if (!this.token || !this.client.matrixRTC) return false;
     if (this.available(roomId)) return true;
     return this.mayJoin(roomId) && Boolean(selectLivekitTransport(await this.ownTransports()));
   }
@@ -172,6 +172,8 @@ export class RtcCallManager {
       const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
       local = await this.acquire(kind === "video");
       const keys = new MatrixKeyProvider();
+      // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
+      const { default: E2EEWorker } = await import("livekit-client/e2ee-worker?worker");
       livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker: new E2EEWorker() } });
       await livekit.setE2EEEnabled(true);
       const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
