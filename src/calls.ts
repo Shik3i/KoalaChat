@@ -238,7 +238,8 @@ export class MatrixCallManager {
   }
 
   private async acquireCallMedia(video: boolean): Promise<MediaStream | undefined> {
-    if (this.mediaRequest) throw new Error(t("calls.mediaPending"));
+    // A second click while the first request is still pending is ignored; the answer button waits meanwhile.
+    if (this.mediaRequest) return undefined;
     const request = {};
     this.mediaRequest = request;
     try {
