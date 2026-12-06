@@ -864,6 +864,15 @@ async function open(session: Session) {
         languageModelProfiles: llmUi?.hasProfiles() ?? false,
       },
       audioDevices: devices,
+      // Which device the settings name and which one the call audio element really uses right now.
+      callAudio: {
+        chosenOutput: state.preferences?.callAudioOutput || "(Standard)",
+        activeOutput: document.getElementById("call-remote-audio") instanceof HTMLAudioElement
+          ? (document.getElementById("call-remote-audio") as HTMLAudioElement).sinkId || "(Standard)" : undefined,
+        chosenInput: state.preferences?.callAudioInput || "(Standard)",
+        outputSwitchFailed: outputFailed || undefined,
+        volumePercent: state.preferences?.callOutputVolume,
+      },
       recentProblems: recentProblems(),
     }, null, 2);
   };

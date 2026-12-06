@@ -171,6 +171,20 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
     await expect(a.page.locator("#call-server-found")).toHaveText("Dein Homeserver nennt: http://localhost:8070");
     await a.page.locator("#settings-close").click();
 
+    // Bob picks a speaker other than the default; the call audio has to come out of exactly that one.
+    await b.page.locator("#open-settings").click();
+    await b.page.getByRole("button", { name: "Sprache & Video", exact: true }).click();
+    const speaker = b.page.locator("#pref-call-speaker");
+    const choices = await speaker.locator("option").evaluateAll((options: HTMLOptionElement[]) =>
+      options.map((option) => ({ value: option.value, label: option.textContent ?? "" })).filter((option) => option.value && !/^(default|communications)$/u.test(option.value)));
+    if (choices.length) await speaker.selectOption(choices[0].value);
+    const microphone = b.page.locator("#pref-call-microphone");
+    const mics = await microphone.locator("option").evaluateAll((options: HTMLOptionElement[]) =>
+      options.map((option) => option.value).filter((value) => value && !/^(default|communications)$/u.test(value)));
+    console.log("MICS", mics.length, "SPEAKERS", choices.length);
+    if (mics.length) await microphone.selectOption(mics[mics.length - 1]);
+    await b.page.locator("#settings-close").click();
+
     // 1:1: Alice rings Bob over MatrixRTC (MSC4075 ring), Bob answers, media flows both ways.
     await openRoom(a.page, direct);
     await openRoom(b.page, direct);
@@ -182,6 +196,16 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
         .toEqual([expect.any(Number)]);
       await expect.poll(async () => (await frames(page, "#call-remote-video"))[0], { timeout: 45_000 }).toBeGreaterThan(5);
       await expect.poll(() => remoteAudio(page), { timeout: 30_000 }).toBeGreaterThan(0);
+    }
+    if (mics.length) {
+      const used = await b.page.locator("#call-local-video").evaluate((video: HTMLVideoElement) =>
+        (video.srcObject as MediaStream | null)?.getAudioTracks().map((track) => track.getSettings().deviceId) ?? []);
+      console.log("MIC USED", JSON.stringify(used), "WANTED", mics[mics.length - 1]);
+      expect(used).toContain(mics[mics.length - 1]);
+    }
+    if (choices.length) {
+      await expect.poll(() => b.page.locator("#call-remote-audio").evaluate((audio: HTMLAudioElement) => audio.sinkId),
+        { timeout: 15_000, message: "call audio must use the chosen speaker" }).toBe(choices[0].value);
     }
     // The membership is a standard MatrixRTC state event Element Call and Element X read.
     const state = await api(alice.token, "GET", `/rooms/${encodeURIComponent(direct)}/state`) as { type: string; content: Record<string, unknown> }[];
