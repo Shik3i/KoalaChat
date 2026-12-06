@@ -31,6 +31,7 @@ import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
+import { amplifyCallAudio, stopAmplifier } from "./call-amplifier";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
@@ -3688,6 +3689,8 @@ function renderCallPanel(fresh: boolean) {
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
     element("call-koala").hidden = true;
+    stopRinging();
+    stopAmplifier();
     // The next call starts from the rest pose, not from where this one ended.
     resetKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
     updateCallDuration(undefined);
@@ -3719,15 +3722,22 @@ function renderCallPanel(fresh: boolean) {
     const silenced = appLocked || quiet || mutedRoomIds().includes(call.roomId) ||
       rule?.mode === "off" || (rule?.mutedUntil ?? 0) > now.getTime();
     const style = callPreferences.callStyle;
-    if (!silenced && callPreferences.callRing && !rule?.silent && (style === "sound" || style === "preview")) {
-      const choice = callPreferences.sounds.call;
-      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
-    }
+    ringAllowed = !silenced && callPreferences.callRing && !rule?.silent && (style === "sound" || style === "preview");
     if (!silenced && !document.hasFocus() && style !== "off" && style !== "badge") {
       void platform.notify?.(style === "preview" && callPreferences.notificationPreview ? roomName : t("common.appName"),
         t("extras.incomingCall"), call.roomId);
     }
   }
+  // The ring repeats while it rings, for incoming calls and as a ringback tone for outgoing ones.
+  const ringNow = (incomingRinging && ringAllowed) || (call.direction === "outgoing" && call.phase === "ringing" && callPreferences.callRing);
+  if (ringNow && !ringTimer) {
+    const play = () => {
+      const choice = callPreferences.sounds.call;
+      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
+    };
+    play();
+    ringTimer = window.setInterval(play, 3_000);
+  } else if (!ringNow) stopRinging();
   if (call.phase === "ended" && lastEndedCallId !== call.callId) {
     lastEndedCallId = call.callId;
     playEventSound("callEnd");
@@ -3793,7 +3803,14 @@ function renderCallPanel(fresh: boolean) {
     tile.querySelector<HTMLElement>(".call-koala")!.hidden = tileHasVideo;
   }
   const outputId = callPreferences.callAudioOutput;
-  remoteAudio.volume = callPreferences.callOutputVolume / 100;
+  const callLevel = callPreferences.callOutputVolume / 100;
+  if (callLevel > 1 && streams.remote?.getAudioTracks().length) {
+    remoteAudio.volume = 0;
+    amplifyCallAudio(streams.remote, callLevel, outputId);
+  } else {
+    stopAmplifier();
+    remoteAudio.volume = Math.min(1, callLevel);
+  }
   if ("setSinkId" in remoteAudio && remoteAudio.dataset.output !== outputId) {
     remoteAudio.dataset.output = outputId;
     void remoteAudio.setSinkId(outputId).catch(() => {
@@ -4515,6 +4532,30 @@ function updateComposerTimer() {
   }
 }
 
+// Dialogs that only show or apply things at once close with a click on the dimmed area; the ones that
+// hold typed input stay open, so nobody loses work by missing the box.
+const lightDismiss = new Set(["settings", "attachment", "room-stats", "forward-dialog"]);
+document.addEventListener("click", (event) => {
+  const dialog = event.target;
+  if (!(dialog instanceof HTMLDialogElement) || !dialog.open || !lightDismiss.has(dialog.id)) return;
+  const box = dialog.getBoundingClientRect();
+  const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  if (outside) dialog.close();
+});
+
+/** A button that cannot be used says why, as a tooltip, instead of just looking dead. */
+let ringTimer: number | undefined;
+let ringAllowed = false;
+function stopRinging() {
+  if (ringTimer !== undefined) window.clearInterval(ringTimer);
+  ringTimer = undefined;
+}
+
+function explainDisabled(button: HTMLElement, reason: string | undefined, normal?: string) {
+  const text = reason ?? normal ?? "";
+  if (text) button.title = text; else button.removeAttribute("title");
+}
+
 function updateControls() {
   updateComposerTimer();
   const room = selected;
@@ -4608,17 +4649,28 @@ function updateControls() {
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
   const scheduleActive = !element<HTMLInputElement>("schedule-at").hidden;
   const offlineQueueable = scheduleActive && !ownerReady && Boolean(room && !room.invited && !room.unencrypted);
-  element<HTMLButtonElement>("open-poll").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
-  element<HTMLButtonElement>("open-checklist").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
+  const whyNot = sending ? t("controls.why.sending")
+    : !room?.canSend ? t("controls.why.cannotSend")
+    : room.unencrypted ? t("controls.why.plaintext")
+    : current?.pending ? t("controls.why.pending") : undefined;
+  element<HTMLButtonElement>("open-poll").disabled = Boolean(whyNot);
+  explainDisabled(element("open-poll"), whyNot, t("composer.createPoll"));
+  element<HTMLButtonElement>("open-checklist").disabled = Boolean(whyNot);
+  explainDisabled(element("open-checklist"), whyNot, t("composer.createChecklist"));
   const polishBtn = element<HTMLButtonElement>("ai-polish-draft");
   polishBtn.hidden = !llmUi?.hasProfiles() || Boolean(current?.pending);
   polishBtn.disabled = sending || !active?.text.trim() || !room?.canSend;
   element("export-chat").hidden = !room?.messages.length;
-  element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
+  element<HTMLButtonElement>("record-voice").disabled = Boolean(whyNot);
+  explainDisabled(element("record-voice"), whyNot, t("composer.recordVoice"));
   const sendButton = element<HTMLButtonElement>("send");
   const sendDisabled = sending || (!room?.canSend && !offlineQueueable) || (!active?.text.trim() && !attachmentQueue?.waitingCount()) || Boolean(current?.pending);
   if (sendButton.disabled && !sendDisabled) replay(sendButton, "ready-pulse");
   sendButton.disabled = sendDisabled;
+  explainDisabled(sendButton, !sendDisabled ? undefined
+    : sending ? t("controls.why.sending")
+    : (!room?.canSend && !offlineQueueable) ? t("controls.why.cannotSend")
+    : current?.pending ? t("controls.why.pending") : t("controls.why.emptyDraft"), t("composer.send"));
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
   element("retry").hidden = !current?.pending;

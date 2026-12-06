@@ -236,7 +236,7 @@ export function parsePreferences(value: unknown): Preferences {
     callAudioOutput: typeof input.callAudioOutput === "string" ? input.callAudioOutput.slice(0, 256) : "",
     callCamera: typeof input.callCamera === "string" ? input.callCamera.slice(0, 256) : "",
     callOutputVolume: typeof input.callOutputVolume === "number" && Number.isFinite(input.callOutputVolume)
-      ? Math.min(100, Math.max(0, Math.round(input.callOutputVolume))) : defaultPreferences.callOutputVolume,
+      ? Math.min(300, Math.max(1, Math.round(input.callOutputVolume))) : defaultPreferences.callOutputVolume,
     callRing: input.callRing !== false,
     callNoiseSuppression: input.callNoiseSuppression !== false,
     callEchoCancellation: input.callEchoCancellation !== false,

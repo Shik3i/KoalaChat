@@ -1238,6 +1238,7 @@
     "tableVal1": "Wert 1",
     "tableVal2": "Wert 2"
   },
+  "controls": { "why": {"sending": "Eine Nachricht wird gerade gesendet.", "cannotSend": "Du darfst in diesem Chat nicht schreiben oder bist nicht verbunden.", "plaintext": "In unverschlüsselten Räumen nicht möglich.", "pending": "Erst die wartende Nachricht senden oder verwerfen.", "emptyDraft": "Schreibe einen Text oder füge eine Datei hinzu."} },
   "calls": {
     "mediaPending": "Der Mikrofonzugriff läuft noch. Bitte kurz warten oder den Anruf ablehnen.",
     "mediaTimeout": "Das Mikrofon antwortet nicht. Prüfe die Mikrofon-Freigabe in den Systemeinstellungen für KoalaChat.",

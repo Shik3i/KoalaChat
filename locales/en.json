@@ -1238,6 +1238,7 @@
     "tableVal1": "Value 1",
     "tableVal2": "Value 2"
   },
+  "controls": { "why": {"sending": "A message is being sent right now.", "cannotSend": "You cannot write in this chat or are not connected.", "plaintext": "Not possible in unencrypted rooms.", "pending": "Send or discard the waiting message first.", "emptyDraft": "Type a message or add a file."} },
   "calls": {
     "mediaPending": "Microphone access is still in progress. Wait a moment or decline the call.",
     "mediaTimeout": "The microphone does not answer. Check the microphone permission for KoalaChat in system settings.",

@@ -64,6 +64,12 @@ test("a pasted or picked image waits in the composer, Enter sends it, and the se
     const preview = page.locator("#timeline .inline-preview-image");
     await expect(preview).toBeVisible({ timeout: 20_000 });
     expect(await preview.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+    // A pasted picture without a declared type is still a picture, not a plain file.
+    const typeless = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Anhänge auswählen" }).click();
+    await (await typeless).setFiles([{ name: "image.png", mimeType: "", buffer: image }]);
+    await page.locator("#draft").press("Enter");
+    await expect(page.locator("#timeline .inline-preview-image")).toHaveCount(2, { timeout: 20_000 });
   } finally {
     await desktop.close().catch(() => {});
     await rm(directory, { recursive: true, force: true });

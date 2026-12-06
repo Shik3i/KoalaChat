@@ -1,3 +1,4 @@
+import { resolveMime } from "./image-sniff";
 import { attachmentLimit, type Connector, type Conversation, type Operation, type SelectedAttachment } from "./connector";
 import { getLocale, t } from "./i18n";
 import { formatVoiceTime } from "./voice-ui";
@@ -283,12 +284,13 @@ export class AttachmentQueue {
           continue;
         }
         const id = crypto.randomUUID();
-        const attachment = { name: file.name, mime: file.type || "application/octet-stream", size: file.size };
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const attachment = { name: file.name, mime: resolveMime(file.type, bytes), size: file.size };
         const item: Item = { operation: {
           id, room: conversation.id, accountId: conversation.accountId, text: "", asFile: true, markdown: false, attachment,
         }, state: "waiting" };
         try {
-          await this.platform.storeAttachment(this.scope, id, new Uint8Array(await file.arrayBuffer()));
+          await this.platform.storeAttachment(this.scope, id, bytes);
           queue.push(item);
           await this.persist();
           reservedFiles++;

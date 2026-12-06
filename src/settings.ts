@@ -345,7 +345,8 @@ export function renderSettingsTemplate(): string {
             <select id="pref-call-speaker"></select>
           </label>
           <label class="setting-field"><span data-i18n="settings.callVolume">${t("settings.callVolume")}</span>
-            <input id="pref-call-volume" type="range" min="0" max="100">
+            <input id="pref-call-volume" type="range" min="1" max="300" step="1">
+            <output id="pref-call-volume-label" for="pref-call-volume" class="setting-hint"></output>
           </label>
           <button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button>
           <label class="setting-field"><span data-i18n="settings.callCamera">${t("settings.callCamera")}</span>
@@ -646,6 +647,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callSpeaker = $<HTMLSelectElement>("#pref-call-speaker");
   const callCamera = $<HTMLSelectElement>("#pref-call-camera");
   const callVolume = $<HTMLInputElement>("#pref-call-volume");
+  callVolume.addEventListener("input", () => { $("#pref-call-volume-label").textContent = callVolume.value + " %"; });
   const callRing = $<HTMLInputElement>("#pref-call-ring");
   const callNoise = $<HTMLInputElement>("#pref-call-noise");
   const callEcho = $<HTMLInputElement>("#pref-call-echo");
@@ -994,6 +996,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     setLocale(prefs.language);
     renderCallDevices();
     callVolume.value = String(prefs.callOutputVolume);
+    $("#pref-call-volume-label").textContent = prefs.callOutputVolume + " %";
     callRing.checked = prefs.callRing;
     callNoise.checked = prefs.callNoiseSuppression;
     callEcho.checked = prefs.callEchoCancellation;
