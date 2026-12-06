@@ -68,6 +68,7 @@ export class AttachmentQueue {
   }
 
   get busy(): boolean { return this.storing || this.transferInProgress; }
+  get storingFiles(): boolean { return this.storing || Boolean(this.pickingFor); }
 
   /** Resolves once files that are just being stored are in the queue; Enter right after a paste must not be lost. */
   async settled(timeoutMs = 10_000): Promise<void> {

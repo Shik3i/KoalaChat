@@ -2247,7 +2247,7 @@ function bindWorkspace() {
         return;
       }
     }
-    if (event.key === "Enter" && !event.isComposing && !element<HTMLButtonElement>("send").disabled) {
+    if (event.key === "Enter" && !event.isComposing && (!element<HTMLButtonElement>("send").disabled || attachmentQueue?.storingFiles)) {
       const wantsSend = (event.ctrlKey || event.metaKey) ||
         (state.preferences?.sendKey !== "ctrl-enter" && !event.shiftKey && !event.altKey);
       if (wantsSend) {
