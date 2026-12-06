@@ -10,13 +10,17 @@ import { parseThemePack, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
 import { renderProfileProtection } from "./profile-protection";
-import { defaultShortcuts, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
+import { bindSettingsExtras, renderCallServer, renderDesignPicker, renderFields, renderSoundSettings, type RoomSettingsHandler } from "./settings-extras";
+import { bindInstallButton } from "./pwa";
+import { bindUpdateSettings } from "./updates";
+import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
 
 const shortcutLabels = {
   palette: "settings.shortcutPalette",
   filter: "settings.shortcutFilter",
   settings: "settings.shortcutSettings",
   lock: "settings.shortcutLock",
+  sidebar: "settings.shortcutSidebar",
 } as const;
 
 const choices = {
@@ -80,6 +84,7 @@ function renderLanguageOptions(): string {
 const settingsGroups: Record<string, string[]> = {
   appearance: ["appearance", "profiles"],
   behavior: ["behavior"],
+  notifications: ["notifications"],
   calls: ["calls"],
   security: ["security", "devices", "recovery"],
   account: ["account"],
@@ -102,12 +107,17 @@ export function renderSettingsTemplate(): string {
           aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
           placeholder="${t("common.search")}" autocomplete="off">
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
+        <span class="nav-group" data-i18n="extras.nav.app">${t("extras.nav.app")}</span>
         <button type="button" data-settings-page="appearance" data-i18n="settings.groups.appearance" aria-current="true">${t("settings.groups.appearance")}</button>
         <button type="button" data-settings-page="behavior" data-i18n="settings.groups.behavior" aria-current="false">${t("settings.groups.behavior")}</button>
+        <button type="button" data-settings-page="notifications" data-i18n="settings.groups.notifications" aria-current="false">${t("settings.groups.notifications")}</button>
         <button type="button" data-settings-page="calls" data-i18n="settings.groups.calls" aria-current="false">${t("settings.groups.calls")}</button>
+        <span class="nav-group" data-i18n="extras.nav.account">${t("extras.nav.account")}</span>
         <button type="button" data-settings-page="security" data-i18n="settings.groups.security" aria-current="false">${t("settings.groups.security")}</button>
         <button type="button" data-settings-page="account" data-i18n="settings.groups.account" aria-current="false">${t("settings.groups.account")}</button>
+        <span class="nav-group" data-i18n="extras.nav.more">${t("extras.nav.more")}</span>
         <button type="button" data-settings-page="extensions" data-i18n="settings.groups.extensions" aria-current="false">${t("settings.groups.extensions")}</button>
+        <div id="settings-search-results"></div>
       </nav>
       <div id="settings-pages" class="settings-pages">
       <section id="settings-appearance" class="settings-content" data-i18n-aria-label="settings.pages.appearance" aria-label="${t("settings.pages.appearance")}">
@@ -115,7 +125,35 @@ export function renderSettingsTemplate(): string {
           <span class="list-label" data-i18n="settings.previewLabel">${t("settings.previewLabel")}</span>
           <div class="sample-message" data-i18n="settings.sampleIncoming">${t("settings.sampleIncoming")}</div>
           <div class="sample-message outgoing" data-i18n="settings.sampleOutgoing">${t("settings.sampleOutgoing")}</div>
+          <div class="sample-message"><code>const koala = "eukalyptus"; // 0O 1lI</code></div>
         </div>
+        ${renderDesignPicker()}
+        <h3 data-i18n="extras.typeTitle">${t("extras.typeTitle")}</h3>
+        <div class="setting-list">
+          <label class="setting-field"><span data-i18n="settings.fontStyle">${t("settings.fontStyle")}</span>
+            <select id="pref-font-family">
+              <option value="default" data-i18n="extras.font.default">${t("extras.font.default")}</option>
+              <option value="system" data-i18n="extras.font.system">${t("extras.font.system")}</option>
+              <option value="rounded" data-i18n="extras.font.rounded">${t("extras.font.rounded")}</option>
+              <option value="humanist" data-i18n="extras.font.humanist">${t("extras.font.humanist")}</option>
+              <option value="serif" data-i18n="extras.font.serif">${t("extras.font.serif")}</option>
+              <option value="verdana" data-i18n="extras.font.verdana">${t("extras.font.verdana")}</option>
+              <option value="mono" data-i18n="extras.font.mono">${t("extras.font.mono")}</option>
+            </select>
+          </label>
+          <label class="setting-field"><span data-i18n="settings.codeFont">${t("settings.codeFont")}</span>
+            <select id="pref-code-font">
+              <option value="mono-system" data-i18n="settings.codeFontSystem">${t("settings.codeFontSystem")}</option>
+              <option value="cascadia" data-i18n="settings.codeFontCascadia">${t("settings.codeFontCascadia")}</option>
+              <option value="consolas">Consolas</option>
+              <option value="courier">Courier New</option>
+              <option value="fira" data-i18n="settings.codeFontFira">${t("settings.codeFontFira")}</option>
+              <option value="jetbrains" data-i18n="settings.codeFontJetbrains">${t("settings.codeFontJetbrains")}</option>
+            </select>
+          </label>
+        </div>
+        ${renderFields("type")}
+        <h3 data-i18n="extras.detailTitle">${t("extras.detailTitle")}</h3>
         <form id="appearance-form">${renderAppearanceFields()}</form>
         <details id="appearance-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedAppearance">${t("settings.advancedAppearance")}</summary>
@@ -154,21 +192,6 @@ export function renderSettingsTemplate(): string {
             </div>
           </label>
           <label class="setting-checkbox"><input id="pref-group-messages" type="checkbox" checked> <span data-i18n="settings.groupMessages">${t("settings.groupMessages")}</span></label>
-          <label class="setting-field"><span data-i18n="settings.fontStyle">${t("settings.fontStyle")}</span>
-            <select id="pref-font-family">
-              <option value="default" data-i18n="settings.fontStyleDefault">${t("settings.fontStyleDefault")}</option>
-              <option value="rounded" data-i18n="settings.fontStyleRounded">${t("settings.fontStyleRounded")}</option>
-              <option value="mono" data-i18n="settings.fontStyleMono">${t("settings.fontStyleMono")}</option>
-            </select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.codeFont">${t("settings.codeFont")}</span>
-            <select id="pref-code-font">
-              <option value="mono-system" data-i18n="settings.codeFontSystem">${t("settings.codeFontSystem")}</option>
-              <option value="cascadia" data-i18n="settings.codeFontCascadia">${t("settings.codeFontCascadia")}</option>
-              <option value="fira" data-i18n="settings.codeFontFira">${t("settings.codeFontFira")}</option>
-              <option value="jetbrains" data-i18n="settings.codeFontJetbrains">${t("settings.codeFontJetbrains")}</option>
-            </select>
-          </label>
           <label class="setting-field"><span data-i18n="settings.wallpaper">${t("settings.wallpaper")}</span>
             <select id="pref-wallpaper">
               <option value="none" data-i18n="settings.wallpaperNone">${t("settings.wallpaperNone")}</option>
@@ -218,6 +241,60 @@ export function renderSettingsTemplate(): string {
               <option value="file" data-i18n="settings.longModeFile">${t("settings.longModeFile")}</option>
             </select>
           </label>
+        </div>
+        <h3 data-i18n="previews.title">${t("previews.title")}</h3>
+        ${renderFields("previews")}
+        <h3 data-i18n="extras.notationTitle">${t("extras.notationTitle")}</h3>
+        ${renderFields("notation")}
+        <h3 data-i18n="extras.storageTitle">${t("extras.storageTitle")}</h3>
+        <p class="setting-hint" data-i18n="extras.storageHint">${t("extras.storageHint")}</p>
+          <div class="accent-picker-row">
+            <span id="media-cache-stats" class="setting-hint"></span>
+            <button id="clear-media-cache" type="button" data-i18n="settings.clearMediaCache">${t("settings.clearMediaCache")}</button>
+          </div>
+        <p id="room-storage-empty" class="setting-hint" data-i18n="extras.storageEmpty">${t("extras.storageEmpty")}</p>
+        <ul id="room-storage-list" class="snippet-list"></ul>
+        <details id="behavior-advanced" class="settings-disclosure">
+          <summary data-i18n="settings.advancedBehavior">${t("settings.advancedBehavior")}</summary>
+          <div class="preferences-form">
+          <label class="setting-checkbox"><input id="pref-close-tray" type="checkbox" checked> <span data-i18n="settings.closeToTray">${t("settings.closeToTray")}</span></label>
+          <label class="setting-checkbox"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
+          <label class="setting-checkbox"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
+          <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
+          <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
+          <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> <span data-i18n="settings.sendTyping">${t("settings.sendTyping")}</span></label>
+          <label class="setting-field"><span data-i18n="settings.keywordHighlights">${t("settings.keywordHighlights")}</span>
+            <input id="pref-keywords" type="text" maxlength="500" data-i18n-placeholder="settings.keywordPlaceholder" placeholder="${t("settings.keywordPlaceholder")}">
+          </label>
+        </div>
+        </details>
+        <details id="shortcut-options" class="settings-disclosure">
+          <summary data-i18n="settings.shortcutsTitle">${t("settings.shortcutsTitle")}</summary>
+        <div class="setting-fields behavior-fields">
+          ${shortcutActions.map((action) => `<label class="setting-field">
+            <span data-i18n="${shortcutLabels[action]}">${t(shortcutLabels[action])}</span>
+            <input id="shortcut-${action}" type="text" readonly data-i18n-title="settings.shortcutRecordHint"
+              title="${t("settings.shortcutRecordHint")}">
+          </label>`).join("")}
+          ${(["focus", "reply"] as const).map((action) => `<label class="setting-field global-shortcut" hidden>
+            <span data-i18n="globalShortcuts.${action}">${t(`globalShortcuts.${action}`)}</span>
+            <input id="global-shortcut-${action}" type="text" readonly data-i18n-title="globalShortcuts.hint"
+              title="${t("globalShortcuts.hint")}">
+          </label>`).join("")}
+          <button id="reset-shortcuts" type="button" data-i18n="settings.resetShortcuts">${t("settings.resetShortcuts")}</button>
+        </div>
+        <ul class="builtin-commands">
+          <li><code data-i18n="settings.shortcutKeysFormat">${t("settings.shortcutKeysFormat")}</code> · <span data-i18n="settings.shortcutFormat">${t("settings.shortcutFormat")}</span></li>
+          <li><code data-i18n="settings.shortcutKeysPaste">${t("settings.shortcutKeysPaste")}</code> · <span data-i18n="settings.shortcutPaste">${t("settings.shortcutPaste")}</span></li>
+          <li><code data-i18n="settings.shortcutKeysSend">${t("settings.shortcutKeysSend")}</code> · <span data-i18n="settings.shortcutSend">${t("settings.shortcutSend")}</span></li>
+          <li><code data-i18n="settings.shortcutKeysNav">${t("settings.shortcutKeysNav")}</code> · <span data-i18n="settings.shortcutNav">${t("settings.shortcutNav")}</span></li>
+          <li><code data-i18n="settings.shortcutKeysEsc">${t("settings.shortcutKeysEsc")}</code> · <span data-i18n="settings.shortcutEsc">${t("settings.shortcutEsc")}</span></li>
+        </ul>
+        </details>
+      </section>
+      <section id="settings-notifications" class="settings-content" data-i18n-aria-label="settings.groups.notifications" aria-label="${t("settings.groups.notifications")}" hidden>
+        <h3 class="settings-section-title" data-i18n="settings.groups.notifications">${t("settings.groups.notifications")}</h3>
+        <div class="preferences-form">
           <label class="setting-field"><span data-i18n="settings.desktopNotifications">${t("settings.desktopNotifications")}</span>
             <select id="pref-notifications">
               <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
@@ -225,10 +302,6 @@ export function renderSettingsTemplate(): string {
               <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
             </select>
           </label>
-        </div>
-        <details id="behavior-advanced" class="settings-disclosure">
-          <summary data-i18n="settings.advancedBehavior">${t("settings.advancedBehavior")}</summary>
-          <div class="preferences-form">
           <fieldset id="notification-profiles">
             <legend data-i18n="settings.notificationProfiles">${t("settings.notificationProfiles")}</legend>
             <p class="setting-hint" data-i18n="settings.notificationProfilesHint">${t("settings.notificationProfilesHint")}</p>
@@ -252,39 +325,13 @@ export function renderSettingsTemplate(): string {
             <label class="setting-field"><span data-i18n="settings.quietStart">${t("settings.quietStart")}</span><input id="pref-quiet-start" type="time" value="22:00"></label>
             <label class="setting-field"><span data-i18n="settings.quietEnd">${t("settings.quietEnd")}</span><input id="pref-quiet-end" type="time" value="07:00"></label>
           </div>
-          <label class="setting-checkbox"><input id="pref-close-tray" type="checkbox" checked> <span data-i18n="settings.closeToTray">${t("settings.closeToTray")}</span></label>
-          <label class="setting-checkbox"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
-          <label class="setting-checkbox"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
-          <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
-          <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
-          <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> <span data-i18n="settings.sendTyping">${t("settings.sendTyping")}</span></label>
-          <label class="setting-field"><span data-i18n="settings.keywordHighlights">${t("settings.keywordHighlights")}</span>
-            <input id="pref-keywords" type="text" maxlength="500" data-i18n-placeholder="settings.keywordPlaceholder" placeholder="${t("settings.keywordPlaceholder")}">
-          </label>
-          <div class="accent-picker-row">
-            <span id="media-cache-stats" class="setting-hint"></span>
-            <button id="clear-media-cache" type="button" data-i18n="settings.clearMediaCache">${t("settings.clearMediaCache")}</button>
-          </div>
         </div>
-        </details>
-        <details id="shortcut-options" class="settings-disclosure">
-          <summary data-i18n="settings.shortcutsTitle">${t("settings.shortcutsTitle")}</summary>
-        <div class="setting-fields behavior-fields">
-          ${shortcutActions.map((action) => `<label class="setting-field">
-            <span data-i18n="${shortcutLabels[action]}">${t(shortcutLabels[action])}</span>
-            <input id="shortcut-${action}" type="text" readonly data-i18n-title="settings.shortcutRecordHint"
-              title="${t("settings.shortcutRecordHint")}">
-          </label>`).join("")}
-          <button id="reset-shortcuts" type="button" data-i18n="settings.resetShortcuts">${t("settings.resetShortcuts")}</button>
-        </div>
-        <ul class="builtin-commands">
-          <li><code data-i18n="settings.shortcutKeysFormat">${t("settings.shortcutKeysFormat")}</code> · <span data-i18n="settings.shortcutFormat">${t("settings.shortcutFormat")}</span></li>
-          <li><code data-i18n="settings.shortcutKeysPaste">${t("settings.shortcutKeysPaste")}</code> · <span data-i18n="settings.shortcutPaste">${t("settings.shortcutPaste")}</span></li>
-          <li><code data-i18n="settings.shortcutKeysSend">${t("settings.shortcutKeysSend")}</code> · <span data-i18n="settings.shortcutSend">${t("settings.shortcutSend")}</span></li>
-          <li><code data-i18n="settings.shortcutKeysNav">${t("settings.shortcutKeysNav")}</code> · <span data-i18n="settings.shortcutNav">${t("settings.shortcutNav")}</span></li>
-          <li><code data-i18n="settings.shortcutKeysEsc">${t("settings.shortcutKeysEsc")}</code> · <span data-i18n="settings.shortcutEsc">${t("settings.shortcutEsc")}</span></li>
-        </ul>
-        </details>
+        <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
+        ${renderFields("styles")}
+        <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
+        ${renderSoundSettings()}
+        <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
+        <ul id="room-rule-list" class="room-rule-list"></ul>
       </section>
       <section id="settings-calls" class="settings-content" aria-labelledby="settings-calls-heading" hidden>
         <h3 id="settings-calls-heading" data-i18n="settings.pages.calls">${t("settings.pages.calls")}</h3>
@@ -313,6 +360,7 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
         </div>
         <p id="call-device-test-status" role="status"></p>
+        ${renderCallServer()}
       </section>
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
         <div class="ext-toolbar">
@@ -414,12 +462,6 @@ export function renderSettingsTemplate(): string {
       </section>
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
-        <h3 data-i18n="settings.presetsTitle">${t("settings.presetsTitle")}</h3>
-        <div class="preset-list">
-          <button type="button" data-preset="night"><span class="preset-swatch night"></span> <span data-i18n="settings.presetNight">${t("settings.presetNight")}</span></button>
-          <button type="button" data-preset="paper"><span class="preset-swatch paper"></span> <span data-i18n="settings.presetPaper">${t("settings.presetPaper")}</span></button>
-          <button type="button" data-preset="native"><span class="preset-swatch native"></span> <span data-i18n="settings.presetNative">${t("settings.presetNative")}</span></button>
-        </div>
         <h3 data-i18n="settings.profileFileTitle">${t("settings.profileFileTitle")}</h3>
         <div class="profile-actions">
           <button id="profile-import-button" type="button" data-i18n="settings.importBtn">${t("settings.importBtn")}</button>
@@ -485,8 +527,17 @@ export function renderSettingsTemplate(): string {
           </label>
           <span id="lock-pin-status" class="setting-hint"></span>
         </div>
+        <div id="update-settings" hidden>
+          <h3 data-i18n="update.title">${t("update.title")}</h3>
+          ${renderFields("updates")}
+          <p id="update-state" class="setting-hint" aria-live="polite"></p>
+          <button id="check-updates" type="button" data-i18n="update.check">${t("update.check")}</button>
+          <button id="install-update" type="button" hidden></button>
+        </div>
         <p class="setting-hint" data-i18n="settings.diagnosticsHint">${t("settings.diagnosticsHint")}</p>
         <button id="copy-diagnostics" type="button" data-i18n="settings.copyDiagnostics" hidden>${t("settings.copyDiagnostics")}</button>
+        <button id="install-app" type="button" data-i18n="settings.installApp" hidden>${t("settings.installApp")}</button>
+        <button id="save-diagnostics" type="button" data-i18n="diagnostics.save" hidden>${t("diagnostics.save")}</button>
       </section>
       <section id="settings-account" class="settings-content" data-i18n-aria-label="settings.pages.account" aria-label="${t("settings.pages.account")}" hidden>
         <dl class="account-details">
@@ -547,16 +598,12 @@ export function renderSettingsTemplate(): string {
     </div>
     <footer class="settings-footer">
       <p id="settings-status" role="status"></p>
+      <button id="settings-undo" type="button" data-i18n="extras.undo" disabled>${t("extras.undo")}</button>
       <span id="settings-autosave" class="settings-autosave">${t("settings.appliesImmediately")}</span>
     </footer>
   </dialog>`;
 }
 
-const presets: Record<string, Appearance> = {
-  night: defaultAppearance,
-  paper: { ...defaultAppearance, mode: "light", accent: "blue" },
-  native: { ...defaultAppearance, mode: "system", accent: "mint" },
-};
 
 export type ProfileHandler = {
   load(): Promise<{ displayName: string }>;
@@ -569,17 +616,19 @@ export type ExtraAccountsHandler = {
   disconnect(userId: string): Promise<void>;
 };
 
-let diagnosticsProvider: (() => Promise<Record<string, unknown>>) | undefined;
-/** Adds account and crypto state (counts and flags only) to "Copy diagnostics". */
-export function setDiagnosticsProvider(provider: () => Promise<Record<string, unknown>>) {
-  diagnosticsProvider = provider;
+let diagnosticsReport: (() => Promise<string>) | undefined;
+let diagnosticsSave: (() => void) | undefined;
+/** The session supplies the full report (counts, flags and a redacted problem log) and the file export. */
+export function setDiagnosticsProvider(report: () => Promise<string>, save: () => void) {
+  diagnosticsReport = report;
+  diagnosticsSave = save;
 }
 
 export function bindSettings(platform: Platform, current: () => Appearance,
   currentPrefs: () => Preferences,
   save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
   showDevices: () => void, showRecovery: () => void, profileHandler?: ProfileHandler,
-  extraAccountsHandler?: ExtraAccountsHandler) {
+  extraAccountsHandler?: ExtraAccountsHandler, roomHandler?: RoomSettingsHandler) {
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -689,11 +738,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const extraConnect = $<HTMLButtonElement>("#extra-connect");
   const copyDiagnostics = $<HTMLButtonElement>("#copy-diagnostics");
   copyDiagnostics.hidden = !platform.exportDiagnostics;
+  bindInstallButton($<HTMLButtonElement>("#install-app"));
+  bindUpdateSettings($("#update-settings"), $("#update-state"), $<HTMLButtonElement>("#check-updates"), $<HTMLButtonElement>("#install-update"));
+  const saveReport = $<HTMLButtonElement>("#save-diagnostics");
+  saveReport.hidden = !platform.exportDiagnostics;
+  saveReport.onclick = () => diagnosticsSave?.();
   copyDiagnostics.onclick = async () => {
     try {
-      const report = JSON.parse(await platform.exportDiagnostics!()) as Record<string, unknown>;
-      const account = await diagnosticsProvider?.().catch(() => undefined);
-      await platform.copy(JSON.stringify({ ...report, ...(account ? { account } : {}) }, null, 2));
+      await platform.copy(await (diagnosticsReport?.() ?? platform.exportDiagnostics!()));
       status.textContent = t("settings.diagnosticsCopied");
     } catch {
       status.textContent = t("settings.diagnosticsFailed");
@@ -708,6 +760,18 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   let loading = false;
   let saveTimer: number | undefined;
   let saveChain = Promise.resolve();
+  // Every applied change can be taken back; quick successive changes (sliders) count as one step.
+  const history: Array<[Appearance, Preferences]> = [];
+  let remembered = 0;
+  const undoButton = $<HTMLButtonElement>("#settings-undo");
+  function remember() {
+    if (loading) return;
+    const now = Date.now();
+    if (now - remembered > 700) history.push([current(), currentPrefs()]);
+    if (history.length > 30) history.shift();
+    remembered = now;
+    undoButton.disabled = !history.length;
+  }
   function scheduleSave() {
     if (loading) return;
     if (saveTimer !== undefined) clearTimeout(saveTimer);
@@ -754,7 +818,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
     $("#settings-search-empty").hidden = navigation.some((button) => !button.hidden);
   }
-  search.oninput = filterSettings;
+  search.oninput = () => { filterSettings(); extras.searchFields(showPage); };
   search.onkeydown = (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
@@ -773,7 +837,23 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       preview(draft, { ...prefDraft, shortcuts: { ...prefDraft.shortcuts, [action]: combo } });
     };
   }
-  $("#reset-shortcuts").onclick = () => preview(draft, { ...prefDraft, shortcuts: { ...defaultShortcuts } });
+  for (const action of ["focus", "reply"] as const) {
+    const input = $<HTMLInputElement>(`#global-shortcut-${action}`);
+    input.closest<HTMLElement>("label")!.hidden = !platform.setGlobalShortcuts;
+    input.onkeydown = (event) => {
+      const clear = event.key === "Backspace" || event.key === "Delete";
+      const combo = clear ? "" : globalShortcutForKey(event);
+      if (combo === undefined) return;
+      event.preventDefault();
+      if (combo && prefDraft.globalShortcuts[action === "focus" ? "reply" : "focus"] === combo) {
+        status.textContent = t("settings.shortcutInUse");
+        return;
+      }
+      status.textContent = "";
+      preview(draft, { ...prefDraft, globalShortcuts: { ...prefDraft.globalShortcuts, [action]: combo } });
+    };
+  }
+  $("#reset-shortcuts").onclick = () => preview(draft, { ...prefDraft, shortcuts: { ...defaultShortcuts }, globalShortcuts: { ...defaultGlobalShortcuts } });
 
   function renderCallDevices() {
     callSpeaker.disabled = !canChooseOutput || saving;
@@ -887,6 +967,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       showDevices();
       showRecovery();
     }
+    if (page === "notifications" || page === "behavior") extras.renderRooms();
     if (page === "calls") void refreshCallDevices();
     else callTests.stop();
     if (page === "extensions") {
@@ -904,6 +985,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   }
 
   function preview(value: Appearance, prefs = prefDraft) {
+    remember();
     draft = value;
     prefDraft = prefs;
     scheduleSave();
@@ -919,6 +1001,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     readOnOpen.value = prefs.readOnOpen;
     messageTtl.value = String(prefs.defaultMessageTtl);
     for (const action of shortcutActions) $<HTMLInputElement>(`#shortcut-${action}`).value = shortcutLabel(prefs.shortcuts[action]);
+    for (const action of ["focus", "reply"] as const) {
+      const combo = prefs.globalShortcuts[action];
+      $<HTMLInputElement>(`#global-shortcut-${action}`).value = combo ? shortcutLabel(combo) : t("globalShortcuts.off");
+    }
     chatStyle.value = prefs.chatStyle;
     sidebarWidth.value = prefs.sidebarWidth;
     customAccent.value = prefs.customAccent || "#8c7ae6";
@@ -960,10 +1046,32 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     allowUnverified.checked = prefs.allowUnverifiedDevices;
     applyAppearance(value);
     applyPreferences(prefs);
+    extras.sync(prefs, value);
   }
+
+  const extras = bindSettingsExtras(dialog, {
+    platform,
+    current: () => ({ prefs: prefDraft, appearance: draft }),
+    change: (prefs, appearance) => preview({ ...draft, ...appearance }, parsePreferences({ ...readPrefs(), ...prefs })),
+    rooms: roomHandler,
+    message: (text) => { status.textContent = text; },
+  });
+  undoButton.onclick = () => {
+    const step = history.pop();
+    if (!step) return;
+    // The restored state must not become a new undo step.
+    const [appearance, prefs] = step;
+    loading = true;
+    try { preview(appearance, prefs); } finally { loading = false; }
+    scheduleSave();
+    remembered = 0;
+    undoButton.disabled = !history.length;
+  };
 
   function readPrefs(): Preferences {
     return parsePreferences({
+      // Preferences without a field in this dialog (composer, sidebar, bots ...) are kept as they are.
+      ...prefDraft,
       language: languageSelect.value,
       callAudioInput: callMicrophone.value,
       callAudioOutput: callSpeaker.value,
@@ -974,10 +1082,13 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callEchoCancellation: callEcho.checked,
       callAutomaticGain: callGain.checked,
       shortcuts: prefDraft.shortcuts,
+      globalShortcuts: prefDraft.globalShortcuts,
       readOnOpen: readOnOpen.value,
       defaultMessageTtl: Number(messageTtl.value),
       chatStyle: chatStyle.value,
       sidebarWidth: sidebarWidth.value,
+      // Picking a preset width replaces a dragged one.
+      sidebarPx: sidebarWidth.value === prefDraft.sidebarWidth ? prefDraft.sidebarPx : 0,
       groupMessages: groupMessages.checked,
       ownBubble: ownBubble.value,
       metaPlacement: metaPlacement.value,
@@ -1022,6 +1133,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     status.textContent = "";
     search.value = "";
     filterSettings();
+    extras.searchFields(showPage);
+    history.length = 0;
+    remembered = 0;
+    undoButton.disabled = true;
     loading = true;
     try {
       preview(current(), currentPrefs());
@@ -1087,7 +1202,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     };
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
-  callVolume.oninput = notificationVolume.oninput = () => { prefDraft = readPrefs(); scheduleSave(); };
+  callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
   bubbleRadius.oninput = () => preview(draft, readPrefs());
   saveLockPinBtn.onclick = async () => {
     const raw = lockPinInput.value.trim();
@@ -1164,9 +1279,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   customAccent.oninput = () => preview(draft, { ...readPrefs(), customAccent: customAccent.value });
   clearAccent.onclick = () => preview(draft, { ...readPrefs(), customAccent: "" });
   $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance, { ...defaultPreferences });
-  for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-preset]")) {
-    button.onclick = () => { preview(presets[button.dataset.preset!], prefDraft); showPage("appearance"); };
-  }
   $<HTMLButtonElement>("#profile-import-button").onclick = () => file.click();
   file.onchange = async () => {
     const request = ++importRequest;

@@ -17,7 +17,7 @@ import { canvasToPng, drawQrCode, qrFits, qrPayloadFor, readableImageTypes, read
 /** Shows a generated code with copy/save actions. */
 async function showCode(text: string, context: ExtensionContext, title = t("extQr.createTitle")) {
   if (!qrFits(text)) {
-    context.status(t("extQr.tooLong"));
+    context.status(t("extQr.tooLong"), "error");
     return;
   }
   const body = document.createElement("div");
@@ -37,14 +37,14 @@ async function showCode(text: string, context: ExtensionContext, title = t("extQ
 function generatedActions(canvas: HTMLCanvasElement, text: string | (() => string), context: ExtensionContext): PanelAction[] {
   const current = () => (typeof text === "function" ? text() : text);
   const ready = () => {
-    if (canvas.hidden || !canvas.width) context.status(t("extQr.nothingYet"));
+    if (canvas.hidden || !canvas.width) context.status(t("extQr.nothingYet"), "error");
     return !canvas.hidden && canvas.width > 0;
   };
   return [
     { label: t("extQr.copyImage"), primary: true, run: async () => {
       if (!ready()) return false;
       await context.copyImage(await canvasToPng(canvas));
-      context.status(t("extQr.imageCopied"));
+      context.status(t("extQr.imageCopied"), "success");
       return false;
     } },
     { label: t("extQr.save"), run: async () => {
@@ -54,7 +54,7 @@ function generatedActions(canvas: HTMLCanvasElement, text: string | (() => strin
     } },
     { label: t("extQr.copyText"), run: async () => {
       await context.copyText(current());
-      context.status(t("extQr.textCopied"));
+      context.status(t("extQr.textCopied"), "success");
       return false;
     } },
   ];
@@ -84,7 +84,7 @@ function showReading(reading: QrReading, context: ExtensionContext, extra: Panel
       { label: t("extQr.insertDraft"), primary: reading.kind !== "link", run: () => context.insertDraft(reading.text) },
       { label: t("extQr.copyText"), run: async () => {
         await context.copyText(reading.text);
-        context.status(t("extQr.textCopied"));
+        context.status(t("extQr.textCopied"), "success");
         return false;
       } },
     );
@@ -97,7 +97,7 @@ async function readFromImage(image: Blob, context: ExtensionContext, extra: Pane
   try {
     reading = await readQrCode(image);
   } catch {
-    context.status(t("extQr.unreadable"));
+    context.status(t("extQr.unreadable"), "error");
     return false;
   }
   if (!reading) return false;
@@ -131,7 +131,7 @@ export const qrCodeExtension: KoalaExtension = {
       run: async (message, context) => {
         const bytes = await message.image!.load();
         const found = await readFromImage(new Blob([new Uint8Array(bytes)], { type: message.image!.mime }), context);
-        if (!found) context.status(t("extQr.noneFound"));
+        if (!found) context.status(t("extQr.noneFound"), "error");
       },
     },
   ],
@@ -190,10 +190,10 @@ export const qrCodeExtension: KoalaExtension = {
       run: async (context) => {
         const png = await context.readClipboardImage();
         if (!png) {
-          context.status(t("extQr.clipboardEmpty"));
+          context.status(t("extQr.clipboardEmpty"), "error");
           return;
         }
-        if (!await readFromImage(new Blob([new Uint8Array(png)], { type: "image/png" }), context)) context.status(t("extQr.noneFound"));
+        if (!await readFromImage(new Blob([new Uint8Array(png)], { type: "image/png" }), context)) context.status(t("extQr.noneFound"), "error");
       },
     },
   ],

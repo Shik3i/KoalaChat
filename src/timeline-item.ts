@@ -1,7 +1,10 @@
 import { createVoicePlayer } from "./voice-ui";
+import type { BotSettings } from "./bots";
 import type { Connector, Message } from "./connector";
-import { safeHtml } from "./format";
-import { formatDateTime, t, tp } from "./i18n";
+import { richFragment, safeHtml } from "./format";
+import { formatDateTime, t, tp, getLocale } from "./i18n";
+import { linkPreviewCard, previewTarget } from "./link-preview";
+import { mapPreview } from "./map-preview";
 import { getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl } from "./media-cache";
 import { formatAudioDuration } from "./voice-recorder";
 import { clockLabel, setAvatar, type AvatarLoader } from "./workspace";
@@ -34,7 +37,13 @@ export type TimelineItemContext = {
   transcribeVoice?: (room: string, message: Message, container: HTMLElement, mode: "local" | "external") => Promise<void>;
   matchesKeyword?: (message: Message) => boolean;
   isRoomEncrypted?: (room: string) => boolean;
+  /** Whether links in this chat get a website preview. */
+  linkPreviews?: (room: string) => boolean;
+  /** Tile loader for location maps; absent while maps are switched off. */
+  mapTiles?: () => ((z: number, x: number, y: number) => Promise<Uint8Array>) | undefined;
   openExternalLink(url: string): void;
+  /** Local bot mark of a sender, if any. */
+  bot?: (sender: string) => BotSettings | undefined;
   /** Display name and avatar of a room member, for read markers. */
   member?: (room: string, userId: string) => { name: string; avatarUrl?: string } | undefined;
   loadAvatar?: AvatarLoader;
@@ -77,7 +86,23 @@ export function createMessageArticle(
   sender.textContent = context.senderName(message);
   sender.title = message.sender;
   meta.append(sender);
-  if (message.edited) {
+  const bot = context.bot?.(message.sender);
+  if (bot) {
+    item.classList.add("bot-message");
+    item.classList.toggle("bot-subdued", bot.subdued);
+    item.classList.toggle("bot-status", Boolean(bot.collapseStatus && message.notice));
+    item.classList.toggle("bot-card", bot.card && !message.notice);
+    meta.append(botBadge());
+    if (bot.card) {
+      const detail = document.createElement("span");
+      detail.className = "bot-run";
+      detail.textContent = [message.model, message.runMs ? t("bots.runTime", { seconds: Math.max(1, Math.round(message.runMs / 1000)) }) : ""]
+        .filter(Boolean).join(" · ");
+      meta.append(detail);
+    }
+  }
+  // Streaming bots edit constantly; only their final state is of interest.
+  if (message.edited && !bot) {
     const edited = document.createElement("span");
     edited.className = "message-edited";
     edited.textContent = t("timeline.edited");
@@ -130,6 +155,16 @@ export function createMessageArticle(
       message.trustIssue === "unknown-sender" ? t("timeline.decryptUnknownSender") :
       message.trustIssue === "identity" ? t("timeline.decryptIdentity") :
       t("timeline.decryptMissingKeys");
+  } else if (bot?.format === "plain") {
+    body.classList.add("plain-mono");
+    body.textContent = message.body;
+  } else if (bot?.format === "rich" && message.html) {
+    body.classList.add("formatted");
+    body.append(richFragment(message.html));
+    for (const image of body.querySelectorAll<HTMLImageElement>("img[data-mxc]")) {
+      void context.loadAvatar?.(image.dataset.mxc!).then((url) => { if (url) image.src = url; });
+    }
+    context.decorateCode(body);
   } else if (message.html) {
     body.classList.add("formatted");
     let clean = context.formattedCache.get(message);
@@ -142,7 +177,14 @@ export function createMessageArticle(
   } else {
     body.textContent = message.body;
   }
+  // A file name that only repeats the attachment adds nothing; the attachment itself shows it where useful.
+  // A checklist's text is the stand-in for other clients; the card below shows the same.
+  body.hidden = Boolean(!message.missingKeys && (message.checklist || message.attachment && message.body === message.attachment.name));
   item.append(body);
+  if (!message.missingKeys && !message.attachment && !message.geoUri && context.linkPreviews?.(room)) {
+    const url = previewTarget(body);
+    if (url) item.append(linkPreviewCard(connector, url, message.timestamp, context.openExternalLink));
+  }
 
   if (message.poll) {
     const poll = message.poll;
@@ -221,17 +263,19 @@ export function createMessageArticle(
   if (message.geoUri) {
     const match = /^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/u.exec(message.geoUri);
     if (match) {
-      const card = document.createElement("div");
+      // The map is the message; a click opens it, like a picture.
+      const card = document.createElement("button");
+      card.type = "button";
       card.className = "location-card";
-      const label = document.createElement("span");
-      label.textContent = `📍 ${match[1]}, ${match[2]}`;
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.textContent = t("timeline.openOsm");
-      openBtn.onclick = () => context.openExternalLink(
+      card.title = t("timeline.openOsm");
+      card.onclick = () => context.openExternalLink(
         `https://www.openstreetmap.org/?mlat=${match[1]}&mlon=${match[2]}#map=15/${match[1]}/${match[2]}`,
       );
-      card.append(label, openBtn);
+      const tiles = context.mapTiles?.();
+      if (tiles) card.append(mapPreview(Number(match[1]), Number(match[2]), tiles));
+      const label = document.createElement("span");
+      label.textContent = `📍 ${match[1]}, ${match[2]}`;
+      card.append(label);
       item.append(card);
     }
   }
@@ -361,49 +405,9 @@ export function createMessageArticle(
       }
       attachmentsRow.append(player);
     }
-    if (attachment.videoType) {
-      const card = document.createElement("div");
-      card.className = "video-player-card";
-      const playVidBtn = document.createElement("button");
-      playVidBtn.type = "button";
-      playVidBtn.disabled = !connector.ready;
-      playVidBtn.textContent = t("timeline.playVideo");
-      const videoEl = document.createElement("video");
-      videoEl.controls = true;
-      videoEl.playsInline = true;
-      const cachedVideo = getCachedMediaUrl(`video:${room}:${message.id}`);
-      if (cachedVideo) {
-        videoEl.src = cachedVideo;
-        videoEl.hidden = false;
-        playVidBtn.hidden = true;
-      } else {
-        videoEl.hidden = true;
-      }
-      playVidBtn.onclick = async () => {
-        playVidBtn.disabled = true;
-        const mime = attachment.videoType!;
-        const url = await loadCachedAudioUrl(`video:${room}:${message.id}`, async () => {
-          const bytes = await connector.download(room, message.id, "original");
-          return { bytes, mime };
-        });
-        playVidBtn.disabled = !connector.ready;
-        if (!url) return;
-        videoEl.src = url;
-        videoEl.hidden = false;
-        playVidBtn.hidden = true;
-        void videoEl.play().catch(() => {});
-      };
-      card.append(playVidBtn, videoEl);
-      attachmentsRow.append(card);
-    }
-    if (!attachment.audioType && !attachment.previewType) {
-      const open = document.createElement("button");
-      open.type = "button";
-      open.className = "attachment-open";
-      open.disabled = !connector.ready;
-      open.textContent = t("timeline.openAttachmentPrefix", { name: attachment.name });
-      open.onclick = () => void context.showAttachment(room, message);
-      attachmentsRow.append(open);
+    if (attachment.videoType) attachmentsRow.append(renderVideo(context, connector, room, message, attachment));
+    if (!attachment.audioType && !attachment.previewType && !attachment.videoType) {
+      attachmentsRow.append(renderFileCard(context, connector, room, message, attachment));
     }
     item.append(attachmentsRow);
   }
@@ -463,16 +467,9 @@ export function createMessageArticle(
     foot.append(icon);
     foot.title = read ? t("timeline.stateRead") : t("timeline.stateSent");
   }
-  // The foot sits inside the message text but adds none: copy, search and tests see only the message.
+  // The foot floats over the bubble and adds no text: copy, search and tests see only the message.
   foot.setAttribute("aria-hidden", "true");
-  if (foot.childElementCount) {
-    // Inline at the end of the last text line when the message is plain text, else its own row.
-    const textOnly = body.parentElement === item && !message.attachment && !message.poll && !message.checklist;
-    const last = body.lastElementChild;
-    const host = !textOnly ? item : !last ? body : /^(P|LI)$/u.test(last.tagName) ? last : item;
-    if (host === item) foot.classList.add("block");
-    host.append(foot);
-  }
+  if (foot.childElementCount) item.append(foot);
 
   if (message.readBy?.length) {
     // Read marker as in Matrix clients: the readers' avatars under the newest message they read.
@@ -545,4 +542,105 @@ export function createMessageArticle(
     item.append(bar);
   }
   return item;
+}
+
+/** The video itself is the message: still frame with a centred play button, playback in place. */
+function renderVideo(context: TimelineItemContext, connector: Connector, room: string, message: Message,
+  attachment: NonNullable<Message["attachment"]>): HTMLElement {
+  const mime = attachment.videoType!;
+  const key = `video:${room}:${message.id}`;
+  const card = document.createElement("div");
+  card.className = "video-player-card";
+  card.title = attachment.name;
+  const width = attachment.width ?? attachment.previewWidth;
+  const height = attachment.height ?? attachment.previewHeight;
+  const shape = (w: number, h: number) => {
+    const scale = Math.min(1, 400 / w, 300 / h);
+    card.style.width = `${Math.max(120, Math.round(w * scale))}px`;
+    card.style.aspectRatio = `${w} / ${h}`;
+  };
+  if (width && height) shape(width, height);
+  const video = document.createElement("video");
+  video.playsInline = true;
+  video.preload = "metadata";
+  video.setAttribute("aria-label", attachment.name);
+  video.onloadedmetadata = () => {
+    if (!(width && height) && video.videoWidth && video.videoHeight) shape(video.videoWidth, video.videoHeight);
+  };
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "video-play";
+  play.disabled = !connector.ready;
+  play.setAttribute("aria-label", `${t("timeline.playVideo")}: ${attachment.name}`);
+  const load = async () => getCachedMediaUrl(key) ?? await loadCachedAudioUrl(key, async () => {
+    const bytes = await connector.download(room, message.id, "original");
+    return { bytes, mime };
+  });
+  const show = (url: string) => { if (video.getAttribute("src") !== url) video.src = url; };
+  play.onclick = async () => {
+    card.classList.add("loading");
+    play.disabled = true;
+    const url = await load();
+    card.classList.remove("loading");
+    play.disabled = !connector.ready;
+    if (!url) return;
+    show(url);
+    video.controls = true;
+    card.classList.add("playing");
+    void video.play().catch(() => {});
+  };
+  const cached = getCachedMediaUrl(key);
+  if (cached) show(cached);
+  if (connector.ready && context.autoLoadImages()) {
+    if (attachment.posterType) {
+      const posterType = attachment.posterType;
+      void loadCachedImageUrl(`poster:${room}:${message.id}`, async () => {
+        const bytes = await connector.download(room, message.id, "preview");
+        return { bytes, mime: posterType };
+      }).then((url) => { if (url) video.poster = url; });
+    } else if (!cached) {
+      // No still frame from the sender: fetch the file so its first frame can stand in.
+      void load().then((url) => { if (url) show(url); });
+    }
+  }
+  card.append(video, play);
+  return card;
+}
+
+export function botBadge(): HTMLElement {
+  const badge = document.createElement("span");
+  badge.className = "bot-badge";
+  badge.textContent = t("bots.badge");
+  return badge;
+}
+
+const fileIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>';
+
+function fileSize(bytes: number): string {
+  const [value, unit] = bytes >= 1024 * 1024 ? [bytes / 1024 / 1024, "megabyte"] :
+    bytes >= 1024 ? [bytes / 1024, "kilobyte"] : [bytes, "byte"];
+  return new Intl.NumberFormat(getLocale(), { style: "unit", unit, maximumFractionDigits: value < 10 ? 1 : 0 }).format(value);
+}
+
+/** A file is one quiet card that opens as a whole. */
+function renderFileCard(context: TimelineItemContext, connector: Connector, room: string, message: Message,
+  attachment: NonNullable<Message["attachment"]>): HTMLElement {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "file-card";
+  card.disabled = !connector.ready;
+  card.title = t("timeline.openAttachmentPrefix", { name: attachment.name });
+  card.setAttribute("aria-label", card.title);
+  card.innerHTML = fileIcon;
+  const text = document.createElement("span");
+  const name = document.createElement("strong");
+  name.textContent = attachment.name;
+  const detail = document.createElement("small");
+  const extension = /\.([a-z0-9]{1,8})$/iu.exec(attachment.name)?.[1].toUpperCase();
+  detail.textContent = [extension, attachment.size ? fileSize(attachment.size) : ""].filter(Boolean).join(" · ");
+  detail.hidden = !detail.textContent;
+  text.append(name, detail);
+  card.append(text);
+  card.onclick = () => void context.showAttachment(room, message);
+  return card;
 }

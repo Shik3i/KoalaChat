@@ -96,3 +96,30 @@ export async function fetchSfuToken(session: MatrixSession, request: RtcTokenReq
   const data = await postJson(service + "/sfu/get", { room: request.roomId, openid_token: openid, device_id: session.deviceId });
   return { url: sfuUrl(data.url), jwt: jwt(data.jwt), service };
 }
+
+/** What answers at an address someone entered as the call token service. */
+export async function checkRtcService(value: unknown): Promise<"ok" | "sfu-only" | "other" | "unreachable" | "invalid"> {
+  let service: string;
+  try { service = rtcServiceUrl(value); }
+  catch { return "invalid"; }
+  const read = (url: string) => fetch(url, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+  try {
+    if ((await read(service + "/healthz")).ok) return "ok";
+    // A LiveKit server on its own greets with "OK" and knows no health check of the token service.
+    const root = await read(service + "/");
+    return root.ok && (await root.text()).trim() === "OK" ? "sfu-only" : "other";
+  } catch {
+    return "unreachable";
+  }
+}
+
+/** LiveKit transports a domain announces in its Matrix well-known file (MSC4143, as Element reads it). */
+export function wellKnownTransports(document: unknown): Array<{ type: "livekit"; livekit_service_url: string }> {
+  const foci = (document as Record<string, unknown> | undefined)?.["org.matrix.msc4143.rtc_foci"];
+  return (Array.isArray(foci) ? foci : []).slice(0, 5).flatMap((focus) => {
+    const entry = focus as { type?: unknown; livekit_service_url?: unknown } | null;
+    if (entry?.type !== "livekit") return [];
+    try { return [{ type: "livekit" as const, livekit_service_url: rtcServiceUrl(entry.livekit_service_url) }]; }
+    catch { return []; }
+  });
+}

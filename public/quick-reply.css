@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+body { margin: 0; padding: 14px; background: light-dark(#f6f6fa, #14151e); color: light-dark(#1b1c26, #ecedf4); }
+form { display: grid; gap: 8px; }
+strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+blockquote { margin: 0; padding-left: 8px; max-height: 2.9em; overflow: hidden; border-left: 3px solid #8b7cf6; opacity: .8; }
+textarea { box-sizing: border-box; width: 100%; resize: none; padding: 8px; border: 1px solid light-dark(#c9cad6, #3a3c4d); border-radius: 8px; background: light-dark(#fff, #1d1e2a); color: inherit; font: inherit; }
+textarea:focus-visible, button:focus-visible { outline: 2px solid #8b7cf6; outline-offset: 1px; }
+p { margin: 0; min-height: 1.2em; color: light-dark(#a3262f, #ff9ea5); font-size: 12px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+button { padding: 6px 14px; border: 1px solid light-dark(#c9cad6, #3a3c4d); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+button[type="submit"] { border-color: transparent; background: #6a59d9; color: #fff; }
+button:disabled { opacity: .55; cursor: default; }

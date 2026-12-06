@@ -329,6 +329,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#ai-send").click();
     await expect(page.locator("#ai-messages .ai-think-body")).toContainText("Prüfe Anfrage", { timeout: 15_000 });
     await expect(page.locator("#ai-stop")).toBeHidden();
+    await expect(page.locator("#ai-messages .code-block-head span")).toHaveText("ts · 1 Zeile");
     await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("Code kopieren");
     await page.locator("#ai-messages .code-block-head button").click();
     await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("✓ Kopiert");
@@ -423,6 +424,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator(`#rooms [data-room-id="${encRoom}"]`).click();
 
     // Voice note speed + local Whisper transcription + encrypted inline video
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") await page.locator("#composer-expand").click();
     await page.locator("#record-voice").click();
     await expect(page.locator("#voice-recorder-bar")).toBeVisible();
     await page.waitForTimeout(350);
@@ -438,15 +440,19 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#add-attachments").click();
     await (await videoChooser).setFiles({ name: "clip.webm", mimeType: "video/webm", buffer: Buffer.from("WEBM-TEST-DATA") });
     await page.locator('#attachment-queue li:has-text("clip.webm") button:has-text("Datei senden")').click();
-    await expect(page.locator("#timeline .video-player-card")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("#timeline .video-player-card .video-play")).toBeVisible({ timeout: 15_000 });
+    // The video is the message itself: no separate "open file" button underneath.
+    await expect(page.locator("#timeline article:has(.video-player-card) .file-card")).toHaveCount(0);
 
     // Checklist creation + toggle
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") await page.locator("#composer-expand").click();
     await page.locator("#composer-options > summary").click();
     await page.locator("#open-checklist").click();
     await page.locator("#checklist-title").fill("Desktop Launch");
     await page.locator("#checklist-items").fill("Build\nPush");
     await page.locator("#checklist-form button.primary").click();
     await expect(page.locator("#timeline .checklist-card")).toContainText("0 / 2 erledigt", { timeout: 15_000 });
+    await expect(page.locator("#timeline article:has(.checklist-card) .message-body")).toBeHidden();
     await page.locator('#timeline .checklist-item input[type="checkbox"]').first().click();
     await expect(page.locator("#timeline .checklist-card")).toContainText("1 / 2 erledigt", { timeout: 15_000 });
 

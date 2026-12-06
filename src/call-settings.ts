@@ -1,30 +1,11 @@
 import { t } from "./i18n";
+import { playSound, type SoundId } from "./sounds";
 
-export async function playCallTone(deviceId: string, volume: number, ring = false) {
-  const context = new AudioContext() as AudioContext & { setSinkId?(deviceId: string): Promise<void> };
+export async function playCallTone(deviceId: string, volume: number, sound: SoundId = "chime") {
   try {
-    if (deviceId) {
-      if (!context.setSinkId) throw new Error(t("settings.callDeviceTestFailed"));
-      await context.setSinkId(deviceId);
-    }
-    await context.resume();
-    const now = context.currentTime;
-    for (const [index, frequency] of (ring ? [440, 554, 440, 554] : [440, 554]).entries()) {
-      const start = now + index * 0.19;
-      const note = context.createOscillator();
-      const level = context.createGain();
-      note.frequency.value = frequency;
-      level.gain.setValueAtTime(0, start);
-      level.gain.linearRampToValueAtTime(volume * 0.08, start + 0.015);
-      level.gain.linearRampToValueAtTime(0, start + 0.15);
-      note.connect(level).connect(context.destination);
-      note.start(start);
-      note.stop(start + 0.15);
-    }
-    window.setTimeout(() => void context.close().catch(() => {}), 1000);
-  } catch (error) {
-    await context.close().catch(() => {});
-    throw error;
+    await playSound(sound, volume, deviceId);
+  } catch {
+    throw new Error(t("settings.callDeviceTestFailed"));
   }
 }
 

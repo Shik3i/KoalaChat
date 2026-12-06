@@ -1,7 +1,11 @@
+import { rtcOverride } from "./rtc-override";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
-import { foldCase, getLocale, isSupportedLanguageSetting } from "./i18n";
+import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
+import { paletteIds, type PaletteId } from "./designs";
+import { notifyStyles, type NotifyStyle } from "./notifications";
+import { defaultSounds, parseSounds, type SoundSettings } from "./sounds";
 import { applyThemeV2 } from "./theme-engine";
-import { defaultShortcuts, parseShortcuts, type Shortcuts } from "./shortcuts";
+import { defaultShortcuts, parseShortcuts, type Shortcuts, defaultGlobalShortcuts, parseGlobalShortcuts, type GlobalShortcuts } from "./shortcuts";
 
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
@@ -11,8 +15,8 @@ export type MetaPlacement = "in" | "out";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
 export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
-export type FontFamilyChoice = "default" | "mono" | "rounded";
-export type CodeFontChoice = "mono-system" | "cascadia" | "fira" | "jetbrains";
+export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
+export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
 
 export type Preferences = {
   language: string;
@@ -25,6 +29,16 @@ export type Preferences = {
   callEchoCancellation: boolean;
   callAutomaticGain: boolean;
   shortcuts: Shortcuts;
+  globalShortcuts: GlobalShortcuts;
+  /** Desktop: look for a newer release shortly after the start and every few hours. */
+  autoUpdateCheck: boolean;
+  /** Website previews for links, built by the homeserver; separately for encrypted chats. */
+  /** Own LiveKit token service for calls; empty follows the homeserver. */
+  rtcServiceUrl: string;
+  linkPreviews: boolean;
+  linkPreviewsEncrypted: boolean;
+  /** Map picture for shared locations, loaded from OpenStreetMap. */
+  mapPreviews: boolean;
   readOnOpen: "manual" | "private" | "public";
   defaultMessageTtl: number;
   sendKey: SendKey;
@@ -35,6 +49,9 @@ export type Preferences = {
   /** Time and send state inside the bubble or next to it. */
   metaPlacement: MetaPlacement;
   sidebarWidth: SidebarWidth;
+  /** Dragged sidebar width in pixels; 0 follows the preset. */
+  sidebarPx: number;
+  sidebarCollapsed: boolean;
   groupMessages: boolean;
   customAccent: string;
   allowUnverifiedDevices: boolean;
@@ -60,6 +77,29 @@ export type Preferences = {
   codeFont: CodeFontChoice;
   bubbleRadius: number;
   reduceMotion: boolean;
+  /** Colour palette of the design (see designs.ts). */
+  palette: PaletteId;
+  /** Font of the interface itself; messages follow `fontFamily`. */
+  uiFont: FontFamilyChoice;
+  /** Sizes in px and line height in percent; 0 follows the design. */
+  uiFontSize: number;
+  messageFontSize: number;
+  lineHeight: number;
+  codeFontSize: number;
+  /** Zoom of the whole desktop window in percent. */
+  uiZoom: number;
+  timeFormat: TimeFormat;
+  dateFormat: DateFormat;
+  spellcheck: boolean;
+  sounds: SoundSettings;
+  messageStyle: NotifyStyle;
+  mentionStyle: NotifyStyle;
+  callStyle: NotifyStyle;
+  quietHoursAllowMentions: boolean;
+  /** Notification rule given to rooms joined from now on. */
+  newRoomMode: NotificationMode | "inherit";
+  /** Formatting bar and occasional composer tools unfolded. */
+  composerExpanded: boolean;
   /** Pixel koala companion in the empty chat view. */
   koalaPet: boolean;
   keywordHighlights: string;
@@ -82,6 +122,12 @@ export const defaultPreferences: Preferences = {
   callEchoCancellation: true,
   callAutomaticGain: true,
   shortcuts: defaultShortcuts,
+  globalShortcuts: { ...defaultGlobalShortcuts },
+  autoUpdateCheck: true,
+  rtcServiceUrl: "",
+  linkPreviews: true,
+  linkPreviewsEncrypted: true,
+  mapPreviews: true,
   readOnOpen: "manual",
   defaultMessageTtl: 0,
   sendKey: "enter",
@@ -90,6 +136,8 @@ export const defaultPreferences: Preferences = {
   ownBubble: "accent",
   metaPlacement: "in",
   sidebarWidth: "normal",
+  sidebarPx: 0,
+  sidebarCollapsed: false,
   groupMessages: true,
   customAccent: "",
   allowUnverifiedDevices: false,
@@ -115,6 +163,23 @@ export const defaultPreferences: Preferences = {
   codeFont: "mono-system",
   bubbleRadius: 0,
   reduceMotion: false,
+  palette: "koala",
+  uiFont: "default",
+  uiFontSize: 0,
+  messageFontSize: 0,
+  lineHeight: 0,
+  codeFontSize: 0,
+  uiZoom: 100,
+  timeFormat: "system",
+  dateFormat: "system",
+  spellcheck: true,
+  sounds: defaultSounds,
+  messageStyle: "preview",
+  mentionStyle: "preview",
+  callStyle: "preview",
+  quietHoursAllowMentions: false,
+  newRoomMode: "inherit",
+  composerExpanded: false,
   koalaPet: true,
   keywordHighlights: "",
   lockPinHash: "",
@@ -124,18 +189,41 @@ export const defaultPreferences: Preferences = {
   extensions: {},
 };
 
+export const sidebarMinPx = 230;
+export const sidebarMaxPx = 560;
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
 const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
 const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat", "irc"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
 const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh"]);
-const fontFamilies = new Set<FontFamilyChoice>(["default", "mono", "rounded"]);
-const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "fira", "jetbrains"]);
+const fontFamilies = new Set<FontFamilyChoice>(["default", "system", "rounded", "humanist", "serif", "verdana", "mono"]);
+const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "consolas", "courier", "fira", "jetbrains"]);
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return allowed.includes(value as T) ? value as T : fallback;
+}
+
+/** A number within [min, max]; anything else (including 0) means "follow the default". */
+function sized(value: unknown, min: number, max: number, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.round(Math.min(max, Math.max(min, value))) : fallback;
+}
 const autoLockChoices = new Set([0, 5, 15, 30]);
 
 function parseHexColor(value: unknown): string {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : "";
+}
+
+/** https, or http on the local lab; anything else counts as not set. */
+export function parseRtcService(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2048) return "";
+  try {
+    const url = new URL(value.trim());
+    const lab = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !lab) || url.username || url.password || url.search || url.hash) return "";
+    return url.href.replace(/\/+$/u, "");
+  } catch { return ""; }
 }
 
 export function parsePreferences(value: unknown): Preferences {
@@ -154,6 +242,12 @@ export function parsePreferences(value: unknown): Preferences {
     callEchoCancellation: input.callEchoCancellation !== false,
     callAutomaticGain: input.callAutomaticGain !== false,
     shortcuts: parseShortcuts(input.shortcuts),
+    globalShortcuts: parseGlobalShortcuts(input.globalShortcuts),
+    autoUpdateCheck: typeof input.autoUpdateCheck === "boolean" ? input.autoUpdateCheck : defaultPreferences.autoUpdateCheck,
+    rtcServiceUrl: parseRtcService(input.rtcServiceUrl),
+    linkPreviews: typeof input.linkPreviews === "boolean" ? input.linkPreviews : defaultPreferences.linkPreviews,
+    linkPreviewsEncrypted: typeof input.linkPreviewsEncrypted === "boolean" ? input.linkPreviewsEncrypted : defaultPreferences.linkPreviewsEncrypted,
+    mapPreviews: typeof input.mapPreviews === "boolean" ? input.mapPreviews : defaultPreferences.mapPreviews,
     readOnOpen: input.readOnOpen === "private" || input.readOnOpen === "public" ? input.readOnOpen : "manual",
     defaultMessageTtl: typeof input.defaultMessageTtl === "number" &&
       [60_000, 3_600_000, 86_400_000].includes(input.defaultMessageTtl) ? input.defaultMessageTtl : 0,
@@ -164,6 +258,9 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.chatStyle as ChatStyle : defaultPreferences.chatStyle,
     sidebarWidth: sidebarWidths.has(input.sidebarWidth as SidebarWidth)
       ? input.sidebarWidth as SidebarWidth : defaultPreferences.sidebarWidth,
+    sidebarPx: typeof input.sidebarPx === "number" && Number.isFinite(input.sidebarPx) && input.sidebarPx > 0
+      ? Math.round(Math.min(sidebarMaxPx, Math.max(sidebarMinPx, input.sidebarPx))) : 0,
+    sidebarCollapsed: input.sidebarCollapsed === true,
     ownBubble: input.ownBubble === "neutral" ? "neutral" : "accent",
     metaPlacement: input.metaPlacement === "out" ? "out" : "in",
     groupMessages: typeof input.groupMessages === "boolean" ? input.groupMessages : defaultPreferences.groupMessages,
@@ -210,6 +307,23 @@ export function parsePreferences(value: unknown): Preferences {
     bubbleRadius: typeof input.bubbleRadius === "number" && Number.isFinite(input.bubbleRadius) && input.bubbleRadius >= 4
       ? Math.max(4, Math.min(22, Math.round(input.bubbleRadius))) : 0,
     reduceMotion: typeof input.reduceMotion === "boolean" ? input.reduceMotion : defaultPreferences.reduceMotion,
+    palette: oneOf(input.palette, paletteIds, "koala"),
+    uiFont: fontFamilies.has(input.uiFont as FontFamilyChoice) ? input.uiFont as FontFamilyChoice : "default",
+    uiFontSize: sized(input.uiFontSize, 12, 18),
+    messageFontSize: sized(input.messageFontSize, 12, 22),
+    lineHeight: sized(input.lineHeight, 120, 200),
+    codeFontSize: sized(input.codeFontSize, 11, 20),
+    uiZoom: sized(input.uiZoom, 70, 160, 100),
+    timeFormat: oneOf(input.timeFormat, ["system", "24h", "12h"], "system"),
+    dateFormat: oneOf(input.dateFormat, ["system", "dmy", "mdy", "iso"], "system"),
+    spellcheck: input.spellcheck !== false,
+    sounds: parseSounds(input.sounds),
+    messageStyle: oneOf(input.messageStyle, notifyStyles, "preview"),
+    mentionStyle: oneOf(input.mentionStyle, notifyStyles, "preview"),
+    callStyle: oneOf(input.callStyle, notifyStyles, "preview"),
+    quietHoursAllowMentions: input.quietHoursAllowMentions === true,
+    newRoomMode: oneOf(input.newRoomMode, ["inherit", "all", "mentions", "off"], "inherit"),
+    composerExpanded: input.composerExpanded === true,
     koalaPet: typeof input.koalaPet === "boolean" ? input.koalaPet : defaultPreferences.koalaPet,
     keywordHighlights: typeof input.keywordHighlights === "string" ? input.keywordHighlights.slice(0, 500) : "",
     lockPinHash: typeof input.lockPinHash === "string" && /^[0-9a-f]{64}$/i.test(input.lockPinHash)
@@ -242,12 +356,46 @@ function contrastInk(hex: string): string {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 155 ? "#14151e" : "#ffffff";
 }
 
+let appliedZoom: number | undefined;
+
 export function applyPreferences(prefs: Preferences) {
+  rtcOverride.serviceUrl = prefs.rtcServiceUrl;
+  if (setDateTimeFormats(prefs.timeFormat, prefs.dateFormat)) document.dispatchEvent(new CustomEvent("koala:formats"));
   const root = document.documentElement;
   root.dataset.chatStyle = prefs.chatStyle;
   root.dataset.sidebar = prefs.sidebarWidth;
+  if (prefs.sidebarPx) {
+    root.dataset.sidebarCustom = "true";
+    root.style.setProperty("--sidebar-col", `${prefs.sidebarPx}px`);
+  } else {
+    delete root.dataset.sidebarCustom;
+    root.style.removeProperty("--sidebar-col");
+  }
+  root.toggleAttribute("data-sidebar-collapsed", prefs.sidebarCollapsed);
   root.dataset.grouped = String(prefs.groupMessages);
+  root.dataset.palette = prefs.palette;
+  root.dataset.uiFont = prefs.uiFont;
+  for (const [name, value, unit, scale] of [
+    ["message-size", prefs.messageFontSize, "px", 1], ["message-leading", prefs.lineHeight, "", 100], ["code-size", prefs.codeFontSize, "px", 1],
+  ] as const) {
+    if (value) root.style.setProperty(`--${name}`, `${value / scale}${unit}`);
+    else root.style.removeProperty(`--${name}`);
+    root.toggleAttribute(`data-${name}`, Boolean(value));
+  }
+  root.style.fontSize = prefs.uiFontSize ? `${prefs.uiFontSize}px` : "";
+  void window.koalaPlatform?.setGlobalShortcuts?.(prefs.globalShortcuts).then((accepted) => {
+    if (!accepted.focus || !accepted.reply) document.dispatchEvent(new Event("koala:shortcut-rejected"));
+  }).catch(() => {});
+  // Only on a change of the setting, so a zoom chosen elsewhere is not overridden by unrelated updates.
+  if (prefs.uiZoom !== appliedZoom) {
+    appliedZoom = prefs.uiZoom;
+    window.koalaPlatform?.setZoom?.(prefs.uiZoom);
+  }
+  const draft = document.getElementById("draft");
+  if (draft) draft.spellcheck = prefs.spellcheck;
   root.dataset.ownBubble = prefs.ownBubble;
+  root.dataset.composer = prefs.composerExpanded ? "expanded" : "compact";
+  document.getElementById("composer-expand")?.setAttribute("aria-expanded", String(prefs.composerExpanded));
   root.dataset.meta = prefs.metaPlacement;
   if (prefs.customAccent) {
     root.style.setProperty("--accent", prefs.customAccent);

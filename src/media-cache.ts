@@ -31,8 +31,25 @@ export function clearMediaCache() {
   totalBytes = 0;
 }
 
-export function mediaCacheStats(): { count: number; bytes: number } {
-  return { count: cache.size, bytes: totalBytes };
+export function mediaCacheStats(roomId?: string): { count: number; bytes: number } {
+  if (!roomId) return { count: cache.size, bytes: totalBytes };
+  let count = 0;
+  let bytes = 0;
+  for (const [key, entry] of cache) {
+    if (!key.includes(`${roomId}:`)) continue;
+    count++;
+    bytes += entry.size;
+  }
+  return { count, bytes };
+}
+
+export function clearRoomMedia(roomId: string) {
+  for (const [key, entry] of cache) {
+    if (!key.includes(`${roomId}:`)) continue;
+    URL.revokeObjectURL(entry.url);
+    totalBytes -= entry.size;
+    cache.delete(key);
+  }
 }
 
 export function getCachedMediaUrl(key: string): string | undefined {

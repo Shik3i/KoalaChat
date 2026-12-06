@@ -19,7 +19,7 @@ import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storag
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
-  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo } from "./connector";
+  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo } from "./connector";
 import { MatrixCallManager } from "./calls";
 import {
   aggregateChecklist, buildChecklistContent, buildChecklistToggleContent, buildScratchpadContent,
@@ -28,7 +28,7 @@ import {
 import { aggregatePoll, buildPollEndContent, buildPollResponseContent, buildPollStartContent, pollEndType, pollResponseType, pollStartType, type RawPollRelationEvent } from "./polls";
 import { checkImageDimensions } from "./qr-image-size";
 import { latestReplacement, replacementContent } from "./matrix-edits";
-import { makeThumbnail } from "./image-thumbnail";
+import { makeThumbnail, makeVideoThumbnail } from "./image-thumbnail";
 import { format } from "./format";
 import { directChats } from "./direct-chats";
 import { encryptAndUpload } from "./encrypted-upload";
@@ -215,7 +215,8 @@ export class MatrixConnector implements ChatProvider {
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
     private readonly cryptoDatabasePrefix?: string) {
     this.calls = new MatrixCallManager(client, session.userId, onUpdate,
-      platform?.rtcToken ? (request) => platform.rtcToken!(session.userId, request) : undefined);
+      platform?.rtcToken ? (request) => platform.rtcToken!(session.userId, request) : undefined,
+      platform?.rtcWellKnown ? () => platform.rtcWellKnown!(session.userId) : undefined);
   }
 
   static async open(session: Session, key: string, update: () => void, expired: () => void,
@@ -287,6 +288,7 @@ export class MatrixConnector implements ChatProvider {
       connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
       if (wasSynced !== connector.synced) connector.roomSnapshots.clear();
       if (state === SyncState.Prepared) {
+        connector.initialSyncMs ??= Math.round(performance.now() - connector.openedAt);
         refreshTrust();
         void connector.fetchMediaConfig();
       }
@@ -522,6 +524,9 @@ export class MatrixConnector implements ChatProvider {
     return { defaultKey: state.defaultKey, backupVersion: state.backup?.version, backupReady: state.backupReady, localIdentity, canResume };
   }
 
+  private readonly openedAt = performance.now();
+  initialSyncMs?: number;
+
   /** State for bug reports: counts and flags only, no IDs, names or content. */
   async diagnostics(): Promise<Record<string, unknown>> {
     const crypto = this.client.getCrypto();
@@ -536,6 +541,7 @@ export class MatrixConnector implements ChatProvider {
     ]);
     return {
       sync: this.client.getSyncState(),
+      initialSyncMs: this.initialSyncMs,
       login: this.session.refreshable ? "oauth2" : "matrix",
       serverSpecVersions: versions?.versions?.slice(-3),
       joinedRooms: joined.length,
@@ -822,6 +828,15 @@ export class MatrixConnector implements ChatProvider {
           related.push(event);
           timelineEdits.set(target, related);
         }
+        // Looked up once; searching all events again for every message grows with the square of the history.
+        const timelineReactions = new Map<string, MatrixEvent[]>();
+        for (const event of events) {
+          const target = event.relationEventId;
+          if (!target || event.getType() !== EventType.Reaction || !event.isRelation(RelationType.Annotation)) continue;
+          const list = timelineReactions.get(target) ?? [];
+          list.push(event);
+          timelineReactions.set(target, list);
+        }
         const readers = new Map<string, string[]>();
         for (const { userId } of room.currentState.getMembersExcept([this.account])) {
           const receipt = room.getReadReceiptForUserId(userId, true, ReceiptType.Read);
@@ -930,9 +945,8 @@ export class MatrixConnector implements ChatProvider {
           const expiresAt = typeof (content as Record<string, unknown>)["im.koalachat.expires_at"] === "number"
             ? (content as Record<string, unknown>)["im.koalachat.expires_at"] as number : undefined;
           const reactionEvents = new Map<string, MatrixEvent>();
-          for (const candidate of events) {
-            if (candidate.getType() === EventType.Reaction && !candidate.isRedacted() && !candidate.status &&
-                candidate.relationEventId === id && candidate.isRelation(RelationType.Annotation)) {
+          for (const candidate of timelineReactions.get(id) ?? []) {
+            if (!candidate.isRedacted() && !candidate.status) {
               const rxId = candidate.getId();
               if (rxId) reactionEvents.set(rxId, candidate);
             }
@@ -964,8 +978,12 @@ export class MatrixConnector implements ChatProvider {
             Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
+          const model = (content as Record<string, unknown>)["im.koalachat.model"];
           const message: Message = {
             id, sender, senderName, timestamp: event.getTs(),
+            ...(content.msgtype === MsgType.Notice ? { notice: true } : {}),
+            ...(typeof model === "string" && model ? { model: model.slice(0, 80) } : {}),
+            ...(replacement && replacement.getTs() > event.getTs() ? { runMs: replacement.getTs() - event.getTs() } : {}),
             body: typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "",
             encrypted: event.isEncrypted(),
             missingKeys,
@@ -973,7 +991,7 @@ export class MatrixConnector implements ChatProvider {
               failure === DecryptionFailureCode.UNSIGNED_SENDER_DEVICE ? "sender" :
               failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
-            replyTo, threadRootId: event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
+            replyTo, threadRootId: threadRoot && threadRoot !== id ? threadRoot : event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
             edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
             ...(notify === false ? { notify } : {}), ...(highlight ? { highlight } : {}),
           };
@@ -1004,6 +1022,8 @@ export class MatrixConnector implements ChatProvider {
               previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
               audioType,
               videoType,
+              size: typeof info.size === "number" && info.size > 0 ? info.size : undefined,
+              posterType: videoType && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
               durationMs,
               ...(voice ? { voice } : {}),
               ...(waveform ? { waveform } : {}),
@@ -1022,6 +1042,20 @@ export class MatrixConnector implements ChatProvider {
           const mapped = mapRoomEvent(event, false);
           return mapped ? [mapped] : [];
         });
+        const threadEvents = new Map<string, MatrixEvent>();
+        for (const event of events) {
+          const id = event.getId();
+          const root = this.threadRootOf(event);
+          if (id && root && root !== id) threadEvents.set(id, event);
+        }
+        for (const [key, bucket] of this.threadExtra) {
+          if (!key.startsWith(`${room.roomId}:`)) continue;
+          for (const [id, event] of bucket) if (!threadEvents.has(id)) threadEvents.set(id, event);
+        }
+        const threadReplies = [...threadEvents.values()].flatMap((event): Message[] => {
+          const mapped = mapRoomEvent(event, true);
+          return mapped ? [mapped] : [];
+        }).sort((a, b) => a.timestamp - b.timestamp);
         const latest = joined && this.ready ? events.findLast((event) => this.canAcknowledge(event))?.getId() : undefined;
         const position = room.getAccountData(EventType.FullyRead)?.getContent().event_id;
         const readPosition = typeof position === "string" ? position : undefined;
@@ -1117,7 +1151,7 @@ export class MatrixConnector implements ChatProvider {
           readPosition,
           readPositionTarget: latestMessage !== readPosition ? latestMessage : undefined,
           scratchpad: latestScratchpad(scratchpadEvents),
-          messages,
+          messages, threadReplies: threadReplies.length ? threadReplies : undefined,
         };
         this.roomSnapshots.set(room.roomId, snapshot);
         return snapshot;
@@ -1231,13 +1265,13 @@ export class MatrixConnector implements ChatProvider {
     else await this.client.deleteRoomTag(roomId, favoriteTag);
   }
 
-  async loadOlder(roomId: string): Promise<void> {
+  async loadOlder(roomId: string, limit = 30): Promise<void> {
     const room = this.client.getRoom(roomId);
     if (!this.ready || room?.getMyMembership() !== "join") return;
     const timeline = room.getLiveTimeline();
     if (timeline.getPaginationToken(Direction.Backward)) {
       const previousStart = timeline.getEvents()[0];
-      await this.client.paginateEventTimeline(timeline, { backwards: true, limit: 30 });
+      await this.client.paginateEventTimeline(timeline, { backwards: true, limit });
       const events = timeline.getEvents();
       const index = previousStart ? events.indexOf(previousStart) : -1;
       await Promise.all((index < 0 ? events : events.slice(0, index)).flatMap((event) => {
@@ -1402,7 +1436,10 @@ export class MatrixConnector implements ChatProvider {
       const image = supportedImageType(metadata.mime);
       const controller = transfer?.abortController;
       controller?.signal.throwIfAborted();
-      const prepared = image && bytes && !operation.thumbnail ? await makeThumbnail(bytes, image) : undefined;
+      const videoMime = supportedVideoType(metadata.mime);
+      const prepared = !bytes || operation.thumbnail ? undefined
+        : image ? await makeThumbnail(bytes, image)
+        : videoMime ? await makeVideoThumbnail(bytes, videoMime) : undefined;
       if (!operation.uploaded) {
         if (!bytes || bytes.byteLength !== metadata.size) throw new Error(t("errors.localFileUnavailable"));
         operation.uploaded = await this.uploadEncrypted(room, bytes, (loaded, total) => transfer?.progress(
@@ -1518,7 +1555,8 @@ export class MatrixConnector implements ChatProvider {
 
   async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
     const conversation = this.client.getRoom(room);
-    const event = conversation?.findEventById(id);
+    const event = conversation?.findEventById(id) ?? [...this.threadExtra]
+      .find(([key, bucket]) => key.startsWith(`${room}:`) && bucket.has(id))?.[1].get(id);
     if (!event?.isEncrypted()) throw new Error(t("errors.encryptedAttachmentUnavailable"));
     const related = conversation?.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
     const replacement = latestReplacement(event, related);
@@ -1585,7 +1623,29 @@ export class MatrixConnector implements ChatProvider {
     if (!mxcUrl.startsWith("mxc://")) return undefined;
     const url = this.client.mxcUrlToHttp(mxcUrl, 96, 96, "crop", false, true, true) ??
       this.client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, false, true);
-    if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) return undefined;
+    return url ? this.fetchImage(url) : undefined;
+  }
+
+  async urlPreview(url: string, timestamp: number): Promise<LinkPreview | undefined> {
+    const data = await this.client.getUrlPreview(url, timestamp) as Record<string, unknown>;
+    const field = (key: string, max: number) => typeof data[key] === "string" ? (data[key] as string).trim().slice(0, max) : "";
+    const title = field("og:title", 200);
+    if (!title) return;
+    const image = field("og:image", 512);
+    return {
+      title, description: field("og:description", 300) || undefined, site: field("og:site_name", 80) || undefined,
+      image: image.startsWith("mxc://") ? image : undefined,
+    };
+  }
+
+  async previewImage(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+    if (!mxcUrl.startsWith("mxc://")) return undefined;
+    const url = this.client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, false, true);
+    return url ? this.fetchImage(url) : undefined;
+  }
+
+  private async fetchImage(url: string): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+    if (new URL(url).origin !== new URL(this.session.baseUrl).origin) return undefined;
     const bytes = this.platform?.downloadMedia
       ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId) : await this.fetchMedia(url);
     checkImageDimensions(bytes);
@@ -1710,49 +1770,16 @@ export class MatrixConnector implements ChatProvider {
   }
 
   threadMessages(roomId: string, threadRootId: string): Message[] {
-    const room = this.client.getRoom(roomId);
-    if (!room) return [];
-    const seen = new Map<string, MatrixEvent>();
-    const rootEvent = room.findEventById(threadRootId);
-    if (rootEvent) seen.set(threadRootId, rootEvent);
-    for (const event of room.getLiveTimeline().getEvents()) {
-      if (!event.isRedacted() && !event.status && this.threadRootOf(event) === threadRootId) {
-        const id = event.getId();
-        if (id) seen.set(id, event);
-      }
-    }
-    const thread = room.getThread(threadRootId);
-    if (thread) {
-      for (const event of thread.timeline) {
-        if (!event.isRedacted() && !event.status) {
-          const id = event.getId();
-          if (id) seen.set(id, event);
-        }
-      }
-    }
-    for (const event of this.threadExtra.get(`${roomId}:${threadRootId}`)?.values() ?? []) {
-      const id = event.getId();
-      if (id && !event.isRedacted() && !event.status) seen.set(id, event);
-    }
-    return Array.from(seen.values())
-      .filter((event) => !event.isRedacted() && !event.isRelation(RelationType.Replace) && event.getType() === EventType.RoomMessage)
-      .map((event): Message => {
-        const content = event.getOriginalContent() ?? {};
-        const sender = event.getSender() ?? "";
-        return {
-          id: event.getId()!,
-          sender,
-          senderName: room.getMember(sender)?.name,
-          timestamp: event.getTs(),
-          body: typeof content.body === "string" ? content.body : "",
-          html: content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string"
-            ? content.formatted_body : undefined,
-          threadRootId,
-        };
-      })
-      .sort((a, b) => a.timestamp - b.timestamp);
+    const snapshot = this.conversations().find((room) => room.id === roomId);
+    if (!snapshot) return [];
+    const root = snapshot.messages.find((message) => message.id === threadRootId) ??
+      snapshot.threadReplies?.find((message) => message.id === threadRootId);
+    const replies = snapshot.threadReplies?.filter((message) =>
+      message.id !== threadRootId && message.threadRootId === threadRootId) ?? [];
+    return root ? [root, ...replies] : replies;
   }
 
+  callServer() { return this.calls.callServer(); }
   activeCall(): ActiveCallState | undefined { return this.calls.activeCall(); }
   startCall(roomId: string, kind: "audio" | "video"): Promise<void> { return this.calls.startCall(roomId, kind); }
   acceptCall(): Promise<void> { return this.calls.acceptCall(); }
@@ -1995,12 +2022,13 @@ export class MatrixConnector implements ChatProvider {
     const res = await this.client.relations(roomId, threadRootId, RelationType.Thread, null, { limit: 50 });
     const key = `${roomId}:${threadRootId}`;
     const bucket = this.threadExtra.get(key) ?? new Map<string, MatrixEvent>();
-    for (const event of res.events) {
+    for (const event of res.originalEvent ? [res.originalEvent, ...res.events] : res.events) {
       await this.client.decryptEventIfNeeded(event).catch(() => {});
       const id = event.getId();
       if (id) bucket.set(id, event);
     }
     this.threadExtra.set(key, bucket);
+    this.roomSnapshots.delete(roomId);
     this.onUpdate();
   }
 

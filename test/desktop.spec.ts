@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 async function login(page: Page, homeserver: string, account: string) {
   await expect(page.locator("#app")).toContainText("Homeserver");
-  await page.getByLabel("Homeserver").fill(homeserver);
+  await page.getByLabel("Homeserver", { exact: true }).fill(homeserver);
   await page.getByLabel("Benutzername").fill(account);
   await page.getByLabel("Passwort").fill(account + "-koalachat-lab");
   await page.getByRole("button", { name: "Anmelden" }).click();
@@ -1112,7 +1112,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.locator("#confirm-dialog-message")).toContainText("nicht vollständig gesichert");
       await expect(bob.page.locator("#confirm-dialog [data-confirm-accept]")).toHaveText("Trotzdem abmelden");
       await answerConfirm(bob.page, true);
-      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+      await expect(bob.page.getByLabel("Homeserver", { exact: true })).toBeVisible();
       expect(browserLogouts).toBe(1);
       expect(await readdir(accountVault)).toEqual(expect.arrayContaining([prior.state, prior.cache, prior.drafts]));
       expect(await readdir(join(accountVault, "attachments"))).toContain(prior.state + "-" + attachmentId);
@@ -1149,7 +1149,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Konten", exact: true }).click();
       await bob.page.getByRole("button", { name: "Lokale Profildaten entfernen", exact: true }).click();
       await answerConfirm(bob.page, true);
-      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+      await expect(bob.page.getByLabel("Homeserver", { exact: true })).toBeVisible();
       const remaining = await readdir(accountVault);
       expect(remaining).toEqual(expect.arrayContaining(Object.values(prior)));
       for (const key of Object.values(current)) expect(remaining).not.toContain(key);
@@ -1169,7 +1169,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       expect(revoke.ok).toBe(true);
       await expect(bob.page.locator("#expired-session")).toBeVisible({ timeout: 45_000 });
       await bob.page.getByRole("button", { name: "Erneut anmelden", exact: true }).click();
-      await expect(bob.page.getByLabel("Homeserver")).toBeVisible();
+      await expect(bob.page.getByLabel("Homeserver", { exact: true })).toBeVisible();
 
       await close(bob.running);
       const slot = join(directory, "bob", "vault", "session");
@@ -1301,7 +1301,19 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(scanner.locator("#verification-status")).toHaveText(
         "Das Bild konnte nicht als QR-Code für diese Verifizierung verwendet werden.",
       );
-      await image.setInputFiles({ name: "matrix.png", mimeType: "image/png", buffer: await code.screenshot() });
+      // A screenshot goes in straight from the clipboard; the test answers for it and leaves the real one alone.
+      await third.running.evaluate(({ ipcMain }) => {
+        ipcMain.removeHandler("platform:read-clipboard-image");
+        ipcMain.handle("platform:read-clipboard-image", () => null);
+      });
+      const paste = scanner.getByRole("button", { name: "Aus Zwischenablage einfügen", exact: true });
+      await paste.click();
+      await expect(scanner.locator("#verification-status")).toHaveText("In der Zwischenablage liegt kein Bild.");
+      await third.running.evaluate(({ ipcMain }, png) => {
+        ipcMain.removeHandler("platform:read-clipboard-image");
+        ipcMain.handle("platform:read-clipboard-image", () => Uint8Array.from(atob(png), (char) => char.charCodeAt(0)));
+      }, (await code.screenshot()).toString("base64"));
+      await paste.click();
       const confirm = origin.getByRole("button", { name: "Scan bestätigen", exact: true });
       await expect(confirm).toBeVisible();
       await expect(scanner.locator("#verification-status")).toHaveText("Warte auf die Scan-Bestätigung des anderen Geräts.");

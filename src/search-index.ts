@@ -13,6 +13,8 @@ export type IndexedDoc = {
   attachmentName?: string;
   timestamp: number;
   hasAttachment: boolean;
+  /** Set for replies inside a thread, so a hit opens the thread. */
+  threadRootId?: string;
   /** Unencrypted event injected into an encrypted room: searchable, but never AI context. */
   untrusted?: boolean;
 };
@@ -68,7 +70,7 @@ export class SearchIndex {
     let changed = false;
     for (const room of rooms) {
       const activeIds = new Set<string>();
-      for (const message of room.messages) {
+      for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         if (!message.id) continue;
         activeIds.add(message.id);
         if (message.missingKeys) continue;
@@ -82,7 +84,7 @@ export class SearchIndex {
         if (prev && prev.body === body && prev.roomName === room.name &&
             prev.senderName === senderName && prev.attachmentName === attachmentName &&
             prev.timestamp === message.timestamp && prev.hasAttachment === hasAttachment &&
-            prev.accountId === room.accountId && prev.untrusted === untrusted) {
+            prev.accountId === room.accountId && prev.untrusted === untrusted && prev.threadRootId === message.threadRootId) {
           continue;
         }
         this.docs.set(key, {
@@ -96,6 +98,7 @@ export class SearchIndex {
           attachmentName,
           timestamp: message.timestamp,
           hasAttachment,
+          ...(message.threadRootId ? { threadRootId: message.threadRootId } : {}),
           ...(untrusted ? { untrusted } : {}),
         });
         changed = true;
@@ -207,6 +210,19 @@ export class SearchIndex {
       const snippet = (start ? "…" : "") + combined.slice(start, end) + (end < combined.length ? "…" : "");
       return { ...doc, senderName, snippet: snippet || doc.attachmentName || doc.roomName };
     });
+  }
+
+  /** Approximate stored size per chat, keyed like `roomUsageKey`. */
+  usage(): Map<string, { messages: number; bytes: number }> {
+    const result = new Map<string, { messages: number; bytes: number }>();
+    for (const doc of this.docs.values()) {
+      const key = `${doc.accountId ?? ""}|${doc.roomId}`;
+      const entry = result.get(key) ?? { messages: 0, bytes: 0 };
+      entry.messages++;
+      entry.bytes += encoder.encode(JSON.stringify(doc)).byteLength;
+      result.set(key, entry);
+    }
+    return result;
   }
 
   /** Indexed messages of one chat, including older ones that are no longer in the loaded timeline. */

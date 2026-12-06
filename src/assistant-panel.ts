@@ -1,3 +1,4 @@
+import type { ToastKind } from "./toast";
 import type { Conversation } from "./connector";
 import { format, safeHtml } from "./format";
 import { t } from "./i18n";
@@ -35,7 +36,7 @@ export type AssistantPanelDeps = {
   sendText: (text: string) => Promise<boolean>;
   copy: (text: string) => Promise<void>;
   decorateCode: (parent: HTMLElement) => void;
-  status: (message: string) => void;
+  status: (message: string, kind?: ToastKind) => void;
   onToggle: (open: boolean) => void;
 };
 
@@ -154,7 +155,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       const label = input.value.trim();
       if (!label || !semantic) return;
       const added = await semantic.addMutedTopic(label).catch(() => false);
-      deps.status(added ? t("smart.topicsAdded", { label }) : t("smart.topicsAddFailed"));
+      deps.status(added ? t("smart.topicsAdded", { label }) : t("smart.topicsAddFailed"), added ? "success" : "error");
       if (added) input.value = "";
     };
 
@@ -222,13 +223,13 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
         send.disabled = !canSend;
         send.onclick = async () => {
           send.disabled = true;
-          if (await deps.sendText(shareText(entry))) deps.status(t("ai.assistantShared"));
+          if (await deps.sendText(shareText(entry))) deps.status(t("ai.assistantShared"), "success");
           else send.disabled = false;
         };
         const copy = document.createElement("button");
         copy.type = "button";
         copy.textContent = t("common.copy");
-        copy.onclick = () => { void deps.copy(entry.answer.trim()).then(() => deps.status(t("assistant.copied"))); };
+        copy.onclick = () => { void deps.copy(entry.answer.trim()).then(() => deps.status(t("assistant.copied"), "success")); };
         actions.append(toDraft, send, copy);
         card.append(actions);
       }

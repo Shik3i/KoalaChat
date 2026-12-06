@@ -1,3 +1,4 @@
+import type { ToastKind } from "./toast";
 import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 
@@ -28,7 +29,7 @@ export type TrustChipDeps = {
   startVerification: (deviceId: string) => void;
   openDeviceSettings: () => void;
   restoreStrict: () => Promise<void>;
-  status: (message: string) => void;
+  status: (message: string, kind?: ToastKind) => void;
 };
 
 const shield = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6l-7-3Z"/><path class="trust-mark" d="M12 8v4m0 3.5h.01"/></svg>';
@@ -203,11 +204,11 @@ export function createTrustChip(deps: TrustChipDeps) {
       try {
         await deps.connector().restoreRecovery(field.value);
         field.value = "";
-        deps.status(t("trust.restored"));
+        deps.status(t("trust.restored"), "success");
         close();
       } catch (error) {
         verifying = false;
-        deps.status(error instanceof Error ? error.message : t("trust.restoreFailed"));
+        deps.status(error instanceof Error ? error.message : t("trust.restoreFailed"), "error");
       } finally {
         submit.disabled = field.disabled = false;
         submit.classList.remove("busy");

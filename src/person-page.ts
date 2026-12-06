@@ -1,3 +1,5 @@
+import type { ToastKind } from "./toast";
+import { botWaitChoices, defaultBot, looksLikeBot, type BotSettings } from "./bots";
 import type { Conversation } from "./connector";
 import { directChats } from "./direct-chats";
 import { t } from "./i18n";
@@ -17,7 +19,9 @@ export type PersonPageDeps = {
   call(room: Conversation, kind: "audio" | "video"): void;
   describe(room: Conversation): string;
   loadAvatar: AvatarLoader;
-  status(message: string): void;
+  status(message: string, kind?: ToastKind): void;
+  bot(userId: string): BotSettings | undefined;
+  setBot(userId: string, settings: BotSettings | undefined): void;
 };
 
 type Trust = Awaited<ReturnType<MatrixConnector["personTrust"]>>;
@@ -56,6 +60,24 @@ export function renderPersonPageTemplate() {
           <section id="person-direct-section" class="person-section">
             <h3 data-i18n="person.directHistories">${t("person.directHistories")}</h3>
             <ul id="person-direct" class="person-list"></ul>
+          </section>
+          <section id="person-bot-section" class="person-section">
+            <h3 data-i18n="bots.heading">${t("bots.heading")}</h3>
+            <label class="setting-checkbox"><input id="person-bot" type="checkbox"> <span data-i18n="bots.mark">${t("bots.mark")}</span></label>
+            <p class="setting-hint" data-i18n="bots.markHint">${t("bots.markHint")}</p>
+            <p id="person-bot-suggestion" class="setting-hint" data-i18n="bots.suggestion" hidden>${t("bots.suggestion")}</p>
+            <div id="person-bot-options" class="person-bot-options" hidden>
+              <label><span data-i18n="bots.format">${t("bots.format")}</span><select id="person-bot-format">
+                <option value="rich" data-i18n="bots.formatRich">${t("bots.formatRich")}</option>
+                <option value="markdown" data-i18n="bots.formatMarkdown">${t("bots.formatMarkdown")}</option>
+                <option value="plain" data-i18n="bots.formatPlain">${t("bots.formatPlain")}</option>
+              </select></label>
+              <label><span data-i18n="bots.wait">${t("bots.wait")}</span><select id="person-bot-wait">
+                ${botWaitChoices.map((minutes) => `<option value="${minutes}">${minutes || "–"}</option>`).join("")}
+              </select></label>
+              ${(["card", "collapseStatus", "quiet", "subdued"] as const).map((key) =>
+                `<label class="setting-checkbox"><input id="person-bot-${key}" type="checkbox"> <span data-i18n="bots.${key}">${t(`bots.${key}`)}</span></label>`).join("")}
+            </div>
           </section>
           <button id="person-ignore" type="button" class="person-ignore"></button>
         </div>
@@ -142,6 +164,38 @@ export function bindPersonPage(deps: PersonPageDeps) {
     get("person-devices-status").textContent = !trust ? t("person.loadingDevices") : devices.length ? "" : t("person.noDevices");
   }
 
+  const botFlags = ["card", "collapseStatus", "quiet", "subdued"] as const;
+
+  function renderBot() {
+    if (!person) return;
+    const { userId } = person;
+    const settings = deps.bot(userId);
+    get("person-bot-section").hidden = userId === deps.connector(person.accountId).account;
+    get<HTMLInputElement>("person-bot").checked = Boolean(settings);
+    get("person-bot-suggestion").hidden = Boolean(settings) || !looksLikeBot(userId, profile(userId).displayName);
+    get("person-bot-options").hidden = !settings;
+    if (!settings) return;
+    get<HTMLSelectElement>("person-bot-format").value = settings.format;
+    get<HTMLSelectElement>("person-bot-wait").value = String(settings.waitMinutes);
+    for (const key of botFlags) get<HTMLInputElement>(`person-bot-${key}`).checked = settings[key];
+  }
+
+  get("person-bot-section").addEventListener("change", () => {
+    if (!person) return;
+    const current = deps.bot(person.userId);
+    if (!get<HTMLInputElement>("person-bot").checked) deps.setBot(person.userId, undefined);
+    else if (!current) deps.setBot(person.userId, { ...defaultBot });
+    else deps.setBot(person.userId, {
+      format: get<HTMLSelectElement>("person-bot-format").value as BotSettings["format"],
+      waitMinutes: Number(get<HTMLSelectElement>("person-bot-wait").value),
+      card: get<HTMLInputElement>("person-bot-card").checked,
+      collapseStatus: get<HTMLInputElement>("person-bot-collapseStatus").checked,
+      quiet: get<HTMLInputElement>("person-bot-quiet").checked,
+      subdued: get<HTMLInputElement>("person-bot-subdued").checked,
+    });
+    renderBot();
+  });
+
   let revision = "";
   /** Rebuilds only when something visible changed, so a sync tick keeps focus and scroll in the lists. */
   function render() {
@@ -180,6 +234,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     ignore.textContent = ignored ? t("panels.unignoreUser") : t("person.ignore");
     ignore.dataset.ignored = String(ignored);
     ignore.hidden = self;
+    renderBot();
     renderTrust();
   }
 
@@ -227,9 +282,9 @@ export function bindPersonPage(deps: PersonPageDeps) {
       const result = await deps.connector(accountId).openPrivate(userId);
       close(false);
       await deps.select(result.room, accountId);
-      if (result.created) deps.status(t("chat.inviteSent"));
+      if (result.created) deps.status(t("chat.inviteSent"), "success");
     } catch (error) {
-      deps.status(error instanceof Error ? error.message : t("chat.openChatError"));
+      deps.status(error instanceof Error ? error.message : t("chat.openChatError"), "error");
     }
   };
   for (const kind of ["audio", "video"] as const) {
@@ -247,14 +302,14 @@ export function bindPersonPage(deps: PersonPageDeps) {
     const owner = deps.connector(person.accountId);
     const ignored = owner.ignoredUsers().includes(person.userId);
     void owner.setUserIgnored(person.userId, !ignored)
-      .then(() => { deps.status(ignored ? t("panels.userUnignored") : t("panels.userIgnored")); render(); })
-      .catch(() => deps.status(t("panels.ignoreFailed")));
+      .then(() => { deps.status(ignored ? t("panels.userUnignored") : t("panels.userIgnored"), "success"); render(); })
+      .catch(() => deps.status(t("panels.ignoreFailed"), "error"));
   };
   get("person-accept-identity").onclick = () => {
     if (!person) return;
     void deps.connector(person.accountId).acceptIdentity(person.userId)
-      .then(() => { deps.status(t("person.identityAccepted")); return loadTrust(); })
-      .catch(() => deps.status(t("person.identityAcceptFailed")));
+      .then(() => { deps.status(t("person.identityAccepted"), "success"); return loadTrust(); })
+      .catch(() => deps.status(t("person.identityAcceptFailed"), "error"));
   };
 
   return {

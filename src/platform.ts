@@ -44,6 +44,25 @@ export type LlmStreamEvent =
   | { requestId: string; type: "done"; durationMs: number; totalChars: number }
   | { requestId: string; type: "error"; error: string };
 
+export type UpdateState = {
+  phase: "unsupported" | "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+  current: string;
+  version?: string;
+  percent?: number;
+  /** False where the app cannot replace itself; the release page is offered instead. */
+  canInstall: boolean;
+  failed?: "check" | "download";
+};
+export type RegistrationStep =
+  | { kind: "available"; username: string }
+  | { kind: "email"; email: string; clientSecret: string; attempt: number }
+  | { kind: "register"; username: string; password: string; auth?: Record<string, unknown> };
+export type RegistrationReply = { baseUrl: string; status: number; data: Record<string, unknown>; session?: Session };
+export type QuickReply = { roomId: string; accountId?: string; eventId: string; threadRootId?: string; text: string };
+export type QuickReplyContext = Omit<QuickReply, "text"> & {
+  title: string; excerpt: string; placeholder: string; send: string; close: string; failed: string;
+};
+
 export interface Platform {
   whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
   installWhisper?(): Promise<void>;
@@ -87,6 +106,10 @@ export interface Platform {
   revokeSession?(userId: string): Promise<boolean>;
   /** MatrixRTC: LiveKit SFU URL and token for a call transport (desktop main process). */
   rtcToken?(userId: string, request: { roomId: string; memberId: string; transport: Record<string, unknown> }): Promise<{ url: string; jwt: string }>;
+  /** What answers at an entered call token service address. */
+  rtcCheck?(service: string): Promise<"ok" | "sfu-only" | "other" | "unreachable" | "invalid">;
+  /** LiveKit transports announced in the well-known file of the user's domain. */
+  rtcWellKnown?(userId: string): Promise<{ type: "livekit"; livekit_service_url: string }[]>;
   /** Opens the account page of an OAuth 2.0 server for an action the client cannot do itself. */
   openAccountPage?(userId: string, action: "org.matrix.session_end" | "org.matrix.sessions_list" | "org.matrix.profile",
     deviceId?: string): Promise<string | null>;
@@ -97,8 +120,28 @@ export interface Platform {
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
   setBadge?(count: number): Promise<void>;
-  loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean }>;
-  loginSso?(server: string): Promise<Session>;
+  /** One OpenStreetMap tile (PNG) for the map of a shared location. */
+  mapTile?(z: number, x: number, y: number): Promise<Uint8Array>;
+  /** Self-update of the installed desktop app from the signed GitHub releases. */
+  updateStatus?(): Promise<UpdateState>;
+  checkForUpdate?(): Promise<UpdateState>;
+  /** Downloads, verifies and installs the found update, restarting the app. */
+  installUpdate?(): Promise<void>;
+  onUpdateState?(handler: (state: UpdateState) => void): void;
+  /** System-wide shortcuts (desktop only); reports which ones the system accepted. */
+  setGlobalShortcuts?(combos: { focus: string; reply: string }): Promise<{ focus: boolean; reply: boolean }>;
+  onGlobalCommand?(handler: (name: "focus-mention" | "reply-mention") => void): void;
+  /** Opens the small reply window for a mention; without a context the main window comes forward. */
+  openQuickReply?(context: QuickReplyContext | null): Promise<void>;
+  /** Sends what was typed into the reply window; resolves false when it could not be sent. */
+  onQuickReply?(handler: (reply: QuickReply) => Promise<boolean>): void;
+  /** Zoom of the whole window in percent; the web build leaves this to the browser. */
+  setZoom?(percent: number): void;
+  loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean; register?: boolean }>;
+  /** Signs in on the server's own page; `create` opens its account creation there. */
+  loginSso?(server: string, create?: boolean): Promise<Session>;
+  /** Account creation requests; a reply with a session is already signed in. */
+  registration?(server: string, step: RegistrationStep): Promise<RegistrationReply>;
   exportDiagnostics?(): Promise<string>;
   llmListProfiles?(): Promise<PublicLlmProfile[]>;
   llmSaveProfile?(input: SaveLlmProfileInput): Promise<PublicLlmProfile[]>;

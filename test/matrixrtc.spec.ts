@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { rtcServiceUrl, sfuOrigins, sfuUrl } = require("../dist-main/rtc.cjs");
+const { checkRtcService, rtcServiceUrl, sfuOrigins, sfuUrl, wellKnownTransports } = require("../dist-main/rtc.cjs");
 
 test("MatrixRTC service and SFU URLs stay on public https hosts or the local lab", () => {
   expect(rtcServiceUrl("https://livekit-jwt.call.matrix.org/")).toBe("https://livekit-jwt.call.matrix.org");
@@ -18,6 +18,35 @@ test("MatrixRTC service and SFU URLs stay on public https hosts or the local lab
     expect(() => sfuUrl(bad)).toThrow();
   }
   expect(sfuOrigins("wss://sfu.example.org:8443/x")).toEqual(["wss://sfu.example.org:8443", "https://sfu.example.org:8443"]);
+});
+
+test("an announced or entered call token service is recognised", async () => {
+  expect(wellKnownTransports({ "org.matrix.msc4143.rtc_foci": [
+    { type: "livekit", livekit_service_url: "https://livekit.example.org/livekit/jwt/" },
+    { type: "livekit", livekit_service_url: "https://10.0.0.1" }, { type: "other" }, null,
+  ] })).toEqual([{ type: "livekit", livekit_service_url: "https://livekit.example.org/livekit/jwt" }]);
+  for (const none of [undefined, {}, { "org.matrix.msc4143.rtc_foci": "x" }]) expect(wellKnownTransports(none)).toEqual([]);
+
+  const original = globalThis.fetch;
+  const answers = (routes: Record<string, string>) => {
+    globalThis.fetch = (async (url: string) => {
+      const body = routes[new URL(url).pathname];
+      return new Response(body ?? "", { status: body === undefined ? 404 : 200 });
+    }) as typeof fetch;
+  };
+  try {
+    answers({ "/healthz": "" });
+    expect(await checkRtcService("https://jwt.example.org")).toBe("ok");
+    answers({ "/": "OK" });
+    expect(await checkRtcService("https://sfu.example.org")).toBe("sfu-only");
+    answers({ "/": "<html></html>" });
+    expect(await checkRtcService("https://www.example.org")).toBe("other");
+    globalThis.fetch = (async () => { throw new TypeError("offline"); }) as typeof fetch;
+    expect(await checkRtcService("https://sfu.example.org")).toBe("unreachable");
+    expect(await checkRtcService("ftp://sfu.example.org")).toBe("invalid");
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 // MatrixRTC calls (Element Call / Element X compatible) through the rtc lab:
@@ -122,6 +151,25 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
   try {
     const a = await launch(alice); clients.push(a);
     const b = await launch(bob); clients.push(b);
+
+    // The settings say where calls run and check an address someone enters instead.
+    await a.page.locator("#open-settings").click();
+    await a.page.getByRole("button", { name: "Sprache & Video", exact: true }).click();
+    const own = a.page.locator("#call-server-url");
+    await expect(a.page.locator("#call-server-found")).toHaveText("Dein Homeserver nennt: http://localhost:8070");
+    await own.fill("http://localhost:7880");
+    await own.blur();
+    await expect(a.page.locator("#call-server-result")).toContainText("Es fehlt der Token-Dienst");
+    await expect(a.page.locator("#call-server-found")).toHaveText("Neue Anrufe laufen über deinen Eintrag: http://localhost:7880");
+    await own.fill("http://localhost:8070");
+    await own.blur();
+    await expect(a.page.locator("#call-server-result")).toHaveText("Der Token-Dienst antwortet.");
+    await a.page.locator("#call-server").scrollIntoViewIfNeeded();
+    await a.page.screenshot({ path: test.info().outputPath("call-server.png") });
+    await own.fill("");
+    await own.blur();
+    await expect(a.page.locator("#call-server-found")).toHaveText("Dein Homeserver nennt: http://localhost:8070");
+    await a.page.locator("#settings-close").click();
 
     // 1:1: Alice rings Bob over MatrixRTC (MSC4075 ring), Bob answers, media flows both ways.
     await openRoom(a.page, direct);

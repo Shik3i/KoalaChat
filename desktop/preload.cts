@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
@@ -26,7 +26,27 @@ ipcRenderer.on("extensions:download-progress", (_event, id, received, total) => 
   }
 });
 
+let updateStateHandler: ((state: unknown) => void) | undefined;
+ipcRenderer.on("update:state", (_event, state: unknown) => updateStateHandler?.(state));
+
+let globalCommandHandler: ((name: string) => void) | undefined;
+let replySubmitHandler: ((reply: unknown) => Promise<boolean>) | undefined;
+ipcRenderer.on("global:command", (_event, name: unknown) => {
+  if (typeof name === "string") globalCommandHandler?.(name);
+});
+ipcRenderer.on("global:reply-submit", (_event, reply: unknown) => {
+  void Promise.resolve().then(() => replySubmitHandler?.(reply) ?? false).catch(() => false)
+    .then((sent) => ipcRenderer.invoke("global:reply-result", sent)).catch(() => {});
+});
+
 contextBridge.exposeInMainWorld("koalaPlatform", {
+  setGlobalShortcuts: (combos: { focus: string; reply: string }) => ipcRenderer.invoke("global:set", combos),
+  onGlobalCommand: (handler: (name: string) => void) => { globalCommandHandler = handler; },
+  onQuickReply: (handler: (reply: unknown) => Promise<boolean>) => { replySubmitHandler = handler; },
+  openQuickReply: (context: unknown) => ipcRenderer.invoke("global:reply-context", context),
+  setZoom: (percent: number) => {
+    if (Number.isFinite(percent)) webFrame.setZoomFactor(Math.min(160, Math.max(70, percent)) / 100);
+  },
   whisperStatus: () => ipcRenderer.invoke("extensions:status"),
   installWhisper: () => ipcRenderer.invoke("extensions:install"),
   enableWhisper: (enabled: boolean) => ipcRenderer.invoke("extensions:enable", enabled),
@@ -61,6 +81,13 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
     ipcRenderer.invoke("session:account-url", userId, action, deviceId),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
   removeProfile: () => ipcRenderer.invoke("vault:remove-profile"),
+  rtcCheck: (service: string) => ipcRenderer.invoke("rtc:check", service),
+  rtcWellKnown: (userId: string) => ipcRenderer.invoke("rtc:well-known", userId),
+  mapTile: (z: number, x: number, y: number) => ipcRenderer.invoke("map:tile", z, x, y),
+  updateStatus: () => ipcRenderer.invoke("update:status"),
+  checkForUpdate: () => ipcRenderer.invoke("update:check"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  onUpdateState: (handler: (state: unknown) => void) => { updateStateHandler = handler; },
   beforeClose: (flush: () => Promise<boolean>, cancel: () => void) => {
     flushDrafts = flush;
     cancelClose = cancel;
@@ -81,7 +108,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
     ipcRenderer.invoke("platform:configure-desktop", config),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
   loginFlows: (server: string) => ipcRenderer.invoke("session:login-flows", server),
-  loginSso: (server: string) => ipcRenderer.invoke("session:login-sso", server),
+  loginSso: (server: string, create?: boolean) => ipcRenderer.invoke("session:login-sso", server, create === true),
+  registration: (server: string, step: unknown) => ipcRenderer.invoke("session:register", server, step),
   exportDiagnostics: () => ipcRenderer.invoke("platform:diagnostics"),
   llmListProfiles: () => ipcRenderer.invoke("llm:list-profiles"),
   llmSaveProfile: (input: unknown) => ipcRenderer.invoke("llm:save-profile", input),

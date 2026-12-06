@@ -1,3 +1,4 @@
+import { setCallServerProvider } from "./settings-extras";
 import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
@@ -6,7 +7,7 @@ import { matchingMentions } from "./mentions";
 import { format, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
-import { clearMediaCache, loadCachedImageUrl, maybeCompressImage } from "./media-cache";
+import { clearMediaCache, clearRoomMedia, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
 import { playCallTone } from "./call-settings";
@@ -34,7 +35,7 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
-import { createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
+import { botBadge, createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
 import { createVoicePlayer, createWaveform, formatVoiceTime, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
@@ -43,17 +44,27 @@ import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-p
 import {
   availableLocales, compareText, detectPreLoginLanguageSetting, foldCase, formatClock, formatDateTime,
   getLocale, getLocaleMeta, isSupportedLanguageSetting, onLocaleChange, savePreLoginLanguageSetting, setLocale, systemPreferredLocale,
-  t, tp, translateDom,
-} from "./i18n";
+  t, tp, translateDom, isCatalogText } from "./i18n";
 import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
+import { openStatistics, renderStatisticsTemplate } from "./room-stats-view";
 import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
 import { bindFormatBar } from "./composer-format";
+import { showToast, type ToastKind } from "./toast";
+import { bindSidebarLayout } from "./sidebar-layout";
+import { playSound } from "./sounds";
+import type { RoomSettingsHandler } from "./settings-extras";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 import { warmUpWebRtc } from "./webrtc-warmup";
+import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
+import { registerWebApp } from "./pwa";
+import type { PdfView } from "./pdf-view";
+import { startUpdates } from "./updates";
+import { openRegistration } from "./registration";
+import { botSilence, chatBot, parseBots, roomThreads, type Bots } from "./bots";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -69,6 +80,13 @@ type State = {
   plaintextRoomsByAccount?: Record<string, string[]>;
   mutedRooms?: string[];
   roomNotificationRules?: Record<string, RoomNotificationRule>;
+  /** Joined rooms already seen, so the default for new rooms applies exactly once. */
+  knownRooms?: string[];
+  /** Locally marked bots by user id. */
+  bots?: Bots;
+  /** Latest reply seen per thread, and the time from which unseen replies count. */
+  threadSeen?: Record<string, number>;
+  threadSeenSince?: number;
   pinnedRooms?: string[];
   archivedRooms?: string[];
   folders?: RoomFolder[];
@@ -79,6 +97,8 @@ type State = {
   onboarding?: { dismissed?: boolean; palette?: boolean; settings?: boolean };
 };
 
+installDiagnostics();
+registerWebApp();
 const app = document.querySelector<HTMLElement>("#app")!;
 function resolvePlatform(): Platform | undefined {
   if (window.koalaPlatform) return window.koalaPlatform;
@@ -165,7 +185,7 @@ const extensionHost = new ExtensionHost(bundledExtensions, () => state.preferenc
 function insertIntoDraft(text: string) {
   const d = draft();
   if (!d || d.pending || d.editing) {
-    status(t("assistant.draftBusy"));
+    status(t("assistant.draftBusy"), "error");
     return;
   }
   d.text = d.text.trim() ? `${d.text.trimEnd()}\n\n${text}` : text;
@@ -192,7 +212,7 @@ function extensionContext(): ExtensionContext {
     },
     openLink: async (url) => {
       if (!/^https?:\/\/\S+$/iu.test(url)) {
-        status(t("extensions.linkBlocked"));
+        status(t("extensions.linkBlocked"), "error");
         return;
       }
       if (await confirmAction(t("extensions.confirmOpenLink", { url }), { confirmLabel: t("extensions.openLink") })) await platform.openLink(url);
@@ -237,7 +257,7 @@ app.addEventListener("click", (event) => {
         return;
       }
     }
-    void platform.openLink(link.href).catch(() => status(t("chat.openLinkFailed")));
+    void platform.openLink(link.href).catch(() => status(t("chat.openLinkFailed"), "error"));
     return;
   }
   if (selectedMessageIds.size > 0 && selected) {
@@ -255,7 +275,43 @@ function element<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
-function status(message: string) { element("send-status").textContent = message; }
+function status(message: string, kind?: ToastKind) {
+  const failed = kind === "error" && Boolean(message);
+  showToast(element("send-status"), message, kind, failed && diagnosticsReport
+    ? { label: t("diagnostics.save"), run: () => void saveDiagnostics() } : undefined);
+  if (!failed) return;
+  recordProblem("ui", "error", [isCatalogText(message) ? message : "Error message with variable text"]);
+  playEventSound("error");
+}
+
+/** Set once a session is open; builds the full report for copying and file export. */
+let diagnosticsReport: (() => Promise<string>) | undefined;
+
+async function saveDiagnostics() {
+  try {
+    await platform.download(diagnosticsFileName(), new TextEncoder().encode(await diagnosticsReport!()));
+  } catch {
+    showToast(element("send-status"), t("settings.diagnosticsFailed"), "error");
+  }
+}
+
+function playEventSound(event: "error" | "callEnd") {
+  const prefs = state.preferences ?? defaultPreferences;
+  if (!prefs.notificationSound || appLocked) return;
+  const choice = prefs.sounds[event];
+  void playSound(choice.sound, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
+}
+
+function setComposerExpanded(composerExpanded: boolean) {
+  if (Boolean(state.preferences?.composerExpanded) === composerExpanded) return;
+  updatePreferences({ composerExpanded });
+}
+
+function updatePreferences(change: Partial<Preferences>) {
+  state.preferences = { ...(state.preferences ?? defaultPreferences), ...change };
+  applyPreferences(state.preferences);
+  void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+}
 
 function persist(): Promise<void> {
   if (draftTimer !== undefined) {
@@ -275,7 +331,7 @@ function scheduleDraftWrite() {
   draftRevision++;
   if (draftTimer !== undefined) return;
   draftTimer = window.setTimeout(() => {
-    void persist().catch(() => status(t("composer.draftSaveFailed")));
+    void persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
   }, 180);
 }
 
@@ -309,6 +365,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
         <label><span data-i18n="login.language">${t("login.language")}</span><select id="login-language">${langOptions}</select></label>
         <button id="password-login" class="primary" data-i18n="login.signIn">${t("login.signIn")}</button>
         ${platform.loginSso ? `<button id="sso-login" type="button" data-i18n="login.sso">${t("login.sso")}</button>` : ""}
+        <button id="register-start" type="button" class="link-button" data-i18n="register.start" hidden>${t("register.start")}</button>
       </form>
       <p id="login-status" class="login-status" role="status"></p>
       <button id="what-is-matrix" class="link-button" type="button" data-i18n="login.whatIsMatrix">${t("login.whatIsMatrix")}</button>
@@ -325,6 +382,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const loginStatus = element("login-status");
   if (prefillServer) serverInput.value = prefillServer;
   if (prefillUser) userInput.value = prefillUser;
+  const registerButton = element<HTMLButtonElement>("register-start");
   let checkState: HomeserverCheckState = { kind: "idle" };
   const renderCheck = () => {
     const state = checkState;
@@ -350,6 +408,9 @@ function showLogin(prefillServer = "", prefillUser = "") {
       ssoButton.dataset.i18n = oauth ? "login.oauth" : "login.sso";
       ssoButton.textContent = oauth ? t("login.oauth", { host: state.kind === "ok" ? state.host : "" }) : t("login.sso");
     }
+    // Offered only where the server says new accounts are possible.
+    registerButton.hidden = !(state.kind === "ok" && state.result.register &&
+      (oauth ? platform.loginSso : platform.registration));
     if (oauth) serverCheck.textContent += " " + t("login.oauthHint");
     else if (ssoOnly) serverCheck.textContent += " " + t("login.ssoOnly");
   };
@@ -417,6 +478,26 @@ function showLogin(prefillServer = "", prefillUser = "") {
       }
     };
   }
+  registerButton.onclick = async () => {
+    const url = serverUrl();
+    if (!url || checkState.kind !== "ok") return;
+    loginStatus.textContent = "";
+    if (checkState.result.oauth) {
+      registerButton.disabled = true;
+      loginStatus.textContent = t("login.oauthStarted");
+      try { await open(await platform.loginSso!(url, true)); }
+      catch { loginStatus.textContent = t("login.ssoFailed"); }
+      finally { registerButton.disabled = false; }
+      return;
+    }
+    const section = app.querySelector<HTMLElement>(".login")!;
+    section.classList.add("registering");
+    openRegistration({
+      platform, host: section, server: url, serverName: checkState.host, language: getLocale(),
+      onSession: async (session) => { checker?.dispose(); await open(session); },
+      onClose: () => section.classList.remove("registering"),
+    });
+  };
   element<HTMLFormElement>("login-form").onsubmit = async (event) => {
     event.preventDefault();
     if (passwordButton.hidden || passwordButton.disabled) return;
@@ -470,6 +551,8 @@ async function open(session: Session) {
     semanticIndex.load(),
   ]);
   if (saved) state = JSON.parse(saved);
+  state.bots = parseBots(state.bots);
+  state.threadSeenSince ??= Date.now();
   const savedLanguage = state.preferences?.language;
   state.preferences = parsePreferences({
     ...state.preferences,
@@ -499,6 +582,7 @@ async function open(session: Session) {
     startMinimized: state.preferences.startMinimized,
     locale: activeLocale,
   });
+  bindGlobalCommands();
   platform.onOpenRoom?.((roomId) => {
     if (roomList.some((room) => room.id === roomId)) void select(roomId);
   });
@@ -541,7 +625,8 @@ async function open(session: Session) {
       platform,
     ).catch(() => {});
   }
-  app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate();
+  app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate() + renderStatisticsTemplate();
+  startUpdates(platform, () => document.querySelector<HTMLButtonElement>("#update-pill"), () => state.preferences?.autoUpdateCheck ?? true);
   loginKoala?.dispose();
   loginKoala = undefined;
   koalaPet?.dispose();
@@ -581,7 +666,7 @@ async function open(session: Session) {
         loadComposer(d);
         updateControls();
         element("draft").focus();
-        status(t("ai.sharedDraftNotice"));
+        status(t("ai.sharedDraftNotice"), "success");
       }
     },
     status,
@@ -600,7 +685,7 @@ async function open(session: Session) {
     sendText: async (text) => {
       const d = draft();
       if (!selected?.canSend || !d || d.pending || d.editing || d.text.trim() || busy || attachmentQueue.busy) {
-        status(t("assistant.sendBusy"));
+        status(t("assistant.sendBusy"), "error");
         return false;
       }
       d.text = text;
@@ -632,7 +717,7 @@ async function open(session: Session) {
     transcript: roomTranscript,
     insert: insertIntoDraft,
     jump: (roomId, accountId, eventId) => {
-      void select(roomId, accountId).then(() => jumpToMessage(eventId)).catch(() => status(t("sidebar.roomSelectFailed")));
+      void select(roomId, accountId).then(() => jumpToMessage(eventId)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     },
     formatTime: (timestamp) => formatContextTime(timestamp, getLocale()),
     draftText: () => element<HTMLTextAreaElement>("draft").value,
@@ -647,7 +732,7 @@ async function open(session: Session) {
       return true;
     } catch {
       app.inert = false;
-      status(t("composer.draftCloseWarning"));
+      status(t("composer.draftCloseWarning"), "error");
       return false;
     }
   }, () => { app.inert = false; });
@@ -672,7 +757,7 @@ async function open(session: Session) {
   }
   const notice = element("expired-session");
   notice.hidden = !expired;
-  notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status(t("settings.localSessionRemoveFailed")));
+  notice.querySelector("button")!.onclick = () => void restartLogin(true).catch(() => status(t("settings.localSessionRemoveFailed"), "error"));
   const logout = element<HTMLButtonElement>("logout");
   const removeProfile = element<HTMLButtonElement>("remove-profile");
   // Signing out without a recoverable key backup loses encrypted history: say so before, plainly.
@@ -722,7 +807,7 @@ async function open(session: Session) {
     });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
-  const startVerification = bindDeviceVerification(sessionConnector);
+  const startVerification = bindDeviceVerification(sessionConnector, platform);
   trustChip = createTrustChip({
     connector: () => sessionConnector,
     currentDevice: () => session.deviceId,
@@ -745,12 +830,48 @@ async function open(session: Session) {
     call: (_room, kind) => element(kind === "audio" ? "start-audio-call" : "start-video-call").click(),
     describe: (room) => {
       const time = room.updatedAt > 0 ? formatDateTime(room.updatedAt) + " · " : "";
-      return time + roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text));
+      return time + sidebarCaption(room);
     },
     loadAvatar: (url) => loadAvatar(url),
     status,
+    bot: (userId) => state.bots?.[userId],
+    setBot: (userId, settings) => {
+      const bots = state.bots ??= {};
+      if (settings) bots[userId] = settings;
+      else delete bots[userId];
+      void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+      timeline.invalidate();
+      threadArticles.clear();
+      shownThread = "";
+      render();
+    },
   });
-  setDiagnosticsProvider(() => sessionConnector.diagnostics());
+  diagnosticsReport = async () => {
+    const [base, account, devices, whisper, ocr] = await Promise.all([
+      platform.exportDiagnostics?.().then((text) => JSON.parse(text) as Record<string, unknown>) ?? {},
+      sessionConnector.diagnostics().catch(() => undefined),
+      audioDevices(),
+      platform.whisperStatus?.().catch(() => undefined),
+      platform.ocrStatus?.().catch(() => undefined),
+    ]);
+    return JSON.stringify({
+      createdAt: new Date().toISOString(), ...base, ...(account ? { account } : {}),
+      lastSyncRequestMs: syncRequestMs(),
+      extensions: {
+        whisper: whisper && { installed: whisper.installed, enabled: whisper.enabled, supported: whisper.supported, version: whisper.version },
+        ocr: ocr && { installed: ocr.installed, enabled: ocr.enabled, version: ocr.version },
+        languageModelProfiles: llmUi?.hasProfiles() ?? false,
+      },
+      audioDevices: devices,
+      recentProblems: recentProblems(),
+    }, null, 2);
+  };
+  setDiagnosticsProvider(diagnosticsReport, () => void saveDiagnostics());
+  setCallServerProvider(async () => connector?.callServer() ?? { source: "none" });
+  document.addEventListener("koala:formats", () => {
+    timeline?.invalidate();
+    render();
+  });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
@@ -774,13 +895,18 @@ async function open(session: Session) {
       }
       if (prefs.callAudioInput !== previousPrefs?.callAudioInput) {
         void registry.activeCallConnector()?.selectAudioInput(prefs.callAudioInput)
-          .catch(() => status(t("calls.permissionDenied")));
+          .catch(() => status(t("calls.permissionDenied"), "error"));
       }
       void platform.configureDesktop?.({
         closeToTray: prefs.closeToTray,
         launchAtLogin: prefs.launchAtLogin,
         locale: getLocale(),
       });
+      if ((["linkPreviews", "linkPreviewsEncrypted", "mapPreviews"] as const).some((key) => prefs[key] !== previousPrefs?.[key])) {
+        timeline.invalidate();
+        threadArticles.clear();
+        shownThread = "";
+      }
       render();
     }, session.baseUrl, session.userId, session.deviceId,
     bindDeviceSettings(sessionConnector, session.deviceId, startVerification), bindRecoverySettings(sessionConnector), {
@@ -822,7 +948,7 @@ async function open(session: Session) {
         await platform.removeExtraSession?.(userId);
         await searchIndex.flush();
       },
-    });
+    }, roomSettings);
   bindWorkspace();
   commandPalette = bindCommandPalette(() => {
     const locales = availableLocales();
@@ -837,6 +963,7 @@ async function open(session: Session) {
       ...extensionHost.commands(),
       { id: "cmd:llm-cfg", label: t("commands.manageAiEndpoints"), hint: t("commands.aiPresetsHint"), keywords: "api key", run: () => llmUi.openSettingsDialog() },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
+      { id: "cmd:diagnostics", label: t("diagnostics.save"), hint: t("diagnostics.saveHint"), keywords: "diagnose diagnostics log bug fehler", run: () => void saveDiagnostics() },
       { id: "cmd:settings", label: t("commands.openSettings"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.settings), run: () => element("open-settings").click() },
       {
         id: "cmd:lang",
@@ -850,7 +977,7 @@ async function open(session: Session) {
             await persist();
           } catch {
             state.preferences = previousPrefs;
-            status(t("settings.saveAppearanceFailed"));
+            status(t("settings.saveAppearanceFailed"), "error");
             return;
           }
           savePreLoginLanguageSetting(nextLoc.code);
@@ -956,7 +1083,7 @@ async function open(session: Session) {
       if (view === "group") changeView("recent");
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
-      status(result.created ? t("chat.inviteSent") : "");
+      status(result.created ? t("chat.inviteSent") : "", "success");
     } catch {
       element("create-status").textContent = t("chat.openChatError");
     } finally {
@@ -975,7 +1102,7 @@ async function open(session: Session) {
       if (view === "contacts") changeView("group");
       form.reset();
       element<HTMLDialogElement>("create-dialog").close();
-      status(t("chat.createGroup") + " · " + t("chat.inviteSent"));
+      status(t("chat.createGroup") + " · " + t("chat.inviteSent"), "success");
     } catch (error) {
       const code = (error as { errcode?: unknown })?.errcode;
       console.warn("Group creation failed", code ?? error);
@@ -987,7 +1114,7 @@ async function open(session: Session) {
   };
   element("join").onclick = async () => {
     if (!state.selected) return;
-    try { await selectedRoomOwner(state.selected).accept(state.selected); } catch { status(t("chat.joinFailed")); }
+    try { await selectedRoomOwner(state.selected).accept(state.selected); } catch { status(t("chat.joinFailed"), "error"); }
   };
   element("favorite").onclick = async () => {
     const room = selected;
@@ -998,7 +1125,7 @@ async function open(session: Session) {
       await registry.connectorForRoom(room.id, room.accountId).setFavorite(room.id, !room.favorite);
       if (state.selected === room.id) element<HTMLDetailsElement>("room-actions").open = false;
     } catch {
-      if (state.selected === room.id) status(t("chat.favoriteFailed"));
+      if (state.selected === room.id) status(t("chat.favoriteFailed"), "error");
     } finally {
       changingFavorite.delete(room.id);
       updateControls();
@@ -1024,13 +1151,13 @@ async function open(session: Session) {
       if (state.selected === room.id) {
         delete state.selected;
         render();
-        status(room.invited ? t("chat.inviteDeclined") : t("chat.roomLeft"));
+        status(room.invited ? t("chat.inviteDeclined") : t("chat.roomLeft"), "success");
         await persist();
       } else {
         await persist();
       }
     } catch {
-      if (state.selected === room.id) status(t("chat.membershipFailed"));
+      if (state.selected === room.id) status(t("chat.membershipFailed"), "error");
     } finally {
       changingMembership.delete(room.id);
       updateControls();
@@ -1063,10 +1190,10 @@ async function open(session: Session) {
       if (state.selected === room.id) {
         form.reset();
         element<HTMLDetailsElement>("invite-member").open = false;
-        status(t("chat.inviteSent"));
+        status(t("chat.inviteSent"), "success");
       }
     } catch {
-      if (state.selected === room.id) status(t("chat.inviteFailed"));
+      if (state.selected === room.id) status(t("chat.inviteFailed"), "error");
     } finally {
       changingMembership.delete(room.id);
       updateControls();
@@ -1080,7 +1207,7 @@ async function open(session: Session) {
     try {
       await registry.connectorForRoom(room.id, room.accountId).loadOlder(room.id);
     } catch {
-      if (state.selected === room.id) status(t("chat.loadOlderFailed"));
+      if (state.selected === room.id) status(t("chat.loadOlderFailed"), "error");
     } finally {
       loadingHistory.delete(room.id);
       render();
@@ -1140,7 +1267,7 @@ async function open(session: Session) {
       ...rules[roomId],
       mode: mode === "all" || mode === "mentions" || mode === "off" ? mode : undefined,
     };
-    await persist().catch(() => status(t("composer.draftSaveFailed")));
+    await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
     render();
   };
   element<HTMLSelectElement>("room-mute-duration").onchange = async (event) => {
@@ -1150,7 +1277,7 @@ async function open(session: Session) {
     const rules = state.roomNotificationRules ??= {};
     const roomId = selected.id;
     rules[roomId] = { ...rules[roomId], mutedUntil: duration ? Date.now() + duration : undefined };
-    await persist().catch(() => status(t("composer.draftSaveFailed")));
+    await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
     render();
   };
   element("pin-room").onclick = async () => {
@@ -1170,10 +1297,10 @@ async function open(session: Session) {
     const archived = new Set(state.archivedRooms ?? []);
     if (archived.has(room.id)) {
       archived.delete(room.id);
-      status(t("chat.unarchivedToast"));
+      status(t("chat.unarchivedToast"), "success");
     } else {
       archived.add(room.id);
-      status(t("chat.archivedToast"));
+      status(t("chat.archivedToast"), "success");
     }
     state.archivedRooms = Array.from(archived);
     element<HTMLDetailsElement>("room-actions").open = false;
@@ -1194,6 +1321,7 @@ async function open(session: Session) {
   };
   element("toggle-members").onclick = () => {
     if (!selected) return;
+    element("threads-panel").hidden = true;
     const panel = element("member-panel");
     const open = panel.hidden;
     panel.hidden = !open;
@@ -1211,6 +1339,7 @@ async function open(session: Session) {
   };
   element("toggle-media").onclick = () => {
     if (!selected) return;
+    element("threads-panel").hidden = true;
     const panel = element("media-panel");
     const open = panel.hidden;
     panel.hidden = !open;
@@ -1228,6 +1357,7 @@ async function open(session: Session) {
   };
   element("toggle-scratchpad").onclick = () => {
     if (!selected) return;
+    element("threads-panel").hidden = true;
     const panel = element("scratchpad-panel");
     const open = panel.hidden;
     panel.hidden = !open;
@@ -1258,9 +1388,9 @@ async function open(session: Session) {
     delete element("scratchpad-panel").dataset.dirty;
     try {
       await registry.connectorForRoom(room.id, room.accountId).saveScratchpad?.(room.id, title, body);
-      status(t("panels.scratchpadSaved"));
+      status(t("panels.scratchpadSaved"), "success");
     } catch (err) {
-      status(err instanceof Error ? err.message : t("panels.scratchpadSaveFailed"));
+      status(err instanceof Error ? err.message : t("panels.scratchpadSaveFailed"), "error");
     }
   };
   element("summarize-room").onclick = () => {
@@ -1279,8 +1409,20 @@ async function open(session: Session) {
     }
     const safeName = (room.name.replace(/[^\w.-]+/gu, "_") || "chat") + ".md";
     void platform.download(safeName, new TextEncoder().encode(lines.join("\n")))
-      .then(() => status(t("chat.exportedToast")))
-      .catch(() => status(t("chat.exportFailed")));
+      .then(() => status(t("chat.exportedToast"), "success"))
+      .catch(() => status(t("chat.exportFailed"), "error"));
+  };
+  element("open-stats").onclick = () => {
+    const opened = selected;
+    if (!opened) return;
+    const owner = registry.connectorForRoom(opened.id, opened.accountId);
+    openStatistics(element<HTMLDialogElement>("room-stats"), {
+      conversation: () => owner.conversations().find((item) => item.id === opened.id),
+      loadOlder: () => owner.loadOlder(opened.id, 200),
+      name: (sender, message) => message ? senderName(message) : sender.replace(/^@/, "").split(":")[0],
+      jump: (id) => { if (state.selected === opened.id) void jumpToMessage(id); },
+      closed: () => render(),
+    });
   };
   element("close-media").onclick = () => {
     element("media-panel").hidden = true;
@@ -1301,6 +1443,7 @@ async function open(session: Session) {
     btn.disabled = true;
     try {
       await registry.connectorForRoom(activeThread.room, activeThread.accountId).loadThreadHistory?.(activeThread.room, activeThread.rootId);
+      shownThread = "";
       renderThreadPanel();
     } finally {
       btn.disabled = false;
@@ -1319,9 +1462,9 @@ async function open(session: Session) {
     delete roomEditForm.dataset.dirty;
     try {
       await registry.connectorForRoom(room.id, room.accountId).updateRoomProfile?.(room.id, name, topic, joinRule, historyVisibility);
-      status(t("panels.roomSaved"));
+      status(t("panels.roomSaved"), "success");
     } catch {
-      status(t("panels.roomSaveFailed"));
+      status(t("panels.roomSaveFailed"), "error");
     }
   };
   const heading = element("room-title").parentElement!;
@@ -1336,7 +1479,7 @@ async function open(session: Session) {
     owner.configureCallDevices(state.preferences ?? defaultPreferences);
     void (selected.memberCount > 2
       ? owner.joinGroupCall(selected.id, "audio") : owner.startCall(selected.id, "audio"))
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed")));
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
   element("start-video-call").onclick = () => {
     if (!selected) return;
@@ -1344,21 +1487,21 @@ async function open(session: Session) {
     owner.configureCallDevices(state.preferences ?? defaultPreferences);
     void (selected.memberCount > 2
       ? owner.joinGroupCall(selected.id, "video") : owner.startCall(selected.id, "video"))
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed")));
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
   function joinGroupCall(kind: "audio" | "video") {
     if (!selected) return;
     const owner = registry.connectorForRoom(selected.id, selected.accountId);
     owner.configureCallDevices(state.preferences ?? defaultPreferences);
     void owner.joinGroupCall(selected.id, kind)
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed")));
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   }
   element("join-group-call").onclick = () => joinGroupCall("audio");
   element("call-accept").onclick = () => {
     const callOwner = registry.activeCallConnector();
     if (!callOwner) return;
     callOwner.configureCallDevices(state.preferences ?? defaultPreferences);
-    void callOwner.acceptCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed")));
+    void callOwner.acceptCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
   element("call-reject").onclick = () => {
     void registry.activeCallConnector()?.rejectCall();
@@ -1374,7 +1517,7 @@ async function open(session: Session) {
   };
   element("call-toggle-screen").onclick = () => {
     void registry.activeCallConnector()?.toggleScreenShare()
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.screenShareFailed")));
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.screenShareFailed"), "error"));
   };
   if (!callDeviceMenuBound) {
     callDeviceMenuBound = true;
@@ -1392,14 +1535,28 @@ async function open(session: Session) {
     element("member-panel").hidden = true;
     element("toggle-members").setAttribute("aria-expanded", "false");
   };
-  element("close-thread").onclick = () => {
-    activeThread = undefined;
-    element("thread-panel").hidden = true;
+  bindThreadView();
+  // Waiting times pass without any sync event.
+  setInterval(() => { if (!document.hidden && Object.keys(state.bots ?? {}).length) { renderBotHeader(); renderSidebar(); } }, 30_000);
+  element("toggle-threads").onclick = () => {
+    const panel = element("threads-panel");
+    const open = panel.hidden;
+    if (open) {
+      assistantPanel?.hide();
+      for (const id of ["member-panel", "media-panel", "scratchpad-panel"]) element(id).hidden = true;
+      for (const id of ["toggle-members", "toggle-media", "toggle-scratchpad"]) element(id).setAttribute("aria-expanded", "false");
+      closeThread();
+    }
+    panel.hidden = !open;
+    element("toggle-threads").setAttribute("aria-expanded", String(open));
+    renderThreadOverview();
   };
+  element("close-threads").onclick = () => element("toggle-threads").click();
+  element("close-thread").onclick = closeThread;
   element<HTMLFormElement>("thread-form").onsubmit = async (event) => {
     event.preventDefault();
     if (!activeThread) return;
-    const input = element<HTMLInputElement>("thread-draft");
+    const input = element<HTMLTextAreaElement>("thread-draft");
     const text = input.value.trim();
     if (!text) return;
     const { room, rootId } = activeThread;
@@ -1409,9 +1566,10 @@ async function open(session: Session) {
     try {
       await owner.sendThreadReply(room, rootId, text, true);
       input.value = "";
+      threadDrafts.delete(threadKey({ room, rootId, accountId: activeThread.accountId }));
       renderThreadPanel();
     } catch {
-      status(t("panels.threadSendFailed"));
+      status(t("panels.threadSendFailed"), "error");
     } finally {
       input.disabled = false;
       input.focus();
@@ -1427,9 +1585,9 @@ async function open(session: Session) {
     if (!room || !pinnedId) return;
     try {
       await registry.connectorForRoom(room.id, room.accountId).togglePin?.(room.id, pinnedId);
-      status(t("chat.unpinnedToast"));
+      status(t("chat.unpinnedToast"), "success");
     } catch {
-      status(t("chat.pinFailed"));
+      status(t("chat.pinFailed"), "error");
     }
   };
   element("mark-read").onclick = () => void markRead("public");
@@ -1441,9 +1599,9 @@ async function open(session: Session) {
     updateControls();
     try {
       await registry.connectorForRoom(room.id, room.accountId).saveReadPosition(room.id, room.readPositionTarget);
-      if (state.selected === room.id) status(t("chat.readPositionSaved"));
+      if (state.selected === room.id) status(t("chat.readPositionSaved"), "success");
     } catch {
-      if (state.selected === room.id) status(t("chat.readPositionFailed"));
+      if (state.selected === room.id) status(t("chat.readPositionFailed"), "error");
     } finally {
       sendingReceipt.delete(room.id);
       updateControls();
@@ -1462,11 +1620,11 @@ async function open(session: Session) {
     try {
       await registry.connectorForRoom(room.id, room.accountId).markRead(room.id, target, visibility);
       if (state.selected === room.id) {
-        status(visibility === "private" ? t("chat.markReadPrivateDone") : t("chat.markReadPublicSent"));
+        status(visibility === "private" ? t("chat.markReadPrivateDone") : t("chat.markReadPublicSent"), "success");
       }
       if (room.markedUnread) await setUnread(room, false);
     } catch {
-      if (state.selected === room.id) status(t("chat.readReceiptFailed"));
+      if (state.selected === room.id) status(t("chat.readReceiptFailed"), "error");
     } finally {
       sendingReceipt.delete(room.id);
       render();
@@ -1522,7 +1680,7 @@ async function open(session: Session) {
       }, 100);
     } catch (error) {
       resetVoiceRecorder();
-      status(error instanceof Error ? error.message : t("voice.micDenied"));
+      status(error instanceof Error ? error.message : t("voice.micDenied"), "error");
     }
   };
   element("voice-pause").onclick = () => {
@@ -1536,7 +1694,7 @@ async function open(session: Session) {
       syncVoiceRecorderUi();
     } catch {
       resetVoiceRecorder();
-      status(t("voice.finishFailed"));
+      status(t("voice.finishFailed"), "error");
     }
   };
   element("voice-send").onclick = async () => {
@@ -1553,7 +1711,7 @@ async function open(session: Session) {
       await attachmentQueue.sendVoice(room, result.file, result.durationMs, toMatrixWaveform(result.levels));
       resetVoiceRecorder();
     } catch (error) {
-      status(error instanceof Error ? error.message : t("voice.sendFailed"));
+      status(error instanceof Error ? error.message : t("voice.sendFailed"), "error");
       sendBtn.disabled = false;
     } finally {
       sendBtn.removeAttribute("aria-busy");
@@ -1583,9 +1741,9 @@ async function open(session: Session) {
     try {
       await selectedRoomOwner(room).startChecklist?.(room, title, items);
       element<HTMLDialogElement>("checklist-dialog").close();
-      status(t("panels.checklistSent"));
+      status(t("panels.checklistSent"), "success");
     } catch (error) {
-      status(error instanceof Error ? error.message : t("panels.checklistSendFailed"));
+      status(error instanceof Error ? error.message : t("panels.checklistSendFailed"), "error");
     }
   };
   element("ai-polish-draft").onclick = () => {
@@ -1601,7 +1759,7 @@ async function open(session: Session) {
       (text, done, err) => {
         if (err) {
           btn.disabled = false;
-          status(err);
+          status(err, "error");
           return;
         }
         if (text && !current.pending) {
@@ -1611,7 +1769,7 @@ async function open(session: Session) {
         }
         if (done) {
           btn.disabled = false;
-          status(t("composer.draftPolished"));
+          status(t("composer.draftPolished"), "success");
         }
       },
     );
@@ -1657,9 +1815,9 @@ async function open(session: Session) {
     try {
       await selectedRoomOwner(room).startPoll?.(room, question, options);
       element<HTMLDialogElement>("poll-dialog").close();
-      status(t("panels.pollSent"));
+      status(t("panels.pollSent"), "success");
     } catch (error) {
-      status(error instanceof Error ? error.message : t("panels.pollSendFailed"));
+      status(error instanceof Error ? error.message : t("panels.pollSendFailed"), "error");
     }
   };
   element("toggle-schedule").onclick = () => {
@@ -1691,7 +1849,7 @@ async function open(session: Session) {
     loadComposer(current);
     updateControls();
     element("draft").focus();
-    void persist().catch(() => status(t("composer.draftSaveFailed")));
+    void persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
   };
   render();
 }
@@ -1767,11 +1925,15 @@ function bindWorkspace() {
   element("composer-options").addEventListener("toggle", () => {
     if (!element<HTMLDetailsElement>("composer-options").open) showTtlChips(false);
   });
+  element("composer-expand").setAttribute("aria-expanded", String(Boolean(state.preferences?.composerExpanded)));
+  element("composer-expand").onclick = () => setComposerExpanded(!state.preferences?.composerExpanded);
   element("composer-timer-state").onclick = () => {
+    setComposerExpanded(true);
     element<HTMLDetailsElement>("composer-options").open = true;
     showTtlChips(true);
     ttlChips.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
+  bindSidebarLayout(app, () => state.preferences ?? defaultPreferences, updatePreferences);
   bindFormatBar(element("format-bar"), element<HTMLTextAreaElement>("draft"), element<HTMLInputElement>("markdown"));
   for (const id of ["open-poll", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
     element(id).addEventListener("click", () => {
@@ -1797,8 +1959,8 @@ function bindWorkspace() {
     void platform.copy(text).then(() => {
       selectedMessageIds.clear();
       syncMultiSelectBar();
-      status(tp("chat.copiedMessages", msgs.length));
-    }).catch(() => status(t("chat.copyFailed")));
+      status(tp("chat.copiedMessages", msgs.length), "success");
+    }).catch(() => status(t("chat.copyFailed"), "error"));
   };
   element("multiselect-forward").onclick = () => {
     const msgs = selected?.messages.filter((m) => selectedMessageIds.has(m.id) && !m.missingKeys && m.body) ?? [];
@@ -1816,14 +1978,14 @@ function bindWorkspace() {
     }
     selectedMessageIds.clear();
     syncMultiSelectBar();
-    status(tp("chat.deletedMessages", msgs.length));
+    status(tp("chat.deletedMessages", msgs.length), "success");
   };
   element("search-reindex").onclick = async () => {
     searchIndex.rebuild(roomList);
     semanticSearch = undefined;
     await searchIndex.flush().catch(() => {});
     renderSidebar();
-    status(t("sidebar.searchReindexed", { count: searchIndex.size }));
+    status(t("sidebar.searchReindexed", { count: searchIndex.size }), "success");
   };
   element<HTMLFormElement>("sidebar-search").onsubmit = async (event) => {
     event.preventDefault();
@@ -1928,6 +2090,11 @@ function bindWorkspace() {
   });
   document.addEventListener("keydown", (event) => {
     lastActivityAt = Date.now();
+    if (event.key === "Escape" && !event.defaultPrevented && activeThread && !appLocked && !document.querySelector("dialog[open]") &&
+        element("emoji-picker").hidden && element("message-context-menu").hidden) {
+      event.preventDefault();
+      closeThread();
+    }
     if (event.key === "Escape") {
       for (const id of ["room-actions", "composer-options", "search-filters"]) {
         const disclosure = element<HTMLDetailsElement>(id);
@@ -1958,6 +2125,9 @@ function bindWorkspace() {
       renderSidebar();
       search.focus();
       search.select();
+    } else if (combo === shortcuts.sidebar) {
+      event.preventDefault();
+      updatePreferences({ sidebarCollapsed: !state.preferences?.sidebarCollapsed });
     } else if (combo === shortcuts.settings) {
       event.preventDefault();
       element("open-settings").click();
@@ -2163,7 +2333,7 @@ function changeView(next: View) {
   clearDirectory();
   render();
   if (next === "search") element<HTMLInputElement>("filter").focus();
-  void persist().catch(() => status(t("composer.viewSaveFailed")));
+  void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
 }
 
 function setWorkspaceInert(inert: boolean) {
@@ -2504,7 +2674,7 @@ function renderSidebar() {
     rooms.map((room) => [
       room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite,
       pinnedSet.has(room.id), archivedSet.has(room.id), room.updatedAt, room.unread, room.markedUnread,
-      roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text)),
+      sidebarCaption(room),
     ]),
   ]);
   if (sidebarRevision === signature) return;
@@ -2515,7 +2685,7 @@ function renderSidebar() {
       button.onclick = () => {
         const existing = directChats(roomList).get(person.id)?.[0];
         if (existing) {
-          void select(existing.id, existing.accountId).catch(() => status(t("sidebar.roomSelectFailed")));
+          void select(existing.id, existing.accountId).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
           return;
         }
         setComposeMode("direct");
@@ -2553,7 +2723,7 @@ function renderSidebar() {
       const accountBadge = registry.activeCount >= 2 && registry.accountFilter === "all" ? room.accountId : undefined;
       const button = roomRow(room, active, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text), showIdentity(room),
         (u) => loadAvatar(u, room.accountId), accountBadge);
-      button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed")));
+      button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
       button.dataset.accountId = room.accountId;
       if (previousRows.size) button.classList.add(previousRows.has(rowKey(button)) ? "entry-kept" : "entry-new");
       if (room.id === focused) restoreFocus = button;
@@ -2692,7 +2862,7 @@ function renderHistorySearch(term: string) {
     sample.textContent = match.snippet;
     button.append(label, sample);
     button.onclick = () => {
-      void select(match.roomId, match.accountId).then(() => jumpToMessage(match.eventId)).catch(() => status(t("sidebar.roomSelectFailed")));
+      void select(match.roomId, match.accountId).then(() => jumpToMessage(match.eventId, match.threadRootId)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     };
     return button;
   }));
@@ -2712,7 +2882,7 @@ function renderHistorySearch(term: string) {
     sample.textContent = text.length > 120 ? `${text.slice(0, 120)}…` : text;
     button.append(label, sample);
     button.onclick = () => {
-      void select(doc.roomId, doc.accountId).then(() => jumpToMessage(doc.eventId)).catch(() => status(t("sidebar.roomSelectFailed")));
+      void select(doc.roomId, doc.accountId).then(() => jumpToMessage(doc.eventId, doc.threadRootId)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     };
     return button;
   }));
@@ -2778,7 +2948,7 @@ function renderInbox(term: string) {
         if (item.threadRootId) {
           openThread(room.id, { ...item, body: item.body ?? "" });
         } else if (item.kind !== "missedCall") return jumpToMessage(item.id);
-      }).catch(() => status(t("sidebar.roomSelectFailed")));
+      }).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     };
     const done = document.createElement("button");
     done.type = "button";
@@ -2793,7 +2963,7 @@ function renderInbox(term: string) {
       void persist().catch(() => {
         if (state.dismissedInbox === next) state.dismissedInbox = previous;
         renderSidebar();
-        status(t("common.actionFailed"));
+        status(t("common.actionFailed"), "error");
       });
     };
     row.append(open, done);
@@ -2871,7 +3041,7 @@ function reply(room: string, message: Message) {
   current.replyTo = message.id;
   updateControls();
   element("draft").focus();
-  void persist().catch(() => status(t("composer.draftSaveFailed")));
+  void persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
 }
 
 function beginEdit(room: string, message: Message) {
@@ -2886,7 +3056,7 @@ function beginEdit(room: string, message: Message) {
   element("composer-relation").animate([{ opacity: 0.6 }, { opacity: 1 }], {
     duration: state.preferences?.reduceMotion || matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160,
   });
-  void persist().catch(() => status(t("composer.editSaveFailed")));
+  void persist().catch(() => status(t("composer.editSaveFailed"), "error"));
 }
 
 async function removeMessage(room: string, message: Message) {
@@ -2908,12 +3078,12 @@ async function removeMessage(room: string, message: Message) {
     await owner.removeMessage(room, message.id, transaction);
     delete transactions[key];
     await persist();
-    if (state.selected === room) status(t("chat.removedMessage"));
+    if (state.selected === room) status(t("chat.removedMessage"), "success");
   } catch {
     transactions[key] = transaction;
     await animation;
     restoreById(message.id);
-    if (state.selected === room) status(t("chat.removeFailed"));
+    if (state.selected === room) status(t("chat.removeFailed"), "error");
   } finally {
     removing.delete(key);
     updateControls();
@@ -3081,7 +3251,7 @@ async function select(room: string, accountId?: string) {
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
     const target = visibility === "private" ? selected?.privateReadTarget : selected?.readTarget;
     if (target) void owner.markRead(room, target, visibility).catch(() => {
-      if (state.selected === room) status(t("chat.readReceiptFailed"));
+      if (state.selected === room) status(t("chat.readReceiptFailed"), "error");
     });
   }
   await persist();
@@ -3095,7 +3265,7 @@ async function setUnread(room: Conversation, unread: boolean) {
   try {
     await owner.setMarkedUnread(room.id, unread);
   } catch {
-    if (state.selected === room.id) status(t("chat.unreadToggleFailed"));
+    if (state.selected === room.id) status(t("chat.unreadToggleFailed"), "error");
   } finally {
     changingUnread.delete(room.id);
     updateControls();
@@ -3158,9 +3328,12 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     items.push({
       label: pinned ? t("timeline.unpin") : t("timeline.pin"),
       run: () => void owner.togglePin?.(room, message.id)
-        .then(() => status(pinned ? t("chat.unpinnedToast") : t("chat.pinnedToast")))
-        .catch(() => status(t("chat.pinFailed"))),
+        .then(() => status(pinned ? t("chat.unpinnedToast") : t("chat.pinnedToast"), "success"))
+        .catch(() => status(t("chat.pinFailed"), "error")),
     });
+  }
+  if (!message.missingKeys && message.attachment) {
+    items.push({ label: t("timeline.openOrSaveAttachment"), run: () => void showAttachment(room, message) });
   }
   if (!message.missingKeys && message.body) {
     const bookmarked = (state.bookmarks ?? []).some((b) => b.roomId === room && b.eventId === message.id);
@@ -3176,7 +3349,7 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
         });
         void persist().then(() => {
           renderSidebar();
-          status(idx >= 0 ? t("timeline.bookmarkRemoved") : t("timeline.bookmarkAdded"));
+          status(idx >= 0 ? t("timeline.bookmarkRemoved") : t("timeline.bookmarkAdded"), "success");
         });
       },
     });
@@ -3186,9 +3359,16 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     });
     items.push({
       label: t("common.copy"),
-      run: () => void platform.copy(message.body).then(() => status(t("timeline.messageCopied")))
-        .catch(() => status(t("chat.copyFailed"))),
+      run: () => void platform.copy(message.body).then(() => status(t("timeline.messageCopied"), "success"))
+        .catch(() => status(t("chat.copyFailed"), "error")),
     });
+    if (state.bots?.[message.sender]) {
+      items.push({
+        label: t("bots.copySource"),
+        run: () => void platform.copy(message.body).then(() => status(t("timeline.messageCopied"), "success"))
+          .catch(() => status(t("chat.copyFailed"), "error")),
+      });
+    }
     if (llmUi?.hasProfiles()) {
       items.push({
         label: t("timeline.aiExplain"),
@@ -3213,8 +3393,8 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
   items.push({
     label: t("timeline.copyLink"),
     run: () => void platform.copy(`https://matrix.to/#/${encodeURIComponent(room)}/${encodeURIComponent(message.id)}`)
-      .then(() => status(t("timeline.linkCopied")))
-      .catch(() => status(t("chat.copyFailed"))),
+      .then(() => status(t("timeline.linkCopied"), "success"))
+      .catch(() => status(t("chat.copyFailed"), "error")),
   });
   if (owner.reportMessage && message.sender !== owner.account) {
     items.push({
@@ -3223,8 +3403,8 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
       run: async () => {
         if (!await confirmAction(t("chat.reportConfirm"), { confirmLabel: t("timeline.reportMessage"), danger: true })) return;
         void owner.reportMessage?.(room, message.id, t("chat.reportReason"))
-          .then(() => status(t("chat.reportedToast")))
-          .catch(() => status(t("chat.reportFailed")));
+          .then(() => status(t("chat.reportedToast"), "success"))
+          .catch(() => status(t("chat.reportFailed"), "error"));
       },
     });
   }
@@ -3286,7 +3466,7 @@ async function toggleReaction(room: string, messageId: string, emoji: string) {
   try {
     await selectedRoomOwner(room).toggleReaction?.(room, messageId, emoji);
   } catch {
-    if (state.selected === room) status(t("timeline.reactionFailed"));
+    if (state.selected === room) status(t("timeline.reactionFailed"), "error");
   }
 }
 
@@ -3376,6 +3556,8 @@ function render() {
     heading.removeAttribute("title");
   }
   personPage?.refresh();
+  renderBotHeader();
+  renderThreadOverview();
   const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");
   if (draftPlaceholder() !== placeholder) element<HTMLTextAreaElement>("draft").placeholder = placeholder;
   element("summarize-room").hidden = !selected || !selected.messages.length || !llmUi.hasProfiles();
@@ -3438,6 +3620,7 @@ function render() {
     element("scratchpad-panel").hidden = true;
     element("toggle-scratchpad").setAttribute("aria-expanded", "false");
     element("thread-panel").hidden = true;
+    element("threads-panel").hidden = true;
     if (assistantPanel?.isOpen()) {
       if (selected && !selected.invited) assistantPanel.render();
       else assistantPanel.hide();
@@ -3470,6 +3653,7 @@ function render() {
 }
 
 let lastAudioDevicesCallId = "";
+let lastEndedCallId = "";
 let lastRingingCallId = "";
 
 function renderCallPanel(fresh: boolean) {
@@ -3523,10 +3707,21 @@ function renderCallPanel(fresh: boolean) {
     const quiet = callPreferences.quietHoursEnabled && isWithinQuietHours(
       now.getHours() * 60 + now.getMinutes(), callPreferences.quietHoursStart, callPreferences.quietHoursEnd);
     const rule = state.roomNotificationRules?.[call.roomId];
-    if (!appLocked && callPreferences.callRing && !quiet && !mutedRoomIds().includes(call.roomId) &&
-        rule?.mode !== "off" && (rule?.mutedUntil ?? 0) <= now.getTime()) {
-      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100, true).catch(() => {});
+    const silenced = appLocked || quiet || mutedRoomIds().includes(call.roomId) ||
+      rule?.mode === "off" || (rule?.mutedUntil ?? 0) > now.getTime();
+    const style = callPreferences.callStyle;
+    if (!silenced && callPreferences.callRing && !rule?.silent && (style === "sound" || style === "preview")) {
+      const choice = callPreferences.sounds.call;
+      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
     }
+    if (!silenced && !document.hasFocus() && style !== "off" && style !== "badge") {
+      void platform.notify?.(style === "preview" && callPreferences.notificationPreview ? roomName : t("common.appName"),
+        t("extras.incomingCall"), call.roomId);
+    }
+  }
+  if (call.phase === "ended" && lastEndedCallId !== call.callId) {
+    lastEndedCallId = call.callId;
+    playEventSound("callEnd");
   }
   const ended = call.phase === "ended";
   const inCall = !incomingRinging && !ended;
@@ -3718,8 +3913,8 @@ function renderMemberPanel() {
     const ignoreBtn = element<HTMLButtonElement>("toggle-ignore-user");
     ignoreBtn.textContent = isIgnored ? t("panels.unignoreUser") : t("panels.ignoreUser");
     ignoreBtn.onclick = () => void owner.setUserIgnored(peerId, !isIgnored)
-      .then(() => status(isIgnored ? t("panels.userUnignored") : t("panels.userIgnored")))
-      .catch(() => status(t("panels.ignoreFailed")));
+      .then(() => status(isIgnored ? t("panels.userUnignored") : t("panels.userIgnored"), "success"))
+      .catch(() => status(t("panels.ignoreFailed"), "error"));
     const mutual = roomList.filter((r) => !r.invited && r.members?.some((m) => m.userId === peerId));
     element("mutual-rooms-list").replaceChildren(...mutual.map((r) => {
       const li = document.createElement("li");
@@ -3742,6 +3937,7 @@ function renderMemberPanel() {
     info.onclick = () => personPage?.open(member.userId, room.accountId);
     const strong = document.createElement("strong");
     strong.textContent = member.displayName;
+    if (state.bots?.[member.userId]) strong.append(" ", botBadge());
     const idSpan = document.createElement("span");
     idSpan.textContent = member.userId;
     info.append(strong, idSpan);
@@ -3757,19 +3953,19 @@ function renderMemberPanel() {
       const isMod = member.powerLevel >= 50;
       modBtn.textContent = isMod ? t("panels.revokeMod") : t("panels.makeMod");
       modBtn.onclick = () => void owner.setMemberPowerLevel(room.id, member.userId, isMod ? 0 : 50)
-        .catch(() => status(t("panels.permissionFailed")));
+        .catch(() => status(t("panels.permissionFailed"), "error"));
       const kickBtn = document.createElement("button");
       kickBtn.type = "button";
       kickBtn.className = "danger";
       kickBtn.textContent = t("common.remove");
       kickBtn.onclick = () => void owner.kickMember(room.id, member.userId)
-        .catch(() => status(t("panels.kickFailed")));
+        .catch(() => status(t("panels.kickFailed"), "error"));
       const banBtn = document.createElement("button");
       banBtn.type = "button";
       banBtn.className = "danger";
       banBtn.textContent = t("panels.ban");
       banBtn.onclick = () => void owner.banMember(room.id, member.userId)
-        .catch(() => status(t("panels.banFailed")));
+        .catch(() => status(t("panels.banFailed"), "error"));
       actions.append(modBtn, kickBtn, banBtn);
       li.append(actions);
     }
@@ -3791,7 +3987,7 @@ function renderMemberPanel() {
       unbanBtn.type = "button";
       unbanBtn.textContent = t("panels.unban");
       unbanBtn.onclick = () => void owner.unbanMember(room.id, member.userId)
-        .catch(() => status(t("panels.unbanFailed")));
+        .catch(() => status(t("panels.unbanFailed"), "error"));
       li.append(info, unbanBtn);
       return li;
     }));
@@ -3849,16 +4045,55 @@ function renderMediaPanel() {
   }) : [(() => { const p = document.createElement("p"); p.className = "setting-hint"; p.textContent = t("panels.noMediaEntries"); return p; })()]));
 }
 
+const threadDrafts = new Map<string, string>();
+const threadArticles = new Map<string, { source: Message; grouped: boolean; node: HTMLElement }>();
+let shownThread = "";
+
+const threadKey = (thread: { room: string; rootId: string; accountId?: string }) =>
+  `${thread.accountId ?? ""}|${thread.room}|${thread.rootId}`;
+
+/** A thread takes over the chat column; the room timeline stays laid out underneath and keeps its position. */
 function openThread(room: string, message: Message) {
   const rootId = message.threadRootId ?? message.id;
   activeThread = { room, rootId, accountId: room === selected?.id ? selected.accountId : undefined };
-  element("member-panel").hidden = true;
-  element("toggle-members").setAttribute("aria-expanded", "false");
-  element("media-panel").hidden = true;
-  element("toggle-media").setAttribute("aria-expanded", "false");
+  assistantPanel?.hide();
+  for (const [panel, toggle] of [["member-panel", "toggle-members"], ["media-panel", "toggle-media"], ["scratchpad-panel", "toggle-scratchpad"], ["threads-panel", "toggle-threads"]]) {
+    element(panel).hidden = true;
+    element(toggle).setAttribute("aria-expanded", "false");
+  }
   element("thread-panel").hidden = false;
+  element<HTMLTextAreaElement>("thread-draft").value = threadDrafts.get(threadKey(activeThread)) ?? "";
   renderThreadPanel();
-  element<HTMLInputElement>("thread-draft").focus();
+  element("thread-draft").focus();
+}
+
+function closeThread() {
+  const rootId = activeThread?.rootId;
+  activeThread = undefined;
+  element("thread-panel").hidden = true;
+  if (!rootId) return;
+  const root = element("timeline").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(rootId)}"]`);
+  (root?.querySelector<HTMLElement>(".thread-chip") ?? element("timeline")).focus({ preventScroll: true });
+}
+
+/** Everything behind the thread view is unreachable while it is open. */
+function bindThreadView() {
+  const panel = element("thread-panel");
+  const sync = () => {
+    for (const sibling of panel.parentElement!.children) {
+      if (sibling === panel || ["sidebar-expand", "send-status", "call-panel"].includes(sibling.id)) continue;
+      (sibling as HTMLElement).inert = !panel.hidden;
+    }
+    if (panel.hidden) shownThread = "";
+  };
+  new MutationObserver(sync).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
+  const input = element<HTMLTextAreaElement>("thread-draft");
+  input.oninput = () => { if (activeThread) threadDrafts.set(threadKey(activeThread), input.value); };
+  input.onkeydown = (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    element<HTMLFormElement>("thread-form").requestSubmit();
+  };
 }
 
 function renderThreadPanel() {
@@ -3868,26 +4103,169 @@ function renderThreadPanel() {
     return;
   }
   const { room, rootId } = activeThread;
-  const rootMsg = selected.messages.find((m) => m.id === rootId);
   const owner: Connector = selectedRoomOwner(room);
-  const replies = owner.threadMessages?.(room, rootId) ?? [];
-  const entries = rootMsg ? [rootMsg, ...replies.filter((r) => r.id !== rootId)] : replies;
-  element("thread-messages").replaceChildren(...entries.map((entry) => {
-    const item = document.createElement("div");
-    item.className = "thread-entry";
-    const meta = document.createElement("header");
-    const author = document.createElement("strong");
-    author.textContent = senderName(entry);
-    const time = document.createElement("time");
-    time.textContent = formatClock(entry.timestamp);
-    meta.append(author, time);
-    const body = document.createElement("div");
-    body.className = "message-body";
-    body.textContent = entry.missingKeys ? t("timeline.decryptThreadMissing") : entry.body;
-    item.append(meta, body);
+  const entries = owner.threadMessages?.(room, rootId) ?? [];
+  const root = entries.find((entry) => entry.id === rootId) ?? selected.messages.find((entry) => entry.id === rootId);
+  if (root && !entries.some((entry) => entry.id === rootId)) entries.unshift(root);
+  const replies = entries.filter((entry) => entry.id !== rootId);
+  const names = [...new Set(entries.map((entry) =>
+    state.bots?.[entry.sender] ? `${senderName(entry)} (${t("bots.badge")})` : senderName(entry)))];
+  markThreadSeen(rootId, entries.at(-1)?.timestamp ?? 0);
+  const call = element("call-panel");
+  panel.style.top = call.hidden ? "" : `${call.offsetTop + call.offsetHeight}px`;
+  element("thread-title").textContent = (root && excerpt(root)) || t("panels.threadHeading");
+  element("thread-info").textContent = [
+    selected.name, tp("panels.threadReplies", replies.length),
+    names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : ""),
+  ].filter(Boolean).join(" · ");
+  const list = element("thread-messages");
+  const key = threadKey(activeThread);
+  const switched = shownThread !== key;
+  if (switched) {
+    shownThread = key;
+    threadArticles.clear();
+  }
+  const atBottom = switched || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const nodes: HTMLElement[] = [];
+  let previous: Message | undefined;
+  for (const entry of entries) {
+    const grouped = Boolean(previous && previous.id !== rootId && previous.sender === entry.sender &&
+      entry.timestamp - previous.timestamp < 5 * 60_000);
+    let cached = threadArticles.get(entry.id);
+    if (!cached || cached.source !== entry || cached.grouped !== grouped) {
+      const shown: Message = { ...entry, canReply: false, canEdit: false, threadCount: undefined, replyTo: undefined };
+      cached = { source: entry, grouped, node: renderMessageArticle(room, shown, undefined, grouped) };
+      cached.node.classList.toggle("thread-root", entry.id === rootId);
+      threadArticles.set(entry.id, cached);
+    }
+    nodes.push(cached.node);
+    previous = entry;
+  }
+  if (nodes.length !== list.children.length || nodes.some((node, index) => list.children[index] !== node)) {
+    list.replaceChildren(...nodes);
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  }
+  element("thread-form").hidden = !selected.canSend || !owner.sendThreadReply;
+}
+
+function focusThreadMessage(id: string): boolean {
+  const node = element("thread-messages").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(id)}"]`);
+  if (!node) return false;
+  node.scrollIntoView({ block: "center" });
+  node.focus({ preventScroll: true });
+  node.classList.add("search-flash");
+  setTimeout(() => node.classList.remove("search-flash"), 1_500);
+  return true;
+}
+
+const threadSeenKey = (rootId: string) => `${selected?.accountId ?? ""}|${rootId}`;
+const threadSeenAt = (rootId: string) => state.threadSeen?.[threadSeenKey(rootId)] ?? state.threadSeenSince ?? 0;
+
+function markThreadSeen(rootId: string, timestamp: number) {
+  if (timestamp <= threadSeenAt(rootId)) return;
+  const seen = Object.entries({ ...state.threadSeen, [threadSeenKey(rootId)]: timestamp });
+  state.threadSeen = Object.fromEntries(seen.sort((a, b) => b[1] - a[1]).slice(0, 1_000));
+  void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+  renderThreadOverview();
+}
+
+let threadOverviewRevision = "";
+
+/** Threads of the open room with new replies and latest activity; unread ones first. */
+function renderThreadOverview() {
+  const toggle = element("toggle-threads");
+  const panel = element("threads-panel");
+  const threads = selected && !selected.invited
+    ? roomThreads(selected, selectedRoomOwner(selected.id).account, threadSeenAt) : [];
+  toggle.hidden = !threads.length;
+  const unread = threads.filter((thread) => thread.unread > 0).length;
+  toggle.dataset.unread = unread ? String(unread) : "";
+  if (!threads.length) panel.hidden = true;
+  if (panel.hidden) { threadOverviewRevision = ""; return; }
+  const revision = JSON.stringify([selected!.id, threads.map((thread) => [thread.rootId, thread.replies, thread.unread, thread.lastActivity])]);
+  if (revision === threadOverviewRevision) return;
+  threadOverviewRevision = revision;
+  const room = selected!.id;
+  element("threads-list").replaceChildren(...threads.map((thread) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "entry thread-summary";
+    const title = document.createElement("strong");
+    title.textContent = (thread.root && excerpt(thread.root)) || excerpt(thread.last);
+    const detail = document.createElement("span");
+    detail.textContent = [tp("panels.threadReplies", thread.replies),
+      thread.unread ? t("panels.threadUnread", { count: thread.unread }) : "",
+      formatDateTime(thread.lastActivity)].filter(Boolean).join(" · ");
+    button.dataset.unread = String(thread.unread > 0);
+    button.append(title, detail);
+    button.onclick = () => openThread(room, { id: thread.rootId, sender: "", timestamp: 0, body: "" });
+    item.append(button);
     return item;
   }));
-  element("thread-form").hidden = !selected.canSend || !owner.sendThreadReply;
+}
+
+/** Bot badge next to the room title and the "no reaction yet" state of bot chats. */
+function renderBotHeader() {
+  const heading = element("room-title").parentElement!;
+  const account = selected ? selectedRoomOwner(selected.id).account : "";
+  const bots = state.bots ?? {};
+  const bot = selected && !selected.invited ? chatBot(selected, account, bots) : undefined;
+  heading.classList.toggle("is-bot", Boolean(bot));
+  const note = element("bot-silence");
+  const silence = bot ? botSilence(selected!, account, bots) : undefined;
+  note.hidden = !silence;
+  if (!silence) return;
+  const pending = Boolean(state.drafts[roomStateKey(selected!.id, selected!.accountId)]?.pending);
+  note.textContent = `${t("bots.silence", { minutes: silence.minutes })} · ${
+    t(pending ? "bots.deliveryPending" : silence.read ? "bots.deliveryRead" : "bots.deliverySent")}`;
+}
+
+function sidebarCaption(room: Conversation): string {
+  const caption = roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text));
+  const note = silenceNote(room);
+  return note ? `${note} · ${caption}` : caption;
+}
+
+function silenceNote(room: Conversation): string {
+  const silence = botSilence(room, registry.connectorForRoom(room.id, room.accountId).account, state.bots ?? {});
+  return silence ? t("bots.silence", { minutes: silence.minutes }) : "";
+}
+
+/** The newest unread mention over all accounts. */
+function lastMention() {
+  return roomList.flatMap((room) => (room.inbox ?? []).filter((item) => item.kind === "mention").map((item) => ({ room, item })))
+    .sort((a, b) => b.item.timestamp - a.item.timestamp)[0];
+}
+
+function bindGlobalCommands() {
+  document.addEventListener("koala:shortcut-rejected", () => status(t("globalShortcuts.rejected"), "error"));
+  platform.onGlobalCommand?.((name) => {
+    const mention = appLocked ? undefined : lastMention();
+    if (name === "focus-mention") {
+      if (!mention) return;
+      void select(mention.room.id, mention.room.accountId).then(() => jumpToMessage(mention.item.id, mention.item.threadRootId))
+        .catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+      return;
+    }
+    void platform.openQuickReply?.(mention && mention.room.canSend ? {
+      roomId: mention.room.id, accountId: mention.room.accountId, eventId: mention.item.id,
+      threadRootId: mention.item.threadRootId,
+      title: `${mention.room.name} · ${mention.room.members?.find((member) => member.userId === mention.item.sender)?.displayName ?? mention.item.sender}`,
+      excerpt: mention.item.body ?? "", placeholder: t("globalShortcuts.placeholder"), send: t("composer.send"),
+      close: t("common.close"), failed: t("globalShortcuts.failed"),
+    } : null);
+  });
+  platform.onQuickReply?.(async (reply) => {
+    if (appLocked) return false;
+    const owner = registry.connectorForRoom(reply.roomId, reply.accountId);
+    if (reply.threadRootId && owner.sendThreadReply) await owner.sendThreadReply(reply.roomId, reply.threadRootId, reply.text, true);
+    else await owner.send({
+      id: crypto.randomUUID(), room: reply.roomId, accountId: owner.account, text: reply.text, markdown: true,
+      asFile: false, replyTo: reply.eventId,
+    }, async () => {});
+    return true;
+  });
 }
 
 function syncMultiSelectBar() {
@@ -3934,9 +4312,9 @@ function openForwardMessagesDialog(sourceRoom: string, messages: Message[]) {
           }
           selectedMessageIds.clear();
           syncMultiSelectBar();
-          status(t("chat.forwardedTo", { room: target.name }));
+          status(t("chat.forwardedTo", { room: target.name }), "success");
         } catch {
-          status(t("chat.forwardFailed"));
+          status(t("chat.forwardFailed"), "error");
         }
       };
       return btn;
@@ -3949,14 +4327,68 @@ function roomMuted(room: Conversation): boolean {
   return Boolean(room.pushMuted) || (state.mutedRooms ?? []).includes(room.id);
 }
 
+const roomUsageKey = (room: { id: string; accountId?: string }) => `${room.accountId ?? ""}|${room.id}`;
+
+/** Per-room defaults and locally stored data for the settings dialog. */
+const roomSettings: RoomSettingsHandler = {
+  list() {
+    const usage = searchIndex.usage();
+    return roomList.filter((room) => !room.invited).map((room) => {
+      const stored = usage.get(roomUsageKey(room));
+      return {
+        key: roomUsageKey(room), name: room.name, rule: state.roomNotificationRules?.[room.id],
+        messages: stored?.messages ?? 0, bytes: (stored?.bytes ?? 0) + mediaCacheStats(room.id).bytes,
+      };
+    });
+  },
+  async setRule(key, change) {
+    const room = roomList.find((item) => roomUsageKey(item) === key);
+    if (!room) return;
+    const rules = state.roomNotificationRules ??= {};
+    rules[room.id] = { ...rules[room.id], ...change };
+    await persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+    render();
+  },
+  async clear(key) {
+    const room = roomList.find((item) => roomUsageKey(item) === key);
+    if (!room) return;
+    searchIndex.removeRoom(room.id, room.accountId);
+    semanticIndex?.removeRoom(room.id, room.accountId);
+    clearRoomMedia(room.id);
+    await searchIndex.flush();
+  },
+};
+
+/** Gives rooms joined from now on the chosen notification default. */
+function applyNewRoomDefault(fresh: boolean) {
+  if (!fresh) return;
+  const joined = roomList.filter((room) => !room.invited).map((room) => room.id);
+  if (!state.knownRooms) {
+    state.knownRooms = joined;
+    return;
+  }
+  const known = new Set(state.knownRooms);
+  const added = joined.filter((id) => !known.has(id));
+  if (!added.length) return;
+  state.knownRooms = [...state.knownRooms, ...added].slice(-5_000);
+  const mode = state.preferences?.newRoomMode ?? "inherit";
+  if (mode !== "inherit") {
+    const rules = state.roomNotificationRules ??= {};
+    for (const id of added) rules[id] = { mode, ...rules[id] };
+  }
+  void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+}
+
 function mutedRoomIds(): string[] {
   return [...new Set([...(state.mutedRooms ?? []), ...roomList.filter((room) => room.pushMuted).map((room) => room.id)])];
 }
 
 function updateNotifications(fresh: boolean) {
+  applyNewRoomDefault(fresh);
   notificationTracker.update(
     fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
+    (sender) => Boolean(state.bots?.[sender]?.quiet),
   );
 }
 
@@ -3967,7 +4399,7 @@ function renderDirectHistories() {
   const alternatives = histories.filter((room) => room.id !== selected?.id);
   const revision = JSON.stringify([histories[0]?.id, alternatives.map((room) =>
     [room.id, room.updatedAt, room.invited, room.unread, room.markedUnread,
-      roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text))])]);
+      sidebarCaption(room)])]);
   if (revision === historiesRevision) return;
   historiesRevision = revision;
   element("direct-history-list").replaceChildren(...alternatives.map((room) => {
@@ -3980,9 +4412,9 @@ function renderDirectHistories() {
     const time = room.updatedAt > 0 ? formatDateTime(room.updatedAt) + " · " : "";
     const activity = room.unread > 0 ? tp("sidebar.unreadCountInline", room.unread) :
       room.markedUnread ? t("sidebar.markedUnreadInline") : "";
-    details.textContent = time + roomCaption(room, Boolean(state.drafts[roomStateKey(room.id, room.accountId)]?.text)) + activity;
+    details.textContent = time + sidebarCaption(room) + activity;
     button.append(label, details);
-    button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed")));
+    button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     return button;
   }));
 }
@@ -4230,7 +4662,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     const assistant = parseAssistantCommand(trimmed, llmUi?.aliases() ?? []);
     if (assistant && selected?.id === room) {
       if (!llmUi?.hasProfiles()) {
-        status(t("ai.noEndpointModelError"));
+        status(t("ai.noEndpointModelError"), "error");
         return;
       }
       current.text = "";
@@ -4249,7 +4681,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
         loadComposer(current);
         renderSidebar();
       } catch {
-        status(t("composer.locationSendFailed"));
+        status(t("composer.locationSendFailed"), "error");
       }
       return;
     }
@@ -4264,7 +4696,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
           loadComposer(current);
           renderSidebar();
         } catch (error) {
-          status(error instanceof Error ? error.message : t("panels.pollSendFailed"));
+          status(error instanceof Error ? error.message : t("panels.pollSendFailed"), "error");
         }
         return;
       }
@@ -4280,7 +4712,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
           loadComposer(current);
           renderSidebar();
         } catch (error) {
-          status(error instanceof Error ? error.message : t("panels.checklistSendFailed"));
+          status(error instanceof Error ? error.message : t("panels.checklistSendFailed"), "error");
         }
         return;
       }
@@ -4308,7 +4740,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     loadComposer(current);
     renderOutboxBar();
     renderSidebar();
-    status(deliverAt ? t("composer.scheduledFor", { date: formatDateTime(deliverAt) }) : t("composer.offlineQueued"));
+    status(deliverAt ? t("composer.scheduledFor", { date: formatDateTime(deliverAt) }) : t("composer.offlineQueued"), "success");
     return;
   }
   const splitLimit = active.markdown ? 14_000 : 32_000;
@@ -4341,14 +4773,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
         if (state.selected === room) {
           allowFile = false;
           loadComposer(current);
-          status(t("composer.partsSent", { count: chunks.length }));
+          status(t("composer.partsSent", { count: chunks.length }), "success");
         }
       } catch {
         delete current.pending;
         await persist().catch(() => {});
         if (state.selected === room) {
           loadComposer(current);
-          status(t("composer.partFailed"));
+          status(t("composer.partFailed"), "error");
         }
       } finally {
         busy = false;
@@ -4388,7 +4820,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     if (state.selected === room) {
       allowFile = false;
       loadComposer(current);
-      status(t("common.accepted"));
+      status(t("common.accepted"), "success");
     }
   } catch (error) {
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
@@ -4399,14 +4831,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
           allowFile = error instanceof TooLarge && !operation.editOf;
           status(allowFile ? t("composer.tooLargeHint") : error instanceof TooLarge ?
             t("composer.editTooLarge") : operation.editOf ?
-              t("composer.cannotEditAnymore") : t("composer.relationMissing"));
+              t("composer.cannotEditAnymore") : t("composer.relationMissing"), "error");
         }
       } catch {
         current.pending = operation;
-        if (state.selected === room) status(t("composer.draftSaveFailed"));
+        if (state.selected === room) status(t("composer.draftSaveFailed"), "error");
       }
     } else if (state.selected === room) {
-      status(t("composer.failedKeepDraft"));
+      status(t("composer.failedKeepDraft"), "error");
     }
   } finally {
     busy = false;
@@ -4479,7 +4911,8 @@ function decorateCode(parent: HTMLElement) {
       });
       code.innerHTML = linesHtml.join("\n");
     }
-    const lineCount = source ? source.split("\n").length : 0;
+    // Markdown ends every block with a line break that is not a line of its own.
+    const lineCount = source ? source.replace(/\r?\n$/u, "").split("\n").length : 0;
     const wrapper = document.createElement("div");
     wrapper.className = "code-block";
     const head = document.createElement("div");
@@ -4505,7 +4938,7 @@ function decorateCode(parent: HTMLElement) {
     copy.onclick = () => void platform.copy(source).then(() => {
       copy.textContent = t("common.copied");
       setTimeout(() => { if (copy.isConnected) copy.textContent = t("timeline.copyCode"); }, 1400);
-    }).catch(() => status(t("chat.copyFailed")));
+    }).catch(() => status(t("chat.copyFailed"), "error"));
     actions.append(copy);
     head.append(title, actions);
     pre.replaceWith(wrapper);
@@ -4548,6 +4981,10 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     account: () => owner(room).account,
     connectorFor: owner,
     autoLoadImages: () => state.preferences?.autoLoadImages !== false,
+    linkPreviews: (targetRoom) => state.preferences?.linkPreviews !== false &&
+      (state.preferences?.linkPreviewsEncrypted !== false || Boolean(roomList.find((r) => r.id === targetRoom)?.unencrypted)),
+    mapTiles: () => state.preferences?.mapPreviews !== false && platform.mapTile
+      ? (z, x, y) => platform.mapTile!(z, x, y) : undefined,
     formattedCache,
     senderName,
     excerpt,
@@ -4603,8 +5040,9 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
       return kwTerms.some((kw) => lower.includes(kw));
     },
     isRoomEncrypted: (targetRoom) => !roomList.find((r) => r.id === targetRoom)?.unencrypted,
+    bot: (sender) => state.bots?.[sender],
     openExternalLink: (url) => {
-      void platform.openLink(url).catch(() => status(t("chat.openLinkFailed")));
+      void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
     },
     member: (targetRoom, userId) => {
       const info = roomList.find((r) => r.id === targetRoom)?.members?.find((m) => m.userId === userId);
@@ -4614,7 +5052,18 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
   }, room, message, quoted, grouped);
 }
 
-async function jumpToMessage(id: string) {
+async function jumpToMessage(id: string, threadRootId?: string) {
+  const root = threadRootId ?? selected?.threadReplies?.find((entry) => entry.id === id)?.threadRootId;
+  if (selected && root && root !== id) {
+    const room = selected;
+    openThread(room.id, { id: root, sender: "", timestamp: 0, body: "" });
+    if (focusThreadMessage(id)) return;
+    await registry.connectorForRoom(room.id, room.accountId).loadThreadHistory?.(room.id, root).catch(() => {});
+    renderThreadPanel();
+    if (!focusThreadMessage(id)) status(t("chat.jumpMessageMissing"), "error");
+    return;
+  }
+  if (activeThread) closeThread();
   if (timeline.focusMessage(id)) return;
   const room = selected;
   if (room) {
@@ -4623,11 +5072,12 @@ async function jumpToMessage(id: string) {
       if (timeline.focusMessage(id)) return;
     }
   }
-  status(t("chat.jumpMessageMissing"));
+  status(t("chat.jumpMessageMissing"), "error");
 }
 
 let mediaRequest = 0;
 let mediaUrl: string | undefined;
+let pdfView: PdfView | undefined;
 
 async function showAttachment(room: string, message: Message, kind: "original" | "preview" = "original") {
   const dialog = element<HTMLDialogElement>("attachment");
@@ -4639,8 +5089,10 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   const image = element<HTMLImageElement>("attachment-image");
   const zoomBar = element("attachment-zoom-bar");
   const zoomReset = element("attachment-zoom-reset");
+  const pdfHost = element("attachment-pdf");
   const applyZoom = (next: number) => {
     imageZoom = Math.max(0.5, Math.min(4, Number(next.toFixed(2))));
+    pdfView?.zoom(imageZoom);
     image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
     image.style.transformOrigin = "center top";
     zoomReset.textContent = `${Math.round(imageZoom * 100)}%`;
@@ -4663,6 +5115,10 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     copy.onclick = null;
     image.onload = image.onerror = null;
     image.removeAttribute("src");
+    pdfView?.close();
+    pdfView = undefined;
+    pdfHost.hidden = true;
+    dialog.classList.remove("with-pdf");
     applyZoom(1);
     zoomBar.hidden = true;
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -4724,6 +5180,28 @@ async function showAttachment(room: string, message: Message, kind: "original" |
             } finally { if (request === mediaRequest) ocrButton.disabled = false; }
           };
         }).catch(() => {});
+      }
+      return;
+    }
+    if (kind === "original" && /\.pdf$/iu.test(attachment.name)) {
+      status.textContent = t("pdf.opening");
+      const { isPasswordProtected, looksLikePdf, openPdf } = await import("./pdf-view");
+      if (!dialog.open || request !== mediaRequest) return;
+      try {
+        if (!looksLikePdf(bytes)) throw new Error("Not a PDF");
+        // The viewer measures its host, so the dialog takes its final size first.
+        dialog.classList.add("with-pdf");
+        pdfHost.hidden = false;
+        const view = await openPdf(pdfHost, bytes, (page, total) => t("pdf.page", { page, total }));
+        if (!dialog.open || request !== mediaRequest) return view.close();
+        pdfView = view;
+        zoomBar.hidden = false;
+        status.textContent = tp("pdf.pages", view.pages);
+      } catch (error) {
+        if (!dialog.open || request !== mediaRequest) return;
+        pdfHost.hidden = true;
+        dialog.classList.remove("with-pdf");
+        status.textContent = t(isPasswordProtected(error) ? "pdf.protected" : "pdf.failed");
       }
       return;
     }

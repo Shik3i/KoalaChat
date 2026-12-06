@@ -1,6 +1,6 @@
 import { _electron, expect, test } from "@playwright/test";
 import { generateKeyPairSync, createHash, sign } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -16,6 +16,8 @@ const updater = nodeRequire("./dist-main/updater.cjs") as {
   verifyArchiveSha512(bytes: Uint8Array, hex: string): boolean;
   collectRedactedDiagnostics(meta: Record<string, unknown>): string;
 };
+
+const updaterKeys = (pem: string) => updater.trustedUpdateKeys([pem]);
 
 function signedManifest(overrides: Record<string, string> = {}, key = generateKeyPairSync("ed25519")) {
   const archive = Buffer.from("koala-archive");
@@ -75,6 +77,54 @@ test("Update manifests verify Ed25519 signatures, HTTPS, versions, and archive c
     .toThrow("revoked");
   const swappedKeyId = JSON.stringify({ ...JSON.parse(good.json), keyId: updater.updateKeyId(nextPem) });
   expect(() => updater.verifySignedUpdateManifest(swappedKeyId, rotated, "1.1.0")).toThrow("Invalid update signature");
+});
+
+const appUpdate = nodeRequire("./dist-main/app-update.cjs") as {
+  releaseDownloads: string;
+  createAppUpdater(options: Record<string, unknown>): {
+    check(): Promise<{ phase: string; version?: string; failed?: string }>;
+    download(): Promise<string>;
+    state(): { phase: string; failed?: string };
+  };
+};
+
+test("The app updater takes only a newer, signed release and an archive that matches it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "koala-update-"));
+  const key = generateKeyPairSync("ed25519");
+  const url = appUpdate.releaseDownloads + "v1.2.0/KoalaChat-win32-x64.zip";
+  const manifestUrl = appUpdate.releaseDownloads + "v1.2.0/latest-manifest.json";
+  const release = signedManifest({ url }, key);
+  const releases = [
+    { tag_name: "v9.0.0", draft: true, assets: [{ name: "latest-manifest.json", browser_download_url: manifestUrl }] },
+    { tag_name: "v1.2.0", prerelease: true, assets: [{ name: "latest-manifest.json", browser_download_url: manifestUrl }] },
+    { tag_name: "v1.1.0", assets: [] },
+  ];
+  const updater = (served: { manifest?: string; archive?: Buffer }, current = "1.1.0") => appUpdate.createAppUpdater({
+    current, directory, canInstall: true,
+    keys: updaterKeys(release.publicPem),
+    fetch: async (target: string) => new Response(target.startsWith("https://api.github.com/") ? JSON.stringify(releases)
+      : target === manifestUrl ? served.manifest ?? release.json : new Uint8Array(served.archive ?? release.archive)),
+  });
+  try {
+    expect((await updater({}, "1.2.0").check()).phase).toBe("current");
+
+    const good = updater({});
+    expect(await good.check()).toMatchObject({ phase: "available", version: "1.2.0" });
+    expect(await readFile(await good.download())).toEqual(release.archive);
+    expect(good.state().phase).toBe("ready");
+
+    const swapped = updater({ archive: Buffer.from("tampered") });
+    await swapped.check();
+    await expect(swapped.download()).rejects.toThrow("checksum");
+    expect(swapped.state()).toMatchObject({ phase: "error", failed: "download" });
+    expect(await readdir(directory)).toEqual([]);
+
+    // Signed by someone else, or pointing outside the release downloads.
+    expect((await updater({ manifest: signedManifest({ url }).json }).check()).failed).toBe("check");
+    expect((await updater({ manifest: signedManifest({}, key).json }).check()).failed).toBe("check");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("Diagnostics contain only version and counter fields and reject identifying data", () => {

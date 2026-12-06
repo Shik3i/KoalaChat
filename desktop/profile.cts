@@ -217,7 +217,7 @@ export async function login(server: unknown, user: unknown, password: unknown): 
   }));
 }
 
-export type LoginFlows = { baseUrl: string; password: boolean; sso: boolean; oauth: boolean };
+export type LoginFlows = { baseUrl: string; password: boolean; sso: boolean; oauth: boolean; register: boolean };
 
 /**
  * Servers that delegate auth to an OAuth 2.0 server (MAS, e.g. matrix.org) are signed in
@@ -237,7 +237,66 @@ export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
   } else if (!oauth) {
     throw new Error("Failed to query login flows");
   }
-  return { baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso"), oauth: Boolean(oauth) };
+  return {
+    baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso"), oauth: Boolean(oauth),
+    register: oauth ? Boolean(oauth.create) : await registrationOpen(baseUrl),
+  };
+}
+
+/** An empty request is answered with the required steps (401) only where accounts can be created. */
+async function registrationOpen(baseUrl: string): Promise<boolean> {
+  try {
+    const response = await fetch(baseUrl + "/_matrix/client/v3/register", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { "content-type": "application/json" }, body: "{}",
+    });
+    if (response.status !== 401) return false;
+    return Array.isArray((await response.json() as { flows?: unknown }).flows);
+  } catch {
+    return false;
+  }
+}
+
+export type RegistrationReply = { baseUrl: string; status: number; data: Record<string, unknown>; session?: Session };
+
+/** The three requests of account creation. Nothing else can be sent through this. */
+export async function registration(server: unknown, step: unknown): Promise<RegistrationReply> {
+  const baseUrl = await resolveHomeserver(homeserver(server));
+  const input = (step && typeof step === "object" ? step : {}) as Record<string, unknown>;
+  const text = (key: string, max: number) => {
+    const value = input[key];
+    if (typeof value !== "string" || !value || value.length > max) throw new Error("Invalid registration details");
+    return value;
+  };
+  let path: string;
+  let body: Record<string, unknown> | undefined;
+  if (input.kind === "available") {
+    path = "register/available?username=" + encodeURIComponent(text("username", 255));
+  } else if (input.kind === "email") {
+    path = "register/email/requestToken";
+    body = { email: text("email", 320), client_secret: text("clientSecret", 255), send_attempt: Number(input.attempt) || 1 };
+  } else if (input.kind === "register") {
+    path = "register";
+    const auth = input.auth;
+    if (auth !== undefined && (!auth || typeof auth !== "object" || JSON.stringify(auth).length > 4096)) {
+      throw new Error("Invalid registration details");
+    }
+    body = {
+      username: text("username", 255), password: text("password", 8192), initial_device_display_name: "KoalaChat Desktop",
+      ...(auth ? { auth } : {}),
+    };
+  } else throw new Error("Invalid registration details");
+  const response = await fetch(`${baseUrl}/_matrix/client/v3/${path}`, {
+    method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(30_000),
+    ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (input.kind !== "register" || !response.ok) return { baseUrl, status: response.status, data };
+  const session = parseSession(JSON.stringify({
+    baseUrl, userId: data.user_id, deviceId: data.device_id, accessToken: data.access_token,
+    storagePassword: randomUUID() + randomUUID(),
+  }));
+  return { baseUrl, status: response.status, data: {}, session };
 }
 
 export async function loginWithToken(baseUrl: string, loginToken: string): Promise<Session> {

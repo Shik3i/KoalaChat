@@ -1,0 +1,87 @@
+import { t } from "./i18n";
+import type { Platform, UpdateState } from "./platform";
+
+/** Desktop self-update: a quiet button above the account bar and a section in the settings. */
+
+const interval = 6 * 60 * 60 * 1000;
+const firstCheck = 15_000;
+const listeners = new Set<(state: UpdateState) => void>();
+let platform: Platform | undefined;
+let state: UpdateState | undefined;
+let started = false;
+
+function publish(next: UpdateState) {
+  state = next;
+  for (const listener of listeners) listener(next);
+}
+
+function watch(listener: (state: UpdateState) => void) {
+  listeners.add(listener);
+  if (state) listener(state);
+}
+
+function action(current: UpdateState): string {
+  const version = current.version;
+  if (!version) return "";
+  if (current.phase === "downloading") return t("update.downloading", { percent: current.percent ?? 0 });
+  if (current.phase === "ready") return t("update.restart", { version });
+  if (current.phase === "error") return t("update.retry");
+  if (current.phase !== "available") return "";
+  return current.canInstall ? t("update.install", { version }) : t("update.view", { version });
+}
+
+function describe(current: UpdateState): string {
+  if (current.phase === "checking") return t("update.checking");
+  if (current.phase === "current") return t("update.current", { version: current.current });
+  if (current.phase === "error") return t(current.failed === "download" ? "update.downloadFailed" : "update.checkFailed");
+  if (current.version) return t("update.available", { version: current.version });
+  return t("update.installed", { version: current.current });
+}
+
+async function install() {
+  if (!state?.version) return;
+  // A failed download is retried from a fresh look at the releases: the manifest may have changed.
+  if (state.phase === "error") {
+    const next = await platform?.checkForUpdate?.();
+    if (next?.phase !== "available") return;
+  }
+  await platform?.installUpdate?.().catch(() => {});
+}
+
+function renderAction(button: HTMLButtonElement, current: UpdateState) {
+  const text = action(current);
+  button.hidden = !text;
+  button.textContent = text;
+  button.disabled = current.phase === "downloading";
+  button.onclick = () => void install();
+}
+
+export function startUpdates(target: Platform, pill: () => HTMLButtonElement | null, enabled: () => boolean) {
+  if (!target.updateStatus || !target.checkForUpdate) return;
+  // A rebuilt workspace has a new button; it takes over the current state.
+  if (started) return void (state && publish(state));
+  started = true;
+  platform = target;
+  target.onUpdateState?.(publish);
+  watch((current) => {
+    const button = pill();
+    if (button) renderAction(button, current);
+  });
+  void target.updateStatus().then((current) => {
+    publish(current);
+    if (current.phase === "unsupported") return;
+    const check = () => { if (enabled()) void target.checkForUpdate!().catch(() => {}); };
+    setTimeout(check, firstCheck);
+    setInterval(check, interval);
+  }).catch(() => {});
+}
+
+export function bindUpdateSettings(section: HTMLElement, text: HTMLElement, check: HTMLButtonElement, apply: HTMLButtonElement) {
+  watch((current) => {
+    section.hidden = current.phase === "unsupported";
+    text.textContent = describe(current);
+    check.disabled = current.phase === "checking" || current.phase === "downloading";
+    renderAction(apply, current);
+  });
+  check.onclick = () => void platform?.checkForUpdate?.().catch(() => {});
+}

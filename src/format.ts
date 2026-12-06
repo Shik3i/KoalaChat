@@ -50,19 +50,53 @@ if (typeof DOMPurify.addHook === "function") {
     } else if (data.attrName === "data-mx-spoiler") {
       if (node.tagName === "SPAN") data.attrValue = "";
       else data.keepAttr = false;
+    } else if (data.attrName === "src") {
+      if (node.tagName !== "IMG" || !data.attrValue.startsWith("mxc://")) data.keepAttr = false;
+    } else if (data.attrName === "href") {
+      if (!/^https?:\/\//iu.test(data.attrValue)) data.keepAttr = false;
+    } else if (data.attrName === "data-mx-color" || data.attrName === "data-mx-bg-color" || data.attrName === "color") {
+      if (!/^#[0-9a-f]{6}$/iu.test(data.attrValue)) data.keepAttr = false;
     } else if (data.attrName === "start" && node.tagName !== "OL") {
       data.keepAttr = false;
     }
   });
 }
 
+const basicTags = [
+  "p", "br", "strong", "b", "em", "i", "del", "s", "u", "ul", "ol", "li",
+  "blockquote", "a", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
+  "table", "thead", "tbody", "tr", "th", "td", "span",
+];
+
+/**
+ * The further tags and attributes the Matrix specification recommends for `org.matrix.custom.html`.
+ * Colours are restricted to #rrggbb, images to mxc:// (returned inert as `data-mxc`, see `richFragment`).
+ */
+export function richFragment(html: string): DocumentFragment {
+  const clean = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [...basicTags, "details", "summary", "div", "sup", "sub", "caption", "font", "img"],
+    ALLOWED_ATTR: ["href", "title", "start", "class", "data-mx-spoiler", "data-mx-color", "data-mx-bg-color",
+      "data-mx-maths", "color", "src", "alt", "open"],
+    ALLOWED_URI_REGEXP: /^(?:https?|mxc):\/\//iu,
+    ADD_FORBID_CONTENTS: ["mx-reply"],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  });
+  // A template's content is inert, so nothing loads before the images are neutralised.
+  const template = document.createElement("template");
+  template.innerHTML = clean.replace(/<img\b([^>]*?)\ssrc=/giu, "<img$1 data-mxc=");
+  for (const node of template.content.querySelectorAll<HTMLElement>("[data-mx-color], font[color]")) {
+    node.style.color = node.getAttribute("data-mx-color") ?? node.getAttribute("color") ?? "";
+  }
+  for (const node of template.content.querySelectorAll<HTMLElement>("[data-mx-bg-color]")) {
+    node.style.backgroundColor = node.getAttribute("data-mx-bg-color") ?? "";
+  }
+  return template.content;
+}
+
 export function safeHtml(html: string): string {
   return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: [
-      "p", "br", "strong", "b", "em", "i", "del", "s", "u", "ul", "ol", "li",
-      "blockquote", "a", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
-      "table", "thead", "tbody", "tr", "th", "td", "span",
-    ],
+    ALLOWED_TAGS: basicTags,
     ALLOWED_ATTR: ["href", "title", "start", "class", "data-mx-spoiler"],
     ALLOWED_URI_REGEXP: /^https?:\/\//i,
     ADD_FORBID_CONTENTS: ["mx-reply"],

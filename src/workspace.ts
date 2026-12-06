@@ -15,6 +15,8 @@ const paths = {
   envelope: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  collapse: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16m7-11-3 3 3 3"/>',
+  expand: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16m4-11 3 3-3 3"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   send: '<path d="m3 11 17-7-7 17-2.5-7.5L3 11Zm7.5 2.5L20 4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -73,6 +75,7 @@ export function renderWorkspaceTemplate(): string {
         <h1 id="section-title">${t("sidebar.chatsTitle")}</h1>
       </div>
       <div class="sidebar-actions">
+        <button id="sidebar-collapse" class="icon-button" type="button" data-i18n-aria-label="sidebar.collapse" data-i18n-title="sidebar.collapse" aria-label="${t("sidebar.collapse")}" title="${t("sidebar.collapse")}">${icon("collapse")}</button>
         <button id="open-search" class="icon-button" type="button" data-i18n-aria-label="sidebar.views.search" data-i18n-title="sidebar.views.search" aria-label="${t("sidebar.views.search")}" title="${t("sidebar.views.search")}" aria-pressed="false">${icon("search")}</button>
         <button id="compose-room" class="icon-button accent-outline" type="button" data-i18n-aria-label="chat.openConversation" data-i18n-title="chat.openConversation" aria-label="${t("chat.openConversation")}" title="${t("chat.openConversation")}">${icon("add")}</button>
       </div>
@@ -131,6 +134,7 @@ export function renderWorkspaceTemplate(): string {
         <button id="sidebar-empty-action" type="button" hidden></button>
       </div>
     </div>
+    <button id="update-pill" type="button" hidden></button>
     <footer class="account-footer">
       <span id="account-avatar" class="avatar" aria-hidden="true"></span>
       <div>
@@ -143,8 +147,10 @@ export function renderWorkspaceTemplate(): string {
         <button id="open-settings" class="icon-button" type="button" data-i18n-aria-label="commands.openSettingsAria" data-i18n-title="commands.openSettingsAria" aria-label="${t("commands.openSettingsAria")}" title="${t("commands.openSettingsAria")}" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
       </div>
     </footer>
+    <div id="sidebar-resize" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-aria-label="sidebar.resize" data-i18n-title="sidebar.resize" aria-label="${t("sidebar.resize")}" title="${t("sidebar.resize")}"></div>
   </aside>
   <section class="conversation">
+    <button id="sidebar-expand" class="icon-button" type="button" data-i18n-aria-label="sidebar.expand" data-i18n-title="sidebar.expand" aria-label="${t("sidebar.expand")}" title="${t("sidebar.expand")}">${icon("expand")}</button>
     <div id="expired-session" class="history-bar" hidden>
       <span data-i18n="sidebar.sessionExpired">${t("sidebar.sessionExpired")}</span>
       <button type="button" data-i18n="sidebar.relogin">${t("sidebar.relogin")}</button>
@@ -161,11 +167,12 @@ export function renderWorkspaceTemplate(): string {
     </div>
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
-      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span></div></div>
+      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="bot-silence" class="bot-silence" role="status" hidden></span></div></div>
       <div id="trust-head-slot" class="trust-head-slot"></div>
       <button id="start-audio-call" class="icon-button" type="button" data-i18n-aria-label="chat.startAudioCall" data-i18n-title="chat.startAudioCall" aria-label="${t("chat.startAudioCall")}" title="${t("chat.startAudioCall")}" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" data-i18n-aria-label="chat.startVideoCall" data-i18n-title="chat.startVideoCall" aria-label="${t("chat.startVideoCall")}" title="${t("chat.startVideoCall")}" hidden>${icon("video")}</button>
       <button id="join-group-call" type="button" data-i18n="calls.joinGroup" hidden>${t("calls.joinGroup")}</button>
+      <button id="toggle-threads" class="icon-button" type="button" data-i18n-aria-label="panels.threadsOpen" data-i18n-title="panels.threadsOpen" aria-label="${t("panels.threadsOpen")}" title="${t("panels.threadsOpen")}" aria-expanded="false" aria-controls="threads-panel" hidden><span data-icon="thread" aria-hidden="true"></span></button>
       <button id="toggle-ai-panel" class="icon-button" type="button" data-i18n-aria-label="assistant.openPanel" data-i18n-title="assistant.openPanel" aria-label="${t("assistant.openPanel")}" title="${t("assistant.openPanel")}" aria-expanded="false" aria-controls="ai-panel" hidden>${icon("ai")}</button>
       <button id="toggle-members" class="icon-button" type="button" data-i18n-aria-label="chat.membersInfoBtn" data-i18n-title="chat.membersInfoBtn" aria-label="${t("chat.membersInfoBtn")}" title="${t("chat.membersInfoBtn")}" aria-expanded="false">${icon("group")}</button>
       <button id="join" class="primary" data-i18n="chat.join" hidden>${t("chat.join")}</button>
@@ -176,6 +183,7 @@ export function renderWorkspaceTemplate(): string {
           <button data-close-room-actions id="summarize-room" type="button" data-i18n-aria-label="chat.summarizeRoom" data-i18n-title="chat.summarizeRoomTitle" aria-label="${t("chat.summarizeRoom")}" title="${t("chat.summarizeRoomTitle")}" hidden data-i18n="chat.summarizeRoom">${t("chat.summarizeRoom")}</button>
           <button data-close-room-actions id="toggle-scratchpad" type="button" data-i18n-aria-label="chat.sharedNotesBtn" data-i18n-title="chat.sharedNotesBtn" aria-label="${t("chat.sharedNotesBtn")}" title="${t("chat.sharedNotesBtn")}" aria-expanded="false" hidden data-i18n="chat.sharedNotesBtn">${t("chat.sharedNotesBtn")}</button>
           <button data-close-room-actions id="toggle-media" type="button" data-i18n-aria-label="chat.sharedMediaBtn" data-i18n-title="chat.sharedMediaBtn" aria-label="${t("chat.sharedMediaBtn")}" title="${t("chat.sharedMediaBtn")}" aria-expanded="false" data-i18n="chat.sharedMediaBtn">${t("chat.sharedMediaBtn")}</button>
+          <button data-close-room-actions id="open-stats" type="button" data-i18n="stats.open">${t("stats.open")}</button>
           <button id="favorite" hidden>${t("chat.addFavorite")}</button>
           <button id="pin-room" hidden>${t("chat.pinChat")}</button>
           <button id="archive-room" hidden>${t("chat.archive")}</button>
@@ -343,6 +351,7 @@ export function renderWorkspaceTemplate(): string {
       </div>
       <div id="slash-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.slashMenuAria" aria-label="${t("composer.slashMenuAria")}" hidden></div>
       <div id="mention-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.mentionMenuAria" aria-label="${t("composer.mentionMenuAria")}" hidden></div>
+      <div id="composer-extra" class="composer-extra">
       <div id="format-bar" class="format-bar" role="toolbar" data-i18n-aria-label="composer.format.toolbar" aria-label="${t("composer.format.toolbar")}">
         <button type="button" class="format-button" data-format="bold" tabindex="0" aria-keyshortcuts="Control+b" data-i18n-aria-label="composer.format.bold" data-i18n-title="composer.format.bold" aria-label="${t("composer.format.bold")}" title="${t("composer.format.bold")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zm0 7h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button>
         <button type="button" class="format-button" data-format="italic" tabindex="-1" aria-keyshortcuts="Control+i" data-i18n-aria-label="composer.format.italic" data-i18n-title="composer.format.italic" aria-label="${t("composer.format.italic")}" title="${t("composer.format.italic")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5h8M6 19h8M14 5l-4 14"/></svg></button>
@@ -355,35 +364,7 @@ export function renderWorkspaceTemplate(): string {
         <button type="button" class="format-button" data-format="quote" tabindex="-1" data-i18n-aria-label="composer.format.quote" data-i18n-title="composer.format.quote" aria-label="${t("composer.format.quote")}" title="${t("composer.format.quote")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6v12M9 8h10M9 12h10M9 16h6"/></svg></button>
         <button type="button" class="format-button" data-format="link" tabindex="-1" data-i18n-aria-label="composer.format.link" data-i18n-title="composer.format.link" aria-label="${t("composer.format.link")}" title="${t("composer.format.link")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
       </div>
-      <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
-      <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="2" maxlength="1000000"></textarea>
-      <div id="preview" class="message-body" hidden></div>
-      <label id="file-caption-label" hidden><span data-i18n="composer.captionLabel">${t("composer.captionLabel")}</span>
-        <input id="file-caption" type="text" maxlength="640">
-      </label>
-      <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
-      <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
-      <p id="attachment-queue-status" role="status"></p>
-      <div id="voice-recorder-bar" class="voice-bar" data-state="recording" role="group" data-i18n-aria-label="voice.barAria" aria-label="${t("voice.barAria")}" hidden>
-        <button type="button" id="voice-cancel" class="icon-button voice-discard" data-i18n-aria-label="voice.discard" data-i18n-title="voice.discard" aria-label="${t("voice.discard")}" title="${t("voice.discard")}" data-icon="trash"></button>
-        <div class="voice-live">
-          <span class="voice-rec-dot" aria-hidden="true"></span>
-          <span id="voice-timer" class="voice-timer" role="timer" aria-live="off">0:00</span>
-          <div id="voice-live-wave" class="voice-wave live" aria-hidden="true"></div>
-        </div>
-        <div id="voice-review" class="voice-review" hidden></div>
-        <audio id="voice-preview" hidden></audio>
-        <button type="button" id="voice-pause" class="icon-button" data-i18n-aria-label="voice.pause" aria-label="${t("voice.pause")}" title="${t("voice.pause")}"></button>
-        <button type="button" id="voice-stop" class="icon-button" data-i18n-aria-label="voice.preview" data-i18n-title="voice.preview" aria-label="${t("voice.preview")}" title="${t("voice.preview")}"></button>
-        <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
-      </div>
-      <div id="outbox-bar" class="pinned-bar" hidden></div>
-      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
-      <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
-      <div class="actions">
-        <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
-        <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
-        <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">${icon("smile")}</button>
+          <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
         <details id="composer-options" class="composer-options">
           <summary class="icon-button" data-i18n-aria-label="composer.moreOptions" data-i18n-title="composer.moreOptions" aria-label="${t("composer.moreOptions")}" title="${t("composer.moreOptions")}">${icon("more")}</summary>
           <div class="room-action-list">
@@ -409,13 +390,45 @@ export function renderWorkspaceTemplate(): string {
             <button type="button" id="preview-button" class="menu-row" data-icon="eye" aria-expanded="false" data-i18n="composer.preview">${t("composer.preview")}</button>
           </div>
         </details>
+      </div>
+      <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
+      <div class="composer-row">
+        <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
+        <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="1" maxlength="1000000"></textarea>
+        <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">${icon("smile")}</button>
+        <button type="button" id="composer-expand" class="icon-button" aria-expanded="false" aria-controls="composer-extra" data-i18n-aria-label="composer.expand" data-i18n-title="composer.expand" aria-label="${t("composer.expand")}" title="${t("composer.expand")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 18 5-12 5 12M4.8 14h6.4"/><path d="M21 12.5v5.5m0-2.7c0-1.6-1.2-2.8-2.8-2.8s-2.7 1.2-2.7 2.8 1.1 2.7 2.7 2.7 2.8-1.1 2.8-2.7Z"/></svg></button>
+        <button id="send" class="send-outline" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">${t("composer.send")}</span> ${icon("send")}</button>
+      </div>
+      <div id="preview" class="message-body" hidden></div>
+      <label id="file-caption-label" hidden><span data-i18n="composer.captionLabel">${t("composer.captionLabel")}</span>
+        <input id="file-caption" type="text" maxlength="640">
+      </label>
+      <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
+      <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
+      <p id="attachment-queue-status" role="status"></p>
+      <div id="voice-recorder-bar" class="voice-bar" data-state="recording" role="group" data-i18n-aria-label="voice.barAria" aria-label="${t("voice.barAria")}" hidden>
+        <button type="button" id="voice-cancel" class="icon-button voice-discard" data-i18n-aria-label="voice.discard" data-i18n-title="voice.discard" aria-label="${t("voice.discard")}" title="${t("voice.discard")}" data-icon="trash"></button>
+        <div class="voice-live">
+          <span class="voice-rec-dot" aria-hidden="true"></span>
+          <span id="voice-timer" class="voice-timer" role="timer" aria-live="off">0:00</span>
+          <div id="voice-live-wave" class="voice-wave live" aria-hidden="true"></div>
+        </div>
+        <div id="voice-review" class="voice-review" hidden></div>
+        <audio id="voice-preview" hidden></audio>
+        <button type="button" id="voice-pause" class="icon-button" data-i18n-aria-label="voice.pause" aria-label="${t("voice.pause")}" title="${t("voice.pause")}"></button>
+        <button type="button" id="voice-stop" class="icon-button" data-i18n-aria-label="voice.preview" data-i18n-title="voice.preview" aria-label="${t("voice.preview")}" title="${t("voice.preview")}"></button>
+        <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
+      </div>
+      <div id="outbox-bar" class="pinned-bar" hidden></div>
+      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
+      <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
+      <div class="actions">
         <button id="composer-timer-state" type="button" class="composer-state" data-i18n-aria-label="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" hidden></button>
         <button type="button" id="send-attachments" data-i18n="composer.sendPendingFiles" hidden>${t("composer.sendPendingFiles")}</button>
         <button type="button" id="send-split" data-i18n="composer.splitSend" hidden>${t("composer.splitSend")}</button>
         <button type="button" id="send-file" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
         <button type="button" id="retry" data-i18n="common.retry" hidden>${t("common.retry")}</button>
         <span id="draft-length" class="draft-length" hidden></span>
-        <button id="send" class="send-outline" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">${t("composer.send")}</span> ${icon("send")}</button>
       </div>
     </form>
     <div id="send-status" role="status"></div>
@@ -444,7 +457,7 @@ export function renderWorkspaceTemplate(): string {
     <aside id="scratchpad-panel" class="side-panel" data-i18n-aria-label="panels.scratchpadAria" aria-label="${t("panels.scratchpadAria")}" hidden>
       <header class="dialog-head"><h3 data-i18n="panels.scratchpadHeading">${t("panels.scratchpadHeading")}</h3><button id="close-scratchpad" type="button" class="icon-button" data-i18n-aria-label="panels.closeScratchpad" aria-label="${t("panels.closeScratchpad")}">${icon("close")}</button></header>
       <p id="scratchpad-meta" class="setting-hint">${t("panels.scratchpadDefaultMeta")}</p>
-      <form id="scratchpad-form" class="dialog-form" style="flex:1">
+      <form id="scratchpad-form" class="dialog-form">
         <label><span data-i18n="panels.scratchpadTitleLabel">${t("panels.scratchpadTitleLabel")}</span><input id="scratchpad-title" maxlength="120" value="${t("common.notesDefaultTitle")}"></label>
         <textarea id="scratchpad-body" class="scratchpad-textarea" data-i18n-placeholder="panels.scratchpadBodyPlaceholder" placeholder="${t("panels.scratchpadBodyPlaceholder")}" maxlength="28000"></textarea>
         <button class="primary" data-i18n="panels.scratchpadSave">${t("panels.scratchpadSave")}</button>
@@ -460,16 +473,23 @@ export function renderWorkspaceTemplate(): string {
       </div>
       <div id="media-list" class="member-list"></div>
     </aside>
-    <aside id="thread-panel" class="side-panel" data-i18n-aria-label="panels.threadAria" aria-label="${t("panels.threadAria")}" hidden>
-      <header class="dialog-head"><h3 data-i18n="panels.threadHeading">${t("panels.threadHeading")}</h3><button id="close-thread" type="button" class="icon-button" data-i18n-aria-label="panels.closeThread" aria-label="${t("panels.closeThread")}">${icon("close")}</button></header>
-      <button id="thread-load-older" type="button" data-i18n="panels.threadLoadOlder">${t("panels.threadLoadOlder")}</button>
-      <div id="thread-messages" class="thread-messages"></div>
-      <form id="thread-form" class="thread-form">
-        <label class="sr-only" for="thread-draft" data-i18n="panels.threadReplyLabel">${t("panels.threadReplyLabel")}</label>
-        <input id="thread-draft" data-i18n-placeholder="panels.threadPlaceholder" placeholder="${t("panels.threadPlaceholder")}" maxlength="16000" required>
-        <button class="primary" data-i18n="common.send">${t("common.send")}</button>
-      </form>
+    <aside id="threads-panel" class="side-panel" data-i18n-aria-label="panels.threadsTitle" aria-label="${t("panels.threadsTitle")}" hidden>
+      <header class="dialog-head"><h3 data-i18n="panels.threadsTitle">${t("panels.threadsTitle")}</h3><button id="close-threads" type="button" class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></header>
+      <ul id="threads-list" class="threads-list"></ul>
     </aside>
+    <section id="thread-panel" class="thread-view" data-i18n-aria-label="panels.threadAria" aria-label="${t("panels.threadAria")}" hidden>
+      <header class="chat-head thread-head">
+        <button id="close-thread" type="button" class="icon-button" data-i18n-aria-label="panels.closeThread" data-i18n-title="panels.closeThread" aria-label="${t("panels.closeThread")}" title="${t("panels.closeThread")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></button>
+        <div class="chat-heading"><h2 id="thread-title"></h2><div class="chat-subtitle"><span id="thread-info"></span></div></div>
+      </header>
+      <div class="history-bar"><button id="thread-load-older" type="button" data-i18n="panels.threadLoadOlder">${t("panels.threadLoadOlder")}</button></div>
+      <div id="thread-messages" class="thread-messages" role="region" data-i18n-aria-label="chat.messagesRegion" aria-label="${t("chat.messagesRegion")}" tabindex="0"></div>
+      <form id="thread-form" class="thread-composer">
+        <label class="sr-only" for="thread-draft" data-i18n="panels.threadReplyLabel">${t("panels.threadReplyLabel")}</label>
+        <textarea id="thread-draft" data-i18n-placeholder="panels.threadPlaceholder" placeholder="${t("panels.threadPlaceholder")}" rows="1" maxlength="16000" required></textarea>
+        <button type="submit" class="send-outline"><span data-i18n="composer.send">${t("composer.send")}</span> ${icon("send")}</button>
+      </form>
+    </section>
     <aside id="ai-panel" class="side-panel ai-panel" data-i18n-aria-label="assistant.panelAria" aria-label="${t("assistant.panelAria")}" hidden>
       <header class="dialog-head"><h3 data-i18n="assistant.panelTitle">${t("assistant.panelTitle")}</h3><button id="close-ai-panel" type="button" class="icon-button" data-i18n-aria-label="assistant.closePanel" aria-label="${t("assistant.closePanel")}">${icon("close")}</button></header>
       <div class="ai-panel-settings">
@@ -551,18 +571,18 @@ export function renderWorkspaceTemplate(): string {
   <dialog id="llm-settings-dialog" aria-labelledby="llm-settings-title">
     <header class="dialog-head"><h2 id="llm-settings-title" data-i18n="ai.settingsTitle">${t("ai.settingsTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
     <p class="setting-hint" data-i18n="ai.presetIntro">${t("ai.presetIntro")}</p>
-    <div id="llm-presets" class="preset-list" style="margin-bottom:.75rem"></div>
+    <div id="llm-presets" class="preset-list"></div>
     <ul id="llm-profile-list" class="snippet-list"></ul>
     <form id="llm-profile-form" class="dialog-form">
       <input id="llm-id" type="hidden">
       <label><span data-i18n="ai.profileName">${t("ai.profileName")}</span><input id="llm-name" required maxlength="80" data-i18n-placeholder="ai.profileNamePlaceholder" placeholder="${t("ai.profileNamePlaceholder")}"></label>
       <label><span data-i18n="ai.endpointUrl">${t("ai.endpointUrl")}</span><input id="llm-url" type="url" required data-i18n-placeholder="ai.endpointUrlPlaceholder" placeholder="${t("ai.endpointUrlPlaceholder")}"></label>
       <div class="accent-picker-row">
-        <label style="flex:1"><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
+        <label><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
         <button id="llm-clear-key" type="button" data-i18n="ai.clearKey" hidden>${t("ai.clearKey")}</button>
       </div>
       <div class="accent-picker-row">
-        <label style="flex:1"><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
+        <label><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
         <button id="llm-fetch-models" type="button" data-i18n="ai.fetchModels">${t("ai.fetchModels")}</button>
       </div>
       <select id="llm-model-select" data-i18n-aria-label="ai.loadedModelsAria" aria-label="${t("ai.loadedModelsAria")}" hidden></select>
@@ -647,7 +667,7 @@ export function renderWorkspaceTemplate(): string {
       <button id="attachment-zoom-reset" type="button">100%</button>
       <button id="attachment-zoom-in" type="button" data-i18n-aria-label="panels.attachmentZoomIn" aria-label="${t("panels.attachmentZoomIn")}">+</button>
     </div>
-    <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><pre id="attachment-text"></pre>
+    <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><div id="attachment-pdf" tabindex="0" data-i18n-aria-label="pdf.aria" aria-label="${t("pdf.aria")}" hidden></div><pre id="attachment-text"></pre>
     <button id="attachment-original" class="primary" data-i18n="panels.attachmentOpenOriginal" hidden>${t("panels.attachmentOpenOriginal")}</button>
     <button id="attachment-ocr" type="button" data-i18n="extensions.ocrStart" hidden>${t("extensions.ocrStart")}</button>
     <button id="attachment-copy" data-i18n="common.copy" hidden>${t("common.copy")}</button><button id="attachment-download" class="primary" data-i18n="panels.attachmentDownload" hidden>${t("panels.attachmentDownload")}</button>

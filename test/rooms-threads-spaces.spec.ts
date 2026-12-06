@@ -306,8 +306,12 @@ test("Spaces filter, mentions autocomplete, member roles/kick, pins, forwarding,
     await expect(page.locator("#person-id")).toHaveText(bob);
     await expect(page.locator("#person-crumb-name")).toContainText("Bob");
     await expect(page.locator("#person-ignore")).toHaveText("Person ignorieren");
+    // Marking a bot is local and shows up in the member list.
+    await page.locator("#person-bot").check();
+    await expect(page.locator("#person-bot-options")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator("#person-page")).toBeHidden();
+    await expect(bobRow.locator(".bot-badge")).toHaveText("BOT");
     await bobRow.getByRole("button", { name: "Zum Mod" }).click();
     await expect.poll(() => powerLevelUpdates.at(-1)?.users?.[bob]).toBe(50);
     await bobRow.getByRole("button", { name: "Entfernen" }).click();
@@ -324,6 +328,28 @@ test("Spaces filter, mentions autocomplete, member roles/kick, pins, forwarding,
     await expect.poll(() => threadPayloads.length).toBe(1);
     expect(threadPayloads[0]).toEqual({ room: roomA, rootId: "$msg1", body: "Zweite Thread-Antwort" });
     await expect(page.locator("#thread-messages")).toContainText("Zweite Thread-Antwort");
+    // The thread is a view of its own: back returns to the room timeline.
+    await expect(page.locator("#thread-title")).toContainText("Erster Thread-Start");
+    await page.locator("#close-thread").click();
+    await expect(page.locator("#thread-panel")).toBeHidden();
+    await expect(page.locator("#timeline")).toBeVisible();
+
+    // The thread overview lists the room's threads and jumps into one.
+    await page.locator("#toggle-threads").click();
+    await expect(page.locator("#threads-list")).toContainText("Erster Thread-Start");
+    await page.locator("#threads-list .thread-summary").first().click();
+    await expect(page.locator("#thread-panel")).toBeVisible();
+    await expect(page.locator("#threads-panel")).toBeHidden();
+    await page.locator("#close-thread").click();
+
+    // 7. Search finds thread replies, and the hit opens the thread.
+    await page.locator("#open-search").click();
+    await page.locator("#filter").fill("Erste Thread-Antwort");
+    await page.locator("#history-search-results .search-result", { hasText: "Erste Thread-Antwort" }).first().click();
+    await expect(page.locator("#thread-panel")).toBeVisible();
+    await expect(page.locator("#thread-messages")).toContainText("Erste Thread-Antwort");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#thread-panel")).toBeHidden();
   } finally {
     await desktop.close().catch(() => {});
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -2,6 +2,7 @@ import type { Conversation } from "./connector";
 import { t } from "./i18n";
 import type { Platform } from "./platform";
 import type { NotificationMode, Preferences } from "./preferences";
+import { playSound } from "./sounds";
 
 export const notificationProfiles = {
   all: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: false },
@@ -10,7 +11,14 @@ export const notificationProfiles = {
   quiet: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: true },
 } as const satisfies Record<string, Pick<Preferences, "desktopNotifications" | "notificationSound" | "quietHoursEnabled">>;
 
-export type RoomNotificationRule = { mode?: NotificationMode; mutedUntil?: number };
+export type RoomNotificationRule = {
+  mode?: NotificationMode;
+  mutedUntil?: number;
+  /** No sound for this room, popups stay. */
+  silent?: boolean;
+  /** Mentions get through even while the room is muted or off. */
+  allowMentions?: boolean;
+};
 
 export function roomNotificationMode(globalMode: NotificationMode, rule?: RoomNotificationRule, now = Date.now()): NotificationMode {
   if ((rule?.mutedUntil ?? 0) > now) return "off";
@@ -33,32 +41,11 @@ export function isWithinQuietHours(nowMinutes: number, start: string, end: strin
 }
 
 export function playNotificationChime(volume = 1) {
-  if (volume <= 0) return;
-  try {
-    const AudioCtx = globalThis.AudioContext || (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const playNote = (freq: number, offset: number, duration: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + offset);
-      gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.linearRampToValueAtTime(0.08 * volume, now + offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + duration + 0.02);
-    };
-    playNote(784, 0, 0.14);
-    playNote(1046.5, 0.09, 0.2);
-    setTimeout(() => void ctx.close().catch(() => {}), 500);
-  } catch {
-    // Web Audio may be disabled or unavailable in headless runs.
-  }
+  void playSound("chime", volume).catch(() => {});
 }
+
+export type NotifyStyle = "off" | "badge" | "popup" | "sound" | "preview";
+export const notifyStyles: NotifyStyle[] = ["off", "badge", "popup", "sound", "preview"];
 
 export class NotificationTracker {
   private readonly seenIncoming = new Set<string>();
@@ -75,13 +62,17 @@ export class NotificationTracker {
     now = new Date(),
     rules: Readonly<Record<string, RoomNotificationRule>> = {},
     locked = false,
+    quietSender: (sender: string, roomId: string) => boolean = () => false,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
     const modeFor = (roomId: string) => muted.has(roomId) ? "off" :
       roomNotificationMode(prefs.desktopNotifications, rules[roomId], now.getTime());
-    const unreadTotal = roomList.reduce((sum, room) =>
-      sum + (muted.has(room.id) || (rules[room.id]?.mutedUntil ?? 0) > now.getTime() ? 0 : room.unread), 0);
+    // A message style of "off" keeps ordinary messages out of the badge; rooms with a mention still count.
+    const counts = (room: Conversation) => prefs.messageStyle !== "off" ||
+      (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight));
+    const unreadTotal = roomList.reduce((sum, room) => sum +
+      (muted.has(room.id) || (rules[room.id]?.mutedUntil ?? 0) > now.getTime() || !room.unread || !counts(room) ? 0 : room.unread), 0);
     if (unreadTotal !== this.lastBadge) {
       this.lastBadge = unreadTotal;
       void platform.setBadge?.(unreadTotal);
@@ -99,24 +90,29 @@ export class NotificationTracker {
     let chimed = false;
     for (const room of roomList) {
       const mode = modeFor(room.id);
+      const rule = rules[room.id];
       for (const message of room.messages) {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
-        if (locked || mode === "off" || quiet || document.hasFocus() || room.invited ||
-            accounts.has(message.sender) || message.missingKeys ||
-            message.notify === false) continue;
-        if (mode === "mentions") {
-          const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
-            shortAccounts.some((short) => message.body.includes(short));
-          if (!mentioned) continue;
-        }
-        const preview = prefs.notificationPreview === false
+        if (locked || document.hasFocus() || room.invited || accounts.has(message.sender) ||
+            message.missingKeys || message.notify === false) continue;
+        const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
+          shortAccounts.some((short) => message.body.includes(short));
+        if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
+        // Per-sender policy (bots): muted unless the owner is mentioned directly.
+        if (!mentioned && quietSender(message.sender, room.id)) continue;
+        const effective = mode === "off" && mentioned && rule?.allowMentions ? "mentions" : mode;
+        if (effective === "off" || (effective === "mentions" && !mentioned)) continue;
+        const style = mentioned ? prefs.mentionStyle : prefs.messageStyle;
+        if (style === "off" || style === "badge") continue;
+        const preview = style !== "preview" || prefs.notificationPreview === false
           ? t("notifications.newMessage")
           : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || t("notifications.newMessage");
-        if (prefs.notificationSound && !chimed) {
+        if (style !== "popup" && prefs.notificationSound && !rule?.silent && !chimed) {
           chimed = true;
-          playNotificationChime(prefs.notificationVolume / 100);
+          const choice = prefs.sounds[mentioned ? "mention" : "message"];
+          void playSound(choice.sound, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
         }
         void platform.notify?.(room.name, preview, room.id);
       }

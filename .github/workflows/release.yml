@@ -70,6 +70,8 @@ jobs:
           if (-not (Test-Path $notes)) { throw "Missing release notes $notes" }
           Copy-Item release/update-public.pem .local/release/koalachat-update-public.pem
           gh release create $env:TAG --prerelease --verify-tag --title "KoalaChat $($env:TAG.TrimStart('v')) Alpha" --notes-file $notes `
+            .local/release/KoalaChat-Setup-x64.exe `
+            .local/release/KoalaChat-Setup-x64.exe.sha256 `
             .local/release/KoalaChat-win32-x64.zip `
             .local/release/KoalaChat-win32-x64.zip.sha256 `
             .local/release/latest-manifest.json `

@@ -82,6 +82,34 @@ let cachedDateTimeFmt: Intl.DateTimeFormat | undefined;
 let cachedPluralRules: Intl.PluralRules | undefined;
 let cachedCollator: Intl.Collator | undefined;
 
+export type TimeFormat = "system" | "24h" | "12h";
+export type DateFormat = "system" | "dmy" | "mdy" | "iso";
+let timeFormat: TimeFormat = "system";
+let dateFormat: DateFormat = "system";
+
+/** The owner's clock and date notation; returns true when it changed and views need a new render. */
+export function setDateTimeFormats(time: TimeFormat, date: DateFormat): boolean {
+  if (time === timeFormat && date === dateFormat) return false;
+  timeFormat = time;
+  dateFormat = date;
+  resetFormatters();
+  return true;
+}
+
+const clockOptions = (): Intl.DateTimeFormatOptions => ({
+  hour: "2-digit", minute: "2-digit",
+  ...(timeFormat === "system" ? {} : { hourCycle: timeFormat === "24h" ? "h23" : "h12" }),
+});
+
+function numericDate(value: number | Date, year: boolean): string {
+  const date = new Date(value);
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  if (dateFormat === "iso") return (year ? `${date.getFullYear()}-` : "") + `${month}-${day}`;
+  if (dateFormat === "mdy") return `${month}/${day}` + (year ? `/${date.getFullYear()}` : "");
+  return `${day}.${month}.` + (year ? String(date.getFullYear()) : "");
+}
+
 function resetFormatters() {
   cachedClockFmt = undefined;
   cachedShortDayFmt = undefined;
@@ -195,6 +223,12 @@ function interpolate(template: string, params?: TranslationParams): string {
     Object.hasOwn(params, name) ? String(params[name]) : full);
 }
 
+/** True for a message that is a fixed catalog string, so it cannot contain names or content. */
+export function isCatalogText(message: string): boolean {
+  for (const value of catalogs.get(currentLocale)?.flat.values() ?? []) if (value === message) return true;
+  return false;
+}
+
 function lookupRaw(key: string): string | undefined {
   return catalogs.get(currentLocale)?.flat.get(key) ??
     catalogs.get(secondaryFallbackLocale)?.flat.get(key) ??
@@ -238,16 +272,20 @@ export function translateDom(root: ParentNode = document) {
 }
 
 export function formatClock(value: number | Date): string {
-  cachedClockFmt ??= new Intl.DateTimeFormat(currentLocale, { hour: "2-digit", minute: "2-digit" });
+  cachedClockFmt ??= new Intl.DateTimeFormat(currentLocale, clockOptions());
   return cachedClockFmt.format(value);
 }
 
 export function formatShortDay(value: number | Date): string {
+  if (dateFormat !== "system") return numericDate(value, false);
   cachedShortDayFmt ??= new Intl.DateTimeFormat(currentLocale, { day: "2-digit", month: "2-digit" });
   return cachedShortDayFmt.format(value);
 }
 
 export function formatLongDay(value: number | Date): string {
+  if (dateFormat !== "system") {
+    return `${new Intl.DateTimeFormat(currentLocale, { weekday: "short" }).format(value)} ${numericDate(value, true)}`;
+  }
   cachedLongDayFmt ??= new Intl.DateTimeFormat(currentLocale, {
     weekday: "short", day: "numeric", month: "long", year: "numeric",
   });
@@ -256,7 +294,9 @@ export function formatLongDay(value: number | Date): string {
 
 export function formatDateTime(value: number | Date, opts?: Intl.DateTimeFormatOptions): string {
   if (opts) return new Intl.DateTimeFormat(currentLocale, opts).format(value);
-  cachedDateTimeFmt ??= new Intl.DateTimeFormat(currentLocale, { dateStyle: "short", timeStyle: "short" });
+  if (dateFormat !== "system") return `${numericDate(value, true)} ${formatClock(value)}`;
+  cachedDateTimeFmt ??= new Intl.DateTimeFormat(currentLocale, timeFormat === "system"
+    ? { dateStyle: "short", timeStyle: "short" } : { year: "2-digit", month: "2-digit", day: "2-digit", ...clockOptions() });
   return cachedDateTimeFmt.format(value);
 }
 

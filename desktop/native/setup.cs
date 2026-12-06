@@ -1,0 +1,339 @@
+// One-file installer and uninstaller for KoalaChat on Windows, built with the C# compiler that ships
+// with Windows. Compiled with the release archive as "payload.zip" it is KoalaChat-Setup-x64.exe;
+// without it, it is the small Uninstall-KoalaChat.exe inside the package.
+// Per user, no administrator rights. Profile data in %APPDATA%\koalachat is never touched.
+//
+//   /silent        no windows, exit code only
+//   /dir=<path>    install or remove somewhere else
+//   /noshortcuts   no shortcuts, no entry under "Installed apps" (used by the package check)
+//   /uninstall     remove KoalaChat
+//
+// Started by the app itself (through a copy of the uninstaller) after it verified a downloaded release:
+//   /update /payload=<zip> /dir=<path> /version=<X.Y.Z>
+//                  wait for the app to quit, replace the program folder, start it again
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+static class Setup
+{
+    const string Name = "KoalaChat";
+    const string Binary = "KoalaChat.exe";
+    const string Uninstaller = "Uninstall-KoalaChat.exe";
+    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KoalaChat";
+    static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
+
+    static string Text(string de, string en) { return German ? de : en; }
+
+    static string DefaultDirectory
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name); }
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        bool silent = false, shortcuts = true, uninstall = false, relocated = false, update = false;
+        string target = null, payload = null, version = null;
+        foreach (string arg in args)
+        {
+            if (arg.Equals("/silent", StringComparison.OrdinalIgnoreCase)) silent = true;
+            else if (arg.Equals("/noshortcuts", StringComparison.OrdinalIgnoreCase)) shortcuts = false;
+            else if (arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)) uninstall = true;
+            else if (arg.Equals("/relocated", StringComparison.OrdinalIgnoreCase)) relocated = true;
+            else if (arg.Equals("/update", StringComparison.OrdinalIgnoreCase)) update = true;
+            else if (arg.StartsWith("/payload=", StringComparison.OrdinalIgnoreCase)) payload = Path.GetFullPath(arg.Substring(9).Trim('"'));
+            else if (arg.StartsWith("/version=", StringComparison.OrdinalIgnoreCase)) version = arg.Substring(9).Trim('"');
+            else if (arg.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase)) target = Path.GetFullPath(arg.Substring(5).Trim('"'));
+        }
+        Application.EnableVisualStyles();
+        try
+        {
+            if (update) return Update(target, payload, version, silent, shortcuts);
+            bool hasPayload = Assembly.GetExecutingAssembly().GetManifestResourceInfo("payload.zip") != null;
+            if (uninstall || !hasPayload)
+            {
+                if (target == null) target = relocated ? DefaultDirectory : AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+                return Remove(target, silent, shortcuts, relocated);
+            }
+            target = target ?? DefaultDirectory;
+            if (!WaitUntilClosed(target, silent)) return 2;
+            if (silent) Install(Bundled(), target, shortcuts, null);
+            else
+            {
+                ShowProgress(Text("KoalaChat wird installiert …", "Installing KoalaChat …"),
+                    delegate (Action<int> progress) { Install(Bundled(), target, shortcuts, progress); });
+                Launch(target);
+            }
+            return 0;
+        }
+        catch (Exception error)
+        {
+            if (!silent) MessageBox.Show(error.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
+
+    static Stream Bundled()
+    {
+        return Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip");
+    }
+
+    static void Launch(string target)
+    {
+        Process.Start(new ProcessStartInfo(Path.Combine(target, Binary)) { WorkingDirectory = target, UseShellExecute = true });
+    }
+
+    // Replaces an existing installation. The profile in %APPDATA% stays as it is, so the account stays
+    // signed in. Shortcuts are left alone; whoever deleted one does not get it back.
+    static int Update(string target, string payload, string version, bool silent, bool shortcuts)
+    {
+        if (target == null || payload == null || !File.Exists(Path.Combine(target, Binary)))
+            throw new InvalidOperationException(Text("Hier ist kein KoalaChat installiert: ", "KoalaChat is not installed here: ") + target);
+        for (int waited = 0; IsRunning(target); waited++)
+        {
+            if (waited >= 240)
+            {
+                if (!silent) MessageBox.Show(Text("KoalaChat läuft noch; das Update wurde nicht installiert.",
+                    "KoalaChat is still running; the update was not installed."), Name);
+                return 2;
+            }
+            Thread.Sleep(250);
+        }
+        try
+        {
+            Work work = delegate (Action<int> progress)
+            {
+                long size = Install(File.OpenRead(payload), target, false, progress);
+                if (shortcuts) Refresh(target, size, version);
+            };
+            if (silent) work(null);
+            else ShowProgress(Text("KoalaChat wird aktualisiert …", "Updating KoalaChat …"), work);
+            File.Delete(payload);
+        }
+        finally
+        {
+            // After a failure the previous version is still in place and comes back.
+            if (!silent && File.Exists(Path.Combine(target, Binary))) Launch(target);
+        }
+        return 0;
+    }
+
+    static void Refresh(string target, long size, string version)
+    {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
+        {
+            if (key == null || !string.Equals(key.GetValue("InstallLocation") as string, target, StringComparison.OrdinalIgnoreCase)) return;
+            if (version != null) key.SetValue("DisplayVersion", version);
+            key.SetValue("EstimatedSize", (int)(size / 1024), RegistryValueKind.DWord);
+        }
+    }
+
+    static bool IsRunning(string target)
+    {
+        foreach (Process process in Process.GetProcessesByName(Name))
+        {
+            try
+            {
+                if (process.MainModule.FileName.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            catch (Exception) { /* A process of another user cannot be this installation. */ }
+        }
+        return false;
+    }
+
+    static bool WaitUntilClosed(string target, bool silent)
+    {
+        while (IsRunning(target))
+        {
+            if (silent || MessageBox.Show(Text("KoalaChat läuft noch. Bitte beende es (auch im Infobereich) und versuche es erneut.",
+                    "KoalaChat is still running. Quit it (also in the tray) and try again."),
+                    Name, MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
+        }
+        return true;
+    }
+
+    delegate void Work(Action<int> progress);
+
+    static void ShowProgress(string caption, Work work)
+    {
+        Exception failure = null;
+        using (Form form = new Form())
+        {
+            form.Text = Name;
+            form.ClientSize = new Size(380, 92);
+            form.FormBorderStyle = FormBorderStyle.FixedDialog;
+            form.MaximizeBox = false;
+            form.MinimizeBox = false;
+            form.ControlBox = false;
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            Label label = new Label { Text = caption, Left = 20, Top = 18, Width = 340 };
+            ProgressBar bar = new ProgressBar { Left = 20, Top = 48, Width = 340, Height = 18, Maximum = 100 };
+            form.Controls.Add(label);
+            form.Controls.Add(bar);
+            form.Shown += delegate
+            {
+                Thread worker = new Thread(delegate ()
+                {
+                    try { work(delegate (int percent) { form.BeginInvoke((Action)delegate { bar.Value = percent; }); }); }
+                    catch (Exception error) { failure = error; }
+                    form.BeginInvoke((Action)form.Close);
+                });
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+            };
+            Application.Run(form);
+        }
+        if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+    }
+
+    // Unpacks next to the target first and swaps directories afterwards, so an interrupted or failed
+    // update leaves the previous version in place.
+    static long Install(Stream source, string target, bool shortcuts, Action<int> progress)
+    {
+        string staging = target + ".staging";
+        string previous = target + ".previous";
+        if (Directory.Exists(previous) && !File.Exists(Path.Combine(target, Binary)))
+        {
+            DeleteDirectory(target);
+            Directory.Move(previous, target);
+        }
+        if (Directory.Exists(target) && !File.Exists(Path.Combine(target, Binary)) && Directory.GetFileSystemEntries(target).Length > 0)
+            throw new InvalidOperationException(Text("Der Zielordner enthält andere Dateien: ", "The target folder holds other files: ") + target);
+        DeleteDirectory(staging);
+        Directory.CreateDirectory(staging);
+        string root = Path.GetFullPath(staging) + "\\";
+        long size = 0;
+        using (Stream payload = source)
+        using (ZipArchive archive = new ZipArchive(payload, ZipArchiveMode.Read))
+        {
+            int done = 0;
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                done++;
+                int slash = entry.FullName.IndexOf('/');
+                string relative = slash < 0 ? "" : entry.FullName.Substring(slash + 1);
+                if (relative.Length == 0) continue;
+                string path = Path.GetFullPath(Path.Combine(staging, relative.Replace('/', '\\')));
+                if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid package entry");
+                if (relative.EndsWith("/")) { Directory.CreateDirectory(path); continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                entry.ExtractToFile(path, true);
+                size += entry.Length;
+                if (progress != null && done % 25 == 0) progress(Math.Min(99, done * 100 / archive.Entries.Count));
+            }
+        }
+        foreach (string required in new[] { Binary, Uninstaller, @"resources\app\dist-main\main.cjs", @"resources\app\extensions\catalog.json" })
+        {
+            if (!File.Exists(Path.Combine(staging, required)))
+            {
+                DeleteDirectory(staging);
+                throw new InvalidOperationException(Text("Paket unvollständig: ", "Incomplete package: ") + required);
+            }
+        }
+        DeleteDirectory(previous);
+        if (Directory.Exists(target)) Directory.Move(target, previous);
+        try { Directory.Move(staging, target); }
+        catch (Exception)
+        {
+            if (Directory.Exists(previous)) Directory.Move(previous, target);
+            throw;
+        }
+        DeleteDirectory(previous);
+        if (shortcuts) Register(target, size);
+        if (progress != null) progress(100);
+        return size;
+    }
+
+    static string[] ShortcutPaths()
+    {
+        return new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Name + ".lnk"),
+        };
+    }
+
+    static void Register(string target, long size)
+    {
+        string binary = Path.Combine(target, Binary);
+        object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        foreach (string path in ShortcutPaths())
+        {
+            object link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { path });
+            Set(link, "TargetPath", binary);
+            Set(link, "WorkingDirectory", target);
+            Set(link, "IconLocation", Path.Combine(target, "KoalaChat.ico"));
+            link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+        }
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
+        {
+            string remove = "\"" + Path.Combine(target, Uninstaller) + "\" /uninstall";
+            key.SetValue("DisplayName", Name);
+            key.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(Assembly.GetExecutingAssembly().Location).ProductVersion ?? "");
+            key.SetValue("Publisher", "KoalaStuff");
+            key.SetValue("DisplayIcon", Path.Combine(target, "KoalaChat.ico"));
+            key.SetValue("InstallLocation", target);
+            key.SetValue("UninstallString", remove);
+            key.SetValue("QuietUninstallString", remove + " /silent");
+            key.SetValue("EstimatedSize", (int)(size / 1024), RegistryValueKind.DWord);
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        }
+    }
+
+    static void Set(object item, string property, string value)
+    {
+        item.GetType().InvokeMember(property, BindingFlags.SetProperty, null, item, new object[] { value });
+    }
+
+    static int Remove(string target, bool silent, bool shortcuts, bool relocated)
+    {
+        if (!File.Exists(Path.Combine(target, Binary)))
+            throw new InvalidOperationException(Text("Hier ist kein KoalaChat installiert: ", "KoalaChat is not installed here: ") + target);
+        // A program cannot delete its own folder: continue from a copy in the temporary directory.
+        string self = Assembly.GetExecutingAssembly().Location;
+        if (!relocated && self.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!silent && MessageBox.Show(Text("KoalaChat entfernen? Dein Profil mit Konto, Schlüsseln und Entwürfen bleibt erhalten.",
+                    "Remove KoalaChat? Your profile with account, keys and drafts is kept."),
+                    Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
+            string copy = Path.Combine(Path.GetTempPath(), "KoalaChat-Uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
+            File.Copy(self, copy);
+            string arguments = "/uninstall /relocated \"/dir=" + target + "\"" + (silent ? " /silent" : "") + (shortcuts ? "" : " /noshortcuts");
+            Process.Start(new ProcessStartInfo(copy, arguments) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            return 0;
+        }
+        if (relocated) Thread.Sleep(700);
+        if (!WaitUntilClosed(target, silent)) return 2;
+        DeleteDirectory(target);
+        if (shortcuts)
+        {
+            foreach (string path in ShortcutPaths()) if (File.Exists(path)) File.Delete(path);
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+            using (RegistryKey run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+            {
+                if (run != null)
+                    foreach (string value in run.GetValueNames())
+                        if ((run.GetValue(value) as string ?? "").IndexOf(target + "\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                            run.DeleteValue(value, false);
+            }
+        }
+        if (!silent) MessageBox.Show(Text("KoalaChat wurde entfernt.", "KoalaChat has been removed."), Name);
+        return 0;
+    }
+
+    static void DeleteDirectory(string path)
+    {
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+    }
+}

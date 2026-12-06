@@ -12,6 +12,8 @@ export type OAuthMetadata = {
   registration_endpoint: string;
   revocation_endpoint?: string;
   account_management_uri?: string;
+  /** The server offers account creation on its sign-in pages (`prompt=create`). */
+  create?: boolean;
 };
 
 export type OAuthSessionInfo = {
@@ -53,6 +55,7 @@ export function parseMetadata(data: unknown): OAuthMetadata {
   if (raw.revocation_endpoint !== undefined) metadata.revocation_endpoint = oauthUrl(raw.revocation_endpoint);
   if (raw.account_management_uri !== undefined) metadata.account_management_uri = oauthUrl(raw.account_management_uri);
   const list = (key: string) => Array.isArray(raw[key]) ? (raw[key] as unknown[]).map(String) : undefined;
+  if (list("prompt_values_supported")?.includes("create")) metadata.create = true;
   if (!list("response_types_supported")?.includes("code")) throw new Error("OAuth server lacks the code flow");
   const pkce = list("code_challenge_methods_supported");
   if (pkce && !pkce.includes("S256")) throw new Error("OAuth server lacks PKCE S256");
@@ -127,7 +130,7 @@ export async function registerClient(metadata: OAuthMetadata, redirectUri: strin
 }
 
 export function authorizationUrl(metadata: OAuthMetadata, options: {
-  clientId: string; redirectUri: string; scope: string; state: string; challenge: string; locale?: string;
+  clientId: string; redirectUri: string; scope: string; state: string; challenge: string; locale?: string; create?: boolean;
 }): string {
   const url = new URL(metadata.authorization_endpoint);
   url.searchParams.set("response_type", "code");
@@ -139,6 +142,7 @@ export function authorizationUrl(metadata: OAuthMetadata, options: {
   url.searchParams.set("code_challenge", options.challenge);
   url.searchParams.set("code_challenge_method", "S256");
   if (options.locale) url.searchParams.set("ui_locales", options.locale);
+  if (options.create) url.searchParams.set("prompt", "create");
   return url.href;
 }
 

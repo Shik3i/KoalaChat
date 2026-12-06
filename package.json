@@ -1,6 +1,6 @@
 {
   "name": "koalachat",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "main": "dist-main/main.cjs",
@@ -35,6 +35,7 @@
     "@types/node": "24.19.4",
     "@types/qrcode": "1.5.6",
     "electron": "45.6.1",
+    "pdfjs-dist": "6.5.438",
     "typescript": "7.0.2",
     "vite": "8.4.1"
   }

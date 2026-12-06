@@ -1,0 +1,158 @@
+import { createHash } from "node:crypto";
+import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { compareSemver, verifySignedUpdateManifest, type TrustedUpdateKeys } from "./updater.cjs";
+
+/**
+ * Finds the newest published release on GitHub and fetches its archive. Nothing from the release is
+ * trusted before the Ed25519 signature of its manifest and the SHA-512 of the archive check out.
+ */
+
+export const releaseFeed = "https://api.github.com/repos/Shik3i/KoalaChat/releases?per_page=10";
+export const releaseDownloads = "https://github.com/Shik3i/KoalaChat/releases/download/";
+export const releasePage = (version: string) => `https://github.com/Shik3i/KoalaChat/releases/tag/v${version}`;
+
+export type UpdateState = {
+  phase: "unsupported" | "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+  current: string;
+  version?: string;
+  percent?: number;
+  /** False where the app cannot replace itself; the release page is offered instead. */
+  canInstall: boolean;
+  failed?: "check" | "download";
+};
+
+type Options = {
+  current: string;
+  keys: TrustedUpdateKeys;
+  directory: string;
+  canInstall: boolean;
+  fetch?: typeof fetch;
+  onState?(state: UpdateState): void;
+};
+
+const manifestName = "latest-manifest.json";
+const headers = { "user-agent": "KoalaChat-Updater" };
+const archiveLimit = 1024 * 1024 * 1024;
+const requestTimeout = 20_000;
+const stallTimeout = 60_000;
+
+export function createAppUpdater(options: Options) {
+  const request: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+  const base = { current: options.current, canInstall: options.canInstall };
+  let state: UpdateState = { ...base, phase: "idle" };
+  let found: { version: string; url: string; sha512: string } | undefined;
+  let archive: string | undefined;
+  let checking: Promise<UpdateState> | undefined;
+  let downloading: Promise<string> | undefined;
+
+  const publish = (next: Omit<UpdateState, "canInstall" | "current">) => {
+    state = { ...base, ...next };
+    options.onState?.(state);
+    return state;
+  };
+
+  const get = async (url: string, signal: AbortSignal, accept: string) => {
+    const response = await request(url, { headers: { ...headers, accept }, signal });
+    if (!response.ok || (response.url && !response.url.startsWith("https:"))) throw new Error(`Update request failed (${response.status})`);
+    return response;
+  };
+
+  async function find() {
+    const releases = await (await get(releaseFeed, AbortSignal.timeout(requestTimeout), "application/vnd.github+json")).json() as unknown;
+    if (!Array.isArray(releases)) throw new Error("Invalid release list");
+    let newest: { version: string; manifest: string } | undefined;
+    for (const release of releases as Array<Record<string, unknown>>) {
+      const version = /^v(\d{1,6}\.\d{1,6}\.\d{1,6})$/u.exec(String(release?.tag_name))?.[1];
+      if (!version || release.draft === true || !Array.isArray(release.assets)) continue;
+      const manifest = (release.assets as Array<Record<string, unknown>>)
+        .find((asset) => asset?.name === manifestName)?.browser_download_url;
+      if (typeof manifest !== "string" || !manifest.startsWith(releaseDownloads)) continue;
+      if (!newest || compareSemver(version, newest.version) > 0) newest = { version, manifest };
+    }
+    if (!newest || compareSemver(newest.version, options.current) <= 0) return;
+    const json = await (await get(newest.manifest, AbortSignal.timeout(requestTimeout), "application/octet-stream")).text();
+    const manifest = verifySignedUpdateManifest(json, options.keys, options.current);
+    if (manifest.version !== newest.version || !manifest.url.startsWith(releaseDownloads)) {
+      throw new Error("Update manifest does not belong to this release");
+    }
+    return { version: manifest.version, url: manifest.url, sha512: manifest.sha512 };
+  }
+
+  function check(): Promise<UpdateState> {
+    if (downloading || state.phase === "ready") return Promise.resolve(state);
+    return checking ??= (async () => {
+      publish({ phase: "checking" });
+      try {
+        found = await find();
+        return publish(found ? { phase: "available", version: found.version } : { phase: "current" });
+      } catch (error) {
+        console.warn("Update check failed", error instanceof Error ? error.message : error);
+        return publish({ phase: "error", failed: "check" });
+      } finally {
+        checking = undefined;
+      }
+    })();
+  }
+
+  async function fetchArchive(target: NonNullable<typeof found>) {
+    const file = join(options.directory, `KoalaChat-${target.version}.zip`);
+    const partial = file + ".part";
+    const abort = new AbortController();
+    let stall = setTimeout(() => abort.abort(), stallTimeout);
+    try {
+      await mkdir(options.directory, { recursive: true });
+      await clear();
+      publish({ phase: "downloading", version: target.version, percent: 0 });
+      const response = await get(target.url, abort.signal, "application/octet-stream");
+      const total = Number(response.headers.get("content-length")) || 0;
+      if (!response.body || total > archiveLimit) throw new Error("Invalid update archive");
+      const hash = createHash("sha512");
+      const handle = await open(partial, "w");
+      try {
+        let received = 0;
+        let shown = 0;
+        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+          clearTimeout(stall);
+          stall = setTimeout(() => abort.abort(), stallTimeout);
+          received += chunk.byteLength;
+          if (received > archiveLimit) throw new Error("Update archive too large");
+          hash.update(chunk);
+          await handle.write(chunk);
+          const percent = total ? Math.min(99, Math.floor(received * 100 / total)) : 0;
+          if (percent !== shown) publish({ phase: "downloading", version: target.version, percent: shown = percent });
+        }
+      } finally {
+        await handle.close();
+      }
+      if (hash.digest("hex") !== target.sha512) throw new Error("Update checksum mismatch");
+      await rename(partial, file);
+      archive = file;
+      publish({ phase: "ready", version: target.version });
+      return file;
+    } catch (error) {
+      await rm(partial, { force: true }).catch(() => {});
+      console.warn("Update download failed", error instanceof Error ? error.message : error);
+      publish({ phase: "error", failed: "download", version: target.version });
+      throw error;
+    } finally {
+      clearTimeout(stall);
+    }
+  }
+
+  /** Removes archives of earlier updates; the helper copy may still be running and then stays. */
+  async function clear() {
+    for (const name of await readdir(options.directory).catch(() => [] as string[])) {
+      if (/\.(?:zip|part|exe)$/u.test(name)) await rm(join(options.directory, name), { force: true }).catch(() => {});
+    }
+  }
+
+  function download(): Promise<string> {
+    if (archive && state.phase === "ready") return Promise.resolve(archive);
+    const target = found;
+    if (!target) return Promise.reject(new Error("No update available"));
+    return downloading ??= fetchArchive(target).finally(() => { downloading = undefined; });
+  }
+
+  return { state: () => state, check, download, clear };
+}

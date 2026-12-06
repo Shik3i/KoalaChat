@@ -35,6 +35,7 @@ const tag = `v${version}`;
 const notes = `docs/release-notes/${version}.md`;
 const archive = ".local/release/KoalaChat-win32-x64.zip";
 const manifest = ".local/release/latest-manifest.json";
+const setup = ".local/release/KoalaChat-Setup-x64.exe";
 const publicKey = "release/update-public.pem";
 
 console.log(`KoalaChat ${version} (${publish ? "publish" : "dry run"})`);
@@ -77,7 +78,7 @@ run(process.execPath, ["scripts/verify-release.mjs", "--archive", archive, "--ma
 run(process.execPath, ["scripts/verify-release.mjs", "--self-test"]);
 copyFileSync(publicKey, ".local/release/koalachat-update-public.pem");
 
-const assets = [archive, `${archive}.sha256`, manifest, ".local/release/koalachat-update-public.pem"];
+const assets = [setup, `${setup}.sha256`, archive, `${archive}.sha256`, manifest, ".local/release/koalachat-update-public.pem"];
 if (!publish) {
   console.log(`\nDry run complete. Assets ready:\n  ${assets.join("\n  ")}\nRun again with --publish to tag ${tag} and publish the pre-release.`);
   process.exit(0);

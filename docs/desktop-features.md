@@ -78,3 +78,12 @@ Er erscheint an vier Stellen:
 - **Begleiter:** In der leeren Chatansicht idlet ein Koala mit Interludes und schläft nach dem Idle-Hinweis ein. Klicks lösen `happy`, `yes` und `no` aus, neue ungelesene Nachrichten `happy`. Solange die KI-Assistenz eine Antwort streamt (`onLlmStreamEvent`), spricht er (`agent-speak`) mit Gedankenblase am Overlay-Anker (128, 48). Die Blase ist ein eigenes Element. Abschaltbar unter *Einstellungen → Darstellung → Erweitert* („Koala-Begleiter …“, Standard an).
 
 Bei „Animationen reduzieren“ (System oder App) zeigt jeder Koala ein Standbild des jeweiligen Zustands. Der Anmelde-Koala bewegt sich dann nicht und lässt sich nicht werfen. Nach einer neuen Art-Übergabe `node scripts/build-koala-sprites.mjs` ausführen und `public/koala/`, Standbild und `atlas.json` mit einchecken.
+
+## Ergänzungen vom 6. Dezember 2026
+
+- **Vorschauen:** Linkvorschauen holt der Homeserver (er erfährt dabei die Adresse, auch aus verschlüsselten Chats, abschaltbar). Kartenausschnitte bei Standorten lädt die App von OpenStreetMap (der Dienst sieht IP-Adresse und Ausschnitt, abschaltbar).
+- **PDF:** Anhänge werden in der App angezeigt (PDF.js).
+- **Registrierung:** Erlaubt der Homeserver neue Konten, führt die Desktop-Anmeldung Schritt für Schritt hindurch.
+- **Anruf-Server:** *Einstellungen → Sprache & Video* zeigt den gefundenen LiveKit-Token-Dienst (Homeserver, sonst `.well-known`) und erlaubt einen eigenen Eintrag mit Prüfung. Nötig sind LiveKit **und** lk-jwt-service.
+- **Statistik:** Das Raummenü öffnet eine Auswertung der geladenen Nachrichten (Personen, Gesprächsanfänge, Medien, Links, Zeiten, Wörter, Emojis, Rekorde). Berechnung nur auf dem Gerät; „Ganzen Verlauf laden“ holt bis zu 50 000 Nachrichten. Nicht entschlüsselbare Nachrichten und Anhänge in unverschlüsselten Räumen werden nicht nach Art gezählt.
+- **Updates:** Prüfung gegen `api.github.com`, siehe [Release](release.md).

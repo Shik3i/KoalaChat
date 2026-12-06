@@ -376,7 +376,7 @@ export class SemanticIndex {
     if (!this.available) return;
     for (const room of rooms) {
       if (!this.isEnabled(room.id, room.accountId)) continue;
-      for (const message of room.messages) {
+      for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         const text = message.body?.replace(/\s+/gu, " ").trim() ?? "";
         if (!message.id || message.missingKeys || text.length < minTextLength) continue;
         // Unencrypted events injected into an encrypted room never become AI context.

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { buildSetup } from "./windows-setup.mjs";
 
 const root = process.cwd();
 const skipBuild = process.argv.includes("--skip-build");
@@ -56,6 +57,8 @@ cpSync(resolve(root, "dist"), join(appDir, "dist"), { recursive: true });
 cpSync(resolve(root, "dist-main"), join(appDir, "dist-main"), { recursive: true });
 cpSync(resolve(root, "locales"), join(appDir, "locales"), { recursive: true });
 cpSync(resolve(root, "extensions/catalog.json"), join(appDir, "extensions", "catalog.json"));
+// The key the installed app checks its updates against.
+cpSync(resolve(root, "release/update-public.pem"), join(appDir, "update-public.pem"));
 if (extensionPublicKey) {
   writeFileSync(join(appDir, "extensions", "catalog-public.pem"), extensionPublicKey.export({ type: "spki", format: "pem" }));
 }
@@ -83,76 +86,19 @@ if (existsSync(oldBinary)) renameSync(oldBinary, newBinary);
 
 writeFileSync(join(releaseDir, "KoalaChat.ico"), createAppIconIco(readFileSync(join(appDir, "dist", "brand", "icon.png"))));
 
+const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
+const iconFile = join(releaseDir, "KoalaChat.ico");
 if (process.platform === "win32") {
-  writeFileSync(join(releaseDir, "Uninstall-KoalaChat.ps1"), [
-    "param([switch]$PurgeUserData)",
-    "$ErrorActionPreference = 'Stop'",
-    "$target = Join-Path $env:LOCALAPPDATA 'Programs\\KoalaChat'",
-    "$shortcut = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\KoalaChat.lnk'",
-    "if (Test-Path $shortcut) { Remove-Item -LiteralPath $shortcut -Force }",
-    "if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }",
-    "if ($PurgeUserData) {",
-    "  $data = Join-Path $env:APPDATA 'koalachat'",
-    "  if (Test-Path $data) { Remove-Item -LiteralPath $data -Recurse -Force }",
-    "  Write-Host 'Lokale Profildaten wurden entfernt.'",
-    "} else {",
-    "  Write-Host 'Lokale Profildaten, Schluessel und Entwuerfe bleiben erhalten. Mit -PurgeUserData werden sie geloescht.'",
-    "}",
-    "Write-Host 'KoalaChat wurde entfernt.'",
-  ].join("\r\n"), "utf8");
-}
-
-if (process.platform === "win32") {
-  // Stage first, then swap directories. The previous installation is kept until the new one
-  // is complete, so an interrupted or failed update leaves the last working version in place.
-  writeFileSync(join(releaseDir, "Install-KoalaChat.ps1"), [
-    "$ErrorActionPreference = 'Stop'",
-    "$source = $PSScriptRoot",
-    "$programs = Join-Path $env:LOCALAPPDATA 'Programs'",
-    "$target = Join-Path $programs 'KoalaChat'",
-    "$staging = Join-Path $programs 'KoalaChat.staging'",
-    "$previous = Join-Path $programs 'KoalaChat.previous'",
-    "New-Item -ItemType Directory -Force -Path $programs | Out-Null",
-    "if (Get-Process -Name KoalaChat -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ($target + '*') }) {",
-    "  throw 'KoalaChat laeuft noch. Bitte zuerst beenden.'",
-    "}",
-    "if ((Test-Path $previous) -and -not (Test-Path (Join-Path $target 'KoalaChat.exe'))) {",
-    "  if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }",
-    "  Rename-Item -LiteralPath $previous -NewName 'KoalaChat'",
-    "  Write-Host 'Unterbrochene Aktualisierung erkannt, letzte Version wiederhergestellt.'",
-    "}",
-    "if (Test-Path $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }",
-    "Copy-Item -LiteralPath $source -Destination $staging -Recurse -Force",
-    "foreach ($required in @('KoalaChat.exe', 'resources\\app\\dist-main\\main.cjs', 'resources\\app\\extensions\\catalog.json')) {",
-    "  if (-not (Test-Path (Join-Path $staging $required))) {",
-    "    Remove-Item -LiteralPath $staging -Recurse -Force",
-    "    throw ('Paket unvollstaendig: ' + $required)",
-    "  }",
-    "}",
-    "if (Test-Path $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }",
-    "if (Test-Path $target) { Rename-Item -LiteralPath $target -NewName 'KoalaChat.previous' }",
-    "try {",
-    "  Rename-Item -LiteralPath $staging -NewName 'KoalaChat'",
-    "} catch {",
-    "  if (Test-Path $previous) { Rename-Item -LiteralPath $previous -NewName 'KoalaChat' }",
-    "  throw",
-    "}",
-    "$wsh = New-Object -ComObject WScript.Shell",
-    "$startMenu = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\KoalaChat.lnk'",
-    "$shortcut = $wsh.CreateShortcut($startMenu)",
-    "$shortcut.TargetPath = Join-Path $target 'KoalaChat.exe'",
-    "$shortcut.IconLocation = Join-Path $target 'KoalaChat.ico'",
-    "$shortcut.WorkingDirectory = $target",
-    "$shortcut.Save()",
-    "Write-Host ('KoalaChat installiert unter: ' + $target)",
-  ].join("\r\n"), "utf8");
+  buildSetup({ output: join(releaseDir, "Uninstall-KoalaChat.exe"), icon: iconFile, version: packageVersion });
 }
 
 const archiveName = basename(releaseDir) + (process.platform === "win32" ? ".zip" : ".tar.gz");
 const archive = join(dirname(releaseDir), archiveName);
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 const archiveCommand = process.platform === "win32" ? "-acf" : "-czf";
-execFileSync(tar, [archiveCommand, archive, "-C", releaseDir, "."], { stdio: "inherit", windowsHide: true });
+// One named top-level folder: entries below "./" are invisible to the Windows Explorer.
+rmSync(archive, { force: true });
+execFileSync(tar, [archiveCommand, archive, "-C", dirname(releaseDir), basename(releaseDir)], { stdio: "inherit", windowsHide: true });
 const sha256Hash = createHash("sha256");
 const sha512Hash = createHash("sha512");
 for await (const chunk of createReadStream(archive)) {
@@ -162,10 +108,9 @@ for await (const chunk of createReadStream(archive)) {
 const sha256 = sha256Hash.digest("hex");
 const sha512 = sha512Hash.digest("hex");
 writeFileSync(archive + ".sha256", `${sha256}  ${archiveName}\n`, "utf8");
-const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
 const manifestPath = join(dirname(releaseDir), "latest-manifest.json");
 if (updatePrivateKey && updateUrl) {
-  const lifetimeDays = Number(process.env.KOALA_UPDATE_TTL_DAYS ?? 30);
+  const lifetimeDays = Number(process.env.KOALA_UPDATE_TTL_DAYS ?? 90);
   if (!Number.isInteger(lifetimeDays) || lifetimeDays < 1 || lifetimeDays * 86_400_000 > maxManifestLifetimeMs) {
     throw new Error("KOALA_UPDATE_TTL_DAYS must be a whole number of days within the manifest lifetime limit");
   }
@@ -183,6 +128,14 @@ if (updatePrivateKey && updateUrl) {
 } else {
   rmSync(manifestPath, { force: true });
   console.log("Update manifest not signed: set KOALA_UPDATE_PRIVATE_KEY_PEM and KOALA_UPDATE_URL to sign.");
+}
+
+if (process.platform === "win32") {
+  const setup = join(dirname(releaseDir), "KoalaChat-Setup-x64.exe");
+  buildSetup({ output: setup, icon: iconFile, version: packageVersion, payload: archive });
+  const setupHash = createHash("sha256").update(readFileSync(setup)).digest("hex");
+  writeFileSync(setup + ".sha256", `${setupHash}  ${basename(setup)}\n`, "utf8");
+  console.log(`Installer: ${setup}`);
 }
 
 console.log(`Packaged KoalaChat desktop build at: ${releaseDir}`);

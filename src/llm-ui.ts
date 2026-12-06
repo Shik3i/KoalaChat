@@ -1,3 +1,4 @@
+import type { ToastKind } from "./toast";
 import type { Connector, Conversation, Message } from "./connector";
 import { format, safeHtml } from "./format";
 import { confirmAction } from "./confirm-dialog";
@@ -82,7 +83,7 @@ export function createLlmController(opts: {
   decorateCode: (parent: HTMLElement) => void;
   switchToAiView: () => void;
   shareToRoom: (text: string) => Promise<void>;
-  status: (message: string) => void;
+  status: (message: string, kind?: ToastKind) => void;
   /** An answer starts or stops streaming in (any request); drives the pet's speech animation. */
   onStreaming?: (active: boolean) => void;
 }): LlmController {
@@ -191,7 +192,7 @@ export function createLlmController(opts: {
     const profile = resolveProfile(thread.profileId);
     if (!profile || !profile.model) {
       openSettingsDialog();
-      opts.status(t("ai.configureFirstError"));
+      opts.status(t("ai.configureFirstError"), "error");
       return;
     }
     const clean = userText.trim();

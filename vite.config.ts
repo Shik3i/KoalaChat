@@ -1,6 +1,24 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { readdirSync, readFileSync } from "node:fs";
+
+/** Fonts, character maps and image decoders PDF.js loads on demand, served from the app itself. */
+function pdfResources(): Plugin {
+  return {
+    name: "pdfjs-resources",
+    apply: "build",
+    generateBundle() {
+      for (const folder of ["cmaps", "standard_fonts", "wasm"]) {
+        // QuickJS only runs scripts inside documents, which KoalaChat never does.
+        for (const name of readdirSync(`node_modules/pdfjs-dist/${folder}`).filter((file) => !/quickjs/iu.test(file))) {
+          this.emitFile({ type: "asset", fileName: `pdfjs/${folder}/${name}`, source: readFileSync(`node_modules/pdfjs-dist/${folder}/${name}`) });
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig({
+  plugins: [pdfResources()],
   build: {
     rollupOptions: {
       output: {

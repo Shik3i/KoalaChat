@@ -202,6 +202,12 @@ export function createWebPlatform(): Platform {
   window.addEventListener("beforeunload", () => { void flush?.(); });
 
   return {
+    async mapTile(z, x, y) {
+      // The tile service asks browsers to say which site is calling; the origin alone does that.
+      const response = await fetch(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, { referrerPolicy: "origin" });
+      if (!response.ok) throw new Error("Map tile unavailable");
+      return new Uint8Array(await response.arrayBuffer());
+    },
     async load(key) {
       checkKey(key);
       return kvLoad(key);

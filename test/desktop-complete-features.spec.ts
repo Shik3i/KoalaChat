@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import { _electron, expect, test } from "@playwright/test";
 import { autoConfirm } from "./helpers/confirm";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -246,6 +247,40 @@ test("Desktop SSO sign-in keeps the selected language and settings preview can b
   }
 });
 
+/** A drawn picture instead of a single colour, so that screenshots of previews can be judged. */
+function picture(width: number, height: number, colour: (x: number, y: number) => number): Buffer {
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) rows.writeUIntBE(colour(x, y), y * (width * 3 + 1) + 1 + x * 3, 3);
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const frame = Buffer.alloc(8);
+    frame.writeUInt32BE(data.length, 0);
+    frame.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([frame.subarray(0, 4), body, frame.subarray(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Streets, a park and a river: stands in for a map tile. */
+const mapTile = picture(256, 256, (x, y) => {
+  if (Math.abs(y - 150 - Math.round(18 * Math.sin(x / 40.74))) < 11) return 0xaad3df;
+  if (x % 96 < 7 || y % 80 < 6) return 0xffffff;
+  return x > 108 && x < 184 && y > 12 && y < 72 ? 0xc8facc : 0xe8e4de;
+});
+/** Hills under a sun: stands in for the picture of a linked page. */
+const pageImage = picture(480, 252, (x, y) => {
+  if ((x - 360) ** 2 + (y - 70) ** 2 < 36 ** 2) return 0xffd166;
+  if (y > 170 + 38 * Math.sin(x / 70)) return 0x2f6b4f;
+  return y > 140 + 30 * Math.cos(x / 55) ? 0x4f8f6a : 0x8fc9e8;
+});
+
 test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-select, date search, polls, location, outbox, directory, self-chat, and media panel", async () => {
   const user = "@admin:koalachat.test";
   const bob = "@bob:koalachat.test";
@@ -354,6 +389,16 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
           event_id: "$sn", type: "m.room.name", state_key: "", sender: user, origin_server_ts: 4, content: { name: "Notizen" },
         });
         return reply({ room_id: selfRoomId });
+      }
+      if (url.pathname.endsWith("/preview_url")) {
+        return reply(url.searchParams.get("url") === "https://example.org/spec" ? {
+          "og:title": "Die Spezifikation", "og:description": "So funktioniert es.", "og:site_name": "Beispielseite",
+          "og:image": "mxc://koalachat.test/vorschaubild",
+        } : {});
+      }
+      if (url.pathname.endsWith("/media/download/koalachat.test/vorschaubild")) {
+        response.writeHead(200, { "content-type": "image/png", "access-control-allow-origin": "*" }).end(pageImage);
+        return;
       }
       if (url.pathname.includes("/account_data/")) return reply({});
 
@@ -472,7 +517,8 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   const profile = await mkdtemp(join(tmpdir(), "koalachat-full-"));
-  const desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+  const desktop = await _electron.launch({ args: ["."],
+    env: { ...process.env, KOALA_LAB_PROFILE: profile, KOALA_TEST_GLOBAL_SHORTCUTS: "1" } });
 
   try {
     const page = await desktop.firstWindow();
@@ -482,26 +528,47 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.getByRole("button", { name: "Anmelden", exact: true }).click();
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
     await autoConfirm(page);
+    // The lab never contacts the map service: tiles are answered by the test.
+    await desktop.evaluate(({ ipcMain }, png) => {
+      ipcMain.removeHandler("map:tile");
+      ipcMain.handle("map:tile", (_event, z: number, x: number, y: number) => {
+        ((globalThis as { tiles?: string[] }).tiles ??= []).push(`${z}/${x}/${y}`);
+        return Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+      });
+    }, mapTile.toString("base64"));
 
     await page.locator(`#rooms [data-room-id="${roomId}"]`).click();
     await page.locator("#unlock-plaintext").click();
 
+    await test.step("Links and shared locations show a preview", async () => {
+      const link = page.locator('#timeline article[data-event-id="$bob-1"] .link-preview');
+      await expect(link).toContainText("Die Spezifikation");
+      await expect(link).toContainText("Beispielseite");
+      await expect(link).toContainText("So funktioniert es.");
+      await expect(link.locator("img")).toHaveJSProperty("naturalWidth", 480);
+      const location = page.locator('#timeline article[data-event-id="$loc-1"] .location-card');
+      await expect(location.locator(".map-preview")).toHaveAttribute("data-loaded", "true");
+      await expect(location).toContainText("© OpenStreetMap");
+      expect(await desktop.evaluate(() => (globalThis as { tiles?: string[] }).tiles)).toContain("15/17603/10746");
+      await page.screenshot({ path: test.info().outputPath("previews.png") });
+    });
+
     // 1. Bookmark, multi-select, location card, and report message
     await expect(page.locator("#timeline .location-card")).toContainText("52.52, 13.40");
-    await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
+    await page.locator('#timeline article[data-event-id="$bob-1"]').click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Lesezeichen setzen" }).click();
     await page.locator("#open-search").click();
     await page.locator('#chip-subviews [data-subview="bookmarks"]').click();
     await expect(page.locator("#history-search-results")).toContainText("example.org/spec");
     await page.getByRole("button", { name: "Alle", exact: true }).click();
 
-    await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
+    await page.locator('#timeline article[data-event-id="$bob-1"]').click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Auswählen" }).click();
     await expect(page.locator("#multiselect-bar")).toBeVisible();
     await page.locator("#multiselect-cancel").click();
     await expect(page.locator("#multiselect-bar")).toBeHidden();
 
-    await page.locator("#timeline article", { hasText: "https://example.org/spec" }).click({ button: "right" });
+    await page.locator('#timeline article[data-event-id="$bob-1"]').click({ button: "right" });
     await page.locator("#message-context-menu button", { hasText: "Nachricht melden" }).click();
     await expect.poll(() => reportedEvents.length).toBe(1);
 
@@ -520,8 +587,48 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator(".inbox-row")).toContainText("Siehe https://example.org/spec");
     await page.locator(".inbox-row").getByRole("button", { name: /Als erledigt markieren/ }).click();
     await expect(page.locator(".inbox-row")).toHaveCount(0);
+
+
     await expect(page.locator("#sidebar-empty")).toContainText("Keine neuen Einträge");
     await page.locator('[data-chip="all"]').click();
+
+    await test.step("The statistics page sums up the chat", async () => {
+      await page.locator("#room-actions > summary").click();
+      await page.locator("#open-stats").click();
+      const stats = page.locator("#room-stats");
+      await expect(stats.locator("#room-stats-title")).toHaveText("Statistik · HQ");
+      await expect(stats.locator("#stats-coverage")).toContainText("Nachrichten seit");
+      await expect(stats.locator(`tr[data-person="${bob}"] td[data-column="locations"]`)).toHaveText("1");
+      await expect(stats.getByRole("heading", { name: "Wochentag und Uhrzeit" })).toBeVisible();
+      await stats.getByRole("button", { name: "Links", exact: true }).click();
+      await expect(stats.getByRole("button", { name: "Links", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await page.screenshot({ path: test.info().outputPath("stats-top.png") });
+      await stats.locator(".stats-heat").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: test.info().outputPath("stats-times.png") });
+      await stats.getByRole("button", { name: "Schließen" }).click();
+      await expect(stats).toBeHidden();
+    });
+
+    await test.step("The system-wide shortcut answers the last mention from a small window", async () => {
+      await page.getByRole("button", { name: "Alle", exact: true }).click();
+      await page.locator(`#rooms [data-room-id="${roomId}"]`).click();
+      await expect(page.locator("#timeline")).toContainText("https://example.org/spec");
+      // A mention that arrives while the window is out of sight stays unread.
+      await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
+      queue(roomId, "timeline", { event_id: "$bob-ping", type: "m.room.message", sender: bob, origin_server_ts: Date.now(),
+        content: { msgtype: "m.text", body: "Admin, kurz Zeit?", "m.mentions": { user_ids: [user] } } });
+      await expect(page.locator('#timeline article[data-event-id="$bob-ping"]')).toHaveCount(1);
+      const opened = desktop.waitForEvent("window");
+      await desktop.evaluate(({ app }) => { app.emit("koala:test-shortcut" as never, "reply-mention" as never); });
+      const popup = await opened;
+      await expect(popup.locator("#excerpt")).toContainText("kurz Zeit?");
+      await popup.locator("#text").fill("Antwort aus dem kleinen Fenster");
+      const closed = popup.waitForEvent("close");
+      await popup.locator("#send").click();
+      await closed;
+      await expect(page.locator("#timeline")).toContainText("Antwort aus dem kleinen Fenster");
+      await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore());
+    });
 
     // 3. Search date filters
     await page.locator("#open-search").click();
@@ -571,6 +678,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
 
     // 6. Scheduled outbox send & immediate flush ("Jetzt senden")
     await expect(page.locator("#toggle-schedule")).toBeHidden();
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") await page.locator("#composer-expand").click();
     await page.locator("#composer-options > summary").click();
     await page.locator("#toggle-schedule").click();
     await page.locator("#schedule-at").fill("2099-01-01T12:00");
@@ -593,9 +701,9 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
 
     // 8. Settings diagnostics + media cache + keyboard shortcuts reference
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
-    await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
+    await page.getByRole("button", { name: "Bedienung", exact: true }).click();
     await expect(page.locator("#settings-behavior")).toContainText("Tastenkürzel-Übersicht");
-    await page.locator("#behavior-advanced > summary").click();
+    await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
     await page.locator('[data-notification-profile="focus"]').click();
     await expect(page.locator("#pref-notifications")).toHaveValue("mentions");
     await expect(page.locator("#pref-notification-sound")).not.toBeChecked();
@@ -604,6 +712,8 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await expect(page.locator("#pref-notifications")).toHaveValue("all");
     await expect(page.locator("#pref-notification-sound")).toBeChecked();
     await expect(page.locator("#pref-quiet-hours")).toBeChecked();
+    await page.getByRole("button", { name: "Bedienung", exact: true }).click();
+    await page.locator("#behavior-advanced > summary").click();
     await page.locator("#clear-media-cache").click();
     await expect(page.locator("#settings-status")).toContainText("Medien-Cache geleert.");
     await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
@@ -615,6 +725,22 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     expect(diagnostics.account).toMatchObject({ sync: expect.any(String), login: "matrix", joinedRooms: expect.any(Number) });
     expect(report).not.toContain("koalachat.test");
     expect(report).not.toContain("admin");
+
+    await test.step("An available update is offered quietly and installed on click", async () => {
+      // Unpackaged builds do not update themselves; the main process answers are replaced here.
+      await expect(page.locator("#update-settings")).toBeHidden();
+      await expect(page.locator("#update-pill")).toBeHidden();
+      await desktop.evaluate(({ BrowserWindow, ipcMain }) => {
+        ipcMain.removeHandler("update:install");
+        ipcMain.handle("update:install", () => { (globalThis as { updateClicks?: number }).updateClicks = 1; });
+        BrowserWindow.getAllWindows()[0].webContents.send("update:state",
+          { phase: "available", current: "0.4.0", version: "9.9.9", canInstall: true });
+      });
+      await expect(page.locator("#update-pill")).toHaveText("Auf 9.9.9 aktualisieren");
+      await expect(page.locator("#update-state")).toHaveText("Version 9.9.9 ist verfügbar.");
+      await page.locator("#install-update").click();
+      await expect.poll(() => desktop.evaluate(() => (globalThis as { updateClicks?: number }).updateClicks)).toBe(1);
+    });
 
     await test.step("A protected vault locks even when saving the workspace fails", async () => {
       const passphrase = "audit-only-passphrase";

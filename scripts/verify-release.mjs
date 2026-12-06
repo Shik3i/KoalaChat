@@ -12,13 +12,16 @@ import { basename, dirname, join, resolve } from "node:path";
 const root = process.cwd();
 const require = createRequire(import.meta.url);
 const updater = require(resolve(root, "dist-main/updater.cjs"));
+// The archive holds exactly one named folder, so the Windows Explorer can open and extract it.
+const archiveRoot = `KoalaChat-${process.platform}-${process.arch}/`;
 const requiredMembers = [
   "KoalaChat.exe",
-  "Install-KoalaChat.ps1",
+  "Uninstall-KoalaChat.exe",
   "resources/app/dist-main/main.cjs",
   "resources/app/dist-main/whisper-sandbox.exe",
   "resources/app/extensions/catalog.json",
-];
+  "resources/app/update-public.pem",
+].map((member) => archiveRoot + member);
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -34,7 +37,7 @@ async function sha512(path) {
 function archiveMembers(archive) {
   const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
   return execFileSync(tar, ["-tf", archive], { encoding: "utf8", windowsHide: true })
-    .split(/\r?\n/u).map((entry) => entry.replace(/^\.\//u, "").replace(/\\/gu, "/")).filter(Boolean);
+    .split(/\r?\n/u).map((entry) => entry.replace(/\\/gu, "/")).filter(Boolean);
 }
 
 export async function verifyRelease({ archive, manifestJson, publicKeys, currentVersion = "0.0.0", now = Date.now() }) {
@@ -42,7 +45,10 @@ export async function verifyRelease({ archive, manifestJson, publicKeys, current
   if (await sha512(archive) !== manifest.sha512) {
     throw new Error("Archive checksum does not match the signed manifest");
   }
-  const members = new Set(archiveMembers(archive));
+  const listed = archiveMembers(archive);
+  const outside = listed.find((member) => !member.startsWith(archiveRoot));
+  if (outside) throw new Error("Archive entry outside its top-level folder: " + outside);
+  const members = new Set(listed);
   for (const member of requiredMembers) {
     if (!members.has(member)) throw new Error("Archive is missing " + member);
   }

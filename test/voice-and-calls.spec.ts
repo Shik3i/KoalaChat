@@ -239,6 +239,7 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#start-video-call")).toBeVisible();
 
     // 3. Record -> pause -> resume -> preview -> send encrypted voice note
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") await page.locator("#composer-expand").click();
     await page.locator("#record-voice").click();
     await expect(page.locator("#voice-recorder-bar")).toBeVisible();
     await page.waitForTimeout(350);
@@ -325,6 +326,7 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
         },
       });
     });
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") await page.locator("#composer-expand").click();
     await page.locator("#record-voice").click();
     await expect(page.locator("#send-status")).toContainText("Mikrofonzugriff verweigert");
   } finally {

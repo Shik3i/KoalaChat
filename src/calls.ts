@@ -44,10 +44,11 @@ export class MatrixCallManager {
     private readonly account: string,
     private readonly onUpdate: () => void,
     rtcToken?: RtcTokenFetcher,
+    rtcWellKnown?: () => Promise<{ type: "livekit"; livekit_service_url: string }[]>,
   ) {
     this.group = new GroupCallManager(client, account, onUpdate,
       (video) => this.acquireMedia(video), () => this.fetchIceServers());
-    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMedia(video), rtcToken);
+    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMedia(video), rtcToken, rtcWellKnown);
   }
 
   activeCall(): ActiveCallState | undefined {
@@ -61,6 +62,8 @@ export class MatrixCallManager {
       ? this.group.streams()
       : { local: this.screenStream ?? this.localStream, remote: this.remoteStream, group: [] };
   }
+
+  callServer() { return this.rtc.callServer(); }
 
   groupAvailable(roomId: string): boolean {
     return this.rtc.available(roomId) || this.group.available(roomId);

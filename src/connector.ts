@@ -58,6 +58,11 @@ export type Message = {
   replyTo?: string;
   threadRootId?: string;
   threadCount?: number;
+  /** m.notice, the msgtype bots use for status lines. */
+  notice?: boolean;
+  /** Model named by the sender (optional `im.koalachat.model` field) and time between first version and last edit. */
+  model?: string;
+  runMs?: number;
   canReply?: boolean;
   canEdit?: boolean;
   edited?: boolean;
@@ -70,7 +75,9 @@ export type Message = {
   expiresAt?: number;
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
-    audioType?: string; videoType?: string; durationMs?: number;
+    audioType?: string; videoType?: string; durationMs?: number; size?: number;
+    /** Encrypted still frame of a video, when the sender provided one. */
+    posterType?: string;
     /** MSC3245 voice message and its waveform (0–1), when the sender provided one. */
     voice?: boolean; waveform?: number[];
     width?: number; height?: number; previewWidth?: number; previewHeight?: number;
@@ -116,6 +123,8 @@ export type Conversation = {
   readPositionTarget?: string;
   scratchpad?: ScratchpadState;
   messages: Message[];
+  /** Replies inside threads, kept apart from the main timeline. */
+  threadReplies?: Message[];
 };
 
 export type Contact = { id: string; name: string; avatarUrl?: string; accountId?: string };
@@ -158,6 +167,7 @@ export function supportedVideoType(mime: unknown): string | undefined {
   return videoTypes.has(base) ? base : undefined;
 }
 
+export type LinkPreview = { title: string; description?: string; site?: string; /** mxc address */ image?: string };
 export type SelectedAttachment = { name: string; mime: string; size: number };
 export type AttachmentTransfer = {
   bytes?: Uint8Array;
@@ -221,7 +231,7 @@ export interface Connector {
   setFavorite(room: string, favorite: boolean): Promise<void>;
   setMarkedUnread(room: string, unread: boolean): Promise<void>;
   setRoomMuted?(room: string, muted: boolean): Promise<void>;
-  loadOlder(room: string): Promise<void>;
+  loadOlder(room: string, limit?: number): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;
   saveReadPosition(room: string, event: string): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
@@ -229,6 +239,9 @@ export interface Connector {
   download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
   toggleReaction?(room: string, eventId: string, key: string): Promise<void>;
   sendTyping?(room: string, isTyping: boolean): Promise<void>;
+  /** Website preview the homeserver builds for a link in a message. */
+  urlPreview?(url: string, timestamp: number): Promise<LinkPreview | undefined>;
+  previewImage?(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>;
   fetchAvatar?(mxcUrl: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>;
   profile?(): Promise<{ displayName: string; avatarUrl?: string }>;
   updateProfile?(displayName: string, avatar?: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;

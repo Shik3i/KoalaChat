@@ -6,31 +6,40 @@ import {
 import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 import { drawVerificationCode, readVerificationCode } from "./device-qr";
+import type { Platform } from "./platform";
 
 export function renderVerificationTemplate(): string {
   return `
-  <dialog id="device-verification" aria-labelledby="verification-title">
-    <h2 id="verification-title" data-i18n="verification.title">${t("verification.title")}</h2>
-    <p id="verification-device"></p>
-    <p id="verification-status" role="status"></p>
+  <dialog id="device-verification" class="verification-dialog" aria-labelledby="verification-title">
+    <header class="verification-head">
+      <span class="verification-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.2 7 10 4-1.8 7-5.500 7-10V6z"/><path d="m9 12 2.200 2.200L15.500 10"/></svg></span>
+      <div>
+        <h2 id="verification-title" data-i18n="verification.title">${t("verification.title")}</h2>
+        <p id="verification-device"></p>
+      </div>
+    </header>
+    <div class="verification-card">
+      <p id="verification-status" role="status"></p>
     <ul id="verification-emojis" data-i18n-aria-label="verification.emojisAria" aria-label="${t("verification.emojisAria")}" hidden></ul>
     <p id="verification-numbers" data-i18n-aria-label="verification.numbersAria" aria-label="${t("verification.numbersAria")}" hidden></p>
     <canvas id="verification-qr" role="img" data-i18n-aria-label="verification.qrAria" aria-label="${t("verification.qrAria")}" hidden></canvas>
+    </div>
     <input id="verification-qr-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
     <div class="verification-actions">
-      <button id="verification-accept" type="button" data-i18n="verification.acceptRequest" hidden>${t("verification.acceptRequest")}</button>
-      <button id="verification-start" type="button" data-i18n="verification.compareKeys" hidden>${t("verification.compareKeys")}</button>
-      <button id="verification-confirm" type="button" data-i18n="verification.matches" hidden>${t("verification.matches")}</button>
-      <button id="verification-mismatch" type="button" data-i18n="verification.mismatch" hidden>${t("verification.mismatch")}</button>
+      <button id="verification-accept" class="primary" type="button" data-i18n="verification.acceptRequest" hidden>${t("verification.acceptRequest")}</button>
+      <button id="verification-start" class="primary" type="button" data-i18n="verification.compareKeys" hidden>${t("verification.compareKeys")}</button>
+      <button id="verification-confirm" class="primary" type="button" data-i18n="verification.matches" hidden>${t("verification.matches")}</button>
+      <button id="verification-mismatch" class="danger" type="button" data-i18n="verification.mismatch" hidden>${t("verification.mismatch")}</button>
       <button id="verification-qr-show" type="button" data-i18n="verification.showQr" hidden>${t("verification.showQr")}</button>
       <button id="verification-qr-read" type="button" data-i18n="verification.readQr" hidden>${t("verification.readQr")}</button>
-      <button id="verification-qr-confirm" type="button" data-i18n="verification.confirmScan" hidden>${t("verification.confirmScan")}</button>
+      <button id="verification-qr-paste" type="button" data-i18n="verification.pasteQr" hidden>${t("verification.pasteQr")}</button>
+      <button id="verification-qr-confirm" class="primary" type="button" data-i18n="verification.confirmScan" hidden>${t("verification.confirmScan")}</button>
       <button id="verification-close" type="button" data-i18n="common.cancel">${t("common.cancel")}</button>
     </div>
   </dialog>`;
 }
 
-export function bindDeviceVerification(connector: MatrixConnector) {
+export function bindDeviceVerification(connector: MatrixConnector, platform: Pick<Platform, "readClipboardImage">) {
   const dialog = document.querySelector<HTMLDialogElement>("#device-verification")!;
   const find = <T extends HTMLElement>(id: string) => dialog.querySelector<T>("#" + id)!;
   const device = find("verification-device");
@@ -46,6 +55,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
   const showCode = find<HTMLButtonElement>("verification-qr-show");
   const readCode = find<HTMLButtonElement>("verification-qr-read");
   const confirmScan = find<HTMLButtonElement>("verification-qr-confirm");
+  const pasteCode = find<HTMLButtonElement>("verification-qr-paste");
   const close = find<HTMLButtonElement>("verification-close");
   let active: VerificationRequest | undefined;
   let verifier: Verifier | undefined;
@@ -96,7 +106,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
   function finish(message: string) {
     finished = true;
     accept.hidden = compare.hidden = confirm.hidden = mismatch.hidden = emojis.hidden = numbers.hidden = true;
-    showCode.hidden = readCode.hidden = confirmScan.hidden = true;
+    showCode.hidden = readCode.hidden = pasteCode.hidden = confirmScan.hidden = true;
     clearCode();
     status.textContent = message;
     close.textContent = t("common.close");
@@ -124,6 +134,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     const ready = request.phase === VerificationPhase.Ready;
     showCode.hidden = !ready || !request.otherPartySupportsMethod(VerificationMethod.ScanQrCode);
     readCode.hidden = !ready || !request.otherPartySupportsMethod(VerificationMethod.ShowQrCode);
+    pasteCode.hidden = readCode.hidden || !platform.readClipboardImage;
     compare.disabled = !canCompare || sending;
     if (!ready) clearCode();
     if (request.phase === VerificationPhase.Started && request.chosenMethod === VerificationMethod.Reciprocate) usingQr = true;
@@ -158,7 +169,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
   function open() {
     finished = confirmed = usingQr = false;
     accept.hidden = compare.hidden = confirm.hidden = mismatch.hidden = emojis.hidden = numbers.hidden = true;
-    showCode.hidden = readCode.hidden = confirmScan.hidden = true;
+    showCode.hidden = readCode.hidden = pasteCode.hidden = confirmScan.hidden = true;
     clearCode();
     close.textContent = t("common.cancel");
     dialog.showModal();
@@ -173,7 +184,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
   async function act(operation: () => Promise<unknown>) {
     sending = true;
     accept.disabled = compare.disabled = confirm.disabled = mismatch.disabled = close.disabled = true;
-    showCode.disabled = readCode.disabled = confirmScan.disabled = true;
+    showCode.disabled = readCode.disabled = pasteCode.disabled = confirmScan.disabled = true;
     try {
       await operation();
     } catch {
@@ -181,7 +192,7 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     } finally {
       sending = false;
       accept.disabled = confirm.disabled = mismatch.disabled = close.disabled = false;
-      showCode.disabled = readCode.disabled = confirmScan.disabled = false;
+      showCode.disabled = readCode.disabled = pasteCode.disabled = confirmScan.disabled = false;
       compare.disabled = active?.phase !== VerificationPhase.Ready || !active.otherPartySupportsMethod(VerificationMethod.Sas);
     }
   }
@@ -225,8 +236,15 @@ export function bindDeviceVerification(connector: MatrixConnector) {
     file.value = "";
     scanImage(image);
   };
-  // A screenshot of the other device's code can be pasted directly (Ctrl+V) instead of picking a file.
-  dialog.addEventListener("paste", (event) => {
+  // A screenshot of the other device's code needs no file: the button or Ctrl+V take it from the clipboard.
+  pasteCode.onclick = () => {
+    void platform.readClipboardImage!().catch(() => null).then((png) => {
+      if (png) scanImage(new File([new Uint8Array(png)], "clipboard.png", { type: "image/png" }));
+      else if (active && !pasteCode.hidden) status.textContent = t("verification.clipboardEmpty");
+    });
+  };
+  document.addEventListener("paste", (event) => {
+    if (!dialog.open || !dialog.isConnected) return;
     const image = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
     if (!image || readCode.hidden) return;
     event.preventDefault();

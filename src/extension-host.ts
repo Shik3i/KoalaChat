@@ -10,6 +10,7 @@
  * leaving the device goes through the owner's explicit click (copy, save, open link, insert into draft).
  * Each extension can be switched on or off under Settings → Extensions.
  */
+import type { ToastKind } from "./toast";
 
 /** A message as an extension sees it: decrypted text, optional image, nothing else about the room. */
 export type ExtensionMessage = {
@@ -30,7 +31,7 @@ export type PanelAction = {
 /** Everything an extension may ask the app to do. Each call is a direct result of the owner's action. */
 export type ExtensionContext = {
   /** Short status line under the composer. */
-  status(message: string): void;
+  status(message: string, kind?: ToastKind): void;
   copyText(text: string): Promise<void>;
   /** Copies a PNG image to the clipboard (desktop); throws where unsupported. */
   copyImage(png: Uint8Array): Promise<void>;
@@ -151,7 +152,7 @@ export class ExtensionHost {
           try {
             consumed = await handler.handle(file, this.context()) === "consumed";
           } catch (error) {
-            this.context().status(error instanceof Error ? error.message : String(error));
+            this.context().status(error instanceof Error ? error.message : String(error), "error");
           }
         }
       }
@@ -164,7 +165,7 @@ export class ExtensionHost {
     try {
       await run();
     } catch (error) {
-      this.context().status(error instanceof Error ? error.message : String(error));
+      this.context().status(error instanceof Error ? error.message : String(error), "error");
     }
   }
 }

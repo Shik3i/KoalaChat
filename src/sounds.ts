@@ -1,0 +1,75 @@
+/** Built-in notification sounds, synthesised locally: no audio files and nothing loaded from the network. */
+type Note = [frequency: number, start: number, duration: number];
+type Sound = { wave: OscillatorType; notes: Note[] };
+
+const library = {
+  chime: { wave: "sine", notes: [[784, 0, 0.14], [1046.5, 0.09, 0.2]] },
+  classic: { wave: "sine", notes: [[440, 0, 0.15], [554, 0.19, 0.15], [440, 0.38, 0.15], [554, 0.57, 0.15]] },
+  drop: { wave: "sine", notes: [[988, 0, 0.09], [659, 0.08, 0.2]] },
+  pop: { wave: "triangle", notes: [[520, 0, 0.07]] },
+  marimba: { wave: "triangle", notes: [[523, 0, 0.18], [659, 0.1, 0.18], [784, 0.2, 0.26]] },
+  bell: { wave: "sine", notes: [[1318, 0, 0.5], [1976, 0, 0.32]] },
+  pulse: { wave: "square", notes: [[392, 0, 0.09], [392, 0.16, 0.09]] },
+  low: { wave: "triangle", notes: [[330, 0, 0.16], [247, 0.14, 0.24]] },
+} satisfies Record<string, Sound>;
+
+export type SoundId = keyof typeof library | "none";
+export const soundIds: SoundId[] = ["none", ...Object.keys(library) as Array<keyof typeof library>];
+
+export const soundEvents = ["call", "message", "mention", "callEnd", "error"] as const;
+export type SoundEvent = typeof soundEvents[number];
+export type SoundChoice = { sound: SoundId; volume: number };
+export type SoundSettings = Record<SoundEvent, SoundChoice>;
+
+export const defaultSounds: SoundSettings = {
+  call: { sound: "classic", volume: 100 },
+  message: { sound: "chime", volume: 100 },
+  mention: { sound: "chime", volume: 100 },
+  callEnd: { sound: "none", volume: 100 },
+  error: { sound: "none", volume: 100 },
+};
+
+export function parseSounds(value: unknown): SoundSettings {
+  const input = value && typeof value === "object" ? value as Record<string, Partial<SoundChoice> | undefined> : {};
+  return Object.fromEntries(soundEvents.map((event) => {
+    const saved = input[event];
+    const sound = soundIds.includes(saved?.sound as SoundId) ? saved!.sound as SoundId : defaultSounds[event].sound;
+    const volume = typeof saved?.volume === "number" && Number.isFinite(saved.volume)
+      ? Math.min(100, Math.max(0, Math.round(saved.volume))) : defaultSounds[event].volume;
+    return [event, { sound, volume }];
+  })) as SoundSettings;
+}
+
+/** Plays one built-in sound; `volume` is 0..1. Rejects when the chosen output device cannot be used. */
+export async function playSound(id: SoundId, volume = 1, deviceId = "") {
+  if (id === "none" || volume <= 0 || !globalThis.AudioContext) return;
+  const { wave, notes } = library[id];
+  const context = new AudioContext() as AudioContext & { setSinkId?(deviceId: string): Promise<void> };
+  try {
+    if (deviceId) {
+      if (!context.setSinkId) throw new Error("setSinkId unavailable");
+      await context.setSinkId(deviceId);
+    }
+    await context.resume();
+    const now = context.currentTime;
+    const peak = (wave === "square" ? 0.035 : 0.08) * volume;
+    let end = 0;
+    for (const [frequency, start, duration] of notes) {
+      const note = context.createOscillator();
+      const level = context.createGain();
+      note.type = wave;
+      note.frequency.value = frequency;
+      level.gain.setValueAtTime(0.0001, now + start);
+      level.gain.linearRampToValueAtTime(peak, now + start + 0.015);
+      level.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
+      note.connect(level).connect(context.destination);
+      note.start(now + start);
+      note.stop(now + start + duration + 0.02);
+      end = Math.max(end, start + duration);
+    }
+    globalThis.setTimeout(() => void context.close().catch(() => {}), end * 1000 + 600);
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}

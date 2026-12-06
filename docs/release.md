@@ -14,11 +14,17 @@ Releases entstehen auf einem Windows-x64-Rechner des Maintainers. GitHub dient n
    ```powershell
    npm run release -- --publish
    ```
-   Setzt zusätzlich das annotierte Tag `vX.Y.Z`, pusht es (der Hook prüft erneut) und legt mit `gh` ein Vorab-Release mit ZIP, SHA-256-Datei, Manifest und öffentlichem Update-Schlüssel an.
+   Setzt zusätzlich das annotierte Tag `vX.Y.Z`, pusht es (der Hook prüft erneut) und legt mit `gh` ein Vorab-Release mit Installer, ZIP, den SHA-256-Dateien, Manifest und öffentlichem Update-Schlüssel an.
 
 Der Update-Schlüssel wird aus `KOALA_UPDATE_KEY_FILE` gelesen, Standard `.local/release-keys/update-private.pem`, und nie ausgegeben.
 
 Die Workflows unter `.github/workflows/` starten nur noch von Hand (Actions → Workflow → Run workflow). [Desktop release](../.github/workflows/release.yml) ist die CI-Alternative für denselben Ablauf und nutzt das Secret der Umgebung `release`.
+
+## Installer
+
+`KoalaChat-Setup-x64.exe` entsteht beim Paketieren aus [desktop/native/setup.cs](../desktop/native/setup.cs) mit dem C#-Compiler von Windows, ohne weitere Werkzeuge. Ein Doppelklick installiert pro Benutzer nach `%LOCALAPPDATA%\Programs\KoalaChat`, legt Verknüpfungen in Startmenü und Desktop an, trägt KoalaChat unter „Installierte Apps“ ein und startet es. Eine installierte Kopie sucht selbst nach neuen GitHub-Releases (abschaltbar), prüft Signatur und SHA-512 des ZIP und ersetzt sich beim Beenden; das Profil bleibt. Das portable ZIP verweist nur auf die Release-Seite. Installationen bis 0.4.0 kennen den Updater nicht und brauchen einmal den neuen Installer. Das Manifest gilt standardmäßig 90 Tage; danach nimmt der Updater das Release nicht mehr an. Deinstallieren über „Installierte Apps“; das Profil unter `%APPDATA%` bleibt erhalten. `/silent`, `/dir=<Pfad>` und `/noshortcuts` dienen automatischen Prüfungen. Das ZIP bleibt als portable Variante und enthält genau einen Ordner.
+
+Das Update-Manifest signiert weiterhin das ZIP; für den Installer gibt es die SHA-256-Datei.
 
 ## Schlüssel
 

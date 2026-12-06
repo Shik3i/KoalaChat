@@ -25,8 +25,11 @@ import {
   type StoredLlmProfile,
 } from "./llm.cjs";
 import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
-import { fetchSfuToken, sfuOrigins, type RtcTokenRequest } from "./rtc.cjs";
-import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, profileKeys, publicSession, type Session } from "./profile.cjs";
+import { setupAppUpdate } from "./app-update-host.cjs";
+import { setupMapTiles } from "./map-tiles.cjs";
+import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
+import { checkRtcService, fetchSfuToken, sfuOrigins, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
+import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
 import {
   accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
   registerClient, revokeTokens, type ClientStore, type OAuthSessionInfo,
@@ -43,6 +46,10 @@ const mime: Record<string, string> = {
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  // PDF.js character maps and fonts; license texts ship beside them.
+  ".bcmap": "application/octet-stream",
+  ".pfb": "application/octet-stream",
+  ".ttf": "font/ttf",
 };
 const csp = [
   "default-src 'none'",
@@ -213,7 +220,8 @@ async function open() {
       (permission === "media" || permission === "display-capture" || permission === "speaker-selection"));
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
-    contents === window.webContents && requestingOrigin === origin &&
+    // Chromium passes the origin with a trailing slash; without this every device stays anonymous.
+    contents === window.webContents && requestingOrigin.replace(/\/$/u, "") === origin &&
     (permission === "media" || permission === "display-capture" || permission === "speaker-selection"),
   );
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
@@ -615,6 +623,22 @@ async function open() {
       loggingIn = false;
     }
   });
+  ipcMain.handle("session:register", async (event, server: unknown, step: unknown) => {
+    validateSender(event);
+    requireSecureStorage();
+    if (active || sessionReadError || loggingIn) throw new Error("A Matrix session is already active");
+    loggingIn = true;
+    try {
+      const reply = await registration(server, step);
+      if (!reply.session) return reply;
+      validateSender(event);
+      protectedVault.write(sessionFile, JSON.stringify(reply.session));
+      activateSession(reply.session);
+      return { ...reply, session: publicSession(reply.session) };
+    } finally {
+      loggingIn = false;
+    }
+  });
   // The login form checks the homeserver while people type. The renderer debounces and caches;
   // this bucket bounds discovery traffic even if the renderer misbehaves (burst 6, then 1 per 4 s).
   let discoveryTokens = 6;
@@ -647,7 +671,7 @@ async function open() {
    * Signs in in the system browser and returns over a one-shot loopback server. OAuth 2.0
    * (authorization code + PKCE) when the homeserver delegates auth, else legacy SSO with a login token.
    */
-  async function browserLogin(server: unknown): Promise<Session> {
+  async function browserLogin(server: unknown, create = false): Promise<Session> {
     const flows = await discoverLoginFlows(server);
     const metadata = flows.oauth ? await discoverOAuth(flows.baseUrl) : undefined;
     if (!metadata && !flows.sso) throw new Error("LOGIN_NO_BROWSER_FLOW");
@@ -695,7 +719,7 @@ async function open() {
                 ...(metadata.account_management_uri ? { accountUrl: metadata.account_management_uri } : {}),
               };
               target = authorizationUrl(metadata, {
-                clientId, redirectUri, scope: deviceScope(deviceId), state, challenge: pkce.challenge, locale: getMainLocale(),
+                clientId, redirectUri, scope: deviceScope(deviceId), state, challenge: pkce.challenge, locale: getMainLocale(), create,
               });
             } else {
               target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUri)}`;
@@ -727,13 +751,13 @@ async function open() {
       await new Promise<void>((done) => callbackServer ? callbackServer.close(() => done()) : done());
     }
   }
-  ipcMain.handle("session:login-sso", async (event, server: unknown) => {
+  ipcMain.handle("session:login-sso", async (event, server: unknown, create: unknown) => {
     validateSender(event);
     requireSecureStorage();
     if (active || sessionReadError || loggingIn) throw new Error("A Matrix session is already active");
     loggingIn = true;
     try {
-      const session = await browserLogin(server);
+      const session = await browserLogin(server, create === true);
       validateSender(event);
       protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
@@ -795,6 +819,22 @@ async function open() {
     const url = accountActionUrl(session.oauth.accountUrl, action as "org.matrix.session_end", deviceId as string | undefined);
     void shell.openExternal(url);
     return url;
+  });
+  ipcMain.handle("rtc:check", (event, service: unknown) => {
+    validateSender(event);
+    return checkRtcService(service);
+  });
+  // Homeservers without a transport of their own may announce one on the domain of the user ID.
+  ipcMain.handle("rtc:well-known", async (event, userId: unknown) => {
+    validateSender(event);
+    const domain = ownSession(userId).userId.split(":").slice(1).join(":");
+    try {
+      const response = await fetchPublicMedia(new URL(`https://${domain}/.well-known/matrix/client`), AbortSignal.timeout(8_000));
+      const text = response.ok ? await response.text() : "";
+      return text && text.length <= 65_536 ? wellKnownTransports(JSON.parse(text)) : [];
+    } catch {
+      return [];
+    }
   });
   // MatrixRTC calls: the token exchange happens here so only the SFU it names becomes reachable.
   ipcMain.handle("rtc:token", async (event, userId: unknown, request: unknown) => {
@@ -1101,6 +1141,12 @@ async function open() {
     app.setBadgeCount(unreadBadgeCount);
     updateBadgeOverlay();
   });
+  setupGlobalShortcuts({
+    window, restoreWindow, validateSender, isLocked: () => protectedVault.locked, origin,
+    preload: join(__dirname, "quick-preload.cjs"),
+  });
+  setupAppUpdate({ window, validateSender });
+  setupMapTiles(validateSender);
   ipcMain.handle("platform:diagnostics", (event) => {
     validateSender(event);
     return collectRedactedDiagnostics({

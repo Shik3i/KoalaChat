@@ -13,6 +13,7 @@ import {
 } from "matrix-js-sdk/lib/matrixrtc/index.js";
 import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
+import { rtcOverride, type CallServer } from "./rtc-override";
 import { webRtcReady } from "./webrtc-warmup";
 
 const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
@@ -60,7 +61,7 @@ export class RtcCallManager {
   private session?: RtcSession;
   private opening = false;
   private ringing?: Ringing;
-  private transports?: Promise<Transport[]>;
+  private transports?: Promise<{ source: CallServer["source"]; list: Transport[] }>;
   private readonly declined = new Set<string>();
   private readonly startedAt = Date.now();
 
@@ -70,6 +71,7 @@ export class RtcCallManager {
     private readonly update: () => void,
     private readonly acquire: (video: boolean) => Promise<MediaStream>,
     private readonly token: RtcTokenFetcher | undefined,
+    private readonly wellKnown?: () => Promise<Transport[]>,
   ) {
     const changed = () => {
       this.checkRinging();
@@ -97,12 +99,29 @@ export class RtcCallManager {
     return this.session?.roomId !== roomId && this.othersIn(this.roomSession(roomId)).length > 0;
   }
 
-  private ownTransports(): Promise<Transport[]> {
-    this.transports ??= this.client.getRTCTransports().catch(() => {
-      this.transports = undefined;
-      return [];
-    });
-    return this.transports;
+  private announced() {
+    return this.transports ??= (async () => {
+      const own = await this.client.getRTCTransports().catch(() => undefined);
+      if (own?.length) return { source: "homeserver" as const, list: own };
+      const published = await this.wellKnown?.().catch(() => []) ?? [];
+      // A failed request is asked again next time; a homeserver that answers "none" is believed.
+      if (!own && !published.length) this.transports = undefined;
+      return { source: published.length ? "well-known" as const : "none" as const, list: published };
+    })();
+  }
+
+  private async ownTransports(): Promise<Transport[]> {
+    if (rtcOverride.serviceUrl) return [{ type: "livekit", livekit_service_url: rtcOverride.serviceUrl } as Transport];
+    return (await this.announced()).list;
+  }
+
+  /** Where a new call of this account would take place, asked afresh for the settings. */
+  async callServer(): Promise<CallServer> {
+    this.transports = undefined;
+    const found = rtcOverride.serviceUrl
+      ? { source: "manual" as const, list: await this.ownTransports() } : await this.announced();
+    const transport = selectLivekitTransport(found.list) as { livekit_service_url?: string; url?: string } | undefined;
+    return transport ? { source: found.source, url: transport.livekit_service_url ?? transport.url } : { source: "none" };
   }
 
   private mayJoin(roomId: string): boolean {
