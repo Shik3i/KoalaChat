@@ -200,7 +200,7 @@ try {
   if (profileWorkloads) {
     const samples = await page.evaluate(async () => {
       const afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      document.querySelector('[data-view="search"]').click();
+      document.getElementById("open-search").click();
       const query = document.getElementById("filter");
       const change = (value) => {
         query.value = value;

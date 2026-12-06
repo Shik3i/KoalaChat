@@ -120,6 +120,8 @@ let tray: Tray | undefined;
 let quitting = false;
 
 async function open() {
+  // Electron's default menu offers reload, force reload and the developer tools in the finished app.
+  if (app.isPackaged && process.platform !== "darwin") Menu.setApplicationMenu(null);
   const assets = resolve(__dirname, "../dist");
   const userData = app.getPath("userData");
   const catalogCache = join(userData, "extension-catalog.json");
@@ -1020,9 +1022,11 @@ async function open() {
     if (!ownerSession) throw new Error("Invalid media URL");
     const ownerBase = new URL(ownerSession.baseUrl);
     const ownerOrigin = ownerBase.origin;
-    const mediaPrefix = ownerBase.pathname.replace(/\/$/u, "") + "/_matrix/client/v1/media/download/";
-    const isMediaPath = (url: URL) => url.pathname.startsWith(mediaPrefix) &&
-      /^[^/]+\/[^/]+$/u.test(url.pathname.slice(mediaPrefix.length)) && !url.username && !url.password;
+    // Originals and the scaled copies used for profile pictures.
+    const mediaPrefixes = ["download", "thumbnail"].map((kind) =>
+      ownerBase.pathname.replace(/\/$/u, "") + `/_matrix/client/v1/media/${kind}/`);
+    const isMediaPath = (url: URL) => !url.username && !url.password && mediaPrefixes.some((prefix) =>
+      url.pathname.startsWith(prefix) && /^[^/]+\/[^/]+$/u.test(url.pathname.slice(prefix.length)));
     if (!isMediaPath(current)) throw new Error("Invalid media URL");
     while (activeMediaReads.size >= 3) {
       await Promise.race(activeMediaReads);

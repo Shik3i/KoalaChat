@@ -27,6 +27,8 @@ try {
   await expect(page.getByLabel("Homeserver", { exact: true })).toBeVisible({ timeout: 30_000 });
   expect(await app.evaluate(({ app }) => [app.isPackaged, app.getName()])).toEqual([true, "koalachat"]);
   await page.screenshot({ path: join(output, `${process.platform}-login.png`) });
+  // Windows and Linux ship without Electron's default menu: no reload, no developer tools.
+  if (process.platform !== "darwin") expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu())).toBeNull();
   if (process.platform === "darwin") {
     const roles = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((item) => item.role?.toLowerCase() ?? item.label));
     expect(roles).toEqual(["appmenu", "filemenu", "editmenu", "View", "windowmenu"]);
