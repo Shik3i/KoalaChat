@@ -1400,7 +1400,7 @@
     "cancelled": "Transcription cancelled.",
     "enable": "Enable",
     "disable": "Disable",
-    "unsupported": "Unavailable on this system.",
+    "unsupported": "Local transcription is only built for Windows (x64) so far. macOS still needs its own Whisper build.",
     "active": "Enabled · processing on this computer",
     "inactive": "Installed · disabled",
     "notInstalled": "Optional · not installed",

@@ -1400,7 +1400,7 @@
     "cancelled": "Transkription abgebrochen.",
     "enable": "Aktivieren",
     "disable": "Deaktivieren",
-    "unsupported": "Auf diesem System nicht verfügbar.",
+    "unsupported": "Die lokale Transkription gibt es bisher nur für Windows (x64). Für macOS fehlt noch ein eigenes Whisper-Programm.",
     "active": "Aktiv · Verarbeitung auf diesem PC",
     "inactive": "Installiert · deaktiviert",
     "notInstalled": "Optional · noch nicht installiert",
