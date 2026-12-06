@@ -1,6 +1,6 @@
 # Produktivtest: gesammelte Fehler und Anmerkungen
 
-Laufendes Protokoll des Produktivtests im Alltag, begonnen am 5. Dezember 2026 mit Version 0.4.0. Anders als die datierten Audits unter `docs/` wird dieses Dokument fortlaufend ergänzt: neue Befunde kommen unten dazu, der Status bestehender Einträge wird nachgezogen, Einträge werden nicht gelöscht.
+Laufendes Protokoll des Produktivtests im Alltag, begonnen am 5. Dezember 2026 mit Version 0.4.0, fortgesetzt mit 0.6.0 (Befunde ab F-32). Anders als die datierten Audits unter `docs/` wird dieses Dokument fortlaufend ergänzt: neue Befunde kommen unten dazu, der Status bestehender Einträge wird nachgezogen, Einträge werden nicht gelöscht.
 
 Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unklare Rückmeldungen der Oberfläche, Ideen. Bewertet und behoben wird hier nichts; die Liste ist die Eingangsstelle, die Umsetzung läuft getrennt (Issue, Branch, Audit).
 
@@ -52,6 +52,9 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 | F-29 | 6. Dezember 2026 | Verlauf, Codeblöcke | Fehler | Kosmetik | Codeblock zeigt „2 Zeilen“ bei einer Zeile | behoben |
 | F-30 | 6. Dezember 2026 | Verlauf, Checklisten | Fehler | nervt | Checkliste zeigt zusätzlich den Rohtext | behoben |
 | F-31 | 6. Dezember 2026 | Chat, Statistik | Idee | — | Statistikseite je Chat | behoben |
+| F-32 | 6. Dezember 2026 | Verlauf, Leseposition | Fehler | nervt | Streifen „Gespeicherte Leseposition“ zerschneidet den Verlauf und soll weg | vermutet |
+| F-33 | 6. Dezember 2026 | Verlauf, Abstände | Fehler | Kosmetik | Abstände zwischen aufeinanderfolgenden Nachrichten sind minimal verschieden | vermutet |
+| F-34 | 6. Dezember 2026 | Verlauf, Uhrzeit | Fehler | nervt | Letzte Nachricht einer Person zeigt keine Uhrzeit, obwohl sie immer sichtbar sein sollte | vermutet |
 
 ## Einträge
 
@@ -480,9 +483,47 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 - **Vermutung:** nicht eingegrenzt
 - **Nachtrag 6. Dezember 2026:** Umgesetzt für Release 0.5.0. Über das Raummenü „Statistik“; Berechnung nur auf dem Gerät aus geladenen Nachrichten, „Ganzen Verlauf laden“ holt den Rest. Automatisch getestet.
 
+### F-32 — Streifen „Gespeicherte Leseposition“ zerschneidet den Verlauf
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Leseposition
+- **Art:** Fehler
+- **Schwere:** nervt
+- **Status:** vermutet
+- **Beobachtung:** „Und zwar dieses gespeicherte leseposition, was das fürn quatsch dieser streifen, das soll weg.“ Ein Streifen über die volle Breite des Verlaufs, in der Mitte unterbrochen von der Beschriftung „Gespeicherte Leseposition“, zerteilt den Verlauf an einer Stelle, an der man gerade nicht liest.
+- **Erwartet:** Kein durchgehender Streifen. Entweder gar keine Markierung, oder ein dezenter Hinweis am Rand, der den Verlauf nicht zerschneidet.
+- **Reproduktion:** Raum öffnen, in dem auf einem anderen Gerät weiter oben gelesen wurde, damit die Marke gezeichnet wird.
+- **Vermutung:** Das Element `.read-position` wird beim Aufbau der Zeile eingehängt, sobald die Nachricht die gespeicherte Leseposition ist (`src/virtual-timeline.ts:218`, Einbau `:244–274`). Die Optik kommt allein aus `src/style.css:777–778`: ein Flex-Container mit zwei Pseudoelementen, `flex: 1`, `height: 1px`, `background: var(--line)` — daher die Linie über die ganze Breite. Die Beschriftung steht in `locales/de.json:457` (`savedReadPosition`).
+- **Offene Frage:** Ganz weglassen, oder nur einen schmalen Marker am linken Rand lassen, damit man die Stelle noch findet?
+
+### F-33 — Abstände zwischen aufeinanderfolgenden Nachrichten sind minimal verschieden
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Abstände
+- **Art:** Fehler
+- **Schwere:** Kosmetik
+- **Status:** vermutet
+- **Beobachtung:** „wieso sind die abstöände zwischen seinen bildern jedes mal minimal anders, wtf?“ Drei Bilder hintereinander vom selben Absender, die Lücken dazwischen unterscheiden sich jedes Mal um ein bis zwei Pixel.
+- **Erwartet:** Gleiche Lücken, unabhängig davon, wie hoch der Inhalt einer Nachricht ist.
+- **Reproduktion:** Mehrere Bilder kurz hintereinander in einem Raum senden und den Verlauf ansehen.
+- **Vermutung:** Der Abstand ist als Bruchteil definiert: `margin: 0 auto calc(.62rem * var(--density)) 0` (`src/style.css:751`), bei 16 px Grundschrift also 9,92 px, bei kompakter Dichte 7,14 px — in keinem Fall eine ganze Pixelzahl. Auf einem Windows-Bildschirm mit 125 oder 150 Prozent Skalierung liegt jede Lücke auf einem anderen Bruchteil eines Gerätepixels und wird mal auf-, mal abgerundet. Zwei weitere Regeln erzeugen ebenfalls ungleiche Abstände, falls sie greifen: gruppierte Nachrichten ziehen 0,26 rem ab (`src/style.css:772–773`, 4,16 px), und Nachrichten mit Lesebestätigung bekommen 28 px (`src/style.css:2296`). Für die gezeigten Bilder trifft nach Aktenlage keine der beiden zu — bewiesen ist die Rundung damit aber nicht, dazu müsste man die Höhen im laufenden Client messen.
+- **Offene Frage:** Sind es ein bis zwei Pixel oder fällt es deutlicher auf?
+
+### F-34 — Letzte Nachricht einer Person zeigt keine Uhrzeit
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Uhrzeit
+- **Art:** Fehler
+- **Schwere:** nervt
+- **Status:** vermutet
+- **Beobachtung:** „die uhrzeit einer anchricht wird net angezeigt der eltzten, obwohl die eltzte nachricht kjeder person IMMER ne uhrzeit eingeblendet haben sollte.“ In einem Verlauf mit drei Nachrichten derselben Person ist an keiner der drei eine Uhrzeit zu sehen.
+- **Erwartet:** Die jeweils letzte Nachricht einer Person zeigt ihre Uhrzeit dauerhaft, wie in Telegram und Discord. Alle übrigen zeigen sie beim Überfahren mit der Maus.
+- **Reproduktion:** Zwei Nachrichten derselben Person senden lassen, ohne dass danach jemand anderes schreibt.
+- **Vermutung:** Die Zeit hängt bereits an jeder Nachricht (`src/timeline-item.ts:473–478`), versteckt wird sie ausschließlich per CSS: `opacity: 0` (`src/style.css:2253–2257`), sichtbar bei `:hover`, `:focus-within` und für `#timeline .timeline-row.newest > article` (`src/style.css:2259–2260`). Die letzte Bedingung meint nur die global neueste Zeile des Verlaufs, nicht das Ende einer Absendergruppe. Die dafür nötige Kennzeichnung existiert schon: `article.grouped` wird nach Absender und 180 Sekunden Abstand gesetzt (`src/virtual-timeline.ts:213–215`), aber nicht für die Sichtbarkeit der Zeit genutzt.
+
 <!-- Neuer Eintrag als Kopie dieses Blocks, ID hochzählen, Übersicht oben ergänzen.
 
-### F-32 — Kurzfassung in einer Zeile
+### F-35 — Kurzfassung in einer Zeile
 
 - **Datum:**
 - **Bereich:**
