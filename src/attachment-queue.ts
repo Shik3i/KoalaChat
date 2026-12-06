@@ -65,6 +65,12 @@ export class AttachmentQueue {
 
   get busy(): boolean { return this.storing || this.transferInProgress; }
 
+  /** Resolves once files that are just being stored are in the queue; Enter right after a paste must not be lost. */
+  async settled(timeoutMs = 4000): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    while (this.storing && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+
   /** Files lying ready in the open chat; the composer sends them with Enter. */
   waitingCount(): number {
     const key = this.room ? this.roomKey(this.room) : undefined;

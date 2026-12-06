@@ -4727,6 +4727,7 @@ function updateMessageActions() {
 
 /** `fromAssistant`: text the owner sends from the AI panel; it is sent verbatim, never parsed as a command. */
 async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) {
+  await attachmentQueue?.settled();
   const current = draft();
   const room = state.selected;
   const active = current?.editing ?? current;
