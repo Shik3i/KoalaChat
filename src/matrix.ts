@@ -1019,7 +1019,11 @@ export class MatrixConnector implements ChatProvider {
             message.attachment = {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
               imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
-              previewType: content.msgtype === MsgType.Image && info.thumbnail_file ? supportedImageType(thumbnail) : undefined,
+              // Senders without a thumbnail (pasted pictures, other clients) still get a preview: the picture itself.
+              previewType: content.msgtype === MsgType.Image
+                ? (info.thumbnail_file ? supportedImageType(thumbnail)
+                  : typeof info.size === "number" && info.size > 12 * 1024 * 1024 ? undefined : supportedImageType(info.mimetype))
+                : undefined,
               audioType,
               videoType,
               size: typeof info.size === "number" && info.size > 0 ? info.size : undefined,
@@ -1562,8 +1566,9 @@ export class MatrixConnector implements ChatProvider {
     const replacement = latestReplacement(event, related);
     const content = (replacement && replacementContent(replacement)) ?? event.getOriginalContent();
     const info = content?.info;
-    const file: unknown = kind === "original" ? content?.file :
-      info && typeof info === "object" && "thumbnail_file" in info ? info.thumbnail_file : undefined;
+    const thumbnailFile = info && typeof info === "object" && "thumbnail_file" in info ? info.thumbnail_file : undefined;
+    // Without a thumbnail the preview is the picture itself.
+    const file: unknown = kind === "original" || !thumbnailFile ? content?.file : thumbnailFile;
     if (!file || typeof file !== "object" || !("key" in file) || !file.key ||
         !("url" in file) || typeof file.url !== "string" || !file.url.startsWith("mxc://")) {
       throw new AttachmentAccessError("keys");
