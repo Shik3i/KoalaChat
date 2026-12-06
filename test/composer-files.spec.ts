@@ -69,7 +69,9 @@ test("a pasted or picked image waits in the composer, Enter sends it, and the se
     await page.getByRole("button", { name: "Anhänge auswählen" }).click();
     await (await typeless).setFiles([{ name: "image.png", mimeType: "", buffer: image }]);
     await page.locator("#draft").press("Enter");
-    await expect(page.locator("#timeline .inline-preview-image")).toHaveCount(2, { timeout: 20_000 });
+    // The timeline only keeps rows near the window, so the first photo may have scrolled away: look for the second by name.
+    const second = page.getByRole("button", { name: "Bild öffnen: image.png", exact: true });
+    await expect(second).toHaveClass(/has-thumbnail/u, { timeout: 20_000 });
   } finally {
     await desktop.close().catch(() => {});
     await rm(directory, { recursive: true, force: true });
