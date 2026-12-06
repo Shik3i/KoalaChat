@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import { createBadgePng } from "./icon.cjs";
+import { screenAccessDenied, setupMacShell } from "./mac.cjs";
 import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
@@ -210,11 +211,14 @@ async function open() {
     ]));
   };
   if (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") {
-    tray = new Tray(appIcon.resize({ width: 32, height: 32 }));
+    // The macOS menu bar is 22 points high and opens the menu on click by itself.
+    const size = process.platform === "darwin" ? 18 : 32;
+    tray = new Tray(appIcon.resize({ width: size, height: size }));
     tray.setToolTip("KoalaChat");
     updateTrayMenu();
-    tray.on("click", restoreWindow);
+    if (process.platform !== "darwin") tray.on("click", restoreWindow);
   }
+  if (process.platform === "darwin") setupMacShell(restoreWindow);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
@@ -237,7 +241,8 @@ async function open() {
       const sources = await desktopCapturer.getSources({
         types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 },
       });
-      if (!sources.length) {
+      if (!sources.length || screenAccessDenied()) {
+        if (screenAccessDenied()) await dialog.showMessageBox(window, { type: "info", message: mt("desktop.macScreenPermission") });
         callback({});
         return;
       }
@@ -252,7 +257,7 @@ async function open() {
     } catch {
       callback({});
     }
-  });
+  }, { useSystemPicker: true });
 
   const protectedVault = new ProfileVault(app.getPath("userData"), safeStorage);
   let checkingExtensionUpdates = false;

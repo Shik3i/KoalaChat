@@ -1531,7 +1531,8 @@
     "badgeUnread_one": "{count} unread message",
     "badgeUnread_other": "{count} unread messages",
     "downloadFailed": "Download failed.",
-    "attachmentExceeds25Mib": "Attachment exceeds 25 MiB."
+    "attachmentExceeds25Mib": "Attachment exceeds 25 MiB.",
+    "macScreenPermission": "To share your screen, allow KoalaChat under System Settings → Privacy & Security → Screen Recording, then restart the app."
   },
   "onboarding": {
     "title": "Welcome to KoalaChat",

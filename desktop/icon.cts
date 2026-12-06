@@ -69,6 +69,16 @@ export function createAppIconIco(png: Buffer): Buffer {
   return Buffer.concat([header, png]);
 }
 
+/** A macOS icon file holding the 256 pixel PNG the app already ships. */
+export function createAppIconIcns(png: Buffer): Buffer {
+  const header = Buffer.alloc(16);
+  header.write("icns", 0, "ascii");
+  header.writeUInt32BE(header.byteLength + png.byteLength, 4);
+  header.write("ic08", 8, "ascii");
+  header.writeUInt32BE(8 + png.byteLength, 12);
+  return Buffer.concat([header, png]);
+}
+
 export function createBadgePng(count: number): Buffer {
   const size = 16;
   const rgba = new Uint8Array(size * size * 4);

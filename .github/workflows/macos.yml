@@ -1,0 +1,40 @@
+name: macOS build
+
+# Runs only when started by hand. Builds KoalaChat.app on a Mac, checks that it starts and keeps
+# the unsigned archive as a workflow artifact. Publishes no release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Node and locked dependencies
+        run: |
+          version=$(tr -d '[:space:]' < .node-version)
+          name="node-v$version-darwin-$(uname -m | sed 's/x86_64/x64/')"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://nodejs.org/dist/v$version/$name.tar.gz"
+          curl -fsSL "https://nodejs.org/dist/v$version/SHASUMS256.txt" | grep " $name.tar.gz\$" | shasum -a 256 -c -
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node scripts/package-desktop.mjs
+      - name: Start the packaged app
+        run: node scripts/smoke-desktop.mjs ".local/release/KoalaChat-darwin-$(node -p process.arch)/KoalaChat.app/Contents/MacOS/KoalaChat"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: koalachat-macos
+          path: |
+            .local/release/KoalaChat-darwin-*.zip
+            .local/release/KoalaChat-darwin-*.zip.sha256
+            .local/smoke/
+          include-hidden-files: true
+          retention-days: 14

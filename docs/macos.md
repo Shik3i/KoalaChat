@@ -1,0 +1,49 @@
+# KoalaChat unter macOS
+
+Stand 6. Dezember 2026. Der Code ist für macOS vorbereitet. **Auf einem Mac ist noch nichts davon gelaufen.** Entwickelt und geprüft wird unter Windows; die Paketierung und der Start unter macOS sind erst belegt, wenn der Workflow oder ein Mac sie ausgeführt hat.
+
+## Bauen
+
+Auf einem Mac mit der Node-Version aus [`.node-version`](../.node-version) und den Xcode Command Line Tools (`codesign`, `plutil`, `ditto`):
+
+```sh
+npm ci
+npm run dist:desktop
+```
+
+Ergebnis unter `.local/release/`: `KoalaChat-darwin-<arch>/KoalaChat.app` und `KoalaChat-darwin-<arch>.zip` mit SHA-256-Datei, für die Architektur des bauenden Rechners. Von Windows aus lässt sich das nicht bauen.
+
+Start prüfen:
+
+```sh
+node scripts/smoke-desktop.mjs .local/release/KoalaChat-darwin-arm64/KoalaChat.app/Contents/MacOS/KoalaChat
+```
+
+Ohne Mac: Der Workflow [macOS build](../.github/workflows/macos.yml) (Actions → macOS build → Run workflow) baut auf einem GitHub-Runner, startet die App und legt ZIP und Screenshot als Artefakt ab. Er veröffentlicht kein Release.
+
+## Installieren
+
+Die App ist nur ad hoc signiert und nicht notarisiert. Nach dem Entpacken nach „Programme“ ziehen; Gatekeeper verlangt beim ersten Start die Freigabe unter Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Für eine Verteilung ohne diese Hürde braucht es ein Apple-Developer-Konto mit „Developer ID“-Zertifikat und Notarisierung.
+
+## Unterschiede zu Windows
+
+| Bereich | macOS |
+| --- | --- |
+| Menü | Eigenes Anwendungsmenü mit App, Ablage, Bearbeiten, Darstellung (Vollbild) und Fenster |
+| Fenster schließen | Mit „Im Tray weiterlaufen“ bleibt die App in der Menüleiste; ein Klick aufs Dock-Symbol holt das Fenster zurück |
+| Tastenkürzel | `⌘` statt `Strg`, auch in den Hinweistexten |
+| Ungelesene | Zahl am Dock-Symbol |
+| Bildschirm teilen | Systemauswahl, wo macOS sie bietet; sonst Freigabe „Bildschirmaufnahme“ nötig |
+| Mikrofon und Kamera | macOS fragt beim ersten Zugriff |
+| Tresor | Schlüssel im Schlüsselbund. Wegen der Ad-hoc-Signatur kann macOS nach jedem neuen Build erneut nach dem Zugriff fragen |
+| Whisper | Nicht verfügbar, das Paket ist Windows x64. Transkription über einen konfigurierten KI-Endpunkt geht |
+| Updates | Kein eingebauter Updater; neue Version selbst herunterladen und ersetzen |
+
+## Offene Abnahme auf echter Hardware
+
+- Anmeldung, Neustart und Schlüsselbund-Abfrage
+- Mikrofon, Kamera, Bildschirm teilen, Anrufe
+- Benachrichtigungen, Dock-Zahl, Menüleisten-Symbol (bisher das farbige App-Symbol, kein monochromes Template)
+- Systemweite Tastenkürzel, Autostart, „minimiert starten“
+- Intel-Macs: ungeprüft, der Workflow baut für die Architektur des Runners (Apple Silicon)
+- Die Labor-Testsuite gegen Synapse ist unter macOS nie gelaufen

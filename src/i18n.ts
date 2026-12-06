@@ -235,13 +235,19 @@ function lookupRaw(key: string): string | undefined {
     catalogs.get(fallbackLocale)?.flat.get(key);
 }
 
+/** Key hints are written for Windows; on a Mac the same shortcuts use the Command key. */
+const onMac = typeof navigator !== "undefined" && Boolean(navigator.platform?.startsWith("Mac"));
+function platformKeys(template: string) {
+  return onMac ? template.replace(/(?:Strg|Ctrl)\+/gu, "⌘+") : template;
+}
+
 export function t(key: TranslationKey, params?: TranslationParams): string {
-  const template = lookupRaw(key) ?? key;
+  const template = platformKeys(lookupRaw(key) ?? key);
   return interpolate(template, params);
 }
 
 export function tDynamic(key: string, params?: TranslationParams): string {
-  const template = lookupRaw(key) ?? key;
+  const template = platformKeys(lookupRaw(key) ?? key);
   return interpolate(template, params);
 }
 

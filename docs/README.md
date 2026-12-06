@@ -10,6 +10,7 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Regeln für Coding-Agenten](../AGENTS.md) | Arbeitsbaum, Architekturgrenzen und Prüfungen |
 | [Architektur](architecture.md) | Electron Main, Preload, Renderer, Matrix, Tresor, Erweiterungen und Tests |
 | [Desktop-Funktionsübersicht](desktop-features.md) | Implementierter Desktop-Umfang und bekannte Grenzen |
+| [KoalaChat unter macOS](macos.md) | Bauen, installieren, Unterschiede zu Windows und offene Abnahme |
 | [Matrix-Funktionsstand](matrix-api.md) | Implementierte Matrix-Abläufe und offene Gegenstellen, darunter eine historische Bestandsaufnahme vom 29. November 2026 |
 | [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 29. November 2026 |
 | [Erweiterungen](../extensions/README.md) | Whisper, OCR, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |

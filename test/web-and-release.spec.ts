@@ -280,3 +280,13 @@ test("Web build stores the session encrypted in IndexedDB, survives reload, and 
     await rm(profile, { force: true, recursive: true });
   }
 });
+
+test("The macOS icon file wraps the shipped PNG", async () => {
+  const { createAppIconIcns } = nodeRequire("./dist-main/icon.cjs") as { createAppIconIcns(png: Buffer): Buffer };
+  const png = await readFile("public/brand/icon.png");
+  const icns = createAppIconIcns(png);
+  expect(icns.toString("ascii", 0, 4)).toBe("icns");
+  expect(icns.readUInt32BE(4)).toBe(icns.length);
+  expect(icns.toString("ascii", 8, 12)).toBe("ic08");
+  expect(icns.subarray(16).equals(png)).toBe(true);
+});

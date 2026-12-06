@@ -33,6 +33,8 @@ Benchmarks starten mit `node scripts/benchmark-timeline.mjs` (optional `--check`
 
 ## Paketierung
 
+macOS hat einen eigenen Weg mit offener Abnahme: [KoalaChat unter macOS](docs/macos.md).
+
 `npm run dist:desktop` baut den Desktop und legt Ordner und Archiv unter `.local/release/` ab. `-- --skip-build` verwendet einen vorhandenen Build. `-- --isolated` schreibt in ein neues Unterverzeichnis `check-*`. `-- --production` verlangt einen frischen Build sowie beide Signaturschlüssel.
 
 | Variable | Zweck |

@@ -1531,7 +1531,8 @@
     "badgeUnread_one": "{count} ungelesene Nachricht",
     "badgeUnread_other": "{count} ungelesene Nachrichten",
     "downloadFailed": "Download fehlgeschlagen.",
-    "attachmentExceeds25Mib": "Der Anhang überschreitet 25 MiB."
+    "attachmentExceeds25Mib": "Der Anhang überschreitet 25 MiB.",
+    "macScreenPermission": "Zum Teilen des Bildschirms braucht KoalaChat die Freigabe unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme. Danach die App neu starten."
   },
   "onboarding": {
     "title": "Willkommen bei KoalaChat",

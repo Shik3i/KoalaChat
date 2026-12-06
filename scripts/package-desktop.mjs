@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { buildMacBundle } from "./macos-bundle.mjs";
 import { buildSetup } from "./windows-setup.mjs";
 
 const root = process.cwd();
@@ -31,13 +32,13 @@ if (!skipBuild) {
 }
 
 const require = createRequire(import.meta.url);
-const { createAppIconIco } = require(resolve(root, "dist-main/icon.cjs"));
+const { createAppIconIco, createAppIconIcns } = require(resolve(root, "dist-main/icon.cjs"));
 const { canonicalManifest, maxManifestLifetimeMs, updateKeyId } = require(resolve(root, "dist-main/updater.cjs"));
 
 const electronDist = resolve(root, "node_modules/electron/dist");
-if (!existsSync(electronDist)) {
-  throw new Error("Missing node_modules/electron/dist. Run npm install first.");
-}
+// A fresh `npm ci` leaves the binary out until Electron is first used.
+if (!existsSync(electronDist)) execFileSync(process.execPath, [resolve(root, "node_modules/electron/install.js")], { stdio: "inherit" });
+if (!existsSync(electronDist)) throw new Error("Missing node_modules/electron/dist. Run npm install first.");
 
 const releaseRoot = resolve(root, ".local/release");
 mkdirSync(releaseRoot, { recursive: true });
@@ -45,12 +46,17 @@ const destination = process.argv.includes("--isolated") ? mkdtempSync(join(relea
 const releaseDir = join(destination, `KoalaChat-${process.platform}-${process.arch}`);
 rmSync(releaseDir, { recursive: true, force: true });
 mkdirSync(releaseDir, { recursive: true });
-cpSync(electronDist, releaseDir, { recursive: true });
+const mac = process.platform === "darwin";
+// macOS ships an application bundle; the other platforms ship Electron's folder.
+const bundle = mac ? join(releaseDir, "KoalaChat.app") : releaseDir;
+// The bundle's frameworks are full of relative links that have to stay relative.
+cpSync(mac ? join(electronDist, "Electron.app") : electronDist, bundle, { recursive: true, verbatimSymlinks: true });
+const resources = mac ? join(bundle, "Contents", "Resources") : join(releaseDir, "resources");
 
-const defaultApp = join(releaseDir, "resources", "default_app.asar");
+const defaultApp = join(resources, "default_app.asar");
 if (existsSync(defaultApp)) rmSync(defaultApp, { force: true });
 
-const appDir = join(releaseDir, "resources", "app");
+const appDir = join(resources, "app");
 mkdirSync(appDir, { recursive: true });
 cpSync(resolve(root, "package.json"), join(appDir, "package.json"));
 cpSync(resolve(root, "dist"), join(appDir, "dist"), { recursive: true });
@@ -79,26 +85,31 @@ for (const pkgPath of prodPackages) {
   cpSync(pkgPath, target, { recursive: true });
 }
 
-const binaryName = process.platform === "win32" ? "KoalaChat.exe" : "koalachat";
-const oldBinary = join(releaseDir, process.platform === "win32" ? "electron.exe" : "electron");
-const newBinary = join(releaseDir, binaryName);
-if (existsSync(oldBinary)) renameSync(oldBinary, newBinary);
-
-writeFileSync(join(releaseDir, "KoalaChat.ico"), createAppIconIco(readFileSync(join(appDir, "dist", "brand", "icon.png"))));
-
 const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
+const appIcon = readFileSync(join(appDir, "dist", "brand", "icon.png"));
 const iconFile = join(releaseDir, "KoalaChat.ico");
+let newBinary;
+if (mac) {
+  newBinary = buildMacBundle({ bundle, version: packageVersion, icon: createAppIconIcns(appIcon) });
+} else {
+  newBinary = join(releaseDir, process.platform === "win32" ? "KoalaChat.exe" : "koalachat");
+  const oldBinary = join(releaseDir, process.platform === "win32" ? "electron.exe" : "electron");
+  if (existsSync(oldBinary)) renameSync(oldBinary, newBinary);
+  writeFileSync(iconFile, createAppIconIco(appIcon));
+}
 if (process.platform === "win32") {
   buildSetup({ output: join(releaseDir, "Uninstall-KoalaChat.exe"), icon: iconFile, version: packageVersion });
 }
 
-const archiveName = basename(releaseDir) + (process.platform === "win32" ? ".zip" : ".tar.gz");
+const archiveName = basename(releaseDir) + (process.platform === "win32" || mac ? ".zip" : ".tar.gz");
 const archive = join(dirname(releaseDir), archiveName);
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 const archiveCommand = process.platform === "win32" ? "-acf" : "-czf";
 // One named top-level folder: entries below "./" are invisible to the Windows Explorer.
 rmSync(archive, { force: true });
-execFileSync(tar, [archiveCommand, archive, "-C", dirname(releaseDir), basename(releaseDir)], { stdio: "inherit", windowsHide: true });
+// ditto keeps the bundle's links, permissions and signature intact.
+if (mac) execFileSync("ditto", ["-c", "-k", "--keepParent", bundle, archive], { stdio: "inherit" });
+else execFileSync(tar, [archiveCommand, archive, "-C", dirname(releaseDir), basename(releaseDir)], { stdio: "inherit", windowsHide: true });
 const sha256Hash = createHash("sha256");
 const sha512Hash = createHash("sha512");
 for await (const chunk of createReadStream(archive)) {
