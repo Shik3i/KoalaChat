@@ -1,5 +1,5 @@
 import type { ToastKind } from "./toast";
-import { t } from "./i18n";
+import { formatDateTime, t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 
 /**
@@ -166,20 +166,37 @@ export function createTrustChip(deps: TrustChipDeps) {
     devices.className = "trust-devices";
     devices.textContent = t("trust.loadingDevices");
     void deps.connector().devices().then((list) => {
-      const others = list.filter((device) => device.id !== deps.currentDevice());
-      devices.replaceChildren(...(others.length ? others.map((device) => {
+      // The device you just used comes first; long-forgotten sessions stay behind one click.
+      const others = list.filter((device) => device.id !== deps.currentDevice())
+        .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0));
+      const rowFor = (device: (typeof others)[number]) => {
         const row = document.createElement("div");
         row.className = "trust-device";
-        const name = document.createElement("span");
+        const label = document.createElement("span");
+        const name = document.createElement("strong");
         name.textContent = device.name || device.id;
-        row.append(name, action(t("trust.verifyWithDevice"), "plain", () => {
+        const detail = document.createElement("small");
+        detail.textContent = (device.seen ? t("trust.deviceActive", { date: formatDateTime(device.seen, { dateStyle: "medium", timeStyle: "short" }) }) : t("trust.deviceNeverSeen")) +
+          " · " + device.id;
+        label.append(name, detail);
+        row.append(label, action(t("trust.verifyWithDevice"), "plain", () => {
           verifying = true;
           close();
           render();
           deps.startVerification(device.id);
         }));
         return row;
-      }) : [Object.assign(document.createElement("p"), { className: "trust-hint", textContent: t("trust.noOtherDevices") })]));
+      };
+      const shown = others.slice(0, 3);
+      const hidden = others.slice(3);
+      const nodes: HTMLElement[] = shown.map(rowFor);
+      if (hidden.length) {
+        const more = action(t("trust.moreDevices", { count: hidden.length }), "ghost", () => {
+          more.replaceWith(...hidden.map(rowFor));
+        });
+        nodes.push(more);
+      }
+      devices.replaceChildren(...(nodes.length ? nodes : [Object.assign(document.createElement("p"), { className: "trust-hint", textContent: t("trust.noOtherDevices") })]));
     }).catch(() => { devices.textContent = t("trust.devicesFailed"); });
     const form = document.createElement("form");
     form.className = "trust-recovery";

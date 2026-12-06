@@ -4607,7 +4607,7 @@ function updateControls() {
   element("export-chat").hidden = !room?.messages.length;
   element<HTMLButtonElement>("record-voice").disabled = sending || !room?.canSend || Boolean(room.unencrypted || current?.pending);
   const sendButton = element<HTMLButtonElement>("send");
-  const sendDisabled = sending || (!room?.canSend && !offlineQueueable) || !active?.text.trim() || Boolean(current?.pending);
+  const sendDisabled = sending || (!room?.canSend && !offlineQueueable) || (!active?.text.trim() && !attachmentQueue?.waitingCount()) || Boolean(current?.pending);
   if (sendButton.disabled && !sendDisabled) replay(sendButton, "ready-pulse");
   sendButton.disabled = sendDisabled;
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
@@ -4653,7 +4653,20 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
   const current = draft();
   const room = state.selected;
   const active = current?.editing ?? current;
-  if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim())) return;
+  const waitingFiles = !current?.editing && !current?.pending && !asFile && !fromAssistant ? attachmentQueue.waitingCount() : 0;
+  if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim() && !waitingFiles)) return;
+  if (waitingFiles) {
+    // Files lying ready go out with Enter; what is typed becomes their caption.
+    const caption = active.text.trim();
+    if (await attachmentQueue.sendWaiting(caption) && caption) {
+      current.text = "";
+      await persist().catch(() => {});
+      loadComposer(current);
+      renderSidebar();
+    }
+    updateControls();
+    return;
+  }
   const owner = selectedRoomOwner(room);
   if (!current.pending && !asFile && !current.editing && !fromAssistant) {
     const trimmed = active.text.trim();

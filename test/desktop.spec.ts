@@ -767,15 +767,15 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
         { name: "beleg.bin", mimeType: "application/octet-stream", buffer: binary },
       ]);
       const fileRow = (name: string) => bob.page.locator("#attachment-queue li").filter({ hasText: name });
-      await expect(fileRow("beleg.bin")).toContainText("Wartet");
-      await expect(fileRow("bild.png")).toContainText("Wartet");
-      await expect(fileRow("erstes.png")).toContainText("Wartet");
+      await expect(fileRow("beleg.bin")).toContainText("Bereit");
+      await expect(fileRow("bild.png")).toContainText("Bereit");
+      await expect(fileRow("erstes.png")).toContainText("Bereit");
       // Alice's thumbnail download arrives altered: it must fail the integrity check and not show.
       damagePreview = true;
-      await bob.page.getByRole("button", { name: "Wartende Dateien senden" }).click();
+      await bob.page.getByRole("button", { name: "Dateien senden" }).click();
       await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
-      await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
-      await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
+      await expect(fileRow("bild.png")).toHaveCount(0);
+      await expect(fileRow("beleg.bin")).toHaveCount(0);
       // Images show as a thumbnail only: no caption, no extra open button; a click opens the original.
       const openImage = alice.page.getByRole("button", { name: "Bild öffnen: bild.png", exact: true });
       await expect(openImage).toHaveCount(1);
@@ -794,10 +794,10 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       shortInitialSync = false;
       bob = await launch("bob");
       await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
-      await expect(fileRow("bild.png")).toContainText("Vom Server angenommen");
-      await expect(fileRow("beleg.bin")).toContainText("Vom Server angenommen");
+      await expect(fileRow("bild.png")).toHaveCount(0);
+      await expect(fileRow("beleg.bin")).toHaveCount(0);
       await fileRow("erstes.png").getByRole("button", { name: "Datei erneut versuchen" }).click();
-      await expect(fileRow("erstes.png")).toContainText("Vom Server angenommen");
+      await expect(fileRow("erstes.png")).toHaveCount(0);
       expect(mediaUploads).toBe(6);
       await expect(openImage).toHaveCount(1);
       await expect(alice.page.getByRole("button", { name: "Bild öffnen: erstes.png", exact: true })).toHaveCount(1);
@@ -841,7 +841,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await writeFile(extra, Buffer.from([1, 2, 3, 4]));
       const row = (name: string) => bob.page.locator("#attachment-queue li").filter({ hasText: name });
       await pick(payloads);
-      await expect(row("budget-6.bin")).toContainText("Wartet");
+      await expect(row("budget-6.bin")).toContainText("Bereit");
       await selectRoom(otherRoom!);
       await pick([extra]);
       await expect(bob.page.locator("#attachment-queue-status")).toContainText("Die Warteschlange ist voll.");
@@ -853,7 +853,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await selectRoom(otherRoom!);
       await pick([extra]);
       const retry = row("retry-budget.bin");
-      await expect(retry).toContainText("Wartet");
+      await expect(retry).toContainText("Bereit");
 
       const resumeUpload = Promise.withResolvers<void>();
       let uploadEntered = false;
@@ -869,7 +869,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       }
       await expect(retry).toContainText("Fehlgeschlagen");
       await retry.getByRole("button", { name: "Datei erneut versuchen" }).click();
-      await expect(retry).toContainText("Vom Server angenommen");
+      await expect(retry).toHaveCount(0);
       await expect.poll(() => readdir(join(directory, "bob", "vault", "attachments"))).toEqual([]);
       await selectRoom(originalRoom!);
     });
@@ -882,7 +882,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Anhänge auswählen" }).click();
       await (await chooser).setFiles({ name: "morgen.txt", mimeType: "text/plain", buffer: Buffer.from("Wartender Anhang") });
       const waiting = () => bob.page.locator("#attachment-queue li").filter({ hasText: "morgen.txt" });
-      await expect(waiting()).toContainText("Wartet");
+      await expect(waiting()).toContainText("Bereit");
       const accountVault = join(directory, "bob", "vault");
       const cache = (await readdir(accountVault)).find((name) => name.startsWith("cache-") && !name.endsWith(".tmp"));
       expect(cache).toBeTruthy();
@@ -894,7 +894,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.locator("#sync")).toHaveText("Offline · gespeicherter Verlauf");
       await expect(bob.page.locator("#timeline article").filter({ hasText: retriedText })).toHaveCount(1);
       await expect(bob.page.locator("#draft")).toHaveValue(draftText);
-      await expect(waiting()).toContainText("Wartet");
+      await expect(waiting()).toContainText("Bereit");
       await expect(waiting().getByRole("button", { name: "Datei senden", exact: true })).toBeDisabled();
       await expect(bob.page.getByRole("button", { name: "Senden", exact: true })).toBeDisabled();
       await bob.page.locator("#open-search").click();
@@ -918,7 +918,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(bob.page.locator("#history-search-results button").filter({ hasText: live })).toHaveCount(1);
       await expect(bob.page.locator("#draft")).toHaveValue(draftText);
       await waiting().getByRole("button", { name: "Datei senden", exact: true }).click();
-      await expect(waiting()).toContainText("Vom Server angenommen");
+      await expect(waiting()).toHaveCount(0);
       await expect(alice.page.getByRole("button", { name: "Öffnen: morgen.txt" })).toHaveCount(1);
     });
     await test.step("Coalesce draft writes and retain drafts after a failed write and window close", async () => {

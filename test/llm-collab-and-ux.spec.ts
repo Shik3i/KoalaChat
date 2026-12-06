@@ -494,7 +494,7 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await page.locator("#image-editor-canvas").click({ position: { x: 2, y: 2 } });
     await page.locator("#image-editor-save").click();
     await expect(page.locator("#image-editor-dialog")).toBeHidden();
-    await expect(page.locator("#attachment-queue")).toContainText("Wartet");
+    await expect(page.locator("#attachment-queue")).toContainText("Bereit");
 
     // 4. Command Palette + PIN Lock overlay (with top-layer dialog close + 5-try brute-force backoff)
     await page.keyboard.press("Control+p");

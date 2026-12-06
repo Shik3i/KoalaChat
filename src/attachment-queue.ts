@@ -64,6 +64,42 @@ export class AttachmentQueue {
 
   get busy(): boolean { return this.storing || this.transferInProgress; }
 
+  /** Files lying ready in the open chat; the composer sends them with Enter. */
+  waitingCount(): number {
+    const key = this.room ? this.roomKey(this.room) : undefined;
+    return key ? (this.drafts[key] ?? []).filter((item) => item.state === "waiting").length : 0;
+  }
+
+  /** Sends every ready file of the open chat; the text goes along as the caption of the first one. */
+  async sendWaiting(caption: string): Promise<boolean> {
+    const key = this.room ? this.roomKey(this.room) : undefined;
+    if (!key) return false;
+    const items = (this.drafts[key] ?? []).filter((item) => item.state === "waiting" && !item.operation.isVoice);
+    if (!items.length) return false;
+    if (caption) items[0].operation.caption = caption;
+    await this.transmit(key, items);
+    return items[0].state === "sent" || !this.drafts[key]?.includes(items[0]);
+  }
+
+  private readonly previews = new Map<string, string>();
+
+  private preview(id: string, mime: string, image: HTMLImageElement) {
+    const known = this.previews.get(id);
+    if (known) { image.src = known; return; }
+    void this.platform.readAttachment(this.scope, id).then((bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+      if (this.previews.has(id)) { URL.revokeObjectURL(url); return; }
+      this.previews.set(id, url);
+      image.src = url;
+    }).catch(() => { image.remove(); });
+  }
+
+  private forget(id: string) {
+    const url = this.previews.get(id);
+    if (url) URL.revokeObjectURL(url);
+    this.previews.delete(id);
+  }
+
   async ingestFiles(room: string, files: File[]): Promise<void> {
     if (!files.length || this.locked || this.room?.id !== room || !this.room.canSend) return;
     await this.addFiles(this.room, files);
@@ -144,6 +180,13 @@ export class AttachmentQueue {
       const active = this.active?.id === id ? this.active : undefined;
       const row = document.createElement("li");
       const name = document.createElement("strong");
+      if (!item.operation.isVoice && /^image\/(png|jpe?g|webp|gif)$/iu.test(item.operation.attachment.mime)) {
+        const image = document.createElement("img");
+        image.className = "queue-thumb";
+        image.alt = "";
+        this.preview(id, item.operation.attachment.mime, image);
+        row.append(image);
+      }
       if (item.operation.isVoice) {
         row.classList.add("voice-queue-row");
         name.textContent = t("voice.queueLabel", { duration: formatVoiceTime((item.operation.durationMs ?? 0) / 1000) });
@@ -304,6 +347,12 @@ export class AttachmentQueue {
         if (item.state === "sent") {
           await this.platform.discardAttachment(this.scope, operation.id)
             .catch(() => this.notices.set(room, t("composer.localCopyDeleteFailed")));
+          // Done: the message is in the chat, so the row goes instead of staying as "accepted".
+          const queue = this.drafts[room];
+          const index = queue?.indexOf(item) ?? -1;
+          if (index >= 0) queue.splice(index, 1);
+          this.forget(operation.id);
+          await this.persist().catch(() => {});
         }
         this.active = undefined;
         this.render();
@@ -317,6 +366,7 @@ export class AttachmentQueue {
   private async remove(item: Item) {
     if (this.busy) return;
     const { room, id } = item.operation;
+    this.forget(id);
     const queue = this.drafts[room];
     const index = queue?.indexOf(item) ?? -1;
     if (index < 0) return;

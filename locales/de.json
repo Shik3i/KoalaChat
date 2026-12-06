@@ -27,7 +27,7 @@
     "all": "Alle",
     "collapse": "Einklappen",
     "expand": "Ausklappen",
-    "waiting": "Wartet",
+    "waiting": "Bereit",
     "failed": "Fehlgeschlagen",
     "accepted": "Vom Server angenommen",
     "connecting": "Verbindet …",
@@ -371,7 +371,7 @@
     "scheduleAria": "Nachricht planen",
     "scheduleTitle": "Später senden",
     "scheduleInputLabel": "Geplanter Sendezeitpunkt",
-    "sendPendingFiles": "Wartende Dateien senden",
+    "sendPendingFiles": "Dateien senden",
     "markdown": "Markdown",
     "preview": "Vorschau",
     "splitSend": "In Teilnachrichten aufteilen",
@@ -1686,7 +1686,10 @@
     "checkDevices": "Geräte prüfen",
     "verifiedTitle": "Dieses Gerät ist bestätigt",
     "verifiedText": "Es erhält neue Raumschlüssel und kann ältere Nachrichten aus der Sicherung lesen.",
-    "manageDevices": "Geräte verwalten"
+    "manageDevices": "Geräte verwalten",
+    "deviceActive": "Zuletzt aktiv {date}",
+    "deviceNeverSeen": "Noch nie aktiv",
+    "moreDevices": "Weitere Geräte anzeigen ({count})"
   },
   "person": {
     "pageAria": "Personenseite",
@@ -1961,6 +1964,7 @@
       "none": "Weder Homeserver noch Domain nennen einen LiveKit-Dienst. Gruppen- und Element-X-Anrufe brauchen einen."
     },
     "result": {
+      "none": "Kein Anruf-Server bekannt. Trage einen Token-Dienst ein.",
       "ok": "Der Token-Dienst antwortet.",
       "sfu-only": "Hier läuft nur der LiveKit-Server. Es fehlt der Token-Dienst (lk-jwt-service) oder sein Pfad.",
       "other": "Hier antwortet kein Token-Dienst.",

@@ -27,7 +27,7 @@
     "all": "All",
     "collapse": "Collapse",
     "expand": "Expand",
-    "waiting": "Waiting",
+    "waiting": "Ready",
     "failed": "Failed",
     "accepted": "Accepted by server",
     "connecting": "Connecting…",
@@ -371,7 +371,7 @@
     "scheduleAria": "Schedule message",
     "scheduleTitle": "Send later",
     "scheduleInputLabel": "Scheduled send time",
-    "sendPendingFiles": "Send pending files",
+    "sendPendingFiles": "Send files",
     "markdown": "Markdown",
     "preview": "Preview",
     "splitSend": "Split into parts",
@@ -1686,7 +1686,10 @@
     "checkDevices": "Check devices",
     "verifiedTitle": "This device is verified",
     "verifiedText": "It receives new room keys and can read older messages from the backup.",
-    "manageDevices": "Manage devices"
+    "manageDevices": "Manage devices",
+    "deviceActive": "Last active {date}",
+    "deviceNeverSeen": "Never active",
+    "moreDevices": "Show more devices ({count})"
   },
   "person": {
     "pageAria": "Person page",
@@ -1961,6 +1964,7 @@
       "none": "Neither the homeserver nor the domain names a LiveKit service. Group and Element X calls need one."
     },
     "result": {
+      "none": "No call server known. Enter a token service.",
       "ok": "The token service answers.",
       "sfu-only": "Only the LiveKit server runs here. The token service (lk-jwt-service) or its path is missing.",
       "other": "No token service answers here.",

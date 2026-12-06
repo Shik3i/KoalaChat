@@ -134,21 +134,30 @@ function bindCallServer(dialog: HTMLDialogElement, context: Context) {
   const check = $<HTMLButtonElement>("#call-server-check");
   section.hidden = !context.platform.rtcToken || !context.platform.rtcCheck;
   if (section.hidden) return;
+  let discovered = "";
   const describe = async () => {
     if (!callServer) return;
     found.textContent = tDynamic("callServer.looking");
     const server = await callServer().catch(() => ({ source: "none" as const, url: undefined }));
-    found.textContent = tDynamic(`callServer.source.${server.source}`, { url: server.url ?? "" });
+    discovered = server.url ?? "";
+    found.textContent = tDynamic(`callServer.source.${server.source}`, { url: discovered });
   };
   // Asked each time the page comes into view; the answer depends on servers outside this app.
+  let visible = false;
   new IntersectionObserver((entries) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return;
+    const now = entries.some((entry) => entry.isIntersecting);
+    // Only on the way in: a layout shift caused by a result must not wipe that result again.
+    const entered = now && !visible;
+    visible = now;
+    if (!entered) return;
     input.value = context.current().prefs.rtcServiceUrl;
     result.textContent = "";
     void describe();
   }).observe(section.querySelector("h3")!);
-  const verify = async (value: string) => {
-    if (!value) { result.textContent = ""; return; }
+  const verify = async (typed: string) => {
+    // Nothing typed: check the server the homeserver names, so the button always answers.
+    const value = typed || discovered.replace(/^wss:/u, "https:").replace(/^ws:/u, "http:");
+    if (!value) { result.textContent = tDynamic("callServer.result.none"); return; }
     result.textContent = tDynamic("callServer.looking");
     const outcome = await context.platform.rtcCheck!(value).catch(() => "unreachable" as const);
     result.textContent = tDynamic(`callServer.result.${outcome}`);
