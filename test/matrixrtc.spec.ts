@@ -216,6 +216,13 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
     await expect(b.page.locator("#call-panel")).toBeHidden({ timeout: 30_000 });
     await expect(a.page.locator("#call-panel")).toBeHidden({ timeout: 10_000 });
 
+    // The finished call is in the history on both sides, as answered.
+    for (const [client, way] of [[a, "Ausgehend"], [b, "Eingehend"]] as const) {
+      await client.page.locator("#open-call-history").click();
+      await expect(client.page.locator("#call-history-list li").first()).toContainText(way);
+      await client.page.locator("#call-history .dialog-head button").click();
+    }
+
     // Group: Alice starts, Bob and Carol join from the room header; everyone sees two tiles.
     const c = await launch(carol); clients.push(c);
     for (const client of [a, b, c]) await openRoom(client.page, group);

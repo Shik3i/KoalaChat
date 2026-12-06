@@ -143,6 +143,7 @@ export function renderWorkspaceTemplate(): string {
         <div id="account-switcher" class="account-switcher" role="group" data-i18n-aria-label="sidebar.activeAccounts" aria-label="${t("sidebar.activeAccounts")}" hidden></div>
       </div>
       <div class="footer-actions">
+        <button id="open-call-history" class="icon-button" type="button" data-i18n-aria-label="callHistory.open" data-i18n-title="callHistory.open" aria-label="${t("callHistory.open")}" title="${t("callHistory.open")}">${icon("phone")}</button>
         <button id="open-command-palette" class="icon-button" type="button" data-i18n-aria-label="commands.openPaletteAria" data-i18n-title="commands.openPaletteAria" aria-label="${t("commands.openPaletteAria")}" title="${t("commands.openPaletteAria")}" aria-keyshortcuts="Control+p Meta+p">${icon("command")}</button>
         <button id="open-settings" class="icon-button" type="button" data-i18n-aria-label="commands.openSettingsAria" data-i18n-title="commands.openSettingsAria" aria-label="${t("commands.openSettingsAria")}" title="${t("commands.openSettingsAria")}" aria-keyshortcuts="Control+, Meta+,">${icon("settings")}</button>
       </div>
@@ -602,6 +603,15 @@ export function renderWorkspaceTemplate(): string {
       <button class="primary" data-i18n="ai.saveEndpoint">${t("ai.saveEndpoint")}</button>
     </form>
     <p id="llm-settings-status" class="setting-hint" role="status"></p>
+  </dialog>
+  <dialog id="call-history" aria-labelledby="call-history-title">
+    <header class="dialog-head">
+      <h2 id="call-history-title" data-i18n="callHistory.title">${t("callHistory.title")}</h2>
+      <form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form>
+    </header>
+    <ul id="call-history-list" class="call-history-list"></ul>
+    <p id="call-history-empty" class="setting-hint" data-i18n="callHistory.empty">${t("callHistory.empty")}</p>
+    <footer class="dialog-foot"><button id="call-history-clear" type="button" data-i18n="callHistory.clear">${t("callHistory.clear")}</button></footer>
   </dialog>
   <dialog id="command-palette" data-i18n-aria-label="commands.ariaLabel" aria-label="${t("commands.ariaLabel")}">
     <div class="palette-head">

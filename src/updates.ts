@@ -10,8 +10,21 @@ let platform: Platform | undefined;
 let state: UpdateState | undefined;
 let started = false;
 
+/** Called once for every version that turns up, so it can be announced where people look. */
+let onFound: ((version: string) => void) | undefined;
+let announced = "";
+
+export function onUpdateFound(listener: (version: string) => void) { onFound = listener; }
+
 function publish(next: UpdateState) {
   state = next;
+  const open = next.phase === "available" || next.phase === "ready" || next.phase === "downloading";
+  document.getElementById("open-settings")?.toggleAttribute("data-update", open);
+  document.getElementById("update-pill")?.toggleAttribute("data-update", open);
+  if (next.phase === "available" && next.version && announced !== next.version) {
+    announced = next.version;
+    onFound?.(next.version);
+  }
   for (const listener of listeners) listener(next);
 }
 

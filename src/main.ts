@@ -31,6 +31,7 @@ import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
+import { appendCall, createCallTracker, formatDuration, type CallLogEntry } from "./call-history";
 import { amplifyCallAudio, stopAmplifier } from "./call-amplifier";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
@@ -63,7 +64,7 @@ import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
 import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
-import { startUpdates } from "./updates";
+import { onUpdateFound, startUpdates } from "./updates";
 import { openRegistration } from "./registration";
 import { botSilence, chatBot, parseBots, roomThreads, type Bots } from "./bots";
 
@@ -96,6 +97,7 @@ type State = {
   dismissedInbox?: string[];
   outbox?: OutboxItem[];
   onboarding?: { dismissed?: boolean; palette?: boolean; settings?: boolean };
+  callLog?: CallLogEntry[];
 };
 
 installDiagnostics();
@@ -627,6 +629,7 @@ async function open(session: Session) {
     ).catch(() => {});
   }
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate() + renderStatisticsTemplate();
+  onUpdateFound((version) => status(t("update.foundToast", { version }), "info"));
   startUpdates(platform, () => document.querySelector<HTMLButtonElement>("#update-pill"), () => state.preferences?.autoUpdateCheck ?? true);
   loginKoala?.dispose();
   loginKoala = undefined;
@@ -1031,6 +1034,12 @@ async function open(session: Session) {
     }
     return items;
   }, status);
+  element("open-call-history").onclick = () => openCallHistory();
+  element("call-history-clear").onclick = () => {
+    state.callLog = [];
+    void persist().catch(() => {});
+    renderCallHistory();
+  };
   element("open-command-palette").onclick = () => { markOnboarding("palette"); commandPalette.open(); };
   element("open-settings").addEventListener("click", () => markOnboarding("settings"));
   element("onboarding-dismiss").onclick = () => {
@@ -1522,6 +1531,7 @@ async function open(session: Session) {
   };
   element("call-reject").onclick = () => {
     const callOwner = registry.activeCallConnector();
+    callTracker.declined(callOwner?.activeCall()?.callId);
     if (!callOwner) { status(t("calls.noLongerRinging"), "error"); return; }
     void callOwner.rejectCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
@@ -3675,9 +3685,51 @@ let lastAudioDevicesCallId = "";
 let lastEndedCallId = "";
 let lastRingingCallId = "";
 
+function renderCallHistory() {
+  const log = state.callLog ?? [];
+  const list = element("call-history-list");
+  element("call-history-empty").hidden = log.length > 0;
+  element<HTMLButtonElement>("call-history-clear").hidden = !log.length;
+  list.replaceChildren(...log.map((entry) => {
+    const row = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "call-history-row";
+    open.dataset.outcome = entry.outcome;
+    const name = document.createElement("strong");
+    name.textContent = entry.peer;
+    const detail = document.createElement("span");
+    const way = entry.direction === "incoming" ? t("callHistory.incoming") : t("callHistory.outgoing");
+    const result = entry.outcome === "answered" ? formatDuration(entry.durationMs) : t(`callHistory.${entry.outcome}`);
+    detail.textContent = `${way} · ${entry.kind === "video" ? t("callHistory.video") : t("callHistory.audio")} · ${result}`;
+    const when = document.createElement("time");
+    when.textContent = formatDateTime(entry.startedAt);
+    open.append(name, detail, when);
+    open.onclick = () => {
+      element<HTMLDialogElement>("call-history").close();
+      const room = roomList.find((r) => r.id === entry.roomId);
+      if (room) void select(room.id, room.accountId).catch(() => {});
+    };
+    row.append(open);
+    return row;
+  }));
+}
+
+function openCallHistory() {
+  renderCallHistory();
+  const dialog = element<HTMLDialogElement>("call-history");
+  if (!dialog.open) dialog.showModal();
+}
+
+const callTracker = createCallTracker((entry) => {
+  state.callLog = appendCall(state.callLog, entry);
+  void persist().catch(() => {});
+});
+
 function renderCallPanel(fresh: boolean) {
   const callOwner = registry.activeCallConnector();
   const call = callOwner?.activeCall();
+  callTracker.update(call, (id) => roomList.find((r) => r.id === id)?.name || id);
   const canStartCall = Boolean(fresh && selected && !selected.invited && !selected.unencrypted && !call);
   const roomHasGroupCall = Boolean(selected && registry.connectorForRoom(selected.id, selected.accountId).groupCallAvailable(selected.id));
   for (const [id, label] of [
@@ -4548,7 +4600,7 @@ function updateComposerTimer() {
 
 // Dialogs that only show or apply things at once close with a click on the dimmed area; the ones that
 // hold typed input stay open, so nobody loses work by missing the box.
-const lightDismiss = new Set(["settings", "attachment", "room-stats", "forward-dialog"]);
+const lightDismiss = new Set(["settings", "attachment", "room-stats", "forward-dialog", "call-history"]);
 document.addEventListener("click", (event) => {
   const dialog = event.target;
   if (!(dialog instanceof HTMLDialogElement) || !dialog.open || !lightDismiss.has(dialog.id)) return;
