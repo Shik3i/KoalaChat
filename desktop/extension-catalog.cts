@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export type ExtensionAsset = { name: string; size: number; sha256: string };
 export type WhisperManifest = {
-  id: "whisper"; version: string; platform: "win32-x64";
+  id: "whisper"; version: string; platform: "win32-x64" | "darwin-arm64";
   runtime: ExtensionAsset & { url: string }; modelUrl: string; files: ExtensionAsset[];
 };
 export type OcrManifest = {
@@ -13,6 +13,8 @@ export type OcrManifest = {
 export type ExtensionCatalog = {
   schemaVersion: 1;
   extensions: [WhisperManifest, OcrManifest];
+  /** The Apple Silicon build of the same tool; the Windows entry above stays first for older apps. */
+  macWhisper?: WhisperManifest;
 };
 export type SignedCatalog = {
   revision: number; expiresAt: number; catalog: ExtensionCatalog;
@@ -20,6 +22,10 @@ export type SignedCatalog = {
 
 const directory = join(__dirname, "../extensions");
 export const bundledCatalog = JSON.parse(readFileSync(join(directory, "catalog.json"), "utf8")) as ExtensionCatalog;
+/** The Whisper build for this computer: the Mac one on Apple Silicon, otherwise the Windows one. */
+export function whisperManifest(catalog: ExtensionCatalog): WhisperManifest {
+  return process.platform === "darwin" ? catalog.macWhisper ?? bundledCatalog.macWhisper ?? catalog.extensions[0] : catalog.extensions[0];
+}
 export const catalogPublicKey = (() => {
   try { return readFileSync(join(directory, "catalog-public.pem"), "utf8"); }
   catch { return undefined; }
@@ -33,6 +39,16 @@ const approvedFiles = (files: ExtensionAsset[], baseline: ExtensionAsset[], maxS
     const item = files.find((file) => file?.name === name);
     return !!item && Number.isSafeInteger(item.size) && item.size > 0 && item.size <= maxSize && sha256.test(item.sha256);
   });
+
+function validMacWhisper(mac: WhisperManifest | undefined): boolean {
+  if (mac === undefined) return true;
+  const baseline = bundledCatalog.macWhisper;
+  return Boolean(baseline) && mac.id === "whisper" && mac.platform === "darwin-arm64" && semver.test(mac.version) &&
+    /^https:\/\/github\.com\/Shik3i\/KoalaChat\/releases\/download\/[\w.-]+\/whisper-cli-darwin-arm64\.tar\.gz$/u.test(mac.runtime?.url) &&
+    approvedFiles([mac.runtime], [baseline!.runtime], 30_000_000) &&
+    /^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[\da-f]{40}\/ggml-base-q5_1\.bin$/u.test(mac.modelUrl) &&
+    approvedFiles(mac.files, baseline!.files, 200_000_000);
+}
 
 export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
   if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");
@@ -55,7 +71,8 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
       !approvedFiles(whisper.files, bundledCatalog.extensions[0].files, 200_000_000) ||
       ocr?.id !== "ocr" || !semver.test(ocr.version) ||
       !/^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/[\da-f]{40}\/$/u.test(ocr.repository) ||
-      !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000)) {
+      !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000) ||
+      !validMacWhisper(signed.catalog.macWhisper)) {
     throw new Error("Invalid or expired extension catalog");
   }
   return signed;

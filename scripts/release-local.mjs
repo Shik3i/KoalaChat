@@ -7,6 +7,7 @@
 // The update signing key is read from KOALA_UPDATE_KEY_FILE
 // (default .local/release-keys/update-private.pem) and never printed.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { releaseTagAction } from "./release-tag.mjs";
@@ -78,7 +79,16 @@ run(process.execPath, ["scripts/verify-release.mjs", "--archive", archive, "--ma
 run(process.execPath, ["scripts/verify-release.mjs", "--self-test"]);
 copyFileSync(publicKey, ".local/release/koalachat-update-public.pem");
 
-const assets = [setup, `${setup}.sha256`, archive, `${archive}.sha256`, manifest, ".local/release/koalachat-update-public.pem"];
+// The Apple Silicon Whisper program is built on a Mac (scripts/build-whisper-macos.sh); the catalog pins its hash.
+const whisperMac = ".local/whisper-macos/whisper-cli-darwin-arm64.tar.gz";
+const pinned = JSON.parse(readFileSync("extensions/catalog.json", "utf8")).macWhisper?.runtime?.sha256;
+if (pinned) {
+  if (!existsSync(whisperMac)) throw new Error(`Missing ${whisperMac}; run scripts/build-whisper-macos.sh on a Mac`);
+  if (createHash("sha256").update(readFileSync(whisperMac)).digest("hex") !== pinned) throw new Error("The Whisper macOS archive does not match the catalog hash");
+  copyFileSync(whisperMac, ".local/release/whisper-cli-darwin-arm64.tar.gz");
+}
+
+const assets = [...(pinned ? [".local/release/whisper-cli-darwin-arm64.tar.gz"] : []), setup, `${setup}.sha256`, archive, `${archive}.sha256`, manifest, ".local/release/koalachat-update-public.pem"];
 if (!publish) {
   console.log(`\nDry run complete. Assets ready:\n  ${assets.join("\n  ")}\nRun again with --publish to tag ${tag} and publish the pre-release.`);
   process.exit(0);

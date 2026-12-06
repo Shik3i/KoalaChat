@@ -12,7 +12,7 @@ import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
-import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog } from "./extension-catalog.cjs";
+import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import {
   fetchLlmModels,
   normalizeLlmBaseUrl,
@@ -133,7 +133,7 @@ async function open() {
         compareSemver(version, bundledCatalog.extensions[index].version) >= 0)) release = cached;
     } catch { /* The bundled catalog is the offline fallback. */ }
   }
-  let whisper = new WhisperExtension(userData, release.catalog.extensions[0]);
+  let whisper = new WhisperExtension(userData, whisperManifest(release.catalog));
   let ocr = new OcrExtension(userData, release.catalog.extensions[1]);
   const ocrVersions = new Map([[release.catalog.extensions[1].version, ocr]]);
   const windowStateFile = join(app.getPath("userData"), "window-state.json");
@@ -318,7 +318,7 @@ async function open() {
           throw new Error(mt("extensions.integrityFailed"));
         }
       }
-      const nextWhisper = new WhisperExtension(userData, next.catalog.extensions[0]);
+      const nextWhisper = new WhisperExtension(userData, whisperManifest(next.catalog));
       const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
       if (whisper.status().installed) await nextWhisper.install(signal, whisper.status().version);
       if ((await ocr.status()).installed) await nextOcr.install(signal, ocr);

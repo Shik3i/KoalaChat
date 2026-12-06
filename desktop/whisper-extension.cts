@@ -1,13 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream, existsSync, lstatSync, readdirSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { mt } from "./i18n.cjs";
 import { downloadAsset } from "./extension-download.cjs";
 
-import { bundledCatalog, type ExtensionAsset as Asset, type WhisperManifest } from "./extension-catalog.cjs";
+import { bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest } from "./extension-catalog.cjs";
 
 const modelName = "ggml-base-q5_1.bin";
 const extractArchive = promisify(execFile);
@@ -40,7 +40,7 @@ export class WhisperExtension {
   private readonly model: Asset;
   private readonly runtimeFiles: Asset[];
 
-  constructor(userData: string, private readonly manifest: WhisperManifest = bundledCatalog.extensions[0]) {
+  constructor(userData: string, private readonly manifest: WhisperManifest = whisperManifest(bundledCatalog)) {
     this.model = manifest.files.find(({ name }) => name === modelName)!;
     this.runtimeFiles = manifest.files.filter(({ name }) => name !== modelName);
     this.parent = join(userData, "extensions");
@@ -69,9 +69,15 @@ export class WhisperExtension {
       const archive = join(staging, this.manifest.runtime.name);
       await downloadAsset(this.manifest.runtime, this.manifest.runtime.url,
         "https://release-assets.githubusercontent.com", staging, signal, progress);
-      await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
-        ["-xf", archive, "-C", staging, "--strip-components", "1", ...this.runtimeFiles.map(({ name }) => "Release/" + name)],
-        { windowsHide: true, signal });
+      if (this.manifest.platform === "darwin-arm64") {
+        // One static program in a gzip archive that this project built and published itself.
+        await extractArchive("/usr/bin/tar", ["-xzf", archive, "-C", staging, ...this.runtimeFiles.map(({ name }) => name)], { signal });
+        for (const { name } of this.runtimeFiles) await chmod(join(staging, name), 0o755);
+      } else {
+        await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+          ["-xf", archive, "-C", staging, "--strip-components", "1", ...this.runtimeFiles.map(({ name }) => "Release/" + name)],
+          { windowsHide: true, signal });
+      }
       await unlink(archive);
       if (!(await Promise.all(this.runtimeFiles.map((file) => verifyFile(staging!, file)))).every(Boolean)) {
         throw new Error(mt("extensions.integrityFailed"));
@@ -135,7 +141,11 @@ export class WhisperExtension {
       signal.throwIfAborted();
       const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
       return await new Promise<string>((resolve, reject) => {
-        const child = spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, ...(format === "srt" ? ["timestamps"] : [])], {
+        const child = this.manifest.platform === "darwin-arm64"
+          ? spawn("/usr/bin/sandbox-exec", ["-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, modelName),
+            "-f", "-", "-of", "unused", "-l", lang, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"])],
+          { cwd: this.path, stdio: ["pipe", "pipe", "ignore"], signal, env: { PATH: "/usr/bin:/bin" } })
+          : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, ...(format === "srt" ? ["timestamps"] : [])], {
             cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], signal,
             env: windowsEnvironment,
           });
@@ -162,6 +172,17 @@ export class WhisperExtension {
       this.running = false;
     }
   }
+}
+
+/** The program may read its own folder and nothing else of the user's files, write nowhere and use no network. */
+function macProfile(directory: string): string {
+  if (/["\\\u0000-\u001f]/u.test(directory)) throw new Error(mt("extensions.transcribeFailed"));
+  return [
+    "(version 1)", "(allow default)", "(deny network*)", "(deny file-write*)",
+    '(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper"))',
+    '(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders") (subpath "/private/tmp"))',
+    `(allow file-read* (subpath "${directory}"))`,
+  ].join("\n");
 }
 
 function whisperSubtitles(stdout: string): string {
