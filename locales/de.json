@@ -1239,6 +1239,10 @@
     "tableVal2": "Wert 2"
   },
   "calls": {
+    "mediaPending": "Der Mikrofonzugriff läuft noch. Bitte kurz warten oder den Anruf ablehnen.",
+    "mediaTimeout": "Das Mikrofon antwortet nicht. Prüfe die Mikrofon-Freigabe in den Systemeinstellungen für KoalaChat.",
+    "mediaWaiting": "Mikrofon wird freigegeben …",
+    "noLongerRinging": "Dieser Anruf klingelt nicht mehr.",
     "rtcNoPermission": "Du darfst in diesem Raum keinem Anruf beitreten. Ein Raumadmin muss Mitgliedern Anrufe erlauben.",
     "rtcUnavailable": "Dein Homeserver bietet keinen MatrixRTC-Dienst (LiveKit) für Anrufe an.",
     "rtcEncryptionError": "Ein Teil der Anrufmedien konnte nicht entschlüsselt werden.",

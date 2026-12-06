@@ -1239,6 +1239,10 @@
     "tableVal2": "Value 2"
   },
   "calls": {
+    "mediaPending": "Microphone access is still in progress. Wait a moment or decline the call.",
+    "mediaTimeout": "The microphone does not answer. Check the microphone permission for KoalaChat in system settings.",
+    "mediaWaiting": "Releasing the microphone …",
+    "noLongerRinging": "This call is no longer ringing.",
     "rtcNoPermission": "You may not join calls in this room. A room admin has to allow calls for members.",
     "rtcUnavailable": "Your homeserver offers no MatrixRTC service (LiveKit) for calls.",
     "rtcEncryptionError": "Some call media could not be decrypted.",

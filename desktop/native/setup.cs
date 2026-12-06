@@ -63,6 +63,11 @@ static class Setup
                 if (target == null) target = relocated ? DefaultDirectory : AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
                 return Remove(target, silent, shortcuts, relocated);
             }
+            if (!silent && target == null)
+            {
+                // Interactive start without arguments: ask where to, and whether to install or just unpack.
+                if (!Options(ref target, ref shortcuts)) return 3;
+            }
             target = target ?? DefaultDirectory;
             if (!WaitUntilClosed(target, silent)) return 2;
             if (silent) Install(Bundled(), target, shortcuts, null);
@@ -80,6 +85,56 @@ static class Setup
             else Console.Error.WriteLine(error.Message);
             return 1;
         }
+    }
+
+    // Returns false when the person cancels. "Portable" unpacks only: no shortcuts, no entry under "Installed apps".
+    static bool Options(ref string target, ref bool shortcuts)
+    {
+        bool accepted = false;
+        string chosen = DefaultDirectory;
+        bool withShortcuts = true;
+        using (Form form = new Form())
+        {
+            form.Text = Name + " " + Text("einrichten", "Setup");
+            form.ClientSize = new Size(480, 250);
+            form.FormBorderStyle = FormBorderStyle.FixedDialog;
+            form.MaximizeBox = false;
+            form.MinimizeBox = false;
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            RadioButton install = new RadioButton { Text = Text("Installieren (Startmenü, Desktop, „Installierte Apps“)", "Install (Start menu, desktop, Installed apps)"), Left = 20, Top = 18, Width = 440, Checked = true };
+            RadioButton portable = new RadioButton { Text = Text("Portabel: nur entpacken, nichts im System eintragen", "Portable: just unpack, change nothing in the system"), Left = 20, Top = 44, Width = 440 };
+            Label where = new Label { Text = Text("Zielordner", "Folder"), Left = 20, Top = 84, Width = 200 };
+            TextBox path = new TextBox { Text = DefaultDirectory, Left = 20, Top = 106, Width = 340 };
+            Button browse = new Button { Text = Text("Durchsuchen …", "Browse …"), Left = 368, Top = 104, Width = 92 };
+            CheckBox desktop = new CheckBox { Text = Text("Verknüpfungen anlegen", "Create shortcuts"), Left = 20, Top = 142, Width = 440, Checked = true };
+            Label note = new Label { Text = Text("Dein Profil mit Konto und Schlüsseln bleibt bei einer Neuinstallation erhalten.", "Your profile with account and keys is kept when you reinstall."), Left = 20, Top = 172, Width = 440, Height = 32 };
+            Button ok = new Button { Text = Text("Weiter", "Continue"), Left = 280, Top = 208, Width = 90, DialogResult = DialogResult.OK };
+            Button cancel = new Button { Text = Text("Abbrechen", "Cancel"), Left = 378, Top = 208, Width = 82, DialogResult = DialogResult.Cancel };
+            EventHandler sync = delegate
+            {
+                desktop.Enabled = install.Checked;
+                if (!install.Checked) desktop.Checked = false;
+                else if (!desktop.Checked) desktop.Checked = true;
+            };
+            install.CheckedChanged += sync;
+            browse.Click += delegate
+            {
+                using (FolderBrowserDialog dialog = new FolderBrowserDialog { SelectedPath = path.Text, Description = Text("Zielordner wählen", "Choose a folder") })
+                    if (dialog.ShowDialog(form) == DialogResult.OK) path.Text = Path.Combine(dialog.SelectedPath, Name);
+            };
+            form.AcceptButton = ok;
+            form.CancelButton = cancel;
+            form.Controls.AddRange(new Control[] { install, portable, where, path, browse, desktop, note, ok, cancel });
+            if (form.ShowDialog() == DialogResult.OK && path.Text.Trim().Length > 0)
+            {
+                accepted = true;
+                chosen = Path.GetFullPath(path.Text.Trim());
+                withShortcuts = install.Checked && desktop.Checked;
+            }
+        }
+        if (accepted) { target = chosen; shortcuts = withShortcuts; }
+        return accepted;
     }
 
     static Stream Bundled()

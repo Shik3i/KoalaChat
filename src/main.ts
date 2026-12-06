@@ -1497,14 +1497,23 @@ async function open(session: Session) {
       .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   }
   element("join-group-call").onclick = () => joinGroupCall("audio");
+  const answerButtons = () => [element<HTMLButtonElement>("call-accept"), element<HTMLButtonElement>("call-reject")];
   element("call-accept").onclick = () => {
     const callOwner = registry.activeCallConnector();
-    if (!callOwner) return;
+    if (!callOwner) { status(t("calls.noLongerRinging"), "error"); return; }
     callOwner.configureCallDevices(state.preferences ?? defaultPreferences);
-    void callOwner.acceptCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
+    // While the microphone is being released the buttons say why they wait, instead of just doing nothing.
+    const [accept, reject] = answerButtons();
+    accept.disabled = true;
+    accept.title = t("calls.mediaWaiting");
+    void callOwner.acceptCall()
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"))
+      .finally(() => { accept.disabled = false; accept.title = t("calls.accept"); reject.disabled = false; });
   };
   element("call-reject").onclick = () => {
-    void registry.activeCallConnector()?.rejectCall();
+    const callOwner = registry.activeCallConnector();
+    if (!callOwner) { status(t("calls.noLongerRinging"), "error"); return; }
+    void callOwner.rejectCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
   element("call-hangup").onclick = () => {
     void registry.activeCallConnector()?.hangupCall();

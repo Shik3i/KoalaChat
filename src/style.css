@@ -1526,6 +1526,9 @@ article.keyword-match {
 
 /* Command Palette & Image Editor & App Lock */
 #command-palette { width: min(36rem, 92vw); padding: .75rem; }
+.palette-head { display: flex; align-items: center; gap: var(--space-2); }
+.palette-head input { flex: 1; min-width: 0; }
+.palette-head form { margin: 0; }
 #command-palette-list { display: grid; gap: var(--space-1); max-height: 50vh; overflow-y: auto; margin-top: .55rem; }
 #command-palette-list button { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); text-align: left; }
 #command-palette-list button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }

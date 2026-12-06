@@ -238,11 +238,16 @@ export class MatrixCallManager {
   }
 
   private async acquireCallMedia(video: boolean): Promise<MediaStream | undefined> {
-    if (this.mediaRequest) return undefined;
+    if (this.mediaRequest) throw new Error(t("calls.mediaPending"));
     const request = {};
     this.mediaRequest = request;
     try {
-      const stream = await this.acquireMedia(video);
+      // A system permission prompt that never gets an answer must not leave the buttons dead.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stream = await Promise.race([
+        this.acquireMedia(video),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(t("calls.mediaTimeout"))), 20_000); }),
+      ]).finally(() => clearTimeout(timer));
       if (this.mediaRequest === request) return stream;
       for (const track of stream.getTracks()) track.stop();
     } catch (error) {
@@ -366,6 +371,7 @@ export class MatrixCallManager {
   }
 
   async rejectCall(): Promise<void> {
+    this.mediaRequest = undefined;
     if (this.rtc.activeCall()?.direction === "incoming") { this.rtc.dismiss(); return; }
     if (this.group.activeCall()) { this.group.dismiss(); return; }
     if (!this.state) { this.mediaRequest = undefined; return; }

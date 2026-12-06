@@ -103,6 +103,13 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
     input.focus();
   };
 
+  // A click on the dimmed area outside the box closes it; the dialog element itself is the target there.
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside) dialog.close();
+  });
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     items = [];

@@ -604,7 +604,10 @@ export function renderWorkspaceTemplate(): string {
     <p id="llm-settings-status" class="setting-hint" role="status"></p>
   </dialog>
   <dialog id="command-palette" data-i18n-aria-label="commands.ariaLabel" aria-label="${t("commands.ariaLabel")}">
-    <input id="command-palette-input" type="text" data-i18n-placeholder="commands.placeholder" placeholder="${t("commands.placeholder")}" autocomplete="off">
+    <div class="palette-head">
+      <input id="command-palette-input" type="text" data-i18n-placeholder="commands.placeholder" placeholder="${t("commands.placeholder")}" autocomplete="off">
+      <form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" data-i18n-title="common.close" aria-label="${t("common.close")}" title="${t("common.close")}">${icon("close")}</button></form>
+    </div>
     <div id="command-palette-list"></div>
   </dialog>
   <dialog id="image-editor-dialog" aria-labelledby="image-editor-title">
