@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import { createBadgePng } from "./icon.cjs";
+import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
@@ -80,6 +81,8 @@ if (process.env.KOALA_LAB_PROFILE) {
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   app.setPath("userData", profile);
 }
+
+setupTestBackground();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -162,7 +165,7 @@ async function open() {
 
   const window = new BrowserWindow({
     ...initialBounds,
-    minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon,
+    minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon, show: !testBackground,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
@@ -171,6 +174,7 @@ async function open() {
   if (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_MUTE_AUDIO === "1") {
     window.webContents.setAudioMuted(true);
   }
+  if (testBackground) window.show();
   if (initialBounds.maximized) window.maximize();
   // Live window position for the sign-in koala's shake reaction (renderer: platform.onWindowMove).
   window.on("move", () => {
@@ -1098,7 +1102,7 @@ async function open() {
         window.webContents.send("notification:open-room", roomId);
       }
     });
-    note.show();
+    if (!testBackground) note.show();
   });
   let unreadBadgeCount = 0;
   const updateBadgeOverlay = () => {

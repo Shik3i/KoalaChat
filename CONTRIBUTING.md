@@ -27,6 +27,8 @@ Den [Schnellstart](README.md#schnellstart-unter-windows) ausführen. Synapse hö
 
 `verify` kontrolliert die exakte Node-Version, startet Synapse, stellt die lokalen Konten bereit und führt Typecheck, Build und Playwright seriell aus. Der Windows-Workflow [`extension-verification.yml`](.github/workflows/extension-verification.yml) führt `npm ci`, `npm audit --audit-level=high`, Typecheck, Build und `npm run test:extensions -- --defender` aus. Die Laborsuite mit Synapse läuft nur lokal. Die Upstream-Prüfung benötigt Netzwerkzugriff.
 
+Testläufe stören die Arbeit am selben Rechner nicht: Fenster der Testinstanzen sind unsichtbar, nehmen weder Fokus noch Mausklicks an, fehlen in der Taskleiste und bleiben stumm. Mit `KOALA_TEST_VISIBLE=1` sind sie sichtbar, etwa zur Fehlersuche. Einzelne Tests schreiben weiterhin in die echte Zwischenablage; Benchmarks laufen sichtbar.
+
 Benchmarks starten mit `node scripts/benchmark-timeline.mjs` (optional `--check` oder `--profile`) und bei laufendem Labor mit `node scripts/benchmark-encrypted-timeline.mjs`. Messaufbau und frühere Werte stehen unter [Benchmark-Messreihen](docs/performance.md).
 
 ## Paketierung

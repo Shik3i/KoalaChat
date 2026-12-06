@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+// Windows stay out of sight and silent; KOALA_TEST_VISIBLE=1 shows them.
+process.env.KOALA_TEST_BACKGROUND = process.env.KOALA_TEST_VISIBLE === "1" ? "0" : "1";
+
 const configPath = resolve("lab/external-accounts/accounts.local.json");
 if (!existsSync(configPath)) {
   console.error("Missing lab/external-accounts/accounts.local.json. Copy accounts.example.json and fill in test credentials.");

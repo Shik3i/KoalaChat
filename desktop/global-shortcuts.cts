@@ -1,4 +1,5 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, type IpcMainInvokeEvent } from "electron";
+import { testBackground } from "./test-background.cjs";
 
 /**
  * System-wide shortcuts: bring KoalaChat forward at the last unread mention, or answer that mention
@@ -95,7 +96,7 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
     for (const [name, action] of combos) {
       const combo = input[name];
       if (typeof combo !== "string" || !accelerator.test(combo)) continue;
-      try { result[name] = globalShortcut.register(combo.replace("Mod", "CommandOrControl"), () => command(action)); }
+      try { result[name] = testBackground || globalShortcut.register(combo.replace("Mod", "CommandOrControl"), () => command(action)); }
       catch { result[name] = false; }
     }
     return result;
