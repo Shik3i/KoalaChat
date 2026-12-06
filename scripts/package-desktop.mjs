@@ -50,7 +50,9 @@ const mac = process.platform === "darwin";
 // macOS ships an application bundle; the other platforms ship Electron's folder.
 const bundle = mac ? join(releaseDir, "KoalaChat.app") : releaseDir;
 // The bundle's frameworks are full of relative links that have to stay relative.
-cpSync(mac ? join(electronDist, "Electron.app") : electronDist, bundle, { recursive: true, verbatimSymlinks: true });
+// ditto copies them as they are; cpSync turned some into links the signature check rejects.
+if (mac) execFileSync("ditto", [join(electronDist, "Electron.app"), bundle], { stdio: "inherit" });
+else cpSync(electronDist, bundle, { recursive: true });
 const resources = mac ? join(bundle, "Contents", "Resources") : join(releaseDir, "resources");
 
 const defaultApp = join(resources, "default_app.asar");
