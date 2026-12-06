@@ -46,6 +46,9 @@ export class AttachmentQueue {
       this.pickingFor = this.room;
       this.input.click();
     };
+    this.input.addEventListener("cancel", () => {
+      this.pickingFor = undefined;
+    });
     this.input.onchange = () => {
       const room = this.pickingFor;
       this.pickingFor = undefined;
@@ -68,8 +71,9 @@ export class AttachmentQueue {
 
   /** Resolves once files that are just being stored are in the queue; Enter right after a paste must not be lost. */
   async settled(timeoutMs = 10_000): Promise<void> {
-    if (!this.storing && this.pickingFor) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    const pickUntil = Date.now() + 300;
+    while (!this.storing && this.pickingFor && Date.now() < pickUntil) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
     }
     const until = Date.now() + timeoutMs;
     while (this.storing && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 40));
