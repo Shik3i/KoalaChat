@@ -1,11 +1,11 @@
 # Netzwerkverbindungen
 
-KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrücklich auslöst. Es gibt keine Telemetrie, keine automatische Update-Prüfung, keine Web-Fonts, keine Link-Vorschauen und keine Bilder von Drittseiten.
+KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrücklich auslöst. Es gibt keine Telemetrie, keine Web-Fonts und keine Bilder von Drittseiten. Die installierte Windows-Version sucht optional nach neuen GitHub-Releases (in den Einstellungen abschaltbar); das portable ZIP sowie macOS prüfen nicht automatisch. Link-Vorschauen und Kartenkacheln sind standardmäßig aus bzw. abschaltbar.
 
 ## Technische Durchsetzung
 
 - Der Main-Prozess bricht jede Anfrage der Oberfläche ab, die nicht an die App selbst (`koala://app`) oder an die Origin eines angemeldeten Homeservers geht (`desktop/main.cts`, `onBeforeRequest`).
-- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten. Ohne `font-src` lädt die Oberfläche keine Schriften aus dem Netz; sie nutzt die Systemschriften (Segoe UI, Cascadia Mono, Consolas).
+- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten (sowie optional OpenStreetMap-Kartenkacheln, falls aktiviert). Ohne `font-src` lädt die Oberfläche keine Schriften aus dem Netz; sie nutzt die Systemschriften (z. B. Segoe UI / San Francisco, Cascadia Mono / Menlo, Consolas). MatrixRTC-/LiveKit-Endpunkte werden nur während aktiver Anrufe freigegeben.
 - Formatierte Nachrichten werden auf eine Tag-Liste ohne `<img>`, `<iframe>`, `<video>` oder Styles bereinigt. Links in Nachrichten öffnen erst nach Klick im Standardbrowser.
 
 ## Verbindungen und ihre Auslöser
@@ -19,7 +19,9 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 | GitHub (ggml-org/whisper.cpp), Hugging Face | Klick auf „Herunterladen“ bei Whisper | Engine und Sprachmodell, mit Größe und SHA-256 geprüft |
 | GitHub (tesseract-ocr/tessdata_fast) | Klick auf „Herunterladen“ bei OCR | Sprachmodelle, mit Größe und SHA-256 geprüft |
 | GitHub (Shik3i/KoalaChat) | Klick auf „Nach Erweiterungsupdates suchen“ | Signierte Erweiterungsfreigabe |
+| GitHub Releases (Shik3i/KoalaChat) | Update-Prüfung (`latest-manifest.json`, installierte Windows-Version oder manuell, abschaltbar) sowie macOS-Whisper-Download | Signiertes App-Release bzw. Whisper-Binary für Apple Silicon |
 | TURN-Server deines Homeservers | Während eines Anrufs | Medienweiterleitung, falls direkte Verbindung scheitert |
+| LiveKit-/MatrixRTC-SFU deines Homeservers | Während eines MatrixRTC-Anrufs | Ende-zu-Ende-verschlüsselte Gruppenanruf-Medienströme |
 
 Anrufe verbinden die Geräte der Teilnehmenden per WebRTC direkt oder über den TURN-Server des Homeservers.
 

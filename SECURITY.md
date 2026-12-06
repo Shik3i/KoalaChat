@@ -14,4 +14,4 @@ Bitte melde Sicherheitslücken nicht öffentlich, sondern privat über [GitHub S
 
 ## Nicht abgedeckt
 
-Signierte Produktions-Releases, ein veröffentlichter Update-Server und Abnahmen auf echten Geräten stehen noch aus.
+Ed25519-signierte Vorab-Releases (Windows x64 und macOS arm64) samt `latest-manifest.json` werden über GitHub Releases bereitgestellt. Eine Windows-Codesignatur (SmartScreen), macOS-Notarisierung und vollständige Geräteabnahmen auf physischer Hardware stehen noch aus.

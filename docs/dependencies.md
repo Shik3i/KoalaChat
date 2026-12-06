@@ -1,13 +1,14 @@
 # Laufzeit und Labor
 
-Abgleich der stabilen Versionen am 29. November 2026. Der lokale Build verwendet Node.js `24.22.3` LTS mit npm `11.19.1` und `@types/node@24.19.4`. Node 26 ist eine eigene LTS-Linie. Dieses Labor pinnt Node 24 für einen reproduzierbaren Build und dieselbe Version im Pre-Push-Hook. [Node.js 24.22.3](https://nodejs.org/en/blog/release/v24.22.3)
+Abgleich der stabilen Versionen am 6. Dezember 2026 (v0.6.0). Der lokale Build verwendet Node.js `24.22.3` LTS mit npm `11.19.1` und `@types/node@24.19.4`. Node 26 ist eine eigene LTS-Linie. Dieses Labor pinnt Node 24 für einen reproduzierbaren Build und dieselbe Version im Pre-Push-Hook. [Node.js 24.22.3](https://nodejs.org/en/blog/release/v24.22.3)
 
 | Paket | Gepinnt | Entscheidung |
 | --- | --- | --- |
 | `matrix-js-sdk` | `45.2.0` | Aktueller stabiler SDK-Release. Seine Abhängigkeit verlangt exakt `@matrix-org/matrix-sdk-crypto-wasm@18.9.2`. WASM `19.0.1` bleibt bis zu einem dazu passenden stabilen SDK zurückgestellt. |
-| `electron`, `vite`, `@playwright/test` | `45.6.1`, `8.4.0`, `1.65.1` | Electron 45.6.1 enthält Chromium 156.0.8078.129. Installation, Desktop-Build und Laborsuite laufen unter Node 24. |
+| `electron`, `vite`, `@playwright/test` | `45.6.1`, `8.4.1`, `1.65.2` | Electron 45.6.1 enthält Chromium 156.0.8078.129. Installation, Desktop-Build und Laborsuite laufen unter Node 24. |
 | `typescript` | `7.0.2` | Renderer-Typecheck und Desktop-Emit verwenden den nativen Compiler mit `rootDir: "desktop"`. |
-| `dompurify`, `highlight.js`, `markdown-it` | `3.5.0`, `11.12.0`, `15.0.3` | `markdown-it` exportiert eigene `.d.mts`- und `.d.cts`-Dateien. Das separate Typenpaket entfällt. |
+| `dompurify`, `highlight.js`, `markdown-it` | `3.5.1`, `11.12.0`, `15.0.3` | `markdown-it` exportiert eigene `.d.mts`- und `.d.cts`-Dateien. Das separate Typenpaket entfällt. |
+| `livekit-client`, `pdfjs-dist` | `2.24.1`, `6.5.438` | MatrixRTC-/Element-Call-Anrufe (`livekit-client`) und lokale PDF-Vorschau im Renderer (`pdfjs-dist`). |
 | `jsqr`, `qrcode`, `@types/qrcode` | `1.4.0`, `1.5.4`, `1.5.6` | `jsqr` veröffentlichte `1.4.0` im April 2021. Der QR-Pfad hat eine Größenprüfung vor dem Decodieren. Ein Wechsel des Decoders bleibt offen, bis ein konkreter Vorteil im KoalaChat-Labor nachweisbar ist. |
 
 [Matrix SDK 45.2.0](https://registry.npmjs.org/matrix-js-sdk/45.2.0) · [TypeScript 7](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) · [markdown-it 15.0.3](https://registry.npmjs.org/markdown-it/15.0.3) · [jsQR](https://github.com/cozmo/jsQR)

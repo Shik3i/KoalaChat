@@ -8,7 +8,7 @@
 
 ## Desktop und lokale Testkonten
 
-Den [Schnellstart](README.md#schnellstart-unter-windows) ausführen. Synapse hört nur auf `127.0.0.1:8008`. `docker compose run --rm accounts` legt `alice`, `bob` und `charlie` an. Das Passwortschema `<name>-koalachat-lab` gilt ausschließlich im lokalen Labor. Beim erstmaligen verschlüsselten Senden die Geräteidentität unter **Einstellungen → Geräte** einrichten. Weitere Gerätesitzungen per SAS oder QR signieren.
+Den Abschnitt [Entwicklung & lokales Labor](README.md#entwicklung--lokales-labor) ausführen. Synapse hört nur auf `127.0.0.1:8008`. `docker compose run --rm accounts` legt `alice`, `bob` und `charlie` an. Das Passwortschema `<name>-koalachat-lab` gilt ausschließlich im lokalen Labor. Beim erstmaligen verschlüsselten Senden die Geräteidentität unter **Einstellungen → Geräte** einrichten. Weitere Gerätesitzungen per SAS oder QR signieren.
 
 `docker compose down` stoppt das Labor und erhält sein Volume. `docker compose down --volumes` löscht die Labor-Konten, Räume und Medien. Testprofile und Laufzeitdaten haben eigene Speicherorte. Playwright speichert standardmäßig keine Screenshots, Videos oder Traces.
 
@@ -23,6 +23,7 @@ Den [Schnellstart](README.md#schnellstart-unter-windows) ausführen. Synapse hö
 | Einzelne Suite bei laufendem Labor nach dem Build | `npm run test:lab -- test/matrix-wire.spec.ts` |
 | Web-Artefakt bauen | `npm run build:web` |
 | Desktop paketieren | `npm run dist:desktop` |
+| Lokales Release bauen (optional `-- --publish`) | `npm run release` |
 | Upstreams der Desktop-Erweiterungen prüfen | `npm run test:extensions` |
 
 `verify` kontrolliert die exakte Node-Version, startet Synapse, stellt die lokalen Konten bereit und führt Typecheck, Build und Playwright seriell aus. Der Windows-Workflow [`extension-verification.yml`](.github/workflows/extension-verification.yml) führt `npm ci`, `npm audit --audit-level=high`, Typecheck, Build und `npm run test:extensions -- --defender` aus. Die Laborsuite mit Synapse läuft nur lokal. Die Upstream-Prüfung benötigt Netzwerkzugriff.
@@ -33,7 +34,7 @@ Benchmarks starten mit `node scripts/benchmark-timeline.mjs` (optional `--check`
 
 ## Paketierung
 
-macOS hat einen eigenen Weg mit offener Abnahme: [KoalaChat unter macOS](docs/macos.md).
+macOS arm64 baut über [`.github/workflows/macos.yml`](.github/workflows/macos.yml) auf Apple-Silicon-Runnern inkl. Smoke-Test und wird auf GitHub Releases veröffentlicht; die interaktive Abnahme auf einem physischen Mac steht noch aus ([KoalaChat unter macOS](docs/macos.md)).
 
 `npm run dist:desktop` baut den Desktop und legt Ordner und Archiv unter `.local/release/` ab. `-- --skip-build` verwendet einen vorhandenen Build. `-- --isolated` schreibt in ein neues Unterverzeichnis `check-*`. `-- --production` verlangt einen frischen Build sowie beide Signaturschlüssel.
 

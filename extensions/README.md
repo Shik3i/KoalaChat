@@ -7,11 +7,12 @@ Zwei Arten: **native Erweiterungen** mit eigener Laufzeit (Whisper, OCR – dies
 Die Desktop-App enthält den KoalaChat-Adapter und den freigegebenen Katalog. Sie bezieht keine Engine- oder Modelldateien aus dem KoalaChat-Repository.
 
 - Windows-x64-CPU-Engine v1.9.5 aus dem offiziellen [whisper.cpp-Build b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454), inklusive der Korrektur im Modellparser.
+- macOS-arm64-Engine (`whisper-cli-darwin-arm64.tar.gz` aus den KoalaChat-Releases) für Apple Silicon, gebaut über `scripts/build-whisper-macos.sh`.
 - Mehrsprachiges Modell `ggml-base-q5_1.bin` aus der [festgelegten Upstream-Revision](https://huggingface.co/ggerganov/whisper.cpp/blob/f281eb45af861ab5e5297d23694b7d46e090c02c/ggml-base-q5_1.bin).
 
 Der Installer prüft Archivgröße und SHA-256 vor dem Entpacken, entpackt nur die benötigten Dateien und prüft jede Datei erneut. Das Modell wird separat geprüft. Bei einer Reparatur oder einem Update wird ein vorhandenes Modell mit demselben SHA-256 wiederverwendet. Whisper bleibt standardmäßig deaktiviert und verarbeitet Audio nach Aktivierung lokal über stdin.
 
-Der eigene Windows-Launcher startet die geprüfte Engine in einem AppContainer ohne Netzwerkfähigkeiten. Innerhalb des KoalaChat-Profils erhält der Container nur für das Whisper-Paket Leserechte. Der Launcher begrenzt das Jobobjekt auf einen Prozess mit Speicherlimit und gibt nur Standard-Eingabe, -Ausgabe und -Fehlerausgabe weiter. Bei Abbruch schließt das Jobobjekt den laufenden Prozess. Die CI-Probe prüft, dass ein privater Testpfad und ein laufender Loopback-TCP-Dienst für den Worker unerreichbar sind.
+Der eigene Windows-Launcher startet die geprüfte Engine in einem AppContainer ohne Netzwerkfähigkeiten (`BELOW_NORMAL_PRIORITY_CLASS`, begrenzte Thread-Anzahl, gecachte Hash-/ACL-Prüfung). Innerhalb des KoalaChat-Profils erhält der Container nur für das Whisper-Paket Leserechte. Der Launcher begrenzt das Jobobjekt auf einen Prozess mit Speicherlimit und gibt nur Standard-Eingabe, -Ausgabe und -Fehlerausgabe weiter. Bei Abbruch schließt das Jobobjekt den laufenden Prozess. Die CI-Probe prüft, dass ein privater Testpfad und ein laufender Loopback-TCP-Dienst für den Worker unerreichbar sind. Unter macOS startet die Engine im `sandbox-exec`-Profil ohne Netzwerkzugriff.
 
 ## Signierte Paketfreigaben
 

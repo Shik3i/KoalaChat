@@ -1,6 +1,6 @@
 # Matrix Client-Server API in KoalaChat
 
-Übersicht für den Desktop-Entwicklungsstand vom 3. Dezember 2026. Abnahme gilt jeweils für die ausgeführte Gegenstelle und den geprüften Ablauf. Details zu Oberfläche und Grenzen stehen in der [Desktop-Funktionsübersicht](desktop-features.md). Die [Abnahmematrix](parity.md) enthält die plattformspezifischen Prüffälle.
+Übersicht für den Desktop-Entwicklungsstand vom 6. Dezember 2026. Abnahme gilt jeweils für die ausgeführte Gegenstelle und den geprüften Ablauf. Details zu Oberfläche und Grenzen stehen in der [Desktop-Funktionsübersicht](desktop-features.md). Die [Abnahmematrix](parity.md) enthält die plattformspezifischen Prüffälle.
 
 | Bereich | Implementierter Desktop-Ablauf | Eigene Abnahme |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | Senden | Verschlüsselter Text mit Antworten, Bearbeiten, Redaction, Reaktionen und Anhängen, lokale Entwürfe und Warteschlange | Interoperabilität je Ereignistyp und Zustellfehler |
 | Geräte | Cross-Signing, SAS, QR-Bild, Widerruf, Secret Storage und Wiederherstellung | Recovery und Gerätewechsel mit Element |
 | Benachrichtigungen | Desktop-Benachrichtigungen, Mentions, Inbox und lokale Einstellungen | Betriebssystemzustände und plattformübergreifende Push-Regeln |
-| Anrufe | Verschlüsselte 1:1-Anrufe und KoalaChat-Gruppenanrufe | Physische Geräte, getrennte Netze und MatrixRTC-/Element-Call-Interoperabilität |
+| Anrufe | Verschlüsselte 1:1-Anrufe sowie MatrixRTC-/Element-Call-kompatible Gruppenanrufe | Physische Geräte, getrennte Netze und breite Element-Call-Interoperabilität |
 
 [Matrix Client-Server API](https://spec.matrix.org/latest/client-server-api/)
 

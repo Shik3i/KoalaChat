@@ -12,7 +12,9 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Desktop-Funktionsübersicht](desktop-features.md) | Implementierter Desktop-Umfang und bekannte Grenzen |
 | [KoalaChat unter macOS](macos.md) | Bauen, installieren, Unterschiede zu Windows und offene Abnahme |
 | [Matrix-Funktionsstand](matrix-api.md) | Implementierte Matrix-Abläufe und offene Gegenstellen, darunter eine historische Bestandsaufnahme vom 29. November 2026 |
-| [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 29. November 2026 |
+| [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 6. Dezember 2026 (v0.6.0) |
+| [Netzwerkverbindungen](network-connections.md) | Welche Dienste KoalaChat wann kontaktiert und wie das erzwungen wird |
+| [Desktop-Release](release.md) | Release-Ablauf (Windows lokal + macOS-Workflow), Schlüsselverwahrung, Rotation und Codesignatur |
 | [Erweiterungen](../extensions/README.md) | Whisper, OCR, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |
 | [Externe Testkonten](../lab/external-accounts/README.md) | Live-Tests gegen getrennte Konten auf einem externen Homeserver |
 | [Gestaltung der Desktop-Standardansicht](desktop-interface-design.md) | Interaktionsmodell und Sichtbarkeitsregeln der Oberfläche |
@@ -39,8 +41,6 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Benchmark-Messreihen](performance.md) | 29. November bis 2. Dezember 2026 | Messreihen. Spätere Messungen stehen in den Audits vom 3. Dezember. |
 | [Performance- und Sicherheitsaudit](desktop-performance-security-audit.md) | 3. Dezember 2026 | Erstaudit. Korrekturen siehe Folgeaudit und Meilensteine. |
 | [Folgeaudit](desktop-followup-audit.md) | 3. Dezember 2026 | Behobene Befunde und verbleibende Abnahmegrenzen |
-| [Netzwerkverbindungen](network-connections.md) | 3. Dezember 2026 | Welche Dienste KoalaChat wann kontaktiert und wie das erzwungen wird |
-| [Desktop-Release](release.md) | 3. Dezember 2026 | Release-Ablauf, Schlüsselverwahrung, Rotation und Codesignatur |
 | [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code |
 | [Repository-Hygiene](repository-cleanup-2026-12-03.md) | 3. Dezember 2026 | Bestand, Bereinigung, Einstieg und offene Repository-Entscheidungen |
 | [Produkt- und Interface-Audit](product-design-audit-2026-12-04.md) | 4. Dezember 2026 | Feature- und Design-Befunde, Streichliste, Roadmap 0.2 → 1.0, Quick Wins |
