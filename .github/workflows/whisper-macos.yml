@@ -1,0 +1,26 @@
+name: Whisper runtime for macOS
+
+# Runs only when started by hand. Builds the pinned whisper.cpp command line tool for Apple Silicon as
+# one static file, checks it with a real transcription inside the same sandbox profile the app uses and
+# keeps the archive and its hashes as a workflow artifact. Publishes nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build, check and pack with the repository script
+        run: sh scripts/build-whisper-macos.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: whisper-macos
+          path: |
+            .local/whisper-macos/whisper-cli-darwin-arm64.tar.gz
+          include-hidden-files: true
+          retention-days: 14
