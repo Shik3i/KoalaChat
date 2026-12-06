@@ -1240,6 +1240,7 @@
   },
   "controls": { "why": {"sending": "A message is being sent right now.", "cannotSend": "You cannot write in this chat or are not connected.", "plaintext": "Not possible in unencrypted rooms.", "pending": "Send or discard the waiting message first.", "emptyDraft": "Type a message or add a file."} },
   "calls": {
+    "outputFailed": "The chosen speaker cannot be used ({reason}). Sound plays on the default device. Pick it again in Settings under Language & video.",
     "mediaPending": "Microphone access is still in progress. Wait a moment or decline the call.",
     "mediaTimeout": "The microphone does not answer. Check the microphone permission for KoalaChat in system settings.",
     "mediaWaiting": "Releasing the microphone …",

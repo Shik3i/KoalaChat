@@ -3811,11 +3811,16 @@ function renderCallPanel(fresh: boolean) {
     stopAmplifier();
     remoteAudio.volume = Math.min(1, callLevel);
   }
-  if ("setSinkId" in remoteAudio && remoteAudio.dataset.output !== outputId) {
-    remoteAudio.dataset.output = outputId;
-    void remoteAudio.setSinkId(outputId).catch(() => {
-      if (remoteAudio.dataset.output === outputId) void remoteAudio.setSinkId("").catch(() => {});
-    });
+  // Compared with what the element really uses, not with what was asked for last time: a failed switch
+  // is tried again and said out loud, instead of the sound quietly staying on the default device.
+  if ("setSinkId" in remoteAudio && remoteAudio.sinkId !== outputId && outputRequest !== outputId && outputFailed !== outputId) {
+    outputRequest = outputId;
+    void remoteAudio.setSinkId(outputId).then(() => { outputFailed = ""; }).catch((error) => {
+      if (outputFailed !== outputId) {
+        outputFailed = outputId;
+        status(t("calls.outputFailed", { reason: error instanceof Error ? error.name : "?" }), "error");
+      }
+    }).finally(() => { if (outputRequest === outputId) outputRequest = undefined; });
   }
   if (streams.remote?.getAudioTracks().length) {
     if (remoteAudio.srcObject !== streams.remote) remoteAudio.srcObject = streams.remote;
@@ -4544,6 +4549,8 @@ document.addEventListener("click", (event) => {
 });
 
 /** A button that cannot be used says why, as a tooltip, instead of just looking dead. */
+let outputRequest: string | undefined;
+let outputFailed = "";
 let ringTimer: number | undefined;
 let ringAllowed = false;
 function stopRinging() {
