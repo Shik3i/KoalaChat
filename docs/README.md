@@ -30,9 +30,7 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 
 ## Laufender Produktivtest
 
-| Dokument | Stand |
-| --- | --- |
-| [Produktivtest: Fehler und Anmerkungen](production-test-findings.md) | Fortlaufendes Protokoll ab 5. Dezember 2026, Version 0.4.0 |
+Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo: [offene Befunde aus dem Produktivtest](https://github.com/Shik3i/KoalaChat/issues?q=is%3Aissue+is%3Aopen). Die Nummern `F-01` bis `F-34` stehen im Titel, damit sich Einträge eindeutig zitieren lassen. Behobene Befunde sind dort nicht abgelegt, sondern in den [Release Notes](release-notes/).
 
 ## Berichte und Audits
 
