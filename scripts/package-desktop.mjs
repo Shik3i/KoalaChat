@@ -84,8 +84,8 @@ for (const pkgPath of prodPackages) {
   if (!rel || rel.startsWith("..")) continue;
   const target = join(appDir, "node_modules", rel);
   mkdirSync(resolve(target, ".."), { recursive: true });
-  // Links inside a package may point outside the bundle, which a signed bundle must not contain.
-  cpSync(pkgPath, target, { recursive: true, dereference: true });
+  // Command links in .bin point outside the bundle, which a signed bundle must not contain; the app runs no commands.
+  cpSync(pkgPath, target, { recursive: true, filter: (source) => !/[\/]\.bin$/u.test(source) });
 }
 
 const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
