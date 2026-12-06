@@ -625,11 +625,17 @@ export function setDiagnosticsProvider(report: () => Promise<string>, save: () =
   diagnosticsSave = save;
 }
 
+let settingsListenersAbort: AbortController | undefined;
+
 export function bindSettings(platform: Platform, current: () => Appearance,
   currentPrefs: () => Preferences,
   save: (value: Appearance, prefs: Preferences) => Promise<void>, homeserver: string, user: string, device: string,
   showDevices: () => void, showRecovery: () => void, profileHandler?: ProfileHandler,
   extraAccountsHandler?: ExtraAccountsHandler, roomHandler?: RoomSettingsHandler) {
+  settingsListenersAbort?.abort();
+  settingsListenersAbort = new AbortController();
+  const bindSignal = settingsListenersAbort.signal;
+  const sectionTextCache = new Map<string, string>();
   const dialog = document.querySelector<HTMLDialogElement>("#settings")!;
   const $ = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
   const form = $<HTMLFormElement>("#appearance-form");
@@ -901,10 +907,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   navigator.mediaDevices?.addEventListener("devicechange", () => {
     if (dialog.open) void refreshCallDevices();
-  });
+  }, { signal: bindSignal });
 
   onLocaleChange(() => {
-    if (!dialog.isConnected) return;
+    if (bindSignal.aborted || !dialog.isConnected) return;
+    sectionTextCache.clear();
     refreshDynamicText();
     renderCallDevices();
     callTests.updateLabels();

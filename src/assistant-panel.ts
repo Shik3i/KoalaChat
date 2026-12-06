@@ -1,6 +1,6 @@
 import type { ToastKind } from "./toast";
 import type { Conversation } from "./connector";
-import { format, safeHtml } from "./format";
+import { format } from "./format";
 import { t } from "./i18n";
 import { isLocalEndpoint, type AssistantContextScope, type RoomTranscriptLine } from "./llm";
 import type { AssistantContextInfo, LlmController } from "./llm-ui";
@@ -204,7 +204,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       body.className = "ai-panel-answer message-body formatted";
       if (entry.error) body.textContent = entry.error;
       else {
-        body.innerHTML = entry.answer ? safeHtml(format(entry.answer)) : t("panels.aiSummaryRunning");
+        body.innerHTML = entry.answer ? format(entry.answer) : t("panels.aiSummaryRunning");
         deps.decorateCode(body);
       }
       card.append(question, meta, body);
@@ -238,12 +238,41 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     list.scrollTop = list.scrollHeight;
   };
 
+  let renderFrame: number | undefined;
+  const schedulePanelRender = () => {
+    if (renderFrame !== undefined) return;
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = undefined;
+      render();
+    });
+  };
   function render() {
     const room = deps.selected();
     if (!isOpen() || !room) return;
     renderSettings(room);
+    const items = roomEntries(room);
+    const list = byId("ai-panel-list");
+    const last = items[items.length - 1];
+    if (last && !last.done && list.children.length === items.length) {
+      const card = list.lastElementChild as HTMLElement | null;
+      if (card?.dataset.entry === last.id) {
+        const body = card.querySelector<HTMLElement>(".ai-panel-answer");
+        if (body) {
+          if (last.error) body.textContent = last.error;
+          else {
+            body.innerHTML = last.answer ? format(last.answer) : t("panels.aiSummaryRunning");
+            deps.decorateCode(body);
+          }
+          list.scrollTop = list.scrollHeight;
+          const busy = items.some((entry) => !entry.done);
+          byId("ai-panel-stop").hidden = !busy;
+          byId("ai-panel-ask").hidden = busy;
+          return;
+        }
+      }
+    }
     renderEntries(room);
-    const busy = roomEntries(room).some((entry) => !entry.done);
+    const busy = items.some((entry) => !entry.done);
     byId("ai-panel-stop").hidden = !busy;
     byId("ai-panel-ask").hidden = busy;
     byId("toggle-ai-panel").setAttribute("aria-expanded", "true");
@@ -283,7 +312,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       entry.answer = text;
       entry.done = done;
       if (error) entry.error = error;
-      if (deps.selected()?.id === room.id) render();
+      if (deps.selected()?.id === room.id) schedulePanelRender();
     }, (info) => {
       entry.profileName = info.profile.name;
       entry.context = describeContext(info);

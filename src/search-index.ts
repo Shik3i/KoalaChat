@@ -36,10 +36,14 @@ const encoder = new TextEncoder();
 
 export class SearchIndex {
   private docs = new Map<string, IndexedDoc>();
+  private roomKeys = new Map<string, Set<string>>();
+  private ingestedSnapshots = new WeakSet<Conversation>();
+  private approxBytes = 64;
   private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string }>();
   private timer?: ReturnType<typeof setTimeout>;
   private writes = Promise.resolve();
-  private lastSaved = "";
+  private revision = 0;
+  private savedRevision = 0;
   private dirty = false;
 
   constructor(private readonly platform: Platform, private readonly key: string) {}
@@ -55,12 +59,15 @@ export class SearchIndex {
       const parsed = JSON.parse(raw);
       if (parsed?.version !== 1 || !Array.isArray(parsed.docs)) return;
       this.docs.clear();
+      this.roomKeys.clear();
+      this.approxBytes = 64;
       for (const item of parsed.docs as IndexedDoc[]) {
         if (!item || typeof item.roomId !== "string" || typeof item.eventId !== "string" || typeof item.body !== "string") continue;
-        this.docs.set(this.docKey(item.roomId, item.eventId, item.accountId), item);
+        this.setDoc(this.docKey(item.roomId, item.eventId, item.accountId), item);
       }
       this.enforceBudget();
-      this.lastSaved = raw;
+      this.revision++;
+      this.savedRevision = this.revision;
     } catch {
       // Unreadable index falls back to an empty index without blocking login.
     }
@@ -69,6 +76,8 @@ export class SearchIndex {
   ingest(rooms: readonly Conversation[], pruneSyncedRooms = false): boolean {
     let changed = false;
     for (const room of rooms) {
+      if (this.ingestedSnapshots.has(room)) continue;
+      this.ingestedSnapshots.add(room);
       const activeIds = new Set<string>();
       for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         if (!message.id) continue;
@@ -87,7 +96,7 @@ export class SearchIndex {
             prev.accountId === room.accountId && prev.untrusted === untrusted && prev.threadRootId === message.threadRootId) {
           continue;
         }
-        this.docs.set(key, {
+        this.setDoc(key, {
           roomId: room.id,
           roomName: room.name,
           accountId: room.accountId,
@@ -113,10 +122,14 @@ export class SearchIndex {
           }
         }
         if (Number.isFinite(windowFloor)) {
-          for (const [key, doc] of this.docs) {
-            if (doc.roomId === room.id && doc.accountId === room.accountId && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId)) {
-              this.docs.delete(key);
-              changed = true;
+          const bucket = this.roomKeys.get(this.roomBucketKey(room.id, room.accountId));
+          if (bucket) {
+            for (const key of Array.from(bucket)) {
+              const doc = this.docs.get(key);
+              if (doc && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId)) {
+                this.deleteDoc(key);
+                changed = true;
+              }
             }
           }
         }
@@ -131,6 +144,9 @@ export class SearchIndex {
 
   rebuild(rooms: readonly Conversation[]) {
     this.docs.clear();
+    this.roomKeys.clear();
+    this.ingestedSnapshots = new WeakSet<Conversation>();
+    this.approxBytes = 64;
     this.ingest(rooms, false);
     this.dirty = true;
     this.scheduleSave();
@@ -242,18 +258,23 @@ export class SearchIndex {
       this.timer = undefined;
     }
     if (this.dirty) {
-      const serialized = JSON.stringify({ version: 1, docs: Array.from(this.docs.values()) });
-      this.dirty = false;
-      this.writes = this.writes.catch(() => {}).then(async () => {
-        if (this.lastSaved === serialized) return;
-        try {
-          await this.platform.save(this.key, serialized);
-          this.lastSaved = serialized;
-        } catch (error) {
-          this.dirty = true;
-          throw error;
-        }
-      });
+      const targetRevision = this.revision;
+      if (targetRevision === this.savedRevision) {
+        this.dirty = false;
+      } else {
+        const serialized = JSON.stringify({ version: 1, docs: Array.from(this.docs.values()) });
+        this.dirty = false;
+        this.writes = this.writes.catch(() => {}).then(async () => {
+          if (this.savedRevision === targetRevision) return;
+          try {
+            await this.platform.save(this.key, serialized);
+            this.savedRevision = targetRevision;
+          } catch (error) {
+            this.dirty = true;
+            throw error;
+          }
+        });
+      }
     }
     await this.writes;
   }
@@ -262,29 +283,64 @@ export class SearchIndex {
     return `${accountId ?? ""}\u0000${roomId}\u0000${eventId}`;
   }
 
-  private enforceBudget() {
-    if (this.docs.size <= maxDocs) {
-      const approx = encoder.encode(JSON.stringify(Array.from(this.docs.values()))).byteLength;
-      if (approx <= maxBytes) return;
+  private roomBucketKey(roomId: string, accountId?: string): string {
+    return (accountId ?? "") + "\u0000" + roomId;
+  }
+
+  private estimateBytes(doc: IndexedDoc): number {
+    return 140 + (doc.body.length + doc.roomName.length + doc.senderName.length + (doc.attachmentName?.length ?? 0)) * 2;
+  }
+
+  private setDoc(key: string, doc: IndexedDoc) {
+    const prev = this.docs.get(key);
+    if (prev) this.approxBytes -= this.estimateBytes(prev);
+    this.docs.set(key, doc);
+    this.approxBytes += this.estimateBytes(doc);
+    const bucketKey = this.roomBucketKey(doc.roomId, doc.accountId);
+    let bucket = this.roomKeys.get(bucketKey);
+    if (!bucket) {
+      bucket = new Set();
+      this.roomKeys.set(bucketKey, bucket);
     }
+    bucket.add(key);
+  }
+
+  private deleteDoc(key: string) {
+    const prev = this.docs.get(key);
+    if (!prev) return;
+    this.approxBytes -= this.estimateBytes(prev);
+    this.docs.delete(key);
+    const bucketKey = this.roomBucketKey(prev.roomId, prev.accountId);
+    const bucket = this.roomKeys.get(bucketKey);
+    if (bucket) {
+      bucket.delete(key);
+      if (bucket.size === 0) this.roomKeys.delete(bucketKey);
+    }
+  }
+
+  private enforceBudget() {
+    if (this.docs.size <= maxDocs && this.approxBytes <= maxBytes) return;
     const sorted = Array.from(this.docs.entries()).sort((a, b) => b[1].timestamp - a[1].timestamp);
     this.docs.clear();
+    this.roomKeys.clear();
+    this.approxBytes = 64;
     let bytes = 64;
     for (const [key, doc] of sorted) {
       if (this.docs.size >= maxDocs) break;
       const size = encoder.encode(JSON.stringify(doc)).byteLength + 1;
       if (bytes + size > maxBytes) break;
       bytes += size;
-      this.docs.set(key, doc);
+      this.setDoc(key, doc);
     }
   }
 
   private scheduleSave() {
+    this.revision++;
     this.dirty = true;
     if (this.timer !== undefined) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.flush().catch(() => {});
-    }, 350);
+    }, 3_000);
   }
 }

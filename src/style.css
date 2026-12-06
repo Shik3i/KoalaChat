@@ -306,7 +306,7 @@ summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
 
 #app { min-height: 100vh; display: grid; }
-#app:has(.sidebar) { grid-template-columns: var(--sidebar-col) minmax(0, 1fr); height: 100vh; }
+#app.has-sidebar { grid-template-columns: var(--sidebar-col) minmax(0, 1fr); height: 100vh; }
 
 .sidebar {
   min-height: 0;
@@ -727,7 +727,7 @@ details[open] > .room-action-list {
 .security-banner-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .security-banner button { font-size: .8rem; font-weight: 600; background: var(--panel); }
 
-#timeline { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; padding: .8rem clamp(.8rem, 2.6vw, 2rem); display: flex; flex-direction: column; }
+#timeline { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; padding: .8rem clamp(.8rem, 2.6vw, 2rem) var(--composer-clearance, 96px); display: flex; flex-direction: column; }
 #timeline::before { content: ""; margin-top: auto; }
 .timeline-row, .timeline-spacer { flex: none; }
 .timeline-row { display: flow-root; }
@@ -847,18 +847,35 @@ details[open] > .room-action-list {
   font-size: .78rem;
   font-style: italic;
 }
+.composer-dock {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  padding: 1.4rem clamp(.8rem, 2.6vw, 2rem) .75rem;
+  background: linear-gradient(to top, color-mix(in srgb, var(--page) 86%, transparent) 0%, color-mix(in srgb, var(--page) 38%, transparent) 60%, transparent 100%);
+}
+.composer-dock > * { pointer-events: auto; }
+.composer-dock > #composer {
+  box-shadow: 0 10px 30px #0004;
+}
 .jump-bottom {
-  position: sticky;
-  align-self: flex-end;
-  margin: .35rem clamp(.8rem, 2.6vw, 2rem);
-  padding: .35rem .72rem;
+  position: absolute;
+  right: clamp(.8rem, 2.6vw, 2rem);
+  bottom: calc(var(--composer-clearance, 96px) + 8px);
+  z-index: 6;
+  margin: 0;
+  padding: .38rem .78rem;
   border-radius: var(--radius-pill);
   background: var(--panel);
   border: 1px solid var(--accent);
   color: var(--accent);
   font-size: .78rem;
   font-weight: 600;
-  box-shadow: 0 6px 20px #0004;
+  box-shadow: 0 6px 20px #0005;
 }
 .emoji-picker, .context-menu {
   position: fixed;
@@ -1258,10 +1275,10 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 #device-list form input { flex: 1 1 10rem; min-width: 0; }
 
 @media (max-width: 1000px) {
-  #app:has(.sidebar) { grid-template-columns: minmax(15.5rem, 34vw) minmax(0, 1fr); }
+  #app.has-sidebar { grid-template-columns: minmax(15.5rem, 34vw) minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  #app:has(.sidebar) { grid-template-columns: minmax(15rem, 38vw) minmax(0, 1fr); }
+  #app.has-sidebar { grid-template-columns: minmax(15rem, 38vw) minmax(0, 1fr); }
   .chat-head { padding-inline: .55rem; }
   .chat-subtitle { flex-wrap: wrap; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -1278,9 +1295,9 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 #sidebar-resize { position: absolute; z-index: 9; top: 0; right: -1px; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; transition: background-color var(--dur-fast) var(--ease-out); }
 #sidebar-resize:hover, #sidebar-resize:focus-visible, :root[data-resizing] #sidebar-resize { background: color-mix(in srgb, var(--accent) 55%, transparent); outline: none; }
 :root[data-resizing] { cursor: col-resize; user-select: none; }
-:root[data-sidebar-custom] #app:has(.sidebar) { grid-template-columns: min(var(--sidebar-col), 60vw) minmax(0, 1fr); }
+:root[data-sidebar-custom] #app.has-sidebar { grid-template-columns: min(var(--sidebar-col), 60vw) minmax(0, 1fr); }
 #sidebar-expand { display: none; }
-:root[data-sidebar-collapsed] #app:has(.sidebar) { grid-template-columns: minmax(0, 1fr); }
+:root[data-sidebar-collapsed] #app.has-sidebar { grid-template-columns: minmax(0, 1fr); }
 :root[data-sidebar-collapsed] .sidebar { display: none; }
 :root[data-sidebar-collapsed] #sidebar-expand { display: grid; position: absolute; z-index: 13; top: .95rem; left: .5rem; }
 :root[data-sidebar-collapsed] .chat-head { padding-left: 3.6rem; }
@@ -2388,7 +2405,7 @@ article.keyword-match {
 /* ---------------------------------------------------------------------------------------------
    Redesign 2026-12, task 6: the AI panel is a 340 px column next to the chat, not an overlay.
    The conversation makes room with a width transition; privacy lines stay visible in the panel. */
-.conversation { transition: padding-right var(--dur-slow) var(--ease-out); }
+.conversation { /* no layout-thrashing padding-right transition */ }
 @media (min-width: 900px) {
   .conversation:has(> #ai-panel:not([hidden])) { padding-right: 340px; }
   .side-panel.ai-panel { top: 0; width: 340px; box-shadow: none; }
@@ -2624,7 +2641,7 @@ article.keyword-match {
 @keyframes reveal-zoom { from { opacity: 0; scale: .94; } }
 @keyframes reveal-pop { 0% { opacity: 0; scale: .5; } 70% { opacity: 1; scale: 1.08; } 100% { scale: 1; } }
 @keyframes reveal-shake { 0%, 100% { translate: 0; } 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
-@keyframes reveal-backdrop { from { opacity: 0; backdrop-filter: blur(0); } }
+@keyframes reveal-backdrop { from { opacity: 0; } }
 @keyframes room-switch-in { from { opacity: .35; translate: 0 6px; } }
 
 /* Inline panels, filters and forms unfold from above. */
@@ -2737,3 +2754,75 @@ article.keyword-match {
 .call-history-row span { grid-column: 1; }
 .call-history-row time { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .call-history-row[data-outcome="missed"] strong { color: var(--danger); }
+
+/* Phase 5: Pause infinite trust-pulse when window is inactive */
+@media (prefers-reduced-motion: reduce) {
+  .trust-chip[data-trust="unverified"][data-snoozed="false"] > svg:first-child { animation: none; }
+}
+:root[data-window-blurred] .trust-chip[data-trust="unverified"][data-snoozed="false"] > svg:first-child { animation-play-state: paused; }
+
+/* Phase 6: Telegram/Discord-style 72px avatar-rail sidebar */
+:root[data-sidebar-rail="true"] .sidebar-brand > div:last-child,
+:root[data-sidebar-rail="true"] .sidebar-tools > :not(.search),
+:root[data-sidebar-rail="true"] #sidebar-filter-toggle,
+:root[data-sidebar-rail="true"] #rooms .entry-body,
+:root[data-sidebar-rail="true"] #rooms .entry-meta,
+:root[data-sidebar-rail="true"] .list-label,
+:root[data-sidebar-rail="true"] .sidebar-foot {
+  display: none;
+}
+:root[data-sidebar-rail="true"] .sidebar-head {
+  padding: .65rem .4rem;
+  justify-content: center;
+  flex-direction: column;
+  gap: .4rem;
+}
+:root[data-sidebar-rail="true"] .sidebar-tools {
+  padding: 0 .5rem .45rem;
+}
+:root[data-sidebar-rail="true"] .search {
+  justify-content: center;
+  padding: .35rem;
+}
+:root[data-sidebar-rail="true"] .search input {
+  display: none;
+}
+:root[data-sidebar-rail="true"] #rooms .entry {
+  position: relative;
+  justify-content: center;
+  padding: .45rem;
+}
+:root[data-sidebar-rail="true"] #rooms .entry .avatar {
+  width: 42px;
+  height: 42px;
+}
+:root[data-sidebar-rail="true"] #rooms .entry[data-unread="true"]::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+}
+
+/* Phase 7: Settings clarity, card framing & scannable hierarchy */
+#settings .settings-content {
+  max-width: 760px;
+}
+#settings .settings-disclosure {
+  margin-top: 14px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+#settings .settings-disclosure > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+#settings .setting-field {
+  padding: 6px 0;
+}

@@ -17,7 +17,7 @@ export type TimelineItemContext = {
   account(): string;
   connectorFor(room: string): Connector;
   autoLoadImages(): boolean;
-  formattedCache: WeakMap<Message, string>;
+  formattedCache: Map<string, string>;
   senderName(message: Message): string;
   excerpt(message?: Message): string;
   decorateCode(parent: HTMLElement): void;
@@ -160,17 +160,38 @@ export function createMessageArticle(
     body.textContent = message.body;
   } else if (bot?.format === "rich" && message.html) {
     body.classList.add("formatted");
-    body.append(richFragment(message.html));
+    const cacheKey = "rich:" + message.id + ":" + (message.edited ? 1 : 0) + ":" + message.html.length;
+    let clean = context.formattedCache.get(cacheKey);
+    if (clean === undefined) {
+      const frag = richFragment(message.html);
+      const tmp = document.createElement("div");
+      tmp.append(frag);
+      clean = tmp.innerHTML;
+      if (context.formattedCache.size >= 500) {
+        const oldest = context.formattedCache.keys().next().value;
+        if (oldest !== undefined) context.formattedCache.delete(oldest);
+      }
+      context.formattedCache.set(cacheKey, clean);
+    }
+    body.innerHTML = clean;
     for (const image of body.querySelectorAll<HTMLImageElement>("img[data-mxc]")) {
       void context.loadAvatar?.(image.dataset.mxc!).then((url) => { if (url) image.src = url; });
     }
     context.decorateCode(body);
   } else if (message.html) {
     body.classList.add("formatted");
-    let clean = context.formattedCache.get(message);
+    const cacheKey = "html:" + message.id + ":" + (message.edited ? 1 : 0) + ":" + message.html.length;
+    let clean = context.formattedCache.get(cacheKey);
     if (clean === undefined) {
       clean = safeHtml(message.html);
-      context.formattedCache.set(message, clean);
+      if (context.formattedCache.size >= 500) {
+        const oldest = context.formattedCache.keys().next().value;
+        if (oldest !== undefined) context.formattedCache.delete(oldest);
+      }
+      context.formattedCache.set(cacheKey, clean);
+    } else {
+      context.formattedCache.delete(cacheKey);
+      context.formattedCache.set(cacheKey, clean);
     }
     body.innerHTML = clean;
     context.decorateCode(body);
@@ -598,9 +619,6 @@ function renderVideo(context: TimelineItemContext, connector: Connector, room: s
         const bytes = await connector.download(room, message.id, "preview");
         return { bytes, mime: posterType };
       }).then((url) => { if (url) video.poster = url; });
-    } else if (!cached) {
-      // No still frame from the sender: fetch the file so its first frame can stand in.
-      void load().then((url) => { if (url) show(url); });
     }
   }
   card.append(video, play);

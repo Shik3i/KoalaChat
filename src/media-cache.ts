@@ -3,6 +3,7 @@ import { checkImageDimensions } from "./qr-image-size";
 
 const maxEntries = 48;
 const maxTotalBytes = attachmentLimit;
+const maxSingleCachedBytes = 5 * 1024 * 1024;
 const maxCompressEdge = 1920;
 
 type Entry = { url: string; size: number };
@@ -139,6 +140,8 @@ export async function maybeCompressImage(file: File, enabled: boolean): Promise<
       if (!context) return file;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.86));
+      canvas.width = 0;
+      canvas.height = 0;
       if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
       const baseName = file.name.replace(/\.[^.]+$/u, "") || "bild";
       return new File([blob], `${baseName}.webp`, { type: "image/webp", lastModified: file.lastModified });

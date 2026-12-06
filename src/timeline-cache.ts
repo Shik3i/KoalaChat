@@ -10,17 +10,21 @@ function readOnly(room: Conversation): Conversation {
     readTarget: undefined, privateReadTarget: undefined, readPositionTarget: undefined };
 }
 
+function estimateMessageSize(bodyLength: number): number {
+  return 260 + bodyLength * 2;
+}
+
 function snapshot(rooms: Conversation[]): Conversation[] {
   let remaining = budget - 64;
   const serialized: Conversation[] = [];
   for (const room of rooms) {
     const cached: Conversation = { ...readOnly(room), messages: [] };
-    const roomSize = encoder.encode(JSON.stringify(cached)).byteLength + 1;
+    const roomSize = 512 + room.name.length * 2 + (room.topic?.length ?? 0) * 2;
     if (roomSize > remaining) break;
     remaining -= roomSize;
     for (let index = room.messages.length - 1; index >= Math.max(0, room.messages.length - messagesPerRoom); index--) {
       const message = room.messages[index];
-      const size = encoder.encode(JSON.stringify(message)).byteLength + 1;
+      const size = estimateMessageSize((message.body?.length ?? 0) + (message.html?.length ?? 0));
       if (size > remaining) break;
       cached.messages.unshift(message);
       remaining -= size;
@@ -32,7 +36,7 @@ function snapshot(rooms: Conversation[]): Conversation[] {
 
 export class TimelineCache {
   rooms: Conversation[] = [];
-  private stored?: string;
+  private lastSignature = "";
   private observed: Conversation[] = [];
   private selected?: Conversation;
   private staged?: Conversation[];
@@ -49,7 +53,7 @@ export class TimelineCache {
       if (cache?.version !== 1 || !Array.isArray(cache.rooms)) return;
       this.rooms = snapshot(cache.rooms.filter((room: Conversation | null) =>
         room && typeof room.id === "string" && typeof room.name === "string" && Array.isArray(room.messages)));
-      this.stored = value;
+      this.lastSignature = this.rooms.length + ":" + this.rooms.map((r) => r.id + "=" + (r.messages[r.messages.length - 1]?.id ?? "")).join(",");
     } catch {
       // A missing or unreadable cache must not prevent opening the session.
     }
@@ -70,18 +74,19 @@ export class TimelineCache {
     this.timer = window.setTimeout(() => {
       this.timer = undefined;
       this.refresh();
-    }, 250);
+    }, 2_500);
   }
 
   private refresh() {
     if (!this.staged) return;
     const rooms = snapshot(this.staged);
     this.staged = undefined;
+    const signature = rooms.length + ":" + rooms.map((r) => r.id + "=" + r.messages.length + "=" + (r.messages[r.messages.length - 1]?.id ?? "") + "=" + r.unread).join(",");
+    if (this.lastSignature === signature) return;
     const value = JSON.stringify({ version: 1, rooms });
     this.writes = this.writes.then(async () => {
-      if (this.stored === value) return;
       await this.platform.save(this.key, value);
-      this.stored = value;
+      this.lastSignature = signature;
     }).catch(() => {});
   }
 }

@@ -2,8 +2,8 @@ import { matrixMentionIds } from "./mentions";
 import { collectInbox } from "./inbox";
 import {
   AuthType, ClientEvent, ConditionKind, createClient, Direction, EventStatus, EventType, HistoryVisibility, HttpApiEvent,
-  MatrixEventEvent, MatrixError, Method, MsgType, Preset, PushRuleKind, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
-  type ICreateRoomOpts, type MatrixClient, type MatrixEvent, type Room,
+  MatrixError, MatrixEvent, MatrixEventEvent, Method, MsgType, Preset, PushRuleKind, RelationType, RoomEvent, RoomMemberEvent, RoomStateEvent, SyncState, Visibility,
+  type ICreateRoomOpts, type MatrixClient, type Room,
 } from "matrix-js-sdk";
 import type { RoomMessageEventContent, RoomMessageTextEventContent } from "matrix-js-sdk/lib/@types/events.js";
 import type { EncryptedFile } from "matrix-js-sdk/lib/@types/media.js";
@@ -19,7 +19,7 @@ import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storag
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
-  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo } from "./connector";
+  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
 import { MatrixCallManager } from "./calls";
 import {
   aggregateChecklist, buildChecklistContent, buildChecklistToggleContent, buildScratchpadContent,
@@ -249,10 +249,7 @@ export class MatrixConnector implements ChatProvider {
     }
     await client.initRustCrypto({ cryptoDatabasePrefix, storagePassword: session.storagePassword });
     const crypto = client.getCrypto()!;
-    // Every start is an initial sync (no persisted sync token), which carries no device-list changes.
-    // Devices that contacts added while KoalaChat was closed would never get room keys (they see
-    // "Unable to decrypt" and calls do not ring there), so re-query every tracked user once.
-    await (crypto as unknown as CryptoBackend).markAllTrackedUsersAsDirty();
+    let dirtyMarked = false;
     crypto.setDeviceIsolationMode(new OnlySignedDevicesIsolationMode());
     let deviceStatusRequest = 0;
     const refreshCurrentDevice = async () => {
@@ -289,6 +286,10 @@ export class MatrixConnector implements ChatProvider {
       if (wasSynced !== connector.synced) connector.roomSnapshots.clear();
       if (state === SyncState.Prepared) {
         connector.initialSyncMs ??= Math.round(performance.now() - connector.openedAt);
+        if (!dirtyMarked) {
+          dirtyMarked = true;
+          void (crypto as unknown as CryptoBackend).markAllTrackedUsersAsDirty().catch(silent);
+        }
         refreshTrust();
         void connector.fetchMediaConfig();
       }
@@ -298,6 +299,28 @@ export class MatrixConnector implements ChatProvider {
       if (room) connector.roomSnapshots.delete(room.roomId);
       update();
     };
+    const updateVolatileRoomMeta = (room?: Room, kind?: "typing" | "unread") => {
+      if (!room) { update(); return; }
+      const cached = connector.roomSnapshots.get(room.roomId);
+      if (!cached) { update(); return; }
+      if (kind === "typing") {
+        const typingNames = room.getMyMembership() === "join"
+          ? room.getMembers().filter((member) => member.typing && member.userId !== connector.account).map((member) => member.name || member.userId)
+          : [];
+        connector.roomSnapshots.set(room.roomId, { ...cached, typingNames });
+        update();
+        return;
+      }
+      if (kind === "unread") {
+        const unread = room.getUnreadNotificationCount();
+        if (cached.unread !== unread) {
+          connector.roomSnapshots.set(room.roomId, { ...cached, unread });
+          update();
+        }
+        return;
+      }
+      roomChanged(room);
+    };
     const eventChanged = (event: MatrixEvent, room?: Room) => {
       const id = room?.roomId ?? event.getRoomId();
       if (id) connector.roomSnapshots.delete(id);
@@ -305,7 +328,7 @@ export class MatrixConnector implements ChatProvider {
       update();
     };
     client.on(ClientEvent.Room, (room) => {
-      room.on(RoomEvent.UnreadNotifications, () => roomChanged(room));
+      room.on(RoomEvent.UnreadNotifications, () => updateVolatileRoomMeta(room, "unread"));
       roomChanged(room);
     });
     client.on(ClientEvent.AccountData, (event) => {
@@ -323,7 +346,7 @@ export class MatrixConnector implements ChatProvider {
     client.on(RoomEvent.LocalEchoUpdated, eventChanged);
     client.on(RoomEvent.MyMembership, roomChanged);
     client.on(RoomMemberEvent.Name, (event) => event && eventChanged(event));
-    client.on(RoomMemberEvent.Typing, (_event, member) => roomChanged(client.getRoom(member.roomId) ?? undefined));
+    client.on(RoomMemberEvent.Typing, (_event, member) => updateVolatileRoomMeta(client.getRoom(member.roomId) ?? undefined, "typing"));
     client.on(RoomStateEvent.Members, (_event, state) => {
       connector.roomSnapshots.delete(state.roomId);
       update();
@@ -344,11 +367,18 @@ export class MatrixConnector implements ChatProvider {
   get ready(): boolean { return this.synced; }
 
   stop() {
+    this.tokens?.stop();
     this.calls.stop();
+    this.client.removeAllListeners();
     this.client.stopClient();
     for (const bytes of this.recoveryKeys.values()) bytes.fill(0);
     this.recoveryKeys.clear();
     this.roomSnapshots.clear();
+    this.contextEvents.clear();
+    this.threadExtra.clear();
+    this.recentDirectRooms.clear();
+    this.changedIdentities.clear();
+    this.loadingMembers.clear();
   }
 
   setUnlockedPlaintextRooms(rooms: Iterable<string>) {
@@ -1071,9 +1101,7 @@ export class MatrixConnector implements ChatProvider {
         const order = Array.isArray(savedHistory) ? savedHistory.indexOf(room.roomId) : -1;
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
-        if (joined && memberCount <= 50 && room.currentState.getMembers().length < memberCount) {
-          this.ensureRoomMembers(room.roomId);
-        }
+        // Lazy-loaded members are fetched on demand when a room is opened (ensureRoomMembers).
         const typingNames = joined ? room.getMembers()
           .filter((member) => member.typing && member.userId !== this.account)
           .map((member) => member.name || member.userId) : [];
@@ -1278,12 +1306,193 @@ export class MatrixConnector implements ChatProvider {
       await this.client.paginateEventTimeline(timeline, { backwards: true, limit });
       const events = timeline.getEvents();
       const index = previousStart ? events.indexOf(previousStart) : -1;
-      await Promise.all((index < 0 ? events : events.slice(0, index)).flatMap((event) => {
+      const toDecrypt = (index < 0 ? events : events.slice(0, index)).flatMap((event) => {
         const replacement = event.replacingEvent();
         return replacement ? [event, replacement] : [event];
-      }).map((event) => this.client.decryptEventIfNeeded(event)));
+      });
+      for (let i = 0; i < toDecrypt.length; i += 20) {
+        await Promise.all(toDecrypt.slice(i, i + 20).map((event) => this.client.decryptEventIfNeeded(event)));
+      }
       this.roomSnapshots.delete(roomId);
     }
+  }
+
+  /**
+   * Streams historical room messages via `/messages` without mutating `room.getLiveTimeline()`
+   * or triggering UI/index rebuilds, keeping memory O(1) across 500k+ messages.
+   */
+  async streamRoomHistory(roomId: string, options: {
+    signal: AbortSignal;
+    since?: number;
+    pageSize?: number;
+    onBatch: (batch: StatsStreamBatch) => Promise<void> | void;
+  }): Promise<{ complete: boolean; totalScanned: number }> {
+    const room = this.client.getRoom(roomId);
+    if (!this.ready || room?.getMyMembership() !== "join") {
+      return { complete: false, totalScanned: 0 };
+    }
+    const pageSize = Math.max(50, Math.min(500, options.pageSize ?? 250));
+    let totalScanned = 0;
+    const liveConv = this.conversations().find((item) => item.id === roomId);
+    if (liveConv) {
+      const initial: StatsStreamEvent[] = [];
+      let oldest = Infinity;
+      for (const msg of [...liveConv.messages, ...(liveConv.threadReplies ?? [])]) {
+        if (msg.timestamp < oldest) oldest = msg.timestamp;
+        initial.push({
+          id: msg.id,
+          sender: msg.sender,
+          timestamp: msg.timestamp,
+          body: msg.body,
+          missingKeys: msg.missingKeys,
+          replyTo: msg.replyTo,
+          threadRootId: msg.threadRootId,
+          edited: msg.edited,
+          poll: Boolean(msg.poll),
+          pollQuestion: msg.poll?.question,
+          checklist: Boolean(msg.checklist),
+          geoUri: msg.geoUri,
+          attachment: msg.attachment ? {
+            name: msg.attachment.name,
+            imageType: msg.attachment.imageType,
+            audioType: msg.attachment.audioType,
+            videoType: msg.attachment.videoType,
+            voice: msg.attachment.voice,
+            durationMs: msg.attachment.durationMs,
+            size: msg.attachment.size,
+          } : undefined,
+          reactions: msg.reactions?.map((r) => ({ key: r.key, count: r.count, senders: r.senders })),
+        });
+      }
+      totalScanned += initial.length;
+      if (initial.length) await options.onBatch({ events: initial, oldestTimestamp: oldest });
+    }
+
+    let token: string | undefined = room.getLiveTimeline().getPaginationToken(Direction.Backward) ?? undefined;
+    let complete = !token;
+    const waitAbortable = (ms: number) => new Promise<void>((resolve) => {
+      if (options.signal.aborted) { resolve(); return; }
+      const timer = setTimeout(() => {
+        options.signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => { clearTimeout(timer); resolve(); };
+      options.signal.addEventListener("abort", onAbort, { once: true });
+    });
+
+    while (token && !options.signal.aborted) {
+      let res;
+      let attempt = 0;
+      for (;;) {
+        try {
+          res = await this.client.createMessagesRequest(roomId, token, pageSize, Direction.Backward);
+          break;
+        } catch (error) {
+          if (options.signal.aborted) return { complete: false, totalScanned };
+          const matrixErr = error as MatrixError;
+          if (matrixErr?.errcode === "M_LIMIT_EXCEEDED" && attempt < 5) {
+            const retryMs = Number((matrixErr.data as { retry_after_ms?: number } | undefined)?.retry_after_ms) || 1500 * (attempt + 1);
+            attempt++;
+            await waitAbortable(Math.min(retryMs, 15_000));
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (options.signal.aborted) return { complete: false, totalScanned };
+      const chunk = res.chunk ?? [];
+      if (!chunk.length) {
+        complete = true;
+        break;
+      }
+
+      // Instantiate short-lived MatrixEvents only for this page, decrypt in small chunks, then discard.
+      const tempEvents = chunk.map((raw) => new MatrixEvent(raw));
+      const encrypted = tempEvents.filter((ev) => ev.isEncrypted() || ev.getType() === EventType.RoomMessageEncrypted);
+      for (let i = 0; i < encrypted.length; i += 25) {
+        if (options.signal.aborted) return { complete: false, totalScanned };
+        await Promise.all(encrypted.slice(i, i + 25).map((ev) => this.client.decryptEventIfNeeded(ev).catch(() => {})));
+      }
+
+      const mapped: StatsStreamEvent[] = [];
+      let oldestTimestamp = Infinity;
+      for (const ev of tempEvents) {
+        const id = ev.getId();
+        const ts = ev.getTs();
+        if (Number.isFinite(ts) && ts < oldestTimestamp) oldestTimestamp = ts;
+        if (!id || !Number.isFinite(ts)) continue;
+        const sender = ev.getSender() ?? "";
+        const evType = ev.getType();
+        if (evType === EventType.RoomRedaction) {
+          const redacts = ev.getAssociatedId();
+          if (redacts) mapped.push({ id, sender, timestamp: ts, body: "", redacts });
+          continue;
+        }
+        if (evType === EventType.Reaction) {
+          const rel = ev.getRelation() ?? ev.getContent()?.["m.relates_to"];
+          const target = typeof rel?.event_id === "string" ? rel.event_id : undefined;
+          const key = typeof rel?.key === "string" ? rel.key : undefined;
+          if (target && key && key.length <= 64) {
+            mapped.push({ id, sender, timestamp: ts, body: "", reactionTarget: target, reactionKey: key });
+          }
+          continue;
+        }
+        if (ev.isRelation(RelationType.Replace)) {
+          const target = ev.relationEventId;
+          const content = replacementContent(ev);
+          if (target && content && typeof content.body === "string") {
+            mapped.push({ id, sender, timestamp: ts, body: content.body, replaces: target });
+          }
+          continue;
+        }
+        if (ev.isDecryptionFailure()) {
+          mapped.push({ id, sender, timestamp: ts, body: "", missingKeys: true });
+          continue;
+        }
+        if (evType !== EventType.RoomMessage && evType !== pollStartType && evType !== checklistStartType) continue;
+        const content = ev.getContent() ?? {};
+        const replyTo = typeof ev.replyEventId === "string" ? ev.replyEventId : undefined;
+        const threadRoot = this.threadRootOf(ev);
+        const geoRaw = content.msgtype === MsgType.Location && typeof content.geo_uri === "string" ? content.geo_uri : undefined;
+        const geoUri = geoRaw && /^geo:-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/u.test(geoRaw) ? geoRaw : undefined;
+        const bodyRaw = typeof content.body === "string" ? (replyTo ? content.body.replace(replyFallback, "") : content.body) : "";
+        let attachment: StatsStreamEvent["attachment"];
+        if (ev.isEncrypted() && content.file && typeof content.body === "string") {
+          const info = content.info && typeof content.info === "object" ? content.info as Record<string, unknown> : {};
+          const name = typeof content.filename === "string" ? content.filename : content.body;
+          const audioType = content.msgtype === MsgType.Audio ? (supportedAudioType(info.mimetype) ?? "audio/webm") : undefined;
+          const videoType = content.msgtype === MsgType.Video ? (supportedVideoType(info.mimetype) ?? "video/mp4") : undefined;
+          const imageType = content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined;
+          const voice = audioType && (content as Record<string, unknown>)["org.matrix.msc3245.voice"] !== undefined ? true : undefined;
+          const durationMs = typeof info.duration === "number" && info.duration >= 0 ? Math.round(info.duration) : undefined;
+          const size = typeof info.size === "number" && info.size > 0 ? info.size : undefined;
+          attachment = { name, imageType, audioType, videoType, voice, durationMs, size };
+        }
+        const pollQuestion = evType === pollStartType
+          ? String(((content["org.matrix.msc3381.poll.start"] ?? content["m.poll.start"]) as { question?: { body?: string; "m.text"?: string } } | undefined)?.question?.["m.text"]
+            ?? ((content["org.matrix.msc3381.poll.start"] ?? content["m.poll.start"]) as { question?: { body?: string } } | undefined)?.question?.body ?? "")
+          : undefined;
+        mapped.push({
+          id, sender, timestamp: ts, body: bodyRaw,
+          replyTo, threadRootId: threadRoot && threadRoot !== id ? threadRoot : ev.threadRootId || undefined,
+          poll: evType === pollStartType, pollQuestion, checklist: evType === checklistStartType, geoUri, attachment,
+        });
+      }
+
+      totalScanned += mapped.length;
+      if (mapped.length) await options.onBatch({ events: mapped, oldestTimestamp });
+
+      const nextToken = res.end && res.end !== token ? res.end : undefined;
+      if (!nextToken) {
+        complete = true;
+        break;
+      }
+      token = nextToken;
+      if (options.since !== undefined && Number.isFinite(oldestTimestamp) && oldestTimestamp < options.since) {
+        break;
+      }
+    }
+    return { complete, totalScanned };
   }
 
   private canAcknowledge(event: MatrixEvent): boolean {

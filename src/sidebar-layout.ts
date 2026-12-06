@@ -1,10 +1,10 @@
-import { sidebarMaxPx, sidebarMinPx, type Preferences } from "./preferences";
+import { sidebarMaxPx, sidebarMinPx, sidebarRailPx, sidebarRailSnapPx, type Preferences } from "./preferences";
 
-type Layout = Pick<Preferences, "sidebarPx" | "sidebarCollapsed">;
+type Layout = Pick<Preferences, "sidebarPx" | "sidebarCollapsed" | "sidebarRail">;
 
 const clamp = (width: number) => Math.round(Math.min(sidebarMaxPx, Math.max(sidebarMinPx, width)));
 
-/** Drag handle, keyboard resizing and the collapse buttons of the sidebar. */
+/** Drag handle, keyboard resizing, avatar-rail snap and the collapse buttons of the sidebar. */
 export function bindSidebarLayout(root: ParentNode, current: () => Layout, update: (change: Partial<Layout>) => void) {
   const sidebar = root.querySelector<HTMLElement>(".sidebar")!;
   const handle = root.querySelector<HTMLElement>("#sidebar-resize")!;
@@ -15,12 +15,15 @@ export function bindSidebarLayout(root: ParentNode, current: () => Layout, updat
     (sidebarCollapsed ? expand : collapse).focus();
   };
   const preview = (width: number) => {
-    const root = document.documentElement;
-    root.dataset.sidebarCustom = "true";
-    root.style.setProperty("--sidebar-col", `${clamp(width)}px`);
-    handle.setAttribute("aria-valuenow", String(clamp(width)));
+    const docRoot = document.documentElement;
+    const isRail = width < sidebarRailSnapPx;
+    const target = isRail ? sidebarRailPx : clamp(width);
+    docRoot.toggleAttribute("data-sidebar-rail", isRail);
+    docRoot.dataset.sidebarCustom = "true";
+    docRoot.style.setProperty("--sidebar-col", `${target}px`);
+    handle.setAttribute("aria-valuenow", String(target));
   };
-  handle.setAttribute("aria-valuemin", String(sidebarMinPx));
+  handle.setAttribute("aria-valuemin", String(sidebarRailPx));
   handle.setAttribute("aria-valuemax", String(sidebarMaxPx));
   handle.onpointerdown = (event) => {
     if (event.button !== 0) return;
@@ -36,16 +39,30 @@ export function bindSidebarLayout(root: ParentNode, current: () => Layout, updat
     handle.onlostpointercapture = () => {
       handle.onpointermove = handle.onlostpointercapture = null;
       delete document.documentElement.dataset.resizing;
-      update({ sidebarPx: clamp(width) });
+      if (width < sidebarRailSnapPx) {
+        update({ sidebarRail: true });
+      } else {
+        update({ sidebarRail: false, sidebarPx: clamp(width) });
+      }
     };
   };
-  handle.ondblclick = () => update({ sidebarPx: 0 });
+  handle.ondblclick = () => {
+    const isRail = current().sidebarRail;
+    update({ sidebarRail: !isRail, sidebarPx: isRail ? (current().sidebarPx || 0) : current().sidebarPx });
+  };
   handle.onkeydown = (event) => {
     const step = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
     if (!step) return;
     event.preventDefault();
-    update({ sidebarPx: clamp((current().sidebarPx || sidebar.getBoundingClientRect().width) + step) });
+    const cur = current();
+    const width = (cur.sidebarRail ? sidebarRailPx : (cur.sidebarPx || sidebar.getBoundingClientRect().width)) + step;
+    if (width < sidebarRailSnapPx) update({ sidebarRail: true });
+    else update({ sidebarRail: false, sidebarPx: clamp(width) });
   };
-  collapse.onclick = () => setCollapsed(true);
+  collapse.onclick = () => {
+    const cur = current();
+    if (!cur.sidebarRail) update({ sidebarRail: true });
+    else setCollapsed(true);
+  };
   expand.onclick = () => setCollapsed(false);
 }

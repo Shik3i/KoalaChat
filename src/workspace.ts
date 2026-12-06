@@ -343,6 +343,7 @@ export function renderWorkspaceTemplate(): string {
       </form>
     </section>
     <button id="jump-bottom" class="jump-bottom" type="button" data-icon="arrow-down" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
+    <div id="composer-dock" class="composer-dock">
     <div id="pending-send" class="pending-send" role="status" hidden></div>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
@@ -433,6 +434,7 @@ export function renderWorkspaceTemplate(): string {
       </div>
     </form>
     <div id="send-status" role="status"></div>
+    </div>
     <aside id="member-panel" class="side-panel" data-i18n-aria-label="panels.membersAria" aria-label="${t("panels.membersAria")}" hidden>
       <header class="dialog-head"><h3 data-i18n="panels.membersTitle">${t("panels.membersTitle")}</h3><button id="close-members" type="button" class="icon-button" data-i18n-aria-label="panels.closeMembers" aria-label="${t("panels.closeMembers")}">${icon("close")}</button></header>
       <p id="member-topic" class="setting-hint" hidden></p>
@@ -767,9 +769,9 @@ export function roomRow(room: Conversation, active: boolean, draft: boolean, sho
     showIdentity ? room.direct : accountBadge;
   const button = row(room.name, room.id, roomCaption(room, draft), subtitle, room.avatarUrl, loadAvatar);
   button.dataset.roomId = room.id;
+  button.title = room.direct ? `${room.name} (${room.direct})` : room.name;
   if (room.direct) {
     button.dataset.directUser = room.direct;
-    button.title = room.direct;
   }
   button.setAttribute("aria-current", String(active));
   const metadata = document.createElement("span");

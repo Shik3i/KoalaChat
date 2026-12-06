@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
@@ -28,7 +28,7 @@ import {
 } from "./llm.cjs";
 import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
 import { setupAppUpdate } from "./app-update-host.cjs";
-import { setupMapTiles } from "./map-tiles.cjs";
+import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
 import { checkRtcService, fetchSfuToken, sfuOrigins, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
@@ -180,10 +180,15 @@ async function open() {
   if (testBackground) window.show();
   if (initialBounds.maximized) window.maximize();
   // Live window position for the sign-in koala's shake reaction (renderer: platform.onWindowMove).
+  let moveThrottleTimer: NodeJS.Timeout | undefined;
   window.on("move", () => {
-    if (window.isDestroyed()) return;
-    const [x, y] = window.getPosition();
-    window.webContents.send("window:moved", x, y);
+    if (window.isDestroyed() || moveThrottleTimer) return;
+    moveThrottleTimer = setTimeout(() => {
+      moveThrottleTimer = undefined;
+      if (window.isDestroyed()) return;
+      const [x, y] = window.getPosition();
+      window.webContents.send("window:moved", x, y);
+    }, 32);
   });
   if (!process.env.KOALA_LAB_PROFILE) {
     let boundsTimer: NodeJS.Timeout | undefined;
@@ -193,8 +198,8 @@ async function open() {
         if (window.isDestroyed()) return;
         const maximized = window.isMaximized();
         const rect = maximized ? window.getNormalBounds() : window.getBounds();
-        writeFileSync(windowStateFile, JSON.stringify({ ...rect, maximized }), { mode: 0o600 });
-      }, 250);
+        void writeFile(windowStateFile, JSON.stringify({ ...rect, maximized }), { mode: 0o600 }).catch(() => {});
+      }, 400);
     };
     window.on("resize", scheduleBoundsSave);
     window.on("move", scheduleBoundsSave);
@@ -519,6 +524,7 @@ async function open() {
   }
   loadSession();
   function clearSessionMemory() {
+    clearMapTileCache();
     profileAbort.abort();
     profileAbort = new AbortController();
     for (const ctrl of llmStreams.values()) ctrl.abort();
@@ -613,8 +619,14 @@ async function open() {
   window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
     const target = new URL(details.url);
     const local = target.protocol === "koala:" && target.host === "app";
-    const allowedOrigin = active?.origin === target.origin ||
-      extraSessions.some((item) => new URL(item.baseUrl).origin === target.origin);
+    let allowedOrigin = active?.origin === target.origin;
+    if (!allowedOrigin && extraSessions.length) {
+      for (const item of extraSessions) {
+        if (item.baseUrl.startsWith(target.origin)) {
+          try { if (new URL(item.baseUrl).origin === target.origin) { allowedOrigin = true; break; } } catch {}
+        }
+      }
+    }
     const matrix = allowedOrigin && ["https:", "http:"].includes(target.protocol);
     const rtc = rtcOrigins.has(target.origin === "null" ? `${target.protocol}//${target.host}` : target.origin);
     callback({ cancel: !local && !matrix && !rtc });
@@ -916,6 +928,7 @@ async function open() {
     requireSecureStorage();
     return join(attachmentVault, scope + "-" + id);
   }
+  const activeAttachmentReads = new Set<Promise<void>>();
   ipcMain.handle("attachment:store", async (event, scope: unknown, id: unknown, bytes: unknown) => {
     const path = attachmentPath(event, scope, id);
     if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 25 * 1024 * 1024) {
@@ -929,15 +942,17 @@ async function open() {
     try {
       const data = await protectedVault.encodeAttachment(path, bytes);
       signal.throwIfAborted();
-      const stored = readdirSync(attachmentVault, { withFileTypes: true })
+      const entries = await readdir(attachmentVault, { withFileTypes: true });
+      const stored = entries
         .filter((file) => file.isFile() && file.name.startsWith(prefix) && !file.name.endsWith(".tmp"))
         .map((file) => join(attachmentVault, file.name))
         .filter((file) => file !== path);
-      const usage = stored.reduce((total, file) => total + statSync(file).size, data.length);
+      const sizes = await Promise.all(stored.map((file) => stat(file).then((s) => s.size).catch(() => 0)));
+      const usage = sizes.reduce((total, size) => total + size, data.length);
       if (stored.length >= 64 || usage > 44 * 1024 * 1024) throw new Error("Attachment vault limit exceeded");
       await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true, signal });
       signal.throwIfAborted();
-      renameSync(temp, path);
+      await rename(temp, path);
     } finally {
       attachmentWritePath = undefined;
       unlinkIfPresent(temp);
@@ -946,12 +961,28 @@ async function open() {
   ipcMain.handle("attachment:read", async (event, scope: unknown, id: unknown) => {
     const path = attachmentPath(event, scope, id);
     const signal = profileAbort.signal;
-    const bytes = await protectedVault.readAttachment(path);
-    if (signal.aborted) {
-      bytes.fill(0);
+    const abortPromise = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    while (activeAttachmentReads.size >= 2) {
+      await Promise.race([...activeAttachmentReads, abortPromise]);
       signal.throwIfAborted();
     }
-    return bytes;
+    let release!: () => void;
+    const slot = new Promise<void>((resolve) => { release = resolve; });
+    activeAttachmentReads.add(slot);
+    try {
+      const bytes = await protectedVault.readAttachment(path);
+      if (signal.aborted) {
+        bytes.fill(0);
+        signal.throwIfAborted();
+      }
+      return bytes;
+    } finally {
+      activeAttachmentReads.delete(slot);
+      release();
+    }
   });
   ipcMain.handle("attachment:discard", (event, scope: unknown, id: unknown) => {
     const path = attachmentPath(event, scope, id);
@@ -1028,8 +1059,12 @@ async function open() {
     const isMediaPath = (url: URL) => !url.username && !url.password && mediaPrefixes.some((prefix) =>
       url.pathname.startsWith(prefix) && /^[^/]+\/[^/]+$/u.test(url.pathname.slice(prefix.length)));
     if (!isMediaPath(current)) throw new Error("Invalid media URL");
+    const abortWait = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
     while (activeMediaReads.size >= 3) {
-      await Promise.race(activeMediaReads);
+      await Promise.race([...activeMediaReads, abortWait]);
       signal.throwIfAborted();
     }
     let releaseSlot!: () => void;
@@ -1114,11 +1149,19 @@ async function open() {
     if (!testBackground) note.show();
   });
   let unreadBadgeCount = 0;
-  const updateBadgeOverlay = () => {
+  let badgeIconCache: Electron.NativeImage | null = null;
+  let lastBadgeVisible = false;
+  const updateBadgeOverlay = (force = false) => {
     if (process.platform !== "win32" || window.isDestroyed()) return;
+    const visible = unreadBadgeCount > 0;
+    if (!force && visible === lastBadgeVisible && !visible) return;
+    lastBadgeVisible = visible;
+    if (visible && !badgeIconCache) {
+      badgeIconCache = nativeImage.createFromBuffer(createBadgePng(1));
+    }
     window.setOverlayIcon(
-      unreadBadgeCount > 0 ? nativeImage.createFromBuffer(createBadgePng(unreadBadgeCount)) : null,
-      unreadBadgeCount > 0 ? mtp("desktop.badgeUnread", unreadBadgeCount) : "",
+      visible ? badgeIconCache : null,
+      visible ? mtp("desktop.badgeUnread", unreadBadgeCount) : "",
     );
   };
   let startupMinApplied = false;
@@ -1130,7 +1173,7 @@ async function open() {
       const previous = getMainLocale();
       if (setMainLocale(obj.locale) !== previous) {
         updateTrayMenu();
-        if (unreadBadgeCount > 0) updateBadgeOverlay();
+        if (unreadBadgeCount > 0) updateBadgeOverlay(true);
       }
     }
     if (typeof obj.closeToTray === "boolean") {
@@ -1170,7 +1213,7 @@ async function open() {
     });
   });
   for (const action of ["load", "save"]) {
-    ipcMain.handle("vault:" + action, (event, key: unknown, value: unknown) => {
+    ipcMain.handle("vault:" + action, async (event, key: unknown, value: unknown) => {
       validateSender(event);
       if (action === "load" && key === "session") {
         if (sessionReadError) throw sessionReadError;
@@ -1185,7 +1228,8 @@ async function open() {
       if (typeof value !== "string" || Buffer.byteLength(value) > 8 * 1024 * 1024) {
         throw new Error("Invalid vault value");
       }
-      protectedVault.write(target, value);
+      const critical = key === active.keys.llm;
+      await protectedVault.writeAsync(target, value, { flush: critical });
     });
   }
   ipcMain.handle("llm:list-profiles", (event) => {
@@ -1280,6 +1324,15 @@ async function open() {
       ? Math.max(0, Math.min(2, opts.temperature)) : profile.temperature;
     const maxTokens = typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens)
       ? Math.max(64, Math.min(32768, Math.round(opts.maxTokens))) : profile.maxTokens;
+    let deltaBuffer = "";
+    let deltaTimer: NodeJS.Timeout | undefined;
+    const flushDeltas = () => {
+      if (deltaTimer) { clearTimeout(deltaTimer); deltaTimer = undefined; }
+      if (deltaBuffer && !window.isDestroyed()) {
+        window.webContents.send("llm:stream-event", { requestId, type: "delta", text: deltaBuffer });
+      }
+      deltaBuffer = "";
+    };
     void streamLlmCompletion({
       baseUrl: profile.baseUrl,
       apiKey: profile.apiKey,
@@ -1289,24 +1342,31 @@ async function open() {
       maxTokens,
       signal: controller.signal,
       onDelta: (text) => {
-        if (!window.isDestroyed()) window.webContents.send("llm:stream-event", { requestId, type: "delta", text });
+        deltaBuffer += text;
+        if (!deltaTimer) {
+          deltaTimer = setTimeout(flushDeltas, 32);
+        }
       },
     }).then((stats) => {
+      flushDeltas();
       if (!window.isDestroyed()) {
         window.webContents.send("llm:stream-event", {
           requestId, type: "done", durationMs: stats.durationMs, totalChars: stats.totalChars,
         });
       }
     }).catch((err) => {
+      flushDeltas();
       if (!window.isDestroyed()) {
         window.webContents.send("llm:stream-event", {
           requestId, type: "error", error: err instanceof Error ? err.message : mt("ai.requestFailed"),
         });
       }
     }).finally(() => {
+      if (deltaTimer) clearTimeout(deltaTimer);
       llmStreams.delete(requestId);
     });
   });
+  const activeLlmEmbeds = new Set<Promise<void>>();
   ipcMain.handle("llm:embed", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
@@ -1317,38 +1377,62 @@ async function open() {
     if (!profile || !Array.isArray(opts.inputs) || !opts.inputs.every((input) => typeof input === "string")) {
       throw new Error(mt("ai.invalidEmbeddingRequest"));
     }
-    return embedLlmTexts({
-      baseUrl: profile.baseUrl,
-      apiKey: profile.apiKey,
-      model: profile.embeddingModel,
-      inputs: opts.inputs as string[],
-      signal: profileAbort.signal,
+    const signal = profileAbort.signal;
+    const abortWait = new Promise<never>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
+    while (activeLlmEmbeds.size >= 2) {
+      await Promise.race([...activeLlmEmbeds, abortWait]);
+      signal.throwIfAborted();
+    }
+    let release!: () => void;
+    const slot = new Promise<void>((resolve) => { release = resolve; });
+    activeLlmEmbeds.add(slot);
+    try {
+      return await embedLlmTexts({
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        model: profile.embeddingModel,
+        inputs: opts.inputs as string[],
+        signal,
+      });
+    } finally {
+      activeLlmEmbeds.delete(slot);
+      release();
+    }
   });
   ipcMain.handle("llm:abort", (event, requestId: unknown) => {
     validateSender(event);
     if (typeof requestId === "string") llmStreams.get(requestId)?.abort();
   });
+  let llmTranscribeBusy = false;
   ipcMain.handle("llm:transcribe", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
       throw new Error(mt("ai.invalidTranscribeRequest"));
     }
+    if (llmTranscribeBusy) throw new Error(mt("extensions.busy"));
     const opts = rawOpts as { profileId?: unknown; audioBytes?: unknown; mimeType?: unknown; fileName?: unknown };
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
     if (!profile || !types.isUint8Array(opts.audioBytes)) {
       throw new Error(mt("ai.invalidTranscribeAudio"));
     }
-    const text = await transcribeLlmAudio({
-      baseUrl: profile.baseUrl,
-      apiKey: profile.apiKey,
-      model: profile.transcriptionModel || "whisper-1",
-      audioBytes: opts.audioBytes,
-      mimeType: typeof opts.mimeType === "string" ? opts.mimeType : "audio/webm",
-      fileName: typeof opts.fileName === "string" ? opts.fileName : "voice.webm",
-      signal: profileAbort.signal,
-    });
-    return { text };
+    llmTranscribeBusy = true;
+    try {
+      const text = await transcribeLlmAudio({
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        model: profile.transcriptionModel || "whisper-1",
+        audioBytes: opts.audioBytes,
+        mimeType: typeof opts.mimeType === "string" ? opts.mimeType : "audio/webm",
+        fileName: typeof opts.fileName === "string" ? opts.fileName : "voice.webm",
+        signal: profileAbort.signal,
+      });
+      return { text };
+    } finally {
+      llmTranscribeBusy = false;
+    }
   });
   function forgetSession() {
     if (loggingIn) throw new Error("A Matrix login is in progress");

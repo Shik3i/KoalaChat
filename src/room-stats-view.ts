@@ -1,6 +1,6 @@
-import type { Conversation, Message } from "./connector";
+import type { Conversation, Message, StatsStreamBatch, StatsStreamEvent } from "./connector";
 import { formatDateTime, t, tDynamic, tp } from "./i18n";
-import { analyseRoom, type PersonStats, type Ranked, type RoomStats } from "./room-stats";
+import { analyseRoom, StatsAccumulator, type PersonStats, type Ranked, type RoomStats } from "./room-stats";
 import { icon } from "./workspace";
 
 /** The statistics page of one conversation. */
@@ -8,13 +8,16 @@ import { icon } from "./workspace";
 export type StatisticsSource = {
   conversation(): Conversation | undefined;
   loadOlder(): Promise<void>;
+  streamHistory?(options: {
+    signal: AbortSignal;
+    since?: number;
+    pageSize?: number;
+    onBatch: (batch: StatsStreamBatch) => Promise<void> | void;
+  }): Promise<{ complete: boolean; totalScanned: number }>;
   name(sender: string, message?: Message): string;
   jump(messageId: string): void;
   closed(): void;
 };
-
-/** Far beyond any private chat; stops a runaway load of a large public room. */
-const messageLimit = 50_000;
 
 export function renderStatisticsTemplate(): string {
   return `<dialog id="room-stats" aria-labelledby="room-stats-title">
@@ -274,45 +277,167 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
   const body = find("#stats-body");
   let loading = false;
   let failed = false;
+  let streamAbort: AbortController | undefined;
+  let worker: Worker | undefined;
+  let streamedStats: { stats: RoomStats; total: number; oldest: number; complete: boolean } | undefined;
 
-  const draw = () => {
-    const room = source.conversation();
-    if (!room) { dialog.close(); return; }
-    const messages = [...room.messages, ...room.threadReplies ?? []];
-    const bySender = new Map(messages.map((message) => [message.sender, message]));
-    const name = (id: string) => room.members?.find((member) => member.userId === id)?.displayName || source.name(id, bySender.get(id));
-    const since = Number(range.value) ? Date.now() - Number(range.value) * 86_400_000 : undefined;
-    const stats = analyseRoom(messages, { since, complete: !room.canLoadOlder });
-    find("#room-stats-title").textContent = t("stats.title", { room: room.name });
-    const oldest = messages.reduce((least, message) => Math.min(least, message.timestamp), Infinity);
+  const stopWorker = () => {
+    streamAbort?.abort();
+    streamAbort = undefined;
+    worker?.terminate();
+    worker = undefined;
+  };
+
+  const renderStats = (stats: RoomStats, count: number, oldest: number, complete: boolean, canLoadMore: boolean, roomName: string, name: (id: string) => string) => {
+    find("#room-stats-title").textContent = t("stats.title", { room: roomName });
     coverage.textContent = [
       failed ? t("chat.loadOlderFailed") : "",
-      !messages.length ? "" : room.canLoadOlder
-        ? t("stats.partial", { count: number(messages.length), date: day(oldest) })
-        : t("stats.complete", { count: number(messages.length), date: day(oldest) }),
+      !count ? "" : !complete && canLoadMore
+        ? t("stats.partial", { count: number(count), date: day(oldest) })
+        : t("stats.complete", { count: number(count), date: day(oldest) }),
       stats.undecrypted ? tp("stats.undecrypted", stats.undecrypted) : "",
     ].filter(Boolean).join(" · ");
-    load.hidden = !room.canLoadOlder;
+    load.hidden = complete || !canLoadMore;
     load.textContent = loading ? t("stats.stop") : t("stats.loadAll");
     body.replaceChildren(...page(stats, source, name, () => dialog.close()));
   };
 
+  const draw = () => {
+    const room = source.conversation();
+    if (!room) { dialog.close(); return; }
+    const memberNames = new Map(room.members?.map((member) => [member.userId, member.displayName]));
+    if (streamedStats) {
+      const name = (id: string) => memberNames.get(id) || source.name(id);
+      renderStats(
+        streamedStats.stats,
+        streamedStats.total,
+        streamedStats.oldest,
+        streamedStats.complete,
+        room.canLoadOlder,
+        room.name,
+        name,
+      );
+      return;
+    }
+    const messages = [...room.messages, ...room.threadReplies ?? []];
+    const bySender = new Map(messages.map((message) => [message.sender, message]));
+    const name = (id: string) => memberNames.get(id) || source.name(id, bySender.get(id));
+    const since = Number(range.value) ? Date.now() - Number(range.value) * 86_400_000 : undefined;
+    const stats = analyseRoom(messages, { since, complete: !room.canLoadOlder });
+    const oldest = messages.reduce((least, message) => Math.min(least, message.timestamp), Infinity);
+    renderStats(stats, messages.length, oldest, !room.canLoadOlder, room.canLoadOlder, room.name, name);
+  };
+
   load.onclick = async () => {
-    if (loading) { loading = false; draw(); return; }
+    if (loading) {
+      loading = false;
+      streamAbort?.abort();
+      draw();
+      return;
+    }
     loading = true;
     failed = false;
+    streamedStats = undefined;
     draw();
+
+    const room = source.conversation();
+    if (!room) { loading = false; return; }
+    const since = Number(range.value) ? Date.now() - Number(range.value) * 86_400_000 : undefined;
+
+    if (source.streamHistory) {
+      stopWorker();
+      streamAbort = new AbortController();
+      const useWorker = typeof Worker !== "undefined";
+      let fallbackAcc: StatsAccumulator | undefined;
+      let snapshotSeq = 0;
+      const pendingSnapshots = new Map<number, (stats: RoomStats) => void>();
+
+      if (useWorker) {
+        worker = new Worker(new URL("./room-stats-worker.ts", import.meta.url), { type: "module" });
+        worker.onmessage = (ev: MessageEvent<{ type: "snapshot"; id: number; stats: RoomStats }>) => {
+          if (ev.data.type === "snapshot") {
+            const resolve = pendingSnapshots.get(ev.data.id);
+            if (resolve) {
+              pendingSnapshots.delete(ev.data.id);
+              resolve(ev.data.stats);
+            }
+          }
+        };
+        worker.postMessage({ type: "init", since });
+      } else {
+        fallbackAcc = new StatsAccumulator({ since });
+      }
+
+      const requestSnapshot = (complete: boolean): Promise<RoomStats> => {
+        if (!worker) return Promise.resolve(fallbackAcc!.snapshot({ complete }));
+        const id = ++snapshotSeq;
+        return new Promise((resolve) => {
+          pendingSnapshots.set(id, resolve);
+          worker!.postMessage({ type: "snapshot", id, complete });
+        });
+      };
+
+      let totalCount = 0;
+      let oldestSeen = Infinity;
+      let lastProgressUi = 0;
+      let lastSnapshotCount = 0;
+
+      try {
+        const result = await source.streamHistory({
+          signal: streamAbort.signal,
+          since,
+          pageSize: 250,
+          onBatch: async (batch) => {
+            if (batch.oldestTimestamp < oldestSeen) oldestSeen = batch.oldestTimestamp;
+            totalCount += batch.events.length;
+            if (worker) worker.postMessage({ type: "batch", events: batch.events });
+            else fallbackAcc!.addBatch(batch.events);
+
+            const now = performance.now();
+            if (now - lastProgressUi > 120) {
+              lastProgressUi = now;
+              coverage.textContent = t("stats.loading", { count: number(totalCount) });
+            }
+            if (totalCount - lastSnapshotCount >= 5_000 && dialog.open) {
+              lastSnapshotCount = totalCount;
+              const snap = await requestSnapshot(false);
+              if (dialog.open) {
+                streamedStats = { stats: snap, total: totalCount, oldest: oldestSeen, complete: false };
+                draw();
+              }
+            }
+          },
+        });
+        if (dialog.open) {
+          const finalStats = await requestSnapshot(result.complete);
+          streamedStats = {
+            stats: finalStats,
+            total: finalStats.total.messages + finalStats.undecrypted,
+            oldest: finalStats.first ?? oldestSeen,
+            complete: result.complete,
+          };
+        }
+      } catch {
+        if (!streamAbort.signal.aborted) failed = true;
+      } finally {
+        loading = false;
+        stopWorker();
+        if (dialog.open) draw();
+      }
+      return;
+    }
+
+    // Fallback for test/legacy connectors without streamHistory.
     let round = 0;
     try {
       while (loading && dialog.open) {
-        const room = source.conversation();
-        if (!room?.canLoadOlder || room.messages.length + (room.threadReplies?.length ?? 0) >= messageLimit) break;
+        const current = source.conversation();
+        if (!current?.canLoadOlder) break;
         await source.loadOlder();
-        // Redrawing every page would make long histories slow; the counter shows progress.
         if (++round % 5 === 0) draw();
         else {
-          const current = source.conversation();
-          if (current) coverage.textContent = t("stats.loading", { count: number(current.messages.length + (current.threadReplies?.length ?? 0)) });
+          const updated = source.conversation();
+          if (updated) coverage.textContent = t("stats.loading", { count: number(updated.messages.length + (updated.threadReplies?.length ?? 0)) });
         }
       }
     } catch {
@@ -323,8 +448,17 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
     }
   };
   range.value = "0";
-  range.onchange = draw;
-  dialog.onclose = () => { loading = false; body.replaceChildren(); source.closed(); };
+  range.onchange = () => {
+    streamedStats = undefined;
+    draw();
+  };
+  dialog.onclose = () => {
+    loading = false;
+    streamedStats = undefined;
+    stopWorker();
+    body.replaceChildren();
+    source.closed();
+  };
   dialog.showModal();
   draw();
 }

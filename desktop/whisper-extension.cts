@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, createReadStream, existsSync, lstatSync, readdirSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { constants, createReadStream, existsSync } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { cpus } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { mt } from "./i18n.cjs";
@@ -21,12 +22,19 @@ async function hashFile(path: string) {
   return hash.digest("hex");
 }
 
-async function verifyFile(directory: string, asset: Asset) {
+async function verifyFile(directory: string, asset: Asset, stampCache?: Map<string, string>) {
   const path = join(directory, asset.name);
   try {
-    const info = lstatSync(path);
-    return info.isFile() && !info.isSymbolicLink() && info.size === asset.size && await hashFile(path) === asset.sha256;
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink() || info.size !== asset.size) return false;
+    const stamp = `${info.size}:${info.mtimeMs}`;
+    if (stampCache?.get(path) === stamp) return true;
+    const ok = await hashFile(path) === asset.sha256;
+    if (ok) stampCache?.set(path, stamp);
+    else stampCache?.delete(path);
+    return ok;
   } catch {
+    stampCache?.delete(path);
     return false;
   }
 }
@@ -36,6 +44,7 @@ export class WhisperExtension {
   private readonly path: string;
   private installing = false;
   private running = false;
+  private readonly verifiedStamps = new Map<string, string>();
 
   private readonly model: Asset;
   private readonly runtimeFiles: Asset[];
@@ -102,7 +111,7 @@ export class WhisperExtension {
   }
 
   private async removePackage(path: string) {
-    if (lstatSync(path).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
+    if ((await lstat(path)).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
     for (const file of [...this.manifest.files, this.manifest.runtime]) {
       await unlink(join(path, file.name)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
@@ -113,6 +122,7 @@ export class WhisperExtension {
 
   async uninstall() {
     if (this.installing || this.running) throw new Error(mt("extensions.busy"));
+    this.verifiedStamps.clear();
     if (!existsSync(this.parent)) return;
     for (const entry of await readdir(this.parent, { withFileTypes: true })) {
       if (entry.isDirectory() && /^whisper-\d+\.\d+\.\d+$/u.test(entry.name)) {
@@ -123,9 +133,15 @@ export class WhisperExtension {
 
   async verified(): Promise<boolean> {
     if (!this.status().installed) return false;
-    const root = lstatSync(this.path);
-    if (!root.isDirectory() || root.isSymbolicLink() || readdirSync(this.path).length !== this.manifest.files.length) return false;
-    return (await Promise.all(this.manifest.files.map((file) => verifyFile(this.path, file)))).every(Boolean);
+    try {
+      const root = await lstat(this.path);
+      if (!root.isDirectory() || root.isSymbolicLink()) return false;
+      const entries = await readdir(this.path);
+      if (entries.length !== this.manifest.files.length) return false;
+      return (await Promise.all(this.manifest.files.map((file) => verifyFile(this.path, file, this.verifiedStamps)))).every(Boolean);
+    } catch {
+      return false;
+    }
   }
 
   async transcribe(wav: Uint8Array, language: string, signal: AbortSignal, format: "text" | "srt" = "text") {
@@ -140,10 +156,11 @@ export class WhisperExtension {
       if (!await this.verified()) throw new Error(mt("extensions.integrityFailed"));
       signal.throwIfAborted();
       const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
+      const threads = String(Math.max(1, Math.floor(cpus().length / 2)));
       return await new Promise<string>((resolve, reject) => {
         const child = this.manifest.platform === "darwin-arm64"
-          ? spawn("/usr/bin/sandbox-exec", ["-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, modelName),
-            "-f", "-", "-of", "unused", "-l", lang, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"])],
+          ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, modelName),
+            "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"])],
           { cwd: this.path, stdio: ["pipe", "pipe", "ignore"], signal, env: { PATH: "/usr/bin:/bin" } })
           : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, ...(format === "srt" ? ["timestamps"] : [])], {
             cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], signal,

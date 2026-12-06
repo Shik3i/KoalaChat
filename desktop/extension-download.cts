@@ -29,18 +29,29 @@ export async function downloadAsset(asset: ExtensionAsset, url: string, redirect
   let reported = 0;
   try {
     file = await open(join(target, asset.name), "wx", 0o600);
+    const pending: Uint8Array[] = [];
+    let pendingBytes = 0;
+    const flushPending = async () => {
+      if (!pendingBytes) return;
+      await file!.writeFile(Buffer.concat(pending, pendingBytes));
+      pending.length = 0;
+      pendingBytes = 0;
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
       if (total > asset.size) throw new Error(mt("extensions.integrityFailed"));
       hash.update(value);
-      await file.writeFile(value);
+      pending.push(value);
+      pendingBytes += value.byteLength;
+      if (pendingBytes >= 256 * 1024) await flushPending();
       if (total - reported >= 512 * 1024) {
         reported = total;
         progress?.(total);
       }
     }
+    await flushPending();
     if (total !== asset.size || hash.digest("hex") !== asset.sha256) throw new Error(mt("extensions.integrityFailed"));
     await file.sync();
     progress?.(total);

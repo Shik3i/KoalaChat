@@ -99,7 +99,10 @@ export function createAppUpdater(options: Options) {
     const file = join(options.directory, `KoalaChat-${target.version}.zip`);
     const partial = file + ".part";
     const abort = new AbortController();
-    let stall = setTimeout(() => abort.abort(), stallTimeout);
+    let lastActivity = Date.now();
+    const stallTimer = setInterval(() => {
+      if (Date.now() - lastActivity >= stallTimeout) abort.abort();
+    }, 1_000);
     try {
       await mkdir(options.directory, { recursive: true });
       await clear();
@@ -112,16 +115,26 @@ export function createAppUpdater(options: Options) {
       try {
         let received = 0;
         let shown = 0;
+        const pending: Uint8Array[] = [];
+        let pendingBytes = 0;
+        const flushPending = async () => {
+          if (!pendingBytes) return;
+          await handle.write(Buffer.concat(pending, pendingBytes));
+          pending.length = 0;
+          pendingBytes = 0;
+        };
         for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-          clearTimeout(stall);
-          stall = setTimeout(() => abort.abort(), stallTimeout);
+          lastActivity = Date.now();
           received += chunk.byteLength;
           if (received > archiveLimit) throw new Error("Update archive too large");
           hash.update(chunk);
-          await handle.write(chunk);
+          pending.push(chunk);
+          pendingBytes += chunk.byteLength;
+          if (pendingBytes >= 256 * 1024) await flushPending();
           const percent = total ? Math.min(99, Math.floor(received * 100 / total)) : 0;
           if (percent !== shown) publish({ phase: "downloading", version: target.version, percent: shown = percent });
         }
+        await flushPending();
       } finally {
         await handle.close();
       }
@@ -136,7 +149,7 @@ export function createAppUpdater(options: Options) {
       publish({ phase: "error", failed: "download", version: target.version });
       throw error;
     } finally {
-      clearTimeout(stall);
+      clearInterval(stallTimer);
     }
   }
 

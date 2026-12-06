@@ -18,7 +18,8 @@ import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywor
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
-import { bindKoalaPet, callKoalaState, createKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
+import { bindKoalaPet, callKoalaState, createKoala, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
+import { releaseUnusedSheets } from "./koala/atlas";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -108,7 +109,7 @@ function resolvePlatform(): Platform | undefined {
   try { return createWebPlatform(); } catch { return undefined; }
 }
 const platform = resolvePlatform() as Platform;
-const formattedCache = new WeakMap<Message, string>();
+const formattedCache = new Map<string, string>();
 const notificationTracker = new NotificationTracker();
 let trustChip: TrustChip | undefined;
 let personPage: PersonPage | undefined;
@@ -332,10 +333,11 @@ function persist(): Promise<void> {
 
 function scheduleDraftWrite() {
   draftRevision++;
-  if (draftTimer !== undefined) return;
+  if (draftTimer !== undefined) clearTimeout(draftTimer);
   draftTimer = window.setTimeout(() => {
+    draftTimer = undefined;
     void persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
-  }, 180);
+  }, 1_000);
 }
 
 let koalaPet: KoalaPet | undefined;
@@ -343,6 +345,8 @@ let loginKoala: { dispose(): void } | undefined;
 let callDeviceMenuBound = false;
 
 function showLogin(prefillServer = "", prefillUser = "") {
+  disposeKoala(app.querySelector<HTMLElement>(".koala-splash .koala"));
+  app.classList.remove("has-sidebar");
   koalaPet?.dispose();
   koalaPet = undefined;
   const preLoginSetting = detectPreLoginLanguageSetting();
@@ -377,6 +381,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const userInput = element<HTMLInputElement>("user");
   const passwordInput = element<HTMLInputElement>("password");
   loginKoala?.dispose();
+  releaseUnusedSheets();
   loginKoala = mountLoginKoala({ password: passwordInput, onWindowMove: platform.onWindowMove?.bind(platform) });
   const passwordField = element("password-field");
   const userField = element("user-field");
@@ -628,6 +633,8 @@ async function open(session: Session) {
       platform,
     ).catch(() => {});
   }
+  disposeKoala(app.querySelector<HTMLElement>(".koala-splash .koala"));
+  app.classList.add("has-sidebar");
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate() + renderStatisticsTemplate();
   onUpdateFound((version) => status(t("update.foundToast", { version }), "info"));
   startUpdates(platform, () => document.querySelector<HTMLButtonElement>("#update-pill"), () => state.preferences?.autoUpdateCheck ?? true);
@@ -941,7 +948,7 @@ async function open(session: Session) {
           newSession,
           plaintextRooms(newSession.userId, session.userId),
           state.preferences?.allowUnverifiedDevices ?? false,
-          () => render(),
+          scheduleRender,
           (expiredId) => {
             registry.removeAccount(expiredId);
             searchIndex.removeAccount(expiredId);
@@ -1438,6 +1445,9 @@ async function open(session: Session) {
     openStatistics(element<HTMLDialogElement>("room-stats"), {
       conversation: () => owner.conversations().find((item) => item.id === opened.id),
       loadOlder: () => owner.loadOlder(opened.id, 200),
+      streamHistory: owner.streamRoomHistory
+        ? (options) => owner.streamRoomHistory!(opened.id, options)
+        : undefined,
       name: (sender, message) => message ? senderName(message) : sender.replace(/^@/, "").split(":")[0],
       jump: (id) => { if (state.selected === opened.id) void jumpToMessage(id); },
       closed: () => render(),
@@ -1962,6 +1972,21 @@ function bindWorkspace() {
     showTtlChips(true);
     ttlChips.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
+  const dock = element("composer-dock");
+  const conversation = dock.parentElement!;
+  const updateClearance = () => {
+    const composerVisible = !element("composer").hidden;
+    const clearance = composerVisible ? Math.max(88, dock.offsetHeight + 16) : 24;
+    conversation.style.setProperty("--composer-clearance", clearance + "px");
+  };
+  new ResizeObserver(updateClearance).observe(dock);
+  updateClearance();
+  element("filter").closest(".search")?.addEventListener("click", () => {
+    if (document.documentElement.hasAttribute("data-sidebar-rail")) {
+      updatePreferences({ sidebarRail: false });
+      element<HTMLInputElement>("filter").focus();
+    }
+  });
   bindSidebarLayout(app, () => state.preferences ?? defaultPreferences, updatePreferences);
   bindFormatBar(element("format-bar"), element<HTMLTextAreaElement>("draft"), element<HTMLInputElement>("markdown"));
   for (const id of ["open-poll", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
@@ -3209,10 +3234,11 @@ function edit() {
   }
   renderSlashMenu(current.text);
   renderMentionMenu(current.text, draftEl.selectionStart);
-  updatePreview();
+  schedulePreviewUpdate();
   updateControls();
   if (!saved?.editing && hadDraft !== Boolean(current.text)) renderSidebar();
   const roomOwner = selected ? registry.connectorForRoom(selected.id, selected.accountId) : connector;
+  if (selected) roomOwner.ensureRoomMembers?.(selected.id);
   if (!saved?.editing && roomOwner.ready && selected?.canSend && state.preferences?.sendTyping !== false) {
     const typingRoom = selected.id;
     if (current.text.trim()) {
@@ -3244,6 +3270,15 @@ function edit() {
   scheduleDraftWrite();
 }
 
+let previewTimer: number | undefined;
+function schedulePreviewUpdate() {
+  if (element("preview").hidden) return;
+  if (previewTimer !== undefined) clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(() => {
+    previewTimer = undefined;
+    updatePreview();
+  }, 200);
+}
 function updatePreview() {
   const preview = element("preview");
   const saved = draft();
@@ -3747,6 +3782,7 @@ function renderCallPanel(fresh: boolean) {
   const participants = element("call-group-participants");
   participants.hidden = !call?.group;
   panel.hidden = !call;
+  if (call && callOwner) void warmUpWebRtc();
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
     element("call-koala").hidden = true;
@@ -3761,6 +3797,7 @@ function renderCallPanel(fresh: boolean) {
     remoteAudio.srcObject = null;
     remoteVid.srcObject = null;
     localVid.srcObject = null;
+    for (const tile of participants.querySelectorAll<HTMLElement>(".koala")) disposeKoala(tile);
     participants.replaceChildren();
     return;
   }
@@ -3823,7 +3860,10 @@ function renderCallPanel(fresh: boolean) {
   if (remoteVid.srcObject !== directRemote) remoteVid.srcObject = directRemote;
   const participantsById = new Map(streams.group.map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
-    if (!participantsById.has(tile.dataset.participant ?? "")) tile.remove();
+    if (!participantsById.has(tile.dataset.participant ?? "")) {
+      disposeKoala(tile.querySelector<HTMLElement>(".koala"));
+      tile.remove();
+    }
   }
   const callRoom = roomList.find((r) => r.id === call.roomId);
   for (const { id, userId, stream } of streams.group) {
@@ -3981,6 +4021,7 @@ function renderMemberPanel() {
     element("toggle-members").setAttribute("aria-expanded", "false");
     return;
   }
+  if (panel.hidden) return;
   const topic = element("member-topic");
   topic.hidden = !room.topic;
   topic.textContent = room.topic ?? "";
@@ -4094,6 +4135,7 @@ function renderMediaPanel() {
     element("toggle-media").setAttribute("aria-expanded", "false");
     return;
   }
+  if (panel.hidden) return;
   const container = element("media-list");
   if (activeMediaTab === "links") {
     const links: Array<{ id: string; url: string; sender: string }> = [];
@@ -5042,11 +5084,13 @@ function decorateCode(parent: HTMLElement) {
     const pre = code.parentElement;
     if (!pre || pre.parentElement?.classList.contains("code-block")) continue;
     const source = code.textContent ?? "";
+    const lineCount = source ? source.replace(/\r?\n$/u, "").split("\n").length : 0;
+    const withinHighlightLimit = source.length <= 32_768 && lineCount <= 500;
     const language = Array.from(code.classList).find((name) => name.startsWith("language-"))?.slice(9);
-    if (language && hljs.getLanguage(language)) {
+    if (withinHighlightLimit && language && hljs.getLanguage(language)) {
       code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
     }
-    if (language?.toLowerCase() === "diff" && source) {
+    if (withinHighlightLimit && language?.toLowerCase() === "diff" && source) {
       const linesHtml = source.split("\n").map((line) => {
         const cls = line.startsWith("+") ? ' class="code-line-add"' : line.startsWith("-") ? ' class="code-line-del"' : "";
         const escaped = line.replace(/[&<>]/gu, (c) => c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;");
@@ -5055,7 +5099,6 @@ function decorateCode(parent: HTMLElement) {
       code.innerHTML = linesHtml.join("\n");
     }
     // Markdown ends every block with a line break that is not a line of its own.
-    const lineCount = source ? source.replace(/\r?\n$/u, "").split("\n").length : 0;
     const wrapper = document.createElement("div");
     wrapper.className = "code-block";
     const head = document.createElement("div");
@@ -5418,7 +5461,11 @@ async function flushOutbox() {
   }
 }
 
+let sweepingExpired = false;
 async function sweepExpiredMessages() {
+  if (sweepingExpired) return;
+  sweepingExpired = true;
+  try {
   const now = Date.now();
   for (const room of roomList) {
     const owner = registry.connectorForRoom(room.id, room.accountId);
@@ -5435,6 +5482,9 @@ async function sweepExpiredMessages() {
         }
       }
     }
+  }
+  } finally {
+    sweepingExpired = false;
   }
 }
 
@@ -5470,8 +5520,9 @@ app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"
 const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
 if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
-// Off the critical path: the GPU encoder query would otherwise freeze the first call for ~1 s.
-setTimeout(() => void warmUpWebRtc(), 2000);
+window.addEventListener("blur", () => document.documentElement.toggleAttribute("data-window-blurred", true));
+window.addEventListener("focus", () => document.documentElement.toggleAttribute("data-window-blurred", false));
+// WebRTC hardware encoder probe is triggered lazily on first call instead of at startup.
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>
     <p>${t("login.insecureContext")}</p></section>`;

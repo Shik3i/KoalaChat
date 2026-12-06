@@ -63,22 +63,37 @@ export async function openPdf(host: HTMLElement, bytes: Uint8Array, pageLabel: (
 
   const visible = new Set<HTMLElement>();
   const drawn = new WeakMap<HTMLElement, { cancel(): void }>();
+  const drawQueue: HTMLElement[] = [];
+  let activeDraws = 0;
 
   function drop(sheet: HTMLElement) {
     drawn.get(sheet)?.cancel();
     drawn.delete(sheet);
+    const queuedIdx = drawQueue.indexOf(sheet);
+    if (queuedIdx >= 0) drawQueue.splice(queuedIdx, 1);
+    const canvas = sheet.querySelector<HTMLCanvasElement>("canvas");
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
     sheet.replaceChildren();
     delete sheet.dataset.rendered;
   }
 
+  function enqueueDraw(sheet: HTMLElement) {
+    if (closed || drawn.has(sheet) || drawQueue.includes(sheet)) return;
+    if (activeDraws < 2) void draw(sheet);
+    else drawQueue.push(sheet);
+  }
+
   async function draw(sheet: HTMLElement) {
     if (closed || drawn.has(sheet)) return;
+    activeDraws++;
     let cancelled = false;
     let stop = () => {};
-    const job = { cancel: () => { cancelled = true; stop(); } };
+    let loadedPage: Awaited<ReturnType<typeof pdf.getPage>> | undefined;
+    const job = { cancel: () => { cancelled = true; stop(); loadedPage?.cleanup(); } };
     drawn.set(sheet, job);
     try {
       const page = await pdf.getPage(Number(sheet.dataset.page));
+      loadedPage = page;
       if (cancelled || closed) return;
       const natural = page.getViewport({ scale: 1 });
       const scale = place(sheet, natural.width, natural.height);
@@ -100,13 +115,17 @@ export async function openPdf(host: HTMLElement, bytes: Uint8Array, pageLabel: (
       if (!cancelled) sheet.dataset.rendered = "true";
     } catch (error) {
       if (!cancelled && !closed) console.warn("PDF page could not be drawn", error instanceof Error ? error.message : error);
+    } finally {
+      activeDraws--;
+      const next = drawQueue.shift();
+      if (next && !closed) void draw(next);
     }
   }
 
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const sheet = entry.target as HTMLElement;
-      if (entry.isIntersecting) { visible.add(sheet); void draw(sheet); }
+      if (entry.isIntersecting) { visible.add(sheet); enqueueDraw(sheet); }
       else { visible.delete(sheet); drop(sheet); }
     }
   }, { root: host, rootMargin: "600px 0px" });
@@ -121,7 +140,7 @@ export async function openPdf(host: HTMLElement, bytes: Uint8Array, pageLabel: (
         drop(sheet);
         place(sheet, first.width, first.height);
       }
-      for (const sheet of visible) void draw(sheet);
+      for (const sheet of visible) enqueueDraw(sheet);
     },
     close() {
       if (closed) return;

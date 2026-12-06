@@ -466,9 +466,12 @@ export class SemanticIndex {
           this.entries.set(item.key, { roomId: item.roomId, accountId: item.accountId, eventId: item.eventId, timestamp: item.timestamp, ...quantizeVector(values) });
         }
         this.enforceBudget();
-        this.muteCache.clear();
+        if (this.topics.length) this.muteCache.clear();
         this.scheduleSave();
         this.onChange();
+        if (this.pending.length && generation === this.generation) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
       }
     } finally {
       if (generation === this.generation) this.running = false;
@@ -501,14 +504,17 @@ export class SemanticIndex {
     return JSON.stringify(stored);
   }
 
+  private saveWrites: Promise<void> = Promise.resolve();
+
   private scheduleSave() {
     if (this.saveTimer !== undefined) return;
     const generation = this.generation;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
       if (generation !== this.generation) return;
-      void this.platform.save(this.key, this.serialize()).catch(() => {});
-    }, 1_500);
+      const payload = this.serialize();
+      this.saveWrites = this.saveWrites.catch(() => {}).then(() => this.platform.save(this.key, payload));
+    }, 5_000);
   }
 
   private entryKey(roomId: string, eventId: string, accountId?: string): string {

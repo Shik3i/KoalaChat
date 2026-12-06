@@ -54,7 +54,8 @@ export class VirtualTimeline {
         const node = target as HTMLElement;
         const id = node.dataset.timelineEvent!;
         const height = borderBoxSize[0]?.blockSize ?? node.offsetHeight;
-        if (height > 0 && this.nodes.get(id)?.node === node && this.heights.get(id) !== height) {
+        const prev = this.heights.get(id);
+        if (height > 0 && this.nodes.get(id)?.node === node && (prev === undefined || Math.abs(prev - height) > 0.5)) {
           this.heights.set(id, height);
           firstChanged = Math.min(firstChanged, this.indices.get(id) ?? 0);
         }

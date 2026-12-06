@@ -52,6 +52,7 @@ export type Preferences = {
   /** Dragged sidebar width in pixels; 0 follows the preset. */
   sidebarPx: number;
   sidebarCollapsed: boolean;
+  sidebarRail: boolean;
   groupMessages: boolean;
   customAccent: string;
   allowUnverifiedDevices: boolean;
@@ -138,6 +139,7 @@ export const defaultPreferences: Preferences = {
   sidebarWidth: "normal",
   sidebarPx: 0,
   sidebarCollapsed: false,
+  sidebarRail: false,
   groupMessages: true,
   customAccent: "",
   allowUnverifiedDevices: false,
@@ -191,6 +193,8 @@ export const defaultPreferences: Preferences = {
 
 export const sidebarMinPx = 230;
 export const sidebarMaxPx = 560;
+export const sidebarRailPx = 72;
+export const sidebarRailSnapPx = 150;
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
 const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
 const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat", "irc"]);
@@ -261,6 +265,7 @@ export function parsePreferences(value: unknown): Preferences {
     sidebarPx: typeof input.sidebarPx === "number" && Number.isFinite(input.sidebarPx) && input.sidebarPx > 0
       ? Math.round(Math.min(sidebarMaxPx, Math.max(sidebarMinPx, input.sidebarPx))) : 0,
     sidebarCollapsed: input.sidebarCollapsed === true,
+    sidebarRail: input.sidebarRail === true,
     ownBubble: input.ownBubble === "neutral" ? "neutral" : "accent",
     metaPlacement: input.metaPlacement === "out" ? "out" : "in",
     groupMessages: typeof input.groupMessages === "boolean" ? input.groupMessages : defaultPreferences.groupMessages,
@@ -364,7 +369,12 @@ export function applyPreferences(prefs: Preferences) {
   const root = document.documentElement;
   root.dataset.chatStyle = prefs.chatStyle;
   root.dataset.sidebar = prefs.sidebarWidth;
-  if (prefs.sidebarPx) {
+  const rail = Boolean(prefs.sidebarRail && !prefs.sidebarCollapsed);
+  root.toggleAttribute("data-sidebar-rail", rail);
+  if (rail) {
+    root.dataset.sidebarCustom = "true";
+    root.style.setProperty("--sidebar-col", `${sidebarRailPx}px`);
+  } else if (prefs.sidebarPx) {
     root.dataset.sidebarCustom = "true";
     root.style.setProperty("--sidebar-col", `${prefs.sidebarPx}px`);
   } else {

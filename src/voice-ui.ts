@@ -57,8 +57,9 @@ const decodedPeaks = new Map<string, number[]>();
 export async function decodePeaks(key: string, url: string): Promise<number[] | undefined> {
   const cached = decodedPeaks.get(key);
   if (cached) return cached;
-  if (typeof AudioContext === "undefined") return undefined;
-  const context = new AudioContext();
+  const Decoder = globalThis.OfflineAudioContext;
+  if (typeof Decoder === "undefined") return undefined;
+  const context = new Decoder(1, 1, 48_000);
   try {
     const buffer = await context.decodeAudioData(await (await fetch(url)).arrayBuffer());
     const channel = buffer.getChannelData(0);
@@ -76,8 +77,6 @@ export async function decodePeaks(key: string, url: string): Promise<number[] | 
     return peaks;
   } catch {
     return undefined;
-  } finally {
-    void context.close().catch(() => {});
   }
 }
 
@@ -131,8 +130,14 @@ export function createWaveform(peaks: readonly number[], onSeek?: (ratio: number
       element.setPointerCapture(event.pointerId);
       seekAt(event.clientX);
       const move = (moveEvent: PointerEvent) => seekAt(moveEvent.clientX);
+      const stopMove = () => {
+        element.removeEventListener("pointermove", move);
+        element.removeEventListener("pointerup", stopMove);
+        element.removeEventListener("pointercancel", stopMove);
+      };
       element.addEventListener("pointermove", move);
-      element.addEventListener("pointerup", () => element.removeEventListener("pointermove", move), { once: true });
+      element.addEventListener("pointerup", stopMove, { once: true });
+      element.addEventListener("pointercancel", stopMove, { once: true });
     });
     element.addEventListener("keydown", (event) => {
       const step = event.key === "ArrowRight" ? 0.05 : event.key === "ArrowLeft" ? -0.05 : 0;

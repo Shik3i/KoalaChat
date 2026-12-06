@@ -26,6 +26,9 @@ export default defineConfig({
           if (id.includes("node_modules/matrix-js-sdk") || id.includes("node_modules\\matrix-js-sdk")) {
             return "matrix-sdk";
           }
+          if (id.includes("node_modules/livekit-client") || id.includes("node_modules\\livekit-client")) {
+            return "livekit";
+          }
           if (
             id.includes("node_modules/markdown-it") || id.includes("node_modules\\markdown-it") ||
             id.includes("node_modules/highlight.js") || id.includes("node_modules\\highlight.js") ||

@@ -245,10 +245,17 @@ export class MatrixCallManager {
     try {
       // A system permission prompt that never gets an answer must not leave the buttons dead.
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let raceSettled = false;
+      const mediaPromise = this.acquireMedia(video).then((s) => {
+        if (raceSettled && this.mediaRequest !== request) {
+          for (const track of s.getTracks()) track.stop();
+        }
+        return s;
+      });
       const stream = await Promise.race([
-        this.acquireMedia(video),
+        mediaPromise,
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(t("calls.mediaTimeout"))), 20_000); }),
-      ]).finally(() => clearTimeout(timer));
+      ]).finally(() => { raceSettled = true; clearTimeout(timer); });
       if (this.mediaRequest === request) return stream;
       for (const track of stream.getTracks()) track.stop();
     } catch (error) {

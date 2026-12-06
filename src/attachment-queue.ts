@@ -107,6 +107,11 @@ export class AttachmentQueue {
     this.previews.delete(id);
   }
 
+  dispose() {
+    for (const url of this.previews.values()) URL.revokeObjectURL(url);
+    this.previews.clear();
+  }
+
   async ingestFiles(room: string, files: File[]): Promise<void> {
     if (!files.length || this.locked || this.room?.id !== room || !this.room.canSend) return;
     await this.addFiles(this.room, files);

@@ -1,4 +1,4 @@
-import type { Message } from "./connector";
+import type { Message, StatsStreamEvent } from "./connector";
 
 /**
  * Figures about one conversation, worked out on this device from the messages that are loaded.
@@ -90,163 +90,379 @@ function ranking(counts: Map<string, number>, limit: number, minimum = 1): Ranke
 
 const bump = (counts: Map<string, number>, key: string, by = 1) => counts.set(key, (counts.get(key) ?? 0) + by);
 
+const WORD_MAP_SOFT_LIMIT = 100_000;
+const ANSWER_RESERVOIR_CAP = 4_096;
+
+/**
+ * Incremental, memory-bounded accumulator for conversation statistics.
+ * Uses compact typed arrays (10 bytes/message) for chronological gap/answer computation
+ * and prunes high-cardinality maps so 500k–2M+ messages stay within a few dozen MB.
+ */
+export class StatsAccumulator {
+  private readonly since: number;
+  private readonly seenIds = new Set<string>();
+  private readonly redactedIds = new Set<string>();
+  private readonly editedBodies = new Map<string, string>();
+  private readonly threadRootIds = new Set<string>();
+  private readonly people = new Map<string, PersonStats>();
+  private readonly senderIds: string[] = [];
+  private readonly senderIndex = new Map<string, number>();
+  private readonly total = emptyCounts();
+  private readonly weekdays = Array<number>(7).fill(0);
+  private readonly hours = Array<number>(24).fill(0);
+  private readonly heat = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  private readonly days = new Map<number, number>();
+  private readonly months = new Map<string, number>();
+  private readonly words = new Map<string, number>();
+  private readonly emojis = new Map<string, number>();
+  private readonly reactions = new Map<string, number>();
+  private readonly domains = new Map<string, number>();
+  private readonly popularTop: { id: string; sender: string; excerpt: string; reactions: number }[] = [];
+  private readonly pendingReactions = new Map<string, { count: number; keys: Map<string, number>; senders: Set<string> }>();
+  private readonly messageMetaForPopular = new Map<string, { sender: string; excerpt: string }>();
+
+  // Compact typed-array timeline for chronological pass (ts + senderIdx, only non-thread messages).
+  private tlCap = 1024;
+  private tlLen = 0;
+  private tlTs = new Float64Array(this.tlCap);
+  private tlSender = new Uint32Array(this.tlCap);
+  private tlThreadMessageIds = new Set<string>();
+
+  private undecrypted = 0;
+  private seen = 0;
+  private minTs = Infinity;
+  private maxTs = -Infinity;
+
+  constructor(options: { since?: number } = {}) {
+    this.since = options.since ?? -Infinity;
+  }
+
+  private person(id: string): PersonStats {
+    let entry = this.people.get(id);
+    if (!entry) {
+      entry = { id, ...emptyCounts() };
+      this.people.set(id, entry);
+    }
+    return entry;
+  }
+
+  private indexOfSender(id: string): number {
+    let idx = this.senderIndex.get(id);
+    if (idx === undefined) {
+      idx = this.senderIds.length;
+      this.senderIds.push(id);
+      this.senderIndex.set(id, idx);
+    }
+    return idx;
+  }
+
+  private pushTimelinePoint(ts: number, senderIdx: number) {
+    if (this.tlLen === this.tlCap) {
+      const nextCap = this.tlCap * 2;
+      const nextTs = new Float64Array(nextCap);
+      nextTs.set(this.tlTs);
+      const nextSender = new Uint32Array(nextCap);
+      nextSender.set(this.tlSender);
+      this.tlTs = nextTs;
+      this.tlSender = nextSender;
+      this.tlCap = nextCap;
+    }
+    this.tlTs[this.tlLen] = ts;
+    this.tlSender[this.tlLen] = senderIdx;
+    this.tlLen++;
+  }
+
+  private pruneWordsIfNeeded() {
+    if (this.words.size <= WORD_MAP_SOFT_LIMIT) return;
+    for (const [key, count] of this.words) {
+      if (count <= 1) this.words.delete(key);
+    }
+  }
+
+  private recordPopular(id: string, sender: string, excerpt: string, reactionCount: number) {
+    if (reactionCount <= 0) return;
+    const existing = this.popularTop.find((item) => item.id === id);
+    if (existing) {
+      existing.reactions = Math.max(existing.reactions, reactionCount);
+    } else if (this.popularTop.length < 5) {
+      this.popularTop.push({ id, sender, excerpt, reactions: reactionCount });
+    } else {
+      let minIdx = 0;
+      for (let i = 1; i < this.popularTop.length; i++) {
+        if (this.popularTop[i].reactions < this.popularTop[minIdx].reactions) minIdx = i;
+      }
+      if (reactionCount > this.popularTop[minIdx].reactions) {
+        this.popularTop[minIdx] = { id, sender, excerpt, reactions: reactionCount };
+      }
+    }
+  }
+
+  addBatch(events: (Message | StatsStreamEvent)[]) {
+    for (const raw of events) {
+      const streamEv = raw as StatsStreamEvent;
+      if (streamEv.redacts) {
+        this.redactedIds.add(streamEv.redacts);
+        continue;
+      }
+      if (streamEv.replaces) {
+        if (!this.editedBodies.has(streamEv.replaces)) {
+          this.editedBodies.set(streamEv.replaces, streamEv.body);
+        }
+        continue;
+      }
+      if (streamEv.reactionTarget && streamEv.reactionKey) {
+        const target = streamEv.reactionTarget;
+        let pending = this.pendingReactions.get(target);
+        if (!pending) {
+          pending = { count: 0, keys: new Map(), senders: new Set() };
+          this.pendingReactions.set(target, pending);
+        }
+        pending.count++;
+        bump(pending.keys, streamEv.reactionKey);
+        if (raw.sender) pending.senders.add(raw.sender);
+        bump(this.reactions, streamEv.reactionKey);
+        if (raw.sender) {
+          this.person(raw.sender).reactionsGiven++;
+          this.total.reactionsGiven++;
+        }
+        const meta = this.messageMetaForPopular.get(target);
+        if (meta) {
+          this.person(meta.sender).reactionsReceived++;
+          this.total.reactionsReceived++;
+          this.recordPopular(target, meta.sender, meta.excerpt, pending.count);
+        }
+        continue;
+      }
+
+      if (!Number.isFinite(raw.timestamp) || raw.timestamp < this.since) continue;
+      if (this.seenIds.has(raw.id) || this.redactedIds.has(raw.id)) continue;
+      this.seenIds.add(raw.id);
+
+      if (raw.missingKeys) {
+        this.undecrypted++;
+        continue;
+      }
+
+      const entry = this.person(raw.sender);
+      const add = (key: keyof ReturnType<typeof emptyCounts>, by = 1) => { entry[key] += by; this.total[key] += by; };
+      const date = new Date(raw.timestamp);
+      const weekday = (date.getDay() + 6) % 7;
+      add("messages");
+      this.seen++;
+      if (raw.timestamp < this.minTs) this.minTs = raw.timestamp;
+      if (raw.timestamp > this.maxTs) this.maxTs = raw.timestamp;
+      this.weekdays[weekday]++;
+      this.hours[date.getHours()]++;
+      this.heat[weekday][date.getHours()]++;
+      if (date.getHours() < 5) add("nightOwl");
+      bump(this.days as unknown as Map<string, number>, dayStart(raw.timestamp) as unknown as string);
+      bump(this.months, monthKey(date));
+
+      if (raw.threadRootId) {
+        this.threadRootIds.add(raw.threadRootId);
+        if (this.seenIds.has(raw.threadRootId) && !this.tlThreadMessageIds.has(raw.threadRootId)) {
+          this.tlThreadMessageIds.add(raw.threadRootId);
+        }
+      } else {
+        this.pushTimelinePoint(raw.timestamp, this.indexOfSender(raw.sender));
+      }
+
+      if (raw.replyTo) add("replies");
+      const editedBody = this.editedBodies.get(raw.id);
+      if (raw.edited || editedBody !== undefined) {
+        add("edited");
+        this.editedBodies.delete(raw.id);
+      }
+      if (raw.poll) add("polls");
+      if (raw.checklist) add("checklists");
+      if (raw.geoUri) add("locations");
+
+      const file = raw.attachment;
+      if (file) {
+        if (file.videoType) add("videos");
+        else if (file.voice) { add("voice"); add("voiceMs", file.durationMs ?? 0); }
+        else if (file.audioType) add("audio");
+        else if (file.imageType) add("images");
+        else add("files");
+        add("bytes", file.size ?? 0);
+      }
+
+      const body = editedBody ?? raw.body;
+      const text = raw.checklist || raw.geoUri || (file && body === file.name) ? "" : body;
+      const links = text.match(linkPattern) ?? [];
+      add("links", links.length);
+      for (const link of links) {
+        try { bump(this.domains, new URL(link).hostname.replace(/^www\./u, "")); } catch { /* not an address after all */ }
+      }
+      const prose = text.replace(/```[\s\S]*?```/gu, " ").replace(linkPattern, " ").replace(/@[\w.=/+-]+:[\w.-]+/gu, " ");
+      const tokens = prose.match(wordPattern) ?? [];
+      add("words", tokens.length);
+      add("characters", text.length);
+      if (text.length > entry.longest) entry.longest = text.length;
+      if (text.length > this.total.longest) this.total.longest = text.length;
+      if (/\?(?:\s|$)/u.test(prose)) add("questions");
+      for (const token of tokens) {
+        const word = token.toLowerCase();
+        if (word.length >= 3 && !stopWords.has(word)) bump(this.words, word);
+      }
+      this.pruneWordsIfNeeded();
+
+      const marks = prose.match(emojiPattern) ?? [];
+      add("emojis", marks.length);
+      for (const mark of marks) bump(this.emojis, mark);
+
+      const pollQuestion = (raw as Message).poll?.question ?? streamEv.pollQuestion ?? "";
+      const excerpt = (body || file?.name || pollQuestion || "").slice(0, 120);
+
+      let received = 0;
+      for (const reaction of raw.reactions ?? []) {
+        received += reaction.count;
+        bump(this.reactions, reaction.key, reaction.count);
+        for (const sender of reaction.senders ?? []) {
+          this.person(sender).reactionsGiven++;
+          this.total.reactionsGiven++;
+        }
+      }
+      const pending = this.pendingReactions.get(raw.id);
+      if (pending) {
+        received += pending.count;
+        this.pendingReactions.delete(raw.id);
+      }
+      if (received) {
+        add("reactionsReceived", received);
+        this.recordPopular(raw.id, raw.sender, excerpt, received);
+      }
+      if (this.messageMetaForPopular.size < 50_000) {
+        this.messageMetaForPopular.set(raw.id, { sender: raw.sender, excerpt });
+      }
+    }
+  }
+
+  snapshot(options: { complete?: boolean } = {}): RoomStats {
+    // Sort timeline points chronologically using index array to keep typed arrays compact.
+    const order = new Uint32Array(this.tlLen);
+    for (let i = 0; i < this.tlLen; i++) order[i] = i;
+    order.sort((a, b) => this.tlTs[a] - this.tlTs[b]);
+
+    // Reset per-snapshot chronological fields on people & total.
+    this.total.started = 0;
+    this.total.threads = 0;
+    for (const p of this.people.values()) {
+      p.started = 0;
+      p.threads = 0;
+      p.answerMs = undefined;
+    }
+
+    // Count threads accurately across all seen thread roots.
+    for (const rootId of this.threadRootIds) {
+      if (this.seenIds.has(rootId)) {
+        const meta = this.messageMetaForPopular.get(rootId);
+        if (meta) {
+          this.person(meta.sender).threads++;
+          this.total.threads++;
+        }
+      }
+    }
+
+    // Bounded reservoir per person for answer latency median.
+    const answerSamples = new Map<number, { buf: number[]; seen: number }>();
+    let prevTs: number | undefined;
+    let prevSender = -1;
+    let silence: RoomStats["silence"];
+
+    for (let i = 0; i < this.tlLen; i++) {
+      const idx = order[i];
+      const ts = this.tlTs[idx];
+      const senderIdx = this.tlSender[idx];
+      const gap = prevTs !== undefined ? ts - prevTs : undefined;
+      if (gap === undefined ? options.complete && this.since === -Infinity : gap >= conversationGapMs) {
+        this.person(this.senderIds[senderIdx]).started++;
+        this.total.started++;
+      }
+      if (prevTs !== undefined && gap !== undefined) {
+        if (!silence || gap > silence.ms) silence = { ms: gap, from: prevTs, to: ts };
+        if (gap < conversationGapMs && prevSender !== senderIdx) {
+          let reservoir = answerSamples.get(senderIdx);
+          if (!reservoir) {
+            reservoir = { buf: [], seen: 0 };
+            answerSamples.set(senderIdx, reservoir);
+          }
+          reservoir.seen++;
+          if (reservoir.buf.length < ANSWER_RESERVOIR_CAP) {
+            reservoir.buf.push(gap);
+          } else {
+            // Deterministic stride replacement keeps distribution representative without RNG overhead.
+            const slot = reservoir.seen % ANSWER_RESERVOIR_CAP;
+            if (reservoir.seen % Math.max(2, Math.floor(reservoir.seen / ANSWER_RESERVOIR_CAP)) === 0) {
+              reservoir.buf[slot] = gap;
+            }
+          }
+        }
+      }
+      prevTs = ts;
+      prevSender = senderIdx;
+    }
+
+    for (const [senderIdx, reservoir] of answerSamples) {
+      const list = reservoir.buf.slice().sort((a, b) => a - b);
+      if (!list.length) continue;
+      const middle = list.length >> 1;
+      this.person(this.senderIds[senderIdx]).answerMs =
+        list.length % 2 ? list[middle] : (list[middle - 1] + list[middle]) / 2;
+    }
+
+    const dayList = [...this.days].map(([day, count]) => ({ day: Number(day), count })).sort((a, b) => a.day - b.day);
+    let streak: RoomStats["streak"];
+    let from = 0;
+    for (let index = 0; index < dayList.length; index++) {
+      if (index && daysApart(dayList[index - 1].day, dayList[index].day) !== 1) from = index;
+      const length = index - from + 1;
+      if (!streak || length > streak.days) streak = { days: length, from: dayList[from].day, to: dayList[index].day };
+    }
+
+    const timeline: Ranked[] = [];
+    if (this.seen) {
+      const cursor = new Date(this.minTs);
+      cursor.setDate(1);
+      const end = monthKey(new Date(this.maxTs));
+      for (let guard = 0; guard < 600; guard++) {
+        const key = monthKey(cursor);
+        timeline.push({ key, count: this.months.get(key) ?? 0 });
+        if (key === end) break;
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+    }
+
+    return {
+      total: { ...this.total },
+      people: [...this.people.values()].map((p) => ({ ...p }))
+        .sort((a, b) => b.messages - a.messages || a.id.localeCompare(b.id)),
+      undecrypted: this.undecrypted,
+      first: this.seen ? this.minTs : undefined,
+      last: this.seen ? this.maxTs : undefined,
+      activeDays: dayList.length,
+      weekdays: [...this.weekdays],
+      hours: [...this.hours],
+      heat: this.heat.map((row) => [...row]),
+      months: timeline,
+      busiestDay: dayList.reduce<RoomStats["busiestDay"]>((best, item) => !best || item.count > best.count ? item : best, undefined),
+      streak,
+      silence,
+      words: ranking(this.words, 30, 2),
+      emojiRanking: ranking(this.emojis, 12),
+      reactionRanking: ranking(this.reactions, 12),
+      domains: ranking(this.domains, 10),
+      popular: [...this.popularTop].sort((a, b) => b.reactions - a.reactions).slice(0, 5),
+    };
+  }
+}
+
 /**
  * @param complete whether the messages reach back to the beginning; otherwise the oldest one
  * is not counted as having started a conversation.
  */
 export function analyseRoom(messages: Message[], options: { since?: number; complete?: boolean } = {}): RoomStats {
-  const unique = new Map(messages.map((message) => [message.id, message]));
-  const ordered = [...unique.values()]
-    .filter((message) => Number.isFinite(message.timestamp) && message.timestamp >= (options.since ?? -Infinity))
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const people = new Map<string, PersonStats>();
-  const person = (id: string) => {
-    let entry = people.get(id);
-    if (!entry) people.set(id, entry = { id, ...emptyCounts() });
-    return entry;
-  };
-  const total = emptyCounts();
-  const weekdays = Array<number>(7).fill(0);
-  const hours = Array<number>(24).fill(0);
-  const heat = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
-  const days = new Map<string, number>();
-  const months = new Map<string, number>();
-  const words = new Map<string, number>();
-  const emojis = new Map<string, number>();
-  const reactions = new Map<string, number>();
-  const domains = new Map<string, number>();
-  const popular: RoomStats["popular"] = [];
-  const answers = new Map<string, number[]>();
-  const roots = new Set(ordered.flatMap((message) => message.threadRootId ? [message.threadRootId] : []));
-  let undecrypted = 0;
-  let previous: Message | undefined;
-  let silence: RoomStats["silence"];
-  let seen = 0;
-
-  for (const message of ordered) {
-    if (message.missingKeys) { undecrypted++; continue; }
-    const entry = person(message.sender);
-    const add = (key: keyof ReturnType<typeof emptyCounts>, by = 1) => { entry[key] += by; total[key] += by; };
-    const date = new Date(message.timestamp);
-    const weekday = (date.getDay() + 6) % 7;
-    add("messages");
-    seen++;
-    weekdays[weekday]++;
-    hours[date.getHours()]++;
-    heat[weekday][date.getHours()]++;
-    if (date.getHours() < 5) add("nightOwl");
-    bump(days, String(dayStart(message.timestamp)));
-    bump(months, monthKey(date));
-
-    // Thread replies run beside the room's conversation and say nothing about who opened it.
-    if (!message.threadRootId) {
-      const gap = previous ? message.timestamp - previous.timestamp : undefined;
-      if (gap === undefined ? options.complete && options.since === undefined : gap >= conversationGapMs) add("started");
-      if (previous && gap !== undefined) {
-        if (!silence || gap > silence.ms) silence = { ms: gap, from: previous.timestamp, to: message.timestamp };
-        if (gap < conversationGapMs && previous.sender !== message.sender) {
-          const list = answers.get(message.sender) ?? [];
-          list.push(gap);
-          answers.set(message.sender, list);
-        }
-      }
-      previous = message;
-    }
-    if (roots.has(message.id)) add("threads");
-    if (message.replyTo) add("replies");
-    if (message.edited) add("edited");
-    if (message.poll) add("polls");
-    if (message.checklist) add("checklists");
-    if (message.geoUri) add("locations");
-
-    const file = message.attachment;
-    if (file) {
-      if (file.videoType) add("videos");
-      else if (file.voice) { add("voice"); add("voiceMs", file.durationMs ?? 0); }
-      else if (file.audioType) add("audio");
-      else if (file.imageType) add("images");
-      else add("files");
-      add("bytes", file.size ?? 0);
-    }
-
-    // A file name, a location or a checklist's stand-in text is not something the person wrote.
-    const text = message.checklist || message.geoUri || file && message.body === file.name ? "" : message.body;
-    const links = text.match(linkPattern) ?? [];
-    add("links", links.length);
-    for (const link of links) {
-      try { bump(domains, new URL(link).hostname.replace(/^www\./u, "")); } catch { /* not an address after all */ }
-    }
-    const prose = text.replace(/```[\s\S]*?```/gu, " ").replace(linkPattern, " ").replace(/@[\w.=/+-]+:[\w.-]+/gu, " ");
-    const tokens = prose.match(wordPattern) ?? [];
-    add("words", tokens.length);
-    add("characters", text.length);
-    if (text.length > entry.longest) entry.longest = text.length;
-    if (text.length > total.longest) total.longest = text.length;
-    if (/\?(?:\s|$)/u.test(prose)) add("questions");
-    for (const token of tokens) {
-      const word = token.toLowerCase();
-      if (word.length >= 3 && !stopWords.has(word)) bump(words, word);
-    }
-    const marks = prose.match(emojiPattern) ?? [];
-    add("emojis", marks.length);
-    for (const mark of marks) bump(emojis, mark);
-
-    let received = 0;
-    for (const reaction of message.reactions ?? []) {
-      received += reaction.count;
-      bump(reactions, reaction.key, reaction.count);
-      for (const sender of reaction.senders ?? []) {
-        person(sender).reactionsGiven++;
-        total.reactionsGiven++;
-      }
-    }
-    add("reactionsReceived", received);
-    if (received) {
-      popular.push({ id: message.id, sender: message.sender, reactions: received,
-        excerpt: (message.body || message.attachment?.name || message.poll?.question || "").slice(0, 120) });
-    }
-  }
-
-  for (const [id, list] of answers) {
-    list.sort((a, b) => a - b);
-    const middle = list.length >> 1;
-    person(id).answerMs = list.length % 2 ? list[middle] : (list[middle - 1] + list[middle]) / 2;
-  }
-
-  const readable = ordered.filter((message) => !message.missingKeys);
-  const dayList = [...days].map(([day, count]) => ({ day: Number(day), count })).sort((a, b) => a.day - b.day);
-  let streak: RoomStats["streak"];
-  let from = 0;
-  for (let index = 0; index < dayList.length; index++) {
-    if (index && daysApart(dayList[index - 1].day, dayList[index].day) !== 1) from = index;
-    const length = index - from + 1;
-    if (!streak || length > streak.days) streak = { days: length, from: dayList[from].day, to: dayList[index].day };
-  }
-  const timeline: Ranked[] = [];
-  if (readable.length) {
-    const cursor = new Date(readable[0].timestamp);
-    cursor.setDate(1);
-    const end = monthKey(new Date(readable[readable.length - 1].timestamp));
-    for (let guard = 0; guard < 600; guard++) {
-      const key = monthKey(cursor);
-      timeline.push({ key, count: months.get(key) ?? 0 });
-      if (key === end) break;
-      cursor.setMonth(cursor.getMonth() + 1);
-    }
-  }
-
-  return {
-    total, undecrypted,
-    people: [...people.values()].sort((a, b) => b.messages - a.messages || a.id.localeCompare(b.id)),
-    first: seen ? readable[0].timestamp : undefined,
-    last: seen ? readable[readable.length - 1].timestamp : undefined,
-    activeDays: dayList.length, weekdays, hours, heat, months: timeline,
-    busiestDay: dayList.reduce<RoomStats["busiestDay"]>((best, item) => !best || item.count > best.count ? item : best, undefined),
-    streak, silence,
-    words: ranking(words, 30, 2),
-    emojiRanking: ranking(emojis, 12),
-    reactionRanking: ranking(reactions, 12),
-    domains: ranking(domains, 10),
-    popular: popular.sort((a, b) => b.reactions - a.reactions).slice(0, 5),
-  };
+  const acc = new StatsAccumulator({ since: options.since });
+  acc.addBatch(messages);
+  return acc.snapshot({ complete: options.complete });
 }

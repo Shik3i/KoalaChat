@@ -108,6 +108,15 @@ export function setKoalaState(koala: HTMLElement, state: KoalaState) {
 }
 
 /** Snaps a koala back to its rest pose without playing a transition (its view was just hidden). */
+export function disposeKoala(koala: HTMLElement | null | undefined) {
+  if (!koala) return;
+  const actor = actors.get(koala);
+  if (actor) {
+    actor.dispose();
+    actors.delete(koala);
+  }
+}
+
 export function resetKoala(koala: HTMLElement) {
   koala.dataset.koala = "idle";
   const actor = actors.get(koala);
@@ -184,6 +193,7 @@ export function bindKoalaPet(button: HTMLButtonElement): KoalaPet {
     dispose() {
       for (const name of events) window.removeEventListener(name, activity);
       button.removeEventListener("click", click);
+      actor.dispose();
     },
   };
 }

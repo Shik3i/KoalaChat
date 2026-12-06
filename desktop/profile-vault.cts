@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt, webcrypto } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
@@ -44,6 +44,24 @@ function atomicWrite(path: string, bytes: Buffer) {
   renameSync(path + ".tmp", path);
 }
 
+async function atomicWriteAsync(path: string, bytes: Buffer, flush = false) {
+  const tmp = path + ".tmp";
+  await writeFile(tmp, bytes, { mode: 0o600, flush });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(tmp, path);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 25 * (1 << attempt)));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
 // Operate only on app-owned migration directories. Never follow links.
 function removeTree(path: string) {
   if (!existsSync(path)) return;
@@ -56,18 +74,35 @@ function removeTree(path: string) {
   }
 }
 
-function copyVault(source: string, target: string, legacy: LegacyStorage, key: Buffer, parent = "") {
-  mkdirSync(target, { mode: 0o700 });
-  for (const entry of readdirSync(source, { withFileTypes: true })) {
+async function removeTreeAsync(path: string) {
+  let entry;
+  try { entry = await lstat(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (entry.isDirectory() && !entry.isSymbolicLink()) {
+    for (const child of await readdir(path)) await removeTreeAsync(join(path, child));
+    await rmdir(path);
+  } else {
+    await unlink(path);
+  }
+}
+
+async function copyVaultAsync(source: string, target: string, legacy: LegacyStorage, key: Buffer, parent = "") {
+  await mkdir(target, { mode: 0o700 });
+  for (const entry of await readdir(source, { withFileTypes: true })) {
     const from = join(source, entry.name);
     const to = join(target, entry.name);
     const id = parent + entry.name;
-    if (entry.isDirectory()) copyVault(from, to, legacy, key, id + "/");
+    if (entry.isDirectory()) await copyVaultAsync(from, to, legacy, key, id + "/");
     else if (entry.isFile()) {
       if (entry.name.endsWith(".tmp")) continue;
-      const clear = Buffer.from(legacy.decryptString(readFileSync(from)));
-      try { atomicWrite(to, seal(clear, key, "record:" + id)); }
+      const raw = await readFile(from);
+      const clear = Buffer.from(legacy.decryptString(raw));
+      try { await atomicWriteAsync(to, seal(clear, key, "record:" + id), true); }
       finally { clear.fill(0); }
+      await new Promise((r) => setImmediate(r));
     } else {
       throw new Error("Invalid vault entry");
     }
@@ -78,9 +113,12 @@ export class ProfileVault {
   readonly root: string;
   private readonly stage: string;
   private readonly previous: string;
+  private _configured: boolean;
   private key?: Buffer;
   private busy = false;
   private nextAttempt = 0;
+  private readonly pendingWrites = new Map<string, { value: string; flush: boolean; waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }> }>();
+  private readonly activeWrites = new Set<string>();
 
   constructor(userData: string, private readonly legacy: LegacyStorage) {
     mkdirSync(userData, { recursive: true, mode: 0o700 });
@@ -93,18 +131,20 @@ export class ProfileVault {
         throw new Error("Invalid vault directory");
       }
     }
+    this._configured = existsSync(join(this.root, protectionName));
     if (existsSync(this.previous)) {
       if (!existsSync(this.root) && existsSync(join(this.stage, protectionName))) renameSync(this.stage, this.root);
       if (!existsSync(this.root)) renameSync(this.previous, this.root);
-      if (this.configured) removeTree(this.previous);
+      this._configured = existsSync(join(this.root, protectionName));
+      if (this._configured) removeTree(this.previous);
       else if (existsSync(this.previous)) throw new Error("Incomplete vault migration");
     }
     removeTree(this.stage);
     mkdirSync(join(this.root, "attachments"), { recursive: true, mode: 0o700 });
   }
 
-  get configured() { return existsSync(join(this.root, protectionName)); }
-  get locked() { return this.configured && !this.key; }
+  get configured() { return this._configured; }
+  get locked() { return this._configured && !this.key; }
 
   lock() {
     this.key?.fill(0);
@@ -112,7 +152,7 @@ export class ProfileVault {
   }
 
   async enable(passphrase: string, recoveryCode: string) {
-    if (this.busy || this.configured) throw new Error("Vault already protected");
+    if (this.busy || this._configured) throw new Error("Vault already protected");
     if (passphrase.length < 12 || passphrase.length > 1024 || !/^[0-9a-f]{64}$/u.test(recoveryCode)) {
       throw new Error("Invalid vault credentials");
     }
@@ -129,22 +169,23 @@ export class ProfileVault {
         passphrase: seal(key, derived, "passphrase").toString("base64"),
         recovery: seal(key, recovery, "recovery").toString("base64"),
       };
-      copyVault(this.root, this.stage, this.legacy, key);
-      atomicWrite(join(this.stage, protectionName), Buffer.from(JSON.stringify(protection)));
-      renameSync(this.root, this.previous);
-      try { renameSync(this.stage, this.root); }
+      await copyVaultAsync(this.root, this.stage, this.legacy, key);
+      await atomicWriteAsync(join(this.stage, protectionName), Buffer.from(JSON.stringify(protection)), true);
+      await rename(this.root, this.previous);
+      try { await rename(this.stage, this.root); }
       catch (error) {
-        renameSync(this.previous, this.root);
+        await rename(this.previous, this.root);
         throw error;
       }
-      removeTree(this.previous);
+      await removeTreeAsync(this.previous);
+      this._configured = true;
       this.key = Buffer.from(key);
     } finally {
       derived?.fill(0);
       recovery.fill(0);
       key.fill(0);
       this.busy = false;
-      if (existsSync(this.root)) removeTree(this.stage);
+      if (existsSync(this.root)) await removeTreeAsync(this.stage).catch(() => {});
     }
   }
 
@@ -234,6 +275,23 @@ export class ProfileVault {
     return bytes;
   }
 
+  async readAsync(path: string): Promise<string | null> {
+    const context = this.context(path);
+    if (this.locked) throw new Error("Vault is locked");
+    const key = this.key;
+    try {
+      const stored = await readFile(path);
+      if (this.key !== key || this.locked) throw new Error("Vault is locked");
+      if (!key) return this.legacy.decryptString(stored);
+      const clear = unseal(stored, key, context);
+      try { return clear.toString(); }
+      finally { clear.fill(0); }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
   read(path: string): string | null {
     const context = this.context(path);
     if (this.locked) throw new Error("Vault is locked");
@@ -251,5 +309,41 @@ export class ProfileVault {
 
   write(path: string, value: string) {
     atomicWrite(path, this.encode(path, value));
+  }
+
+  writeAsync(path: string, value: string, options: { flush?: boolean } = {}): Promise<void> {
+    const flush = options.flush ?? false;
+    return new Promise((resolve, reject) => {
+      const existing = this.pendingWrites.get(path);
+      if (existing) {
+        existing.value = value;
+        existing.flush = existing.flush || flush;
+        existing.waiters.push({ resolve, reject });
+        return;
+      }
+      this.pendingWrites.set(path, { value, flush, waiters: [{ resolve, reject }] });
+      if (!this.activeWrites.has(path)) {
+        void this.drainWrites(path);
+      }
+    });
+  }
+
+  private async drainWrites(path: string) {
+    this.activeWrites.add(path);
+    try {
+      while (this.pendingWrites.has(path)) {
+        const job = this.pendingWrites.get(path)!;
+        this.pendingWrites.delete(path);
+        try {
+          const encoded = this.encode(path, job.value);
+          await atomicWriteAsync(path, encoded, job.flush);
+          for (const w of job.waiters) w.resolve();
+        } catch (error) {
+          for (const w of job.waiters) w.reject(error);
+        }
+      }
+    } finally {
+      this.activeWrites.delete(path);
+    }
   }
 }

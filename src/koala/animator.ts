@@ -156,7 +156,7 @@ export class KoalaAnimator implements Tickable {
     // The observer reports late when a hidden view (the call panel) is shown together with a state
     // change: a rendered canvas counts as visible right away.
     const canvas = this.sprite.canvas;
-    setAwake(this, canvas.isConnected && (this.visible || canvas.getClientRects().length > 0));
+    setAwake(this, canvas.isConnected && this.visible);
   }
 
   tick(dt: number) {

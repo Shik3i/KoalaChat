@@ -1,6 +1,6 @@
 import type { ToastKind } from "./toast";
 import type { Connector, Conversation, Message } from "./connector";
-import { format, safeHtml } from "./format";
+import { format } from "./format";
 import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
 import { buildQuickReplyMessages, buildRoomAssistRequest, formatContextNow, forkLlmThread, parseQuickReplies, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
@@ -624,7 +624,7 @@ export function createLlmController(opts: {
           }
           const body = document.createElement("div");
           body.className = "message-body formatted";
-          body.innerHTML = parsed.answer ? safeHtml(format(parsed.answer)) : (parsed.thinking ? "" : "…");
+          body.innerHTML = parsed.answer ? format(parsed.answer) : (parsed.thinking ? "" : "…");
           opts.decorateCode(body);
           card.append(body);
 

@@ -52,3 +52,4 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [MatrixRTC-Anrufe](matrixrtc-2026-12-04.md) | 4. Dezember 2026 | Element-Call/Element-X-kompatible Anrufe über LiveKit mit Medien-E2EE, Netzwerkfreigaben, Labor und Interop-Nachweis |
 | [UI- und Bewegungsaudit](ui-motion-audit-2026-12-05.md) | 5. Dezember 2026 | Einfrieren beim ersten Anruf, Bewegung an allen Oberflächen, ruhige Raumliste, Koala-Prüfung mit echten Eingaben |
 | [Gesamtaudit](audit-2026-12-06.md) | 6. Dezember 2026 | Sicherheit, Performance, Edge Cases, Use Cases und Komfort; Profilbilder auf dem Desktop, Standardmenü im Release, offene URL-Prüfungen |
+| [Performance- und Freeze-Audit](performance-audit-2026-12-06.md) | 6. Dezember 2026 | Streaming-Statistiken (500k+ Nachrichten), asynchroner Tresor, Whisper-Drosselung, Renderer-/GPU-/Leak-Fixes, schwebender Composer und Avatar-Rail |

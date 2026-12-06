@@ -17,12 +17,19 @@ function pixelateRegion(ctx: CanvasRenderingContext2D, x: number, y: number, rad
   const startY = Math.max(0, Math.floor((y - radius) / block) * block);
   const endX = Math.min(ctx.canvas.width, Math.ceil((x + radius) / block) * block);
   const endY = Math.min(ctx.canvas.height, Math.ceil((y + radius) / block) * block);
+  const width = endX - startX;
+  const height = endY - startY;
+  if (width <= 0 || height <= 0) return;
+  const region = ctx.getImageData(startX, startY, width, height);
+  const data = region.data;
   for (let bx = startX; bx < endX; bx += block) {
     for (let by = startY; by < endY; by += block) {
-      const w = Math.min(block, ctx.canvas.width - bx);
-      const h = Math.min(block, ctx.canvas.height - by);
-      const sample = ctx.getImageData(bx + Math.floor(w / 2), by + Math.floor(h / 2), 1, 1).data;
-      ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`;
+      const w = Math.min(block, endX - bx);
+      const h = Math.min(block, endY - by);
+      const sx = bx - startX + Math.floor(w / 2);
+      const sy = by - startY + Math.floor(h / 2);
+      const offset = (sy * width + sx) * 4;
+      ctx.fillStyle = "rgb(" + data[offset] + ", " + data[offset + 1] + ", " + data[offset + 2] + ")";
       ctx.fillRect(bx, by, w, h);
     }
   }
@@ -184,5 +191,11 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
     };
   }
 
+  dialog.addEventListener("close", () => {
+    history.length = 0;
+    preCropSnapshot = undefined;
+    canvas.width = 0;
+    canvas.height = 0;
+  }, { once: true });
   dialog.showModal();
 }

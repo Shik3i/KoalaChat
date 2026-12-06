@@ -39,6 +39,7 @@ type RtcSession = {
   direct: boolean;
   rtc: MatrixRTCSession;
   livekit: LiveKitRoom;
+  worker?: Worker;
   keys: MatrixKeyProvider;
   local: MediaStream;
   screen?: MediaStream;
@@ -193,11 +194,12 @@ export class RtcCallManager {
       const keys = new MatrixKeyProvider();
       // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
       const { default: E2EEWorker } = await import("livekit-client/e2ee-worker?worker");
-      livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker: new E2EEWorker() } });
+      const worker = new E2EEWorker();
+      livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
       await livekit.setE2EEEnabled(true);
       const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
       const session: RtcSession = {
-        roomId, kind, direct, rtc, livekit, keys, local, audio: new MediaStream(), remote: new Map(),
+        roomId, kind, direct, rtc, livekit, worker, keys, local, audio: new MediaStream(), remote: new Map(),
         phase: "connecting", sawRemote: false, cleanup: [],
       };
       this.session = session;
@@ -338,6 +340,7 @@ export class RtcCallManager {
     for (const fn of session.cleanup) fn();
     for (const track of [...session.local.getTracks(), ...(session.screen?.getTracks() ?? [])]) track.stop();
     await Promise.allSettled([session.rtc.leave(5000), session.livekit.disconnect()]);
+    session.worker?.terminate();
     this.update();
   }
 
@@ -473,6 +476,7 @@ export class RtcCallManager {
 
   stop() {
     this.stopRinging();
+    this.client.matrixRTC?.removeAllListeners?.();
     void this.leave();
   }
 }

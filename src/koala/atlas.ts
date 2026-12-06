@@ -97,7 +97,7 @@ type Entry = { bitmap: ImageBitmap | null; bytes: number; used: number; loading?
 const sheets = new Map<ClipName, Entry>();
 const listeners = new Set<() => void>();
 /** Decoded sheets kept around (bytes); the active clips of all views are never released. */
-const BUDGET = 256 * 1024 * 1024;
+const BUDGET = 32 * 1024 * 1024;
 let decoded = 0;
 
 function notify() {
@@ -167,4 +167,15 @@ export function prefetch(clips: readonly ClipName[]) {
 export function onAtlasChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+export function releaseUnusedSheets() {
+  const now = performance.now();
+  for (const [clip, entry] of sheets) {
+    if (entry.bitmap && now - entry.used > 500) {
+      entry.bitmap.close();
+      decoded -= entry.bytes;
+      sheets.delete(clip);
+    }
+  }
 }

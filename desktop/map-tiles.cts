@@ -6,8 +6,16 @@ import { app, ipcMain, type IpcMainInvokeEvent } from "electron";
  */
 
 const tileLimit = 512 * 1024;
+const cacheByteLimit = 20 * 1024 * 1024;
 const cacheEntries = 200;
 const cache = new Map<string, Uint8Array>();
+const inFlight = new Map<string, Promise<Uint8Array>>();
+let cacheBytes = 0;
+
+export function clearMapTileCache() {
+  cache.clear();
+  cacheBytes = 0;
+}
 
 export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => void) {
   ipcMain.handle("map:tile", async (event, z: unknown, x: unknown, y: unknown) => {
@@ -16,17 +24,34 @@ export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => voi
         (x as number) >= 2 ** (z as number) || (y as number) >= 2 ** (z as number)) throw new Error("Invalid map tile");
     const path = `${z}/${x}/${y}`;
     const known = cache.get(path);
-    if (known) return known;
+    if (known) {
+      cache.delete(path);
+      cache.set(path, known);
+      return known;
+    }
     // Automated lab runs never contact outside services.
     if (process.env.KOALA_LAB_PROFILE) throw new Error("Map tiles are off in the lab");
-    const response = await fetch(`https://tile.openstreetmap.org/${path}.png`, {
-      headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
-    });
-    if (!response.ok || Number(response.headers.get("content-length") ?? 0) > tileLimit) throw new Error("Map tile unavailable");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > tileLimit) throw new Error("Map tile too large");
-    cache.set(path, bytes);
-    if (cache.size > cacheEntries) cache.delete(cache.keys().next().value!);
-    return bytes;
+    const existing = inFlight.get(path);
+    if (existing) return existing;
+    const job = (async () => {
+      const response = await fetch(`https://tile.openstreetmap.org/${path}.png`, {
+        headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
+      });
+      if (!response.ok || Number(response.headers.get("content-length") ?? 0) > tileLimit) throw new Error("Map tile unavailable");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > tileLimit) throw new Error("Map tile too large");
+      cache.set(path, bytes);
+      cacheBytes += bytes.byteLength;
+      while ((cache.size > cacheEntries || cacheBytes > cacheByteLimit) && cache.size > 0) {
+        const oldestKey = cache.keys().next().value!;
+        const oldestVal = cache.get(oldestKey);
+        cache.delete(oldestKey);
+        if (oldestVal) cacheBytes -= oldestVal.byteLength;
+      }
+      return bytes;
+    })();
+    inFlight.set(path, job);
+    try { return await job; }
+    finally { inFlight.delete(path); }
   });
 }

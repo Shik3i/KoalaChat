@@ -21,10 +21,15 @@ export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
   view.setUint16(34, 16, true);
   view.setUint32(40, audio.length * 2, true);
   const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
-  for (let i = 0; i < audio.length; i++) {
-    let value = 0;
-    for (const channel of channels) value += channel[i];
-    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value / channels.length)) * 32767, true);
+  const chunkSize = 65_536;
+  for (let start = 0; start < audio.length; start += chunkSize) {
+    const end = Math.min(audio.length, start + chunkSize);
+    for (let i = start; i < end; i++) {
+      let value = 0;
+      for (const channel of channels) value += channel[i];
+      view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value / channels.length)) * 32767, true);
+    }
+    if (end < audio.length) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   return new Uint8Array(buffer);
 }

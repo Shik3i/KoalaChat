@@ -218,6 +218,40 @@ export type ActiveCallState = {
   error?: string;
 };
 
+export type StatsStreamEvent = {
+  id: string;
+  sender: string;
+  timestamp: number;
+  body: string;
+  missingKeys?: boolean;
+  replyTo?: string;
+  threadRootId?: string;
+  edited?: boolean;
+  poll?: boolean;
+  checklist?: boolean;
+  geoUri?: string;
+  attachment?: {
+    name: string;
+    imageType?: string;
+    audioType?: string;
+    videoType?: string;
+    voice?: boolean;
+    durationMs?: number;
+    size?: number;
+  };
+  reactions?: { key: string; count: number; senders: string[] }[];
+  reactionTarget?: string;
+  reactionKey?: string;
+  redacts?: string;
+  replaces?: string;
+  pollQuestion?: string;
+};
+
+export type StatsStreamBatch = {
+  events: StatsStreamEvent[];
+  oldestTimestamp: number;
+};
+
 export interface Connector {
   readonly account: string;
   readonly ready: boolean;
@@ -280,6 +314,13 @@ export interface Connector {
   startChecklist?(roomId: string, title: string, items: string[]): Promise<void>;
   toggleChecklistItem?(roomId: string, checklistEventId: string, itemId: string, checked: boolean): Promise<void>;
   saveScratchpad?(roomId: string, title: string, content: string): Promise<void>;
+  streamRoomHistory?(roomId: string, options: {
+    signal: AbortSignal;
+    since?: number;
+    pageSize?: number;
+    onBatch: (batch: StatsStreamBatch) => Promise<void> | void;
+  }): Promise<{ complete: boolean; totalScanned: number }>;
+  ensureRoomMembers?(roomId: string): void;
 }
 
 export class TooLarge extends Error {}

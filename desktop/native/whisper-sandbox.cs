@@ -11,9 +11,13 @@ internal static class WhisperSandbox
     private const string Identity = "KoalaChat.Whisper.Worker";
     private const uint ExtendedStartupInfo = 0x00080000;
     private const uint NoWindow = 0x08000000;
+    private const uint BelowNormalPriorityClass = 0x00004000;
     private const uint UseStandardHandles = 0x100;
     private const uint KillOnJobClose = 0x2000;
     private const int JobExtendedLimits = 9;
+    private const int JobCpuRateControl = 15;
+    private const uint CpuRateEnable = 0x1;
+    private const uint CpuRateHardCap = 0x4;
     private const int HandleList = 0x00020002;
     private const int SecurityCapabilities = 0x00020009;
     private const int JobList = 0x0002000d;
@@ -68,6 +72,13 @@ internal static class WhisperSandbox
         public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CpuRateLimits
+    {
+        public uint ControlFlags;
+        public uint CpuRate;
+    }
+
     [DllImport("userenv.dll", CharSet = CharSet.Unicode)]
     private static extern int CreateAppContainerProfile(string name, string title, string description,
         IntPtr capabilities, uint count, out IntPtr sid);
@@ -90,6 +101,8 @@ internal static class WhisperSandbox
     private static extern IntPtr CreateJobObject(IntPtr attributes, IntPtr name);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(IntPtr job, int kind, ref CpuRateLimits limits, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr GetStdHandle(int id);
     [DllImport("kernel32.dll")]
@@ -146,11 +159,27 @@ internal static class WhisperSandbox
             Marshal.ThrowExceptionForHR(result);
             try
             {
+                var accountSid = new SecurityIdentifier(sid);
                 var permissions = Directory.GetAccessControl(directory, AccessControlSections.Access);
-                permissions.SetAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),
-                    FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None, AccessControlType.Allow));
-                Directory.SetAccessControl(directory, permissions);
+                bool hasRule = false;
+                foreach (FileSystemAccessRule rule in permissions.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+                {
+                    if (rule.IdentityReference.Equals(accountSid) &&
+                        rule.AccessControlType == AccessControlType.Allow &&
+                        (rule.FileSystemRights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute &&
+                        (rule.InheritanceFlags & (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit))
+                    {
+                        hasRule = true;
+                        break;
+                    }
+                }
+                if (!hasRule)
+                {
+                    permissions.SetAccessRule(new FileSystemAccessRule(accountSid,
+                        FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                        PropagationFlags.None, AccessControlType.Allow));
+                    Directory.SetAccessControl(directory, permissions);
+                }
                 return Run(executable, model, directory, args[1], args.Length == 3, sid);
             }
             finally { FreeSid(sid); }
@@ -177,6 +206,8 @@ internal static class WhisperSandbox
             limits.ProcessMemory = new UIntPtr(1500000000U);
             Check(SetInformationJobObject(job, JobExtendedLimits, ref limits, (uint)Marshal.SizeOf(typeof(JobLimits))),
                 "Limit Whisper job");
+            var cpuRate = new CpuRateLimits { ControlFlags = CpuRateEnable | CpuRateHardCap, CpuRate = 7000 };
+            SetInformationJobObject(job, JobCpuRateControl, ref cpuRate, (uint)Marshal.SizeOf(typeof(CpuRateLimits)));
             handles[0] = DuplicateStandardHandle(-10);
             handles[1] = DuplicateStandardHandle(-11);
             handles[2] = DuplicateStandardHandle(-12);
@@ -203,10 +234,12 @@ internal static class WhisperSandbox
                     Input = handles[0], Output = handles[1], Error = handles[2]
                 }
             };
+            int threads = Math.Max(1, Environment.ProcessorCount / 2);
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
-                "\" -f - -of unused -l " + language + " -np -ng" + (timestamps ? "" : " -nt"));
+                "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" + (timestamps ? "" : " -nt"));
             ProcessInfo process;
-            Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true, ExtendedStartupInfo | NoWindow,
+            Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true,
+                ExtendedStartupInfo | NoWindow | BelowNormalPriorityClass,
                 IntPtr.Zero, directory, ref startup, out process), "Launch Whisper in AppContainer");
             CloseHandle(process.Thread);
             try

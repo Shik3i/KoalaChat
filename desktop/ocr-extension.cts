@@ -7,6 +7,7 @@ import { bundledCatalog, type OcrManifest } from "./extension-catalog.cjs";
 export class OcrExtension {
   private readonly root: string;
   private installing = false;
+  private readonly verifiedStamps = new Map<string, string>();
 
   constructor(userData: string, private readonly manifest: OcrManifest = bundledCatalog.extensions[1]) {
     this.root = join(userData, "extensions", "ocr-" + this.manifest.version);
@@ -24,8 +25,25 @@ export class OcrExtension {
     } catch { return undefined; }
   }
 
+  private async verifyAsset(name: string): Promise<boolean> {
+    const asset = this.manifest.files.find((entry) => entry.name === name);
+    if (!asset) return false;
+    try {
+      const path = join(this.root, name);
+      const info = await lstat(path);
+      if (!info.isFile() || info.size !== asset.size) return false;
+      const stamp = `${info.size}:${info.mtimeMs}`;
+      if (this.verifiedStamps.get(path) === stamp) return true;
+      const bytes = await readFile(path);
+      const ok = createHash("sha256").update(bytes).digest("hex") === asset.sha256;
+      if (ok) this.verifiedStamps.set(path, stamp);
+      else this.verifiedStamps.delete(path);
+      return ok;
+    } catch { return false; }
+  }
+
   async status() {
-    const installed = (await Promise.all(this.manifest.files.map(({ name }) => this.model(name)))).every(Boolean);
+    const installed = (await Promise.all(this.manifest.files.map(({ name }) => this.verifyAsset(name)))).every(Boolean);
     return { installed, version: this.manifest.version, size: this.downloadSize };
   }
 
@@ -65,6 +83,7 @@ export class OcrExtension {
 
   async uninstall() {
     if (this.installing) throw new Error("OCR installation in progress");
+    this.verifiedStamps.clear();
     const parent = dirname(this.root);
     const entries = await readdir(parent, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;

@@ -41,35 +41,36 @@ export function parseSounds(value: unknown): SoundSettings {
 }
 
 /** Plays one built-in sound; `volume` is 0..1. Rejects when the chosen output device cannot be used. */
+type SharedAudio = AudioContext & { setSinkId?(deviceId: string): Promise<void> };
+let sharedContext: SharedAudio | undefined;
+let sharedDeviceId = "";
+
 export async function playSound(id: SoundId, volume = 1, deviceId = "") {
   if (id === "none" || volume <= 0 || !globalThis.AudioContext) return;
   const { wave, notes } = library[id];
-  const context = new AudioContext() as AudioContext & { setSinkId?(deviceId: string): Promise<void> };
-  try {
-    if (deviceId) {
-      if (!context.setSinkId) throw new Error("setSinkId unavailable");
-      await context.setSinkId(deviceId);
-    }
-    await context.resume();
-    const now = context.currentTime;
-    const peak = (wave === "square" ? 0.035 : 0.08) * volume;
-    let end = 0;
-    for (const [frequency, start, duration] of notes) {
-      const note = context.createOscillator();
-      const level = context.createGain();
-      note.type = wave;
-      note.frequency.value = frequency;
-      level.gain.setValueAtTime(0.0001, now + start);
-      level.gain.linearRampToValueAtTime(peak, now + start + 0.015);
-      level.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
-      note.connect(level).connect(context.destination);
-      note.start(now + start);
-      note.stop(now + start + duration + 0.02);
-      end = Math.max(end, start + duration);
-    }
-    globalThis.setTimeout(() => void context.close().catch(() => {}), end * 1000 + 600);
-  } catch (error) {
-    await context.close().catch(() => {});
-    throw error;
+  if (!sharedContext || sharedContext.state === "closed") {
+    sharedContext = new AudioContext() as SharedAudio;
+    sharedDeviceId = "";
+  }
+  const context = sharedContext;
+  if (deviceId !== sharedDeviceId) {
+    if (deviceId && !context.setSinkId) throw new Error("setSinkId unavailable");
+    if (context.setSinkId) await context.setSinkId(deviceId);
+    sharedDeviceId = deviceId;
+  }
+  await context.resume();
+  const now = context.currentTime;
+  const peak = (wave === "square" ? 0.035 : 0.08) * volume;
+  for (const [frequency, start, duration] of notes) {
+    const note = context.createOscillator();
+    const level = context.createGain();
+    note.type = wave;
+    note.frequency.value = frequency;
+    level.gain.setValueAtTime(0.0001, now + start);
+    level.gain.linearRampToValueAtTime(peak, now + start + 0.015);
+    level.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
+    note.connect(level).connect(context.destination);
+    note.start(now + start);
+    note.stop(now + start + duration + 0.02);
   }
 }
