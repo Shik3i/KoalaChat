@@ -48,6 +48,7 @@ export class AttachmentQueue {
     };
     this.input.onchange = () => {
       const room = this.pickingFor;
+      this.pickingFor = undefined;
       const selection = Array.from(this.input.files ?? []);
       this.input.value = "";
       if (room && this.room && this.roomKey(this.room) === this.roomKey(room) && selection.length) {
@@ -66,7 +67,10 @@ export class AttachmentQueue {
   get busy(): boolean { return this.storing || this.transferInProgress; }
 
   /** Resolves once files that are just being stored are in the queue; Enter right after a paste must not be lost. */
-  async settled(timeoutMs = 4000): Promise<void> {
+  async settled(timeoutMs = 10_000): Promise<void> {
+    if (!this.storing && this.pickingFor) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
     const until = Date.now() + timeoutMs;
     while (this.storing && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 40));
   }
