@@ -45,6 +45,11 @@ export function buildMacBundle({ bundle, version, icon }) {
   // Renaming invalidated Electron's signature, and Apple Silicon refuses unsigned code. An ad hoc
   // signature needs no certificate; Gatekeeper still asks before the first start.
   execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundle], { stdio: "inherit" });
-  execFileSync("codesign", ["--verify", "--deep", "--strict", bundle], { stdio: "inherit" });
+  try { execFileSync("codesign", ["--verify", "--deep", "--strict", bundle], { stdio: "inherit" }); }
+  catch (error) {
+    console.error("Links in the bundle:");
+    execFileSync("find", [bundle, "-type", "l", "-exec", "ls", "-ld", "{}", ";"], { stdio: "inherit" });
+    throw error;
+  }
   return binary;
 }
