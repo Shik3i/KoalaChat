@@ -175,12 +175,12 @@ export class SearchIndex {
 
   retainAccounts(accounts: ReadonlySet<string>) {
     let removed = false;
-    for (const [key, doc] of this.docs) {
+    for (const [key, doc] of Array.from(this.docs)) {
       if (!doc.accountId || accounts.has(doc.accountId)) continue;
-      this.docs.delete(key);
+      this.deleteDoc(key);
       removed = true;
     }
-    if (removed) this.scheduleSave();
+    if (removed) { this.revision++; this.scheduleSave(); }
   }
 
   query(rawTerm: string, filters: SearchFilters = {}, limit = 80): SearchMatch[] {
@@ -288,7 +288,7 @@ export class SearchIndex {
   }
 
   private estimateBytes(doc: IndexedDoc): number {
-    return 140 + (doc.body.length + doc.roomName.length + doc.senderName.length + (doc.attachmentName?.length ?? 0)) * 2;
+    return 140 + ((doc.body?.length ?? 0) + (doc.roomName?.length ?? 0) + (doc.senderName?.length ?? 0) + (doc.attachmentName?.length ?? 0)) * 2;
   }
 
   private setDoc(key: string, doc: IndexedDoc) {

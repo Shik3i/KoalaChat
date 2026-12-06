@@ -74,7 +74,16 @@ export class TimelineCache {
     this.timer = window.setTimeout(() => {
       this.timer = undefined;
       this.refresh();
-    }, 2_500);
+    }, 800);
+  }
+
+  async flush(): Promise<void> {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.refresh();
+    await this.writes;
   }
 
   private refresh() {

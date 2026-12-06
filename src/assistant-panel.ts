@@ -251,7 +251,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     if (!isOpen() || !room) return;
     renderSettings(room);
     const items = roomEntries(room);
-    const list = byId("ai-panel-list");
+    const list = byId("ai-panel-entries");
     const last = items[items.length - 1];
     if (last && !last.done && list.children.length === items.length) {
       const card = list.lastElementChild as HTMLElement | null;

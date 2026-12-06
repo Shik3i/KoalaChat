@@ -738,6 +738,7 @@ async function open(session: Session) {
     try {
       await writeQueue.catch(() => {});
       if (draftRevision !== persistedDraftRevision) await persist();
+      await timelineCache?.flush().catch(() => {});
       await searchIndex.flush().catch(() => {});
       await semanticIndex?.flush().catch(() => {});
       return true;
@@ -1059,6 +1060,7 @@ async function open(session: Session) {
       state.preferences = { ...(state.preferences ?? defaultPreferences), autoLockMinutes: 5 };
     }
     await persist();
+    await timelineCache?.flush().catch(() => {});
     await searchIndex.flush();
   });
   resetWhisperWorkbench = bindWhisperTools(platform, (enabled) => {
@@ -2474,7 +2476,7 @@ function lockApp() {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
-          Promise.allSettled([Promise.resolve().then(persist), searchIndex.flush(), semanticIndex?.flush()]),
+          Promise.allSettled([Promise.resolve().then(persist), timelineCache?.flush(), searchIndex.flush(), semanticIndex?.flush()]),
           new Promise<void>((resolve) => { timeout = setTimeout(resolve, 750); }),
         ]);
       } finally {

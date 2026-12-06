@@ -934,12 +934,18 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const temporary = join(vault, state! + ".tmp");
       await bob.running.evaluate((_, path) => {
         const fs = process.getBuiltinModule("node:fs")!;
-        const original = fs.writeFileSync;
+        const fsp = process.getBuiltinModule("node:fs/promises")!;
+        const originalSync = fs.writeFileSync;
+        const originalAsync = fsp.writeFile;
         const store = globalThis as typeof globalThis & { koalaDraftWrites: number };
         store.koalaDraftWrites = 0;
-        fs.writeFileSync = (...args: Parameters<typeof original>) => {
+        fs.writeFileSync = (...args: Parameters<typeof originalSync>) => {
           if (args[0] === path) store.koalaDraftWrites++;
-          return original(...args);
+          return originalSync(...args);
+        };
+        fsp.writeFile = (...args: Parameters<typeof originalAsync>) => {
+          if (args[0] === path) store.koalaDraftWrites++;
+          return originalAsync(...args);
         };
       }, temporary);
       const directDraft = "Schnelle Eingabe voller Verlauf";
