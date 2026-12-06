@@ -36,7 +36,7 @@ Die App ist nur ad hoc signiert und nicht notarisiert. Nach dem Entpacken nach �
 | Bildschirm teilen | Systemauswahl, wo macOS sie bietet; sonst Freigabe „Bildschirmaufnahme“ nötig |
 | Mikrofon und Kamera | macOS fragt beim ersten Zugriff |
 | Tresor | Schlüssel im Schlüsselbund. Wegen der Ad-hoc-Signatur kann macOS nach jedem neuen Build erneut nach dem Zugriff fragen |
-| Whisper | Nicht verfügbar, das Paket ist Windows x64. Transkription über einen konfigurierten KI-Endpunkt geht |
+| Whisper | Läuft auf Apple Silicon mit einem aus whisper.cpp gebauten, in einem sandbox-exec-Profil gestarteten Programm (`scripts/build-whisper-macos.sh`). Auf Intel-Macs nicht verfügbar |
 | Updates | Kein eingebauter Updater; neue Version selbst herunterladen und ersetzen |
 
 ## Offene Abnahme auf echter Hardware
