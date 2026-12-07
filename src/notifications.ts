@@ -2,7 +2,7 @@ import type { Conversation } from "./connector";
 import { t } from "./i18n";
 import type { Platform } from "./platform";
 import type { NotificationMode, Preferences } from "./preferences";
-import { playSound } from "./sounds";
+import { playSound, type SoundId } from "./sounds";
 
 export const notificationProfiles = {
   all: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: false },
@@ -18,6 +18,10 @@ export type RoomNotificationRule = {
   silent?: boolean;
   /** Mentions get through even while the room is muted or off. */
   allowMentions?: boolean;
+  /** Custom notification sound for this room. */
+  messageSound?: SoundId | "";
+  /** Custom ringtone for incoming calls in this room. */
+  callSound?: SoundId | "";
 };
 
 export function roomNotificationMode(globalMode: NotificationMode, rule?: RoomNotificationRule, now = Date.now()): NotificationMode {
@@ -62,7 +66,8 @@ export class NotificationTracker {
     now = new Date(),
     rules: Readonly<Record<string, RoomNotificationRule>> = {},
     locked = false,
-    quietSender: (sender: string, roomId: string) => boolean = () => false,
+    quietSender: (sender: string, roomId: string, body: string) => boolean = () => false,
+    soundFor?: (sender: string, roomId: string, mentioned: boolean) => SoundId | undefined,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
@@ -95,13 +100,13 @@ export class NotificationTracker {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
-        if (locked || document.hasFocus() || room.invited || accounts.has(message.sender) ||
+        if (locked || globalThis.document?.hasFocus?.() || room.invited || accounts.has(message.sender) ||
             message.missingKeys || message.notify === false) continue;
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
           shortAccounts.some((short) => message.body.includes(short));
         if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
-        // Per-sender policy (bots): muted unless the owner is mentioned directly.
-        if (!mentioned && quietSender(message.sender, room.id)) continue;
+        // Per-sender policy (bots): muted unless the owner is mentioned directly or filter matches.
+        if (!mentioned && quietSender(message.sender, room.id, message.body)) continue;
         const effective = mode === "off" && mentioned && rule?.allowMentions ? "mentions" : mode;
         if (effective === "off" || (effective === "mentions" && !mentioned)) continue;
         const style = mentioned ? prefs.mentionStyle : prefs.messageStyle;
@@ -112,7 +117,11 @@ export class NotificationTracker {
         if (style !== "popup" && prefs.notificationSound && !rule?.silent && !chimed) {
           chimed = true;
           const choice = prefs.sounds[mentioned ? "mention" : "message"];
-          void playSound(choice.sound, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
+          const custom = soundFor?.(message.sender, room.id, mentioned);
+          const soundId = custom ?? choice.sound;
+          if (soundId !== "none") {
+            void playSound(soundId, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
+          }
         }
         void platform.notify?.(room.name, preview, room.id);
       }

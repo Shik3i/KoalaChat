@@ -4,7 +4,15 @@ import type { Conversation } from "./connector";
 import { directChats } from "./direct-chats";
 import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
+import { soundIds, type SoundId } from "./sounds";
 import { icon, setAvatar, type AvatarLoader } from "./workspace";
+
+export type ContactSoundSettings = {
+  messageSound?: SoundId | "";
+  callSound?: SoundId | "";
+};
+
+export type ContactSounds = Record<string, ContactSoundSettings>;
 
 /**
  * Person page (redesign 2o/2p): who someone is, what you share with them and whether their devices
@@ -22,6 +30,9 @@ export type PersonPageDeps = {
   status(message: string, kind?: ToastKind): void;
   bot(userId: string): BotSettings | undefined;
   setBot(userId: string, settings: BotSettings | undefined): void;
+  contactSound?(userId: string): ContactSoundSettings | undefined;
+  setContactSound?(userId: string, change: ContactSoundSettings): void;
+  previewSound?(sound: SoundId, isCall: boolean): void;
 };
 
 type Trust = Awaited<ReturnType<MatrixConnector["personTrust"]>>;
@@ -77,6 +88,29 @@ export function renderPersonPageTemplate() {
               </select></label>
               ${(["card", "collapseStatus", "quiet", "subdued"] as const).map((key) =>
                 `<label class="setting-checkbox"><input id="person-bot-${key}" type="checkbox"> <span data-i18n="bots.${key}">${t(`bots.${key}`)}</span></label>`).join("")}
+              <label><span data-i18n="bots.notifyFilter">${t("bots.notifyFilter")}</span><input id="person-bot-filter" type="text" maxlength="500" data-i18n-placeholder="bots.notifyFilterPlaceholder" placeholder="${t("bots.notifyFilterPlaceholder")}"></label>
+              <p class="setting-hint" data-i18n="bots.notifyFilterHint">${t("bots.notifyFilterHint")}</p>
+            </div>
+          </section>
+          <section id="person-sounds-section" class="person-section" hidden>
+            <h3 data-i18n="person.soundsHeading">${t("person.soundsHeading")}</h3>
+            <div class="person-bot-options">
+              <div class="person-sound-row">
+                <label for="person-message-sound" data-i18n="person.messageSound">${t("person.messageSound")}</label>
+                <select id="person-message-sound">
+                  <option value="" data-i18n="person.soundDefault">${t("person.soundDefault")}</option>
+                  ${soundIds.map((id) => `<option value="${id}" data-i18n="extras.sound.${id}">${t(`extras.sound.${id}`)}</option>`).join("")}
+                </select>
+                <button id="person-message-sound-preview" type="button" data-i18n="extras.listen">${t("extras.listen")}</button>
+              </div>
+              <div class="person-sound-row">
+                <label for="person-call-sound" data-i18n="person.callSound">${t("person.callSound")}</label>
+                <select id="person-call-sound">
+                  <option value="" data-i18n="person.soundDefault">${t("person.soundDefault")}</option>
+                  ${soundIds.map((id) => `<option value="${id}" data-i18n="extras.sound.${id}">${t(`extras.sound.${id}`)}</option>`).join("")}
+                </select>
+                <button id="person-call-sound-preview" type="button" data-i18n="extras.listen">${t("extras.listen")}</button>
+              </div>
             </div>
           </section>
           <button id="person-ignore" type="button" class="person-ignore"></button>
@@ -177,6 +211,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     if (!settings) return;
     get<HTMLSelectElement>("person-bot-format").value = settings.format;
     get<HTMLSelectElement>("person-bot-wait").value = String(settings.waitMinutes);
+    get<HTMLInputElement>("person-bot-filter").value = settings.notifyFilter ?? "";
     for (const key of botFlags) get<HTMLInputElement>(`person-bot-${key}`).checked = settings[key];
   }
 
@@ -192,9 +227,40 @@ export function bindPersonPage(deps: PersonPageDeps) {
       collapseStatus: get<HTMLInputElement>("person-bot-collapseStatus").checked,
       quiet: get<HTMLInputElement>("person-bot-quiet").checked,
       subdued: get<HTMLInputElement>("person-bot-subdued").checked,
+      notifyFilter: get<HTMLInputElement>("person-bot-filter").value.slice(0, 500),
     });
     renderBot();
   });
+
+  function renderSounds() {
+    if (!person) return;
+    const self = person.userId === deps.connector(person.accountId).account;
+    const section = get("person-sounds-section");
+    section.hidden = self || !deps.contactSound || !deps.setContactSound;
+    if (section.hidden) return;
+    const current = deps.contactSound!(person.userId);
+    get<HTMLSelectElement>("person-message-sound").value = current?.messageSound ?? "";
+    get<HTMLSelectElement>("person-call-sound").value = current?.callSound ?? "";
+  }
+
+  get("person-message-sound").addEventListener("change", () => {
+    if (!person || !deps.setContactSound) return;
+    const val = get<HTMLSelectElement>("person-message-sound").value as SoundId | "";
+    deps.setContactSound(person.userId, { ...deps.contactSound?.(person.userId), messageSound: val || undefined });
+  });
+  get("person-call-sound").addEventListener("change", () => {
+    if (!person || !deps.setContactSound) return;
+    const val = get<HTMLSelectElement>("person-call-sound").value as SoundId | "";
+    deps.setContactSound(person.userId, { ...deps.contactSound?.(person.userId), callSound: val || undefined });
+  });
+  get("person-message-sound-preview").onclick = () => {
+    const val = get<HTMLSelectElement>("person-message-sound").value as SoundId | "";
+    if (val) deps.previewSound?.(val, false);
+  };
+  get("person-call-sound-preview").onclick = () => {
+    const val = get<HTMLSelectElement>("person-call-sound").value as SoundId | "";
+    if (val) deps.previewSound?.(val, true);
+  };
 
   let revision = "";
   /** Rebuilds only when something visible changed, so a sync tick keeps focus and scroll in the lists. */
@@ -235,6 +301,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     ignore.dataset.ignored = String(ignored);
     ignore.hidden = self;
     renderBot();
+    renderSounds();
     renderTrust();
   }
 

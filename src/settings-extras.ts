@@ -279,6 +279,8 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
         choose("extras.mute", [["0", "extras.muteOff"], ...(muted ? [["current", "extras.muteActive"] as [string, string]] : []),
           ["1", "extras.mute1h"], ["8", "extras.mute8h"], ["24", "extras.mute24h"], ["168", "extras.mute7d"]],
           muted ? "current" : "0", (next) => next === "current" ? {} : { mutedUntil: Number(next) ? Date.now() + Number(next) * 3_600_000 : undefined }),
+        choose("extras.roomSound", [["", "person.soundDefault"], ...soundIds.map((id) => [id, `extras.sound.${id}`] as [string, string])],
+          room.rule?.messageSound ?? "", (next) => ({ messageSound: (next || undefined) as RoomNotificationRule["messageSound"] })),
         check("silent", "extras.roomSilent"), check("allowMentions", "extras.roomAllowMentions"));
       return item;
     }));

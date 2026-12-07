@@ -53,7 +53,7 @@
   --comment: var(--muted);
   --round: 12px;
   --density: 1;
-  --msg-gap: 10px;
+  --msg-gap: 12px;
   --msg-group-gap: 4px;
   --msg-flat-gap: 4px;
   --reading: 53rem;
@@ -226,7 +226,7 @@
   --avatar-bg: color-mix(in srgb, var(--accent) 22%, var(--panel));
   --bubble-own: light-dark(var(--accent), color-mix(in srgb, var(--accent) 45%, #161826));
 }
-:root[data-density="compact"] { --density: .72; --msg-gap: 6px; --msg-group-gap: 2px; --msg-flat-gap: 2px; }
+:root[data-density="compact"] { --density: .72; --msg-gap: 8px; --msg-group-gap: 3px; --msg-flat-gap: 2px; }
 :root[data-text="small"] { font-size: 13px; }
 :root[data-text="large"] { font-size: 16px; }
 :root[data-bubbles="square"] { --round: 5px; }
@@ -468,8 +468,9 @@ summary::-webkit-details-marker { display: none; }
 .thread-view { position: absolute; inset: 0; z-index: 12; display: flex; flex-direction: column; min-width: 0; background-color: var(--custom-page, var(--page)); animation: view-in var(--dur-med) var(--ease-out); }
 .thread-view[hidden] { display: none; }
 @keyframes view-in { from { opacity: 0; translate: 12px 0; } }
-.thread-messages { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: .8rem clamp(.8rem, 2.6vw, 2rem); display: flex; flex-direction: column; }
+.thread-messages { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 18px clamp(.8rem, 2.6vw, 2rem) .8rem; display: flex; flex-direction: column; }
 .thread-messages article.thread-root { margin-bottom: .8rem; }
+#thread-relation { margin: 0 1.05rem .45rem; }
 .thread-composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: .65rem 1.05rem .8rem; border-top: 1px solid var(--line); background: var(--panel); }
 .thread-composer textarea { flex: 1; min-width: 0; max-height: 10rem; resize: none; field-sizing: content; }
 .thread-composer[hidden] { display: none; }
@@ -786,24 +787,21 @@ details[open] > .room-action-list {
 :root[data-chat-style="flat"] :is(#timeline, #thread-messages) article:focus-within {
   background: color-mix(in srgb, var(--surface) 72%, transparent);
 }
-:root[data-grouped="true"] :is(#timeline, #thread-messages) article.grouped {
-  margin-top: calc(var(--msg-group-gap) - var(--msg-gap));
+:root[data-grouped="true"] :is(#timeline, #thread-messages) article:not(.group-end) {
+  margin-bottom: var(--msg-group-gap);
 }
 :root[data-grouped="true"] :is(#timeline, #thread-messages) article.grouped .message-meta strong { display: none; }
 
 .read-position {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  margin: 4px auto 8px 0;
-  padding: 2px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
 }
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
 .message-meta time, .message-edited { color: var(--muted); }
@@ -1395,9 +1393,9 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .bot-silence[hidden] { display: none; }
 :is(#timeline, #thread-messages) article.bot-subdued { opacity: .72; }
 :is(#timeline, #thread-messages) article.bot-subdued:is(:hover, :focus-within) { opacity: 1; }
-:is(#timeline, #thread-messages) article.bot-status { margin-block: 1px; padding-block: .15rem; border-style: dashed; background: transparent; color: var(--muted); font-size: .86em; }
-:is(#timeline, #thread-messages) article.bot-status.grouped { margin-top: -1px; border-top-color: transparent; }
-:is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) { margin-top: 1px; border-start-start-radius: var(--radius-sm); }
+:is(#timeline, #thread-messages) article.bot-status { padding-block: .15rem; border-style: dashed; background: transparent; color: var(--muted); font-size: .86em; }
+:is(#timeline, #thread-messages) article.bot-status.grouped { border-top-color: transparent; }
+:is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) { border-start-start-radius: var(--radius-sm); }
 :is(#timeline, #thread-messages) article.bot-card { border: 1px solid var(--line); border-top: 3px solid var(--accent); }
 .bot-run { color: var(--muted); font-size: .72rem; }
 .message-body.plain-mono { font-family: var(--code-font, ui-monospace, monospace); font-size: .86em; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1406,6 +1404,7 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .message-body img { display: block; max-width: 100%; max-height: 16rem; }
 .person-bot-options { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
 .person-bot-options label:not(.setting-checkbox) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); align-items: center; gap: var(--space-2); }
+.person-sound-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 11rem) auto; align-items: center; gap: var(--space-2); }
 .threads-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); overflow-y: auto; }
 .threads-list .thread-summary { width: 100%; text-align: left; }
 .threads-list .thread-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2261,12 +2260,10 @@ article.keyword-match {
    "Bubble styles" are bubbles and bubbles-left; flat and one-line (IRC) keep their own layout. */
 :root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article {
   max-width: min(88%, 520px);
-  margin-bottom: 6px;
   padding: calc(10px * var(--density)) 14px;
   border-color: var(--line);
   background: var(--other-bubble, var(--panel));
 }
-:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) .timeline-row + .timeline-row > article:not(.grouped) { margin-top: 8px; }
 :root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing,
 .pending-bubble {
   --ink: var(--bubble-own-ink);

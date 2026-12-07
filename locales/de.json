@@ -1749,7 +1749,11 @@
     "loadingDevices": "Geräte werden geladen …",
     "noDevices": "Keine Geräte bekannt.",
     "devicesFailed": "Geräte konnten nicht geladen werden.",
-    "openProfile": "Profil ansehen"
+    "openProfile": "Profil ansehen",
+    "soundsHeading": "Töne",
+    "messageSound": "Nachrichtenton",
+    "callSound": "Klingelton",
+    "soundDefault": "Standard"
   },
   "koala": {
     "petLabel": "Koala streicheln",
@@ -1877,7 +1881,8 @@
     "roomSilent": "Ton aus",
     "roomAllowMentions": "Erwähnungen durchlassen",
     "undo": "Rückgängig",
-    "incomingCall": "Eingehender Anruf"
+    "incomingCall": "Eingehender Anruf",
+    "roomSound": "Nachrichtenton"
   },
   "bots": {
     "badge": "BOT",
@@ -1899,7 +1904,10 @@
     "silence": "Keine Reaktion seit {minutes} Min.",
     "deliveryPending": "noch nicht zugestellt",
     "deliverySent": "Nachricht ist beim Server",
-    "deliveryRead": "Nachricht wurde gelesen"
+    "deliveryRead": "Nachricht wurde gelesen",
+    "notifyFilter": "Benachrichtigungs-Filter",
+    "notifyFilterPlaceholder": "z. B. Berechtigung, ✅, ❌",
+    "notifyFilterHint": "Kommagetrennte Begriffe oder Emojis – Ton und Hinweis kommen nur bei einem Treffer."
   },
   "diagnostics": {
     "save": "Diagnose speichern",

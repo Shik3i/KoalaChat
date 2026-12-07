@@ -1749,7 +1749,11 @@
     "loadingDevices": "Loading devices …",
     "noDevices": "No devices known.",
     "devicesFailed": "Could not load devices.",
-    "openProfile": "View profile"
+    "openProfile": "View profile",
+    "soundsHeading": "Sounds",
+    "messageSound": "Message sound",
+    "callSound": "Ringtone",
+    "soundDefault": "Default"
   },
   "koala": {
     "petLabel": "Pet the koala",
@@ -1877,7 +1881,8 @@
     "roomSilent": "Sound off",
     "roomAllowMentions": "Let mentions through",
     "undo": "Undo",
-    "incomingCall": "Incoming call"
+    "incomingCall": "Incoming call",
+    "roomSound": "Message sound"
   },
   "bots": {
     "badge": "BOT",
@@ -1899,7 +1904,10 @@
     "silence": "No reaction for {minutes} min",
     "deliveryPending": "not delivered yet",
     "deliverySent": "message reached the server",
-    "deliveryRead": "message was read"
+    "deliveryRead": "message was read",
+    "notifyFilter": "Notification filter",
+    "notifyFilterPlaceholder": "e.g. permission, ✅, ❌",
+    "notifyFilterHint": "Comma-separated words or emojis – sound and alert only fire on a match."
   },
   "diagnostics": {
     "save": "Save diagnostics",

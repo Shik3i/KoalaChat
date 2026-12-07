@@ -487,6 +487,10 @@ export function renderWorkspaceTemplate(): string {
       </header>
       <div class="history-bar"><button id="thread-load-older" type="button" data-i18n="panels.threadLoadOlder">${t("panels.threadLoadOlder")}</button></div>
       <div id="thread-messages" class="thread-messages" role="region" data-i18n-aria-label="chat.messagesRegion" aria-label="${t("chat.messagesRegion")}" tabindex="0"></div>
+      <div id="thread-relation" class="composer-relation" hidden>
+        <span id="thread-relation-text"></span>
+        <button id="thread-relation-cancel" type="button" class="icon-button" data-i18n-aria-label="common.cancel" aria-label="${t("common.cancel")}">${icon("close")}</button>
+      </div>
       <form id="thread-form" class="thread-composer">
         <label class="sr-only" for="thread-draft" data-i18n="panels.threadReplyLabel">${t("panels.threadReplyLabel")}</label>
         <textarea id="thread-draft" data-i18n-placeholder="panels.threadPlaceholder" placeholder="${t("panels.threadPlaceholder")}" rows="1" maxlength="16000" required></textarea>

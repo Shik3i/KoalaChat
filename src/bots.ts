@@ -20,11 +20,13 @@ export type BotSettings = {
   subdued: boolean;
   /** Minutes without a reaction before the chat says so; 0 turns the hint off. */
   waitMinutes: number;
+  /** Comma-separated keywords or emojis; when non-empty, notifications only fire if a message matches. */
+  notifyFilter: string;
 };
 
 export type Bots = Record<string, BotSettings>;
 
-export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2 };
+export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2, notifyFilter: "" };
 
 export function parseBots(input: unknown): Bots {
   const result: Bots = {};
@@ -39,9 +41,17 @@ export function parseBots(input: unknown): Bots {
       quiet: typeof raw.quiet === "boolean" ? raw.quiet : defaultBot.quiet,
       subdued: typeof raw.subdued === "boolean" ? raw.subdued : defaultBot.subdued,
       waitMinutes: (botWaitChoices as readonly number[]).includes(raw.waitMinutes!) ? raw.waitMinutes! : defaultBot.waitMinutes,
+      notifyFilter: typeof raw.notifyFilter === "string" ? raw.notifyFilter.slice(0, 500) : defaultBot.notifyFilter,
     };
   }
   return result;
+}
+
+export function matchesBotFilter(body: string, filter: string): boolean {
+  const terms = filter.split(/[,;\n]/u).map((part) => part.trim().toLowerCase()).filter(Boolean);
+  if (!terms.length) return false;
+  const hay = body.toLowerCase();
+  return terms.some((term) => hay.includes(term));
 }
 
 /** A hint for the person page only; a mark is never set automatically. */

@@ -53,7 +53,7 @@ import { bindDeviceSettings } from "./device-settings";
 import { bindDeviceVerification, renderVerificationTemplate } from "./device-verification";
 import { openStatistics, renderStatisticsTemplate } from "./room-stats-view";
 import { createTrustChip, type TrustChip } from "./trust-chip";
-import { bindPersonPage, renderPersonPageTemplate, type PersonPage } from "./person-page";
+import { bindPersonPage, renderPersonPageTemplate, type ContactSounds, type PersonPage } from "./person-page";
 import { bindFormatBar } from "./composer-format";
 import { showToast, type ToastKind } from "./toast";
 import { bindSidebarLayout } from "./sidebar-layout";
@@ -68,7 +68,7 @@ import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
 import { onUpdateFound, startUpdates } from "./updates";
 import { openRegistration } from "./registration";
-import { botSilence, chatBot, parseBots, roomThreads, type Bots } from "./bots";
+import { botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots } from "./bots";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -88,6 +88,8 @@ type State = {
   knownRooms?: string[];
   /** Locally marked bots by user id. */
   bots?: Bots;
+  /** Per-contact notification sound and call ringtone overrides. */
+  contactSounds?: ContactSounds;
   /** Latest reply seen per thread, and the time from which unseen replies count. */
   threadSeen?: Record<string, number>;
   threadSeenSince?: number;
@@ -163,6 +165,8 @@ let slashIndex = 0;
 let mentionIndex = 0;
 let activeSpaceId = "";
 let activeThread: { room: string; rootId: string; accountId?: string } | undefined;
+let threadEditing: { event: string; text: string; markdown: boolean } | undefined;
+let threadReplyTo: Message | undefined;
 let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
 let llmUi: LlmController;
 let commandPalette: { open: () => void };
@@ -863,6 +867,19 @@ async function open(session: Session) {
       threadArticles.clear();
       shownThread = "";
       render();
+    },
+    contactSound: (userId) => state.contactSounds?.[userId],
+    setContactSound: (userId, change) => {
+      const sounds = state.contactSounds ??= {};
+      if (change.messageSound || change.callSound) sounds[userId] = change;
+      else delete sounds[userId];
+      void persist().catch(() => {});
+    },
+    previewSound: (sound, isCall) => {
+      const prefs = state.preferences ?? defaultPreferences;
+      const base = isCall ? prefs.callOutputVolume : prefs.notificationVolume;
+      const eventVol = prefs.sounds[isCall ? "call" : "message"].volume;
+      void playSound(sound, base / 100 * eventVol / 100, isCall ? prefs.callAudioOutput : "").catch(() => {});
     },
   });
   diagnosticsReport = async () => {
@@ -1601,6 +1618,10 @@ async function open(session: Session) {
   };
   element("close-threads").onclick = () => element("toggle-threads").click();
   element("close-thread").onclick = closeThread;
+  element("thread-relation-cancel").onclick = () => {
+    clearThreadRelation();
+    element("thread-draft").focus();
+  };
   element<HTMLFormElement>("thread-form").onsubmit = async (event) => {
     event.preventDefault();
     if (!activeThread) return;
@@ -1612,7 +1633,14 @@ async function open(session: Session) {
     if (!owner.sendThreadReply) return;
     input.disabled = true;
     try {
-      await owner.sendThreadReply(room, rootId, text, true);
+      if (threadEditing) {
+        await owner.send({ id: crypto.randomUUID(), room, text, asFile: false, markdown: true, editOf: threadEditing.event }, persist);
+        clearThreadRelation();
+      } else {
+        const payload = threadReplyTo ? `> ${excerpt(threadReplyTo)}\n\n${text}` : text;
+        await owner.sendThreadReply(room, rootId, payload, true);
+        clearThreadRelation();
+      }
       input.value = "";
       threadDrafts.delete(threadKey({ room, rootId, accountId: activeThread.accountId }));
       renderThreadPanel();
@@ -3110,7 +3138,23 @@ function excerpt(message?: Message): string {
   return message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 140) || t("timeline.messageFallback");
 }
 
+function clearThreadRelation() {
+  threadEditing = undefined;
+  threadReplyTo = undefined;
+  const bar = document.getElementById("thread-relation");
+  if (bar) bar.hidden = true;
+}
+
 function reply(room: string, message: Message) {
+  if (activeThread && activeThread.room === room) {
+    if (!selected?.canSend || busy) return;
+    threadEditing = undefined;
+    threadReplyTo = message;
+    element("thread-relation-text").textContent = t("composer.replyingTo", { name: message.senderName || message.sender });
+    element("thread-relation").hidden = false;
+    element("thread-draft").focus();
+    return;
+  }
   const current = draft();
   if (selected?.id !== room || !selected.canSend || !current || current.pending || current.editing || busy) return;
   current.replyTo = message.id;
@@ -3120,6 +3164,17 @@ function reply(room: string, message: Message) {
 }
 
 function beginEdit(room: string, message: Message) {
+  if (activeThread && activeThread.room === room) {
+    if (!selected?.canSend || !message.canEdit || busy) return;
+    threadReplyTo = undefined;
+    threadEditing = { event: message.id, text: message.body, markdown: Boolean(message.html) };
+    element("thread-relation-text").textContent = t("composer.editingTitle");
+    element("thread-relation").hidden = false;
+    const input = element<HTMLTextAreaElement>("thread-draft");
+    input.value = message.body;
+    input.focus();
+    return;
+  }
   const current = draft();
   if (selected?.id !== room || !selected.canSend || !message.canEdit ||
       !current || current.pending || current.editing || busy) return;
@@ -3976,7 +4031,12 @@ function renderCallPanel(fresh: boolean) {
   if (ringNow && !ringTimer) {
     const play = () => {
       const choice = callPreferences.sounds.call;
-      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
+      const callPeer = roomList.find((r) => r.id === call.roomId)?.direct;
+      const customCall = state.roomNotificationRules?.[call.roomId]?.callSound ||
+        (callPeer ? state.contactSounds?.[callPeer]?.callSound : undefined);
+      const soundId = customCall || choice.sound;
+      if (soundId === "none") return;
+      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, soundId).catch(() => {});
     };
     play();
     ringTimer = window.setInterval(play, 3_000);
@@ -4349,6 +4409,7 @@ function openThread(room: string, message: Message) {
 function closeThread() {
   const rootId = activeThread?.rootId;
   activeThread = undefined;
+  clearThreadRelation();
   element("thread-panel").hidden = true;
   if (!rootId) return;
   const root = element("timeline").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(rootId)}"]`);
@@ -4402,21 +4463,30 @@ function renderThreadPanel() {
   const switched = shownThread !== key;
   if (switched) {
     shownThread = key;
+    clearThreadRelation();
     threadArticles.clear();
   }
   const atBottom = switched || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const nodes: HTMLElement[] = [];
   let previous: Message | undefined;
-  for (const entry of entries) {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const next = i + 1 < entries.length ? entries[i + 1] : undefined;
     const grouped = Boolean(previous && previous.id !== rootId && previous.sender === entry.sender &&
       entry.timestamp - previous.timestamp < 5 * 60_000);
+    const nextGrouped = Boolean(next && entry.id !== rootId && next.sender === entry.sender &&
+      next.timestamp - entry.timestamp < 5 * 60_000);
+    const groupEnd = !nextGrouped;
     let cached = threadArticles.get(entry.id);
     if (!cached || cached.source !== entry || cached.grouped !== grouped) {
-      const shown: Message = { ...entry, canReply: false, canEdit: false, threadCount: undefined, replyTo: undefined };
-      cached = { source: entry, grouped, node: renderMessageArticle(room, shown, undefined, grouped) };
+      const shown: Message = { ...entry, threadCount: undefined };
+      const quoted = entry.replyTo ? byId.get(entry.replyTo) : undefined;
+      cached = { source: entry, grouped, node: renderMessageArticle(room, shown, quoted, grouped) };
       cached.node.classList.toggle("thread-root", entry.id === rootId);
       threadArticles.set(entry.id, cached);
     }
+    cached.node.classList.toggle("group-end", groupEnd);
     nodes.push(cached.node);
     previous = entry;
   }
@@ -4667,7 +4737,13 @@ function updateNotifications(fresh: boolean) {
   notificationTracker.update(
     fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
-    (sender) => Boolean(state.bots?.[sender]?.quiet),
+    (sender, _roomId, body) => {
+      const bot = state.bots?.[sender];
+      if (!bot) return false;
+      if (bot.notifyFilter?.trim()) return !matchesBotFilter(body, bot.notifyFilter);
+      return Boolean(bot.quiet);
+    },
+    (sender, roomId) => (state.roomNotificationRules?.[roomId]?.messageSound || state.contactSounds?.[sender]?.messageSound || undefined),
   );
 }
 
