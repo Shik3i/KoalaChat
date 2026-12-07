@@ -52,6 +52,10 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 | F-29 | 6. Dezember 2026 | Verlauf, Codeblöcke | Fehler | Kosmetik | Codeblock zeigt „2 Zeilen“ bei einer Zeile | behoben |
 | F-30 | 6. Dezember 2026 | Verlauf, Checklisten | Fehler | nervt | Checkliste zeigt zusätzlich den Rohtext | behoben |
 | F-31 | 6. Dezember 2026 | Chat, Statistik | Idee | — | Statistikseite je Chat | behoben |
+| F-32 | 6. Dezember 2026 | Verlauf, Leseposition | Fehler | nervt | Streifen „Gespeicherte Leseposition“ zerschneidet den Verlauf | behoben |
+| F-33 | 6. Dezember 2026 | Verlauf, Abstände | Fehler | Kosmetik | Abstände zwischen aufeinanderfolgenden Nachrichten sind minimal verschieden | behoben |
+| F-34 | 6. Dezember 2026 | Verlauf, Uhrzeit | Fehler | nervt | Letzte Nachricht einer Person zeigt keine Uhrzeit | behoben |
+| F-35 | 6. Dezember 2026 | Einstellungen, Aktualisierung | Fehler | störend | Update-Bereich in den Einstellungen fehlt auf macOS komplett | behoben |
 
 ## Einträge
 
@@ -479,6 +483,50 @@ Gesammelt wird alles, was im echten Betrieb auffällt — Fehler, Reibung, unkla
 - **Reproduktion:** entfällt
 - **Vermutung:** nicht eingegrenzt
 - **Nachtrag 6. Dezember 2026:** Umgesetzt für Release 0.5.0. Über das Raummenü „Statistik“; Berechnung nur auf dem Gerät aus geladenen Nachrichten, „Ganzen Verlauf laden“ holt den Rest. Automatisch getestet.
+
+### F-32 — Streifen „Gespeicherte Leseposition“ zerschneidet den Verlauf
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Leseposition
+- **Art:** Fehler
+- **Schwere:** nervt
+- **Status:** behoben
+- **Beobachtung:** Ein durchgehender Streifen über die gesamte Breite zerschneidet den Verlauf.
+- **Erwartet:** Dezenter Hinweis am Rand statt Trennlinie über die volle Breite.
+- **Nachtrag 7. Dezember 2026:** Behoben für 0.6.1. `.read-position` als kompakte Rand-Pille ohne durchgehende Linie gestaltet.
+
+### F-33 — Abstände zwischen aufeinanderfolgenden Nachrichten sind minimal verschieden
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Abstände
+- **Art:** Fehler
+- **Schwere:** Kosmetik
+- **Status:** behoben
+- **Beobachtung:** Abstände zwischen aufeinanderfolgenden Bildern/Nachrichten weichen um 1–2 px ab.
+- **Erwartet:** Einheitliche, ganzzahlige Abstände unabhängig von Display-Skalierung.
+- **Nachtrag 7. Dezember 2026:** Behoben für 0.6.1. Ganzzahlige Pixel-Abstände (`--msg-gap`, `--msg-group-gap`, `--msg-flat-gap`) und `display: block` für Inline-Bilder eingeführt.
+
+### F-34 — Letzte Nachricht einer Person zeigt keine Uhrzeit
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Verlauf, Uhrzeit
+- **Art:** Fehler
+- **Schwere:** nervt
+- **Status:** behoben
+- **Beobachtung:** Nur die allerneueste Nachricht im Raum zeigte dauerhaft ihre Uhrzeit, nicht das Ende jeder Absendergruppe.
+- **Erwartet:** Die jeweils letzte Nachricht jeder Absendergruppe zeigt dauerhaft die Uhrzeit.
+- **Nachtrag 7. Dezember 2026:** Behoben für 0.6.1. `group-end`-Klasse in `src/virtual-timeline.ts` ergänzt und im CSS dauerhaft sichtbar geschaltet.
+
+### F-35 — Update-Bereich in den Einstellungen fehlt auf macOS komplett
+
+- **Datum:** 6. Dezember 2026
+- **Bereich:** Einstellungen, Aktualisierung
+- **Art:** Fehler
+- **Schwere:** störend
+- **Status:** behoben
+- **Beobachtung:** Der Update-Abschnitt wurde auf macOS (und anderen Nicht-Windows-Systemen) komplett ausgeblendet.
+- **Erwartet:** Sichtbarer Bereich mit Versionsprüfung und ehrlichem Hinweis samt Link zu GitHub Releases.
+- **Nachtrag 7. Dezember 2026:** Behoben für 0.6.1. `supported` in `desktop/app-update-host.cts` plattformunabhängig für gepackte Builds aktiviert (`canInstall` bleibt Windows-Installer-spezifisch) und `#update-manual-hint` ergänzt.
 
 <!-- Neuer Eintrag als Kopie dieses Blocks, ID hochzählen, Übersicht oben ergänzen.
 

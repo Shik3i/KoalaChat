@@ -53,6 +53,9 @@
   --comment: var(--muted);
   --round: 12px;
   --density: 1;
+  --msg-gap: 10px;
+  --msg-group-gap: 4px;
+  --msg-flat-gap: 4px;
   --reading: 53rem;
   --sidebar-col: minmax(280px, 360px);
   --message-font: inherit;
@@ -223,7 +226,7 @@
   --avatar-bg: color-mix(in srgb, var(--accent) 22%, var(--panel));
   --bubble-own: light-dark(var(--accent), color-mix(in srgb, var(--accent) 45%, #161826));
 }
-:root[data-density="compact"] { --density: .72; }
+:root[data-density="compact"] { --density: .72; --msg-gap: 6px; --msg-group-gap: 2px; --msg-flat-gap: 2px; }
 :root[data-text="small"] { font-size: 13px; }
 :root[data-text="large"] { font-size: 16px; }
 :root[data-bubbles="square"] { --round: 5px; }
@@ -748,7 +751,7 @@ details[open] > .room-action-list {
   width: fit-content;
   flex: none;
   max-width: min(88%, var(--reading));
-  margin: 0 auto calc(.62rem * var(--density)) 0;
+  margin: 0 auto var(--msg-gap) 0;
   padding: calc(.5rem * var(--density)) .76rem;
   border: 1px solid var(--line);
   border-radius: var(--round);
@@ -759,7 +762,7 @@ details[open] > .room-action-list {
 :root[data-chat-style="flat"] :is(#timeline, #thread-messages) article {
   width: 100%;
   max-width: var(--reading);
-  margin: 0 auto calc(.25rem * var(--density));
+  margin: 0 auto var(--msg-flat-gap);
   border-radius: var(--radius-md);
   border-color: transparent;
   background: transparent;
@@ -770,12 +773,24 @@ details[open] > .room-action-list {
   background: color-mix(in srgb, var(--surface) 72%, transparent);
 }
 :root[data-grouped="true"] :is(#timeline, #thread-messages) article.grouped {
-  margin-top: calc(-.26rem * var(--density));
+  margin-top: calc(var(--msg-group-gap) - var(--msg-gap));
 }
 :root[data-grouped="true"] :is(#timeline, #thread-messages) article.grouped .message-meta strong { display: none; }
 
-.read-position { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: .75rem; margin: .3rem 0; }
-.read-position::before, .read-position::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+.read-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 4px auto 8px 0;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
 .message-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: .18rem; color: var(--accent); font-size: .8rem; }
 .message-meta time, .message-edited { color: var(--muted); }
 .message-actions {
@@ -1362,7 +1377,7 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .message-body.plain-mono { font-family: var(--code-font, ui-monospace, monospace); font-size: .86em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-body details { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .25rem .5rem; }
 .message-body summary { cursor: pointer; font-weight: 600; }
-.message-body img { max-width: 100%; max-height: 16rem; }
+.message-body img { display: block; max-width: 100%; max-height: 16rem; }
 .person-bot-options { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
 .person-bot-options label:not(.setting-checkbox) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); align-items: center; gap: var(--space-2); }
 .threads-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); overflow-y: auto; }
@@ -2257,6 +2272,7 @@ article.keyword-match {
 }
 :root[data-chat-style="flat"] :is(#timeline, #thread-messages) article .message-foot { background: var(--panel); bottom: 2px; }
 :is(#timeline, #thread-messages) article:hover .message-foot, :is(#timeline, #thread-messages) article:focus-within .message-foot,
+:is(#timeline, #thread-messages) article.group-end .message-foot,
 #timeline .timeline-row.newest > article .message-foot { opacity: 1; pointer-events: auto; }
 :is(#timeline, #thread-messages) article:hover .message-foot .foot-label, :is(#timeline, #thread-messages) article:focus-within .message-foot .foot-label { display: inline; }
 .pending-send .message-foot { float: right; position: relative; top: 5px; margin-left: 10px; }
@@ -2808,21 +2824,183 @@ article.keyword-match {
   border: 2px solid var(--panel);
 }
 
-/* Phase 7: Settings clarity, card framing & scannable hierarchy */
-#settings .settings-content {
-  max-width: 760px;
+/* 0.6.1 Unified Settings Design System */
+.settings-pages > .settings-content {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 28px 32px 40px;
 }
-#settings .settings-disclosure {
-  margin-top: 14px;
-  padding: 12px 16px;
+.settings-pages > #settings-extensions {
+  max-width: 1180px;
+}
+#settings .settings-content .settings-section-title {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+#settings .settings-content h3:not(.settings-section-title) {
+  margin: 26px 0 10px;
+  padding: 0;
+  border: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#settings .settings-content > h3:first-child {
+  margin-top: 0;
+}
+#settings .settings-card {
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#settings .settings-card > .setting-hint,
+#settings .settings-card > p {
+  margin: 0;
+}
+#settings .settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+#settings .setting-control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+#settings .setting-control-row > select {
+  flex: 1;
+  min-width: 0;
+}
+#settings .setting-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
+  align-items: center;
+  column-gap: 20px;
+  row-gap: 4px;
+  padding: 10px 0;
+}
+#settings .setting-field > span:first-child {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+#settings .setting-hint {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+#settings .setting-checkbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  min-height: 32px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+#settings .setting-checkbox > .setting-hint {
+  flex-basis: 100%;
+  padding-left: 1.7rem;
+  font-weight: 400;
+}
+#settings .settings-card :is(.setting-list, .preferences-form, .behavior-fields, .setting-fields) > :is(.setting-field, .setting-checkbox) + :is(.setting-field, .setting-checkbox) {
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+#settings .settings-content button:not(.ext-switch):not(.ext-card-pick):not([role="tab"]):not(.icon-button):not(.swatch):not(.design-card):not(.settings-reset) {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+#settings .settings-content button:not(.ext-switch):not(.ext-card-pick):not([role="tab"]):not(.icon-button):not(.swatch):not(.design-card):not(.settings-reset):hover:not(:disabled) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--ink) 25%, var(--line));
+}
+#settings .settings-content button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+#settings .settings-content button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+#settings .settings-content button.danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+  color: var(--danger);
+}
+#settings .settings-content button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+  border-color: var(--danger);
+}
+#settings .settings-content .dialog-form {
+  gap: 12px;
+}
+#settings .settings-content .dialog-form input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+#settings .settings-content .setting-field select,
+#settings .settings-content .setting-field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+}
+#settings .settings-disclosure {
+  margin-top: 12px;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+#settings .settings-disclosure[open] {
+  padding: 14px 20px 18px;
 }
 #settings .settings-disclosure > summary {
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
 }
-#settings .setting-field {
-  padding: 6px 0;
+#settings .account-details {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 20px;
+  font-size: 13.5px;
+}
+#settings .account-details dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+#settings .account-details dd {
+  margin: 0;
+  word-break: break-all;
+}
+@media (max-width: 900px) {
+  .settings-pages > .settings-content {
+    padding: 18px 16px 28px;
+  }
+  #settings .setting-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

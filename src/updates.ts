@@ -90,8 +90,10 @@ export function startUpdates(target: Platform, pill: () => HTMLButtonElement | n
 }
 
 export function bindUpdateSettings(section: HTMLElement, text: HTMLElement, check: HTMLButtonElement, apply: HTMLButtonElement) {
+  const manualHint = section.querySelector<HTMLElement>("#update-manual-hint");
   watch((current) => {
     section.hidden = current.phase === "unsupported";
+    if (manualHint) manualHint.hidden = current.phase === "unsupported" || current.canInstall;
     text.textContent = describe(current);
     check.disabled = current.phase === "checking" || current.phase === "downloading";
     renderAction(apply, current);

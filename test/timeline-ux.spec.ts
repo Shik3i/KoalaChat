@@ -112,8 +112,22 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
                       event_id: targetEventId,
                       type: "m.room.message",
                       sender: peer,
-                      origin_server_ts: Date.now() - 1000,
+                      origin_server_ts: Date.now() - 5000,
                       content: { msgtype: "m.text", body: "Hallo UX Welt" },
+                    },
+                    {
+                      event_id: "$msg-ux-2",
+                      type: "m.room.message",
+                      sender: peer,
+                      origin_server_ts: Date.now() - 3000,
+                      content: { msgtype: "m.text", body: "Zweite Nachricht von Peer" },
+                    },
+                    {
+                      event_id: "$msg-ux-3",
+                      type: "m.room.message",
+                      sender: user,
+                      origin_server_ts: Date.now() - 1000,
+                      content: { msgtype: "m.text", body: "Antwort von Tester" },
                     },
                   ],
                 },
@@ -177,6 +191,12 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
     // Enable plaintext unlock cleanly to test interactive reaction + typing
     await page.locator("#unlock-plaintext").click();
     await answerConfirm(page, true);
+
+    // 0. Group-end timestamp visibility on last message of each sender group
+    await expect(article).not.toHaveClass(/\bgroup-end\b/);
+    const peerLast = page.locator('#timeline article[data-event-id="$msg-ux-2"]');
+    await expect(peerLast).toHaveClass(/\bgroup-end\b/);
+    await expect(peerLast.locator(".message-foot")).toHaveCSS("opacity", "1");
 
     // 1. Reaction picker + chip + untoggle
     await article.getByRole("button", { name: "Reagieren", exact: true }).click();

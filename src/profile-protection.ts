@@ -4,27 +4,29 @@ import type { Platform } from "./platform";
 export function renderProfileProtection() {
   return `<section id="profile-protection" hidden>
     <h3 data-i18n="vault.title">${t("vault.title")}</h3>
-    <p class="setting-hint" data-i18n="vault.about">${t("vault.about")}</p>
-    <button id="profile-protection-lock" type="button" data-i18n="vault.lock" hidden>${t("vault.lock")}</button>
-    <details id="profile-protection-setup">
-      <summary data-i18n="vault.setup">${t("vault.setup")}</summary>
-      <form id="profile-protection-form" class="dialog-form">
-        <label><span data-i18n="vault.passphrase">${t("vault.passphrase")}</span>
-          <input id="profile-protection-passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
-        </label>
-        <label><span data-i18n="vault.repeat">${t("vault.repeat")}</span>
-          <input id="profile-protection-repeat" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
-        </label>
-        <p class="setting-hint" data-i18n="vault.recoveryHint">${t("vault.recoveryHint")}</p>
-        <label><span data-i18n="vault.recovery">${t("vault.recovery")}</span>
-          <input id="profile-protection-recovery" type="text" readonly autocomplete="off">
-        </label>
-        <label><input id="profile-protection-backed-up" type="checkbox" required>
-          <span data-i18n="vault.backedUp">${t("vault.backedUp")}</span>
-        </label>
-        <button class="primary" data-i18n="vault.enable">${t("vault.enable")}</button>
-      </form>
-    </details>
+    <div class="settings-card">
+      <p class="setting-hint" data-i18n="vault.about">${t("vault.about")}</p>
+      <div class="settings-actions"><button id="profile-protection-lock" type="button" data-i18n="vault.lock" hidden>${t("vault.lock")}</button></div>
+      <details id="profile-protection-setup" class="settings-disclosure">
+        <summary data-i18n="vault.setup">${t("vault.setup")}</summary>
+        <form id="profile-protection-form" class="dialog-form">
+          <label><span data-i18n="vault.passphrase">${t("vault.passphrase")}</span>
+            <input id="profile-protection-passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+          </label>
+          <label><span data-i18n="vault.repeat">${t("vault.repeat")}</span>
+            <input id="profile-protection-repeat" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+          </label>
+          <p class="setting-hint" data-i18n="vault.recoveryHint">${t("vault.recoveryHint")}</p>
+          <label><span data-i18n="vault.recovery">${t("vault.recovery")}</span>
+            <input id="profile-protection-recovery" type="text" readonly autocomplete="off">
+          </label>
+          <label class="setting-checkbox"><input id="profile-protection-backed-up" type="checkbox" required>
+            <span data-i18n="vault.backedUp">${t("vault.backedUp")}</span>
+          </label>
+          <div class="settings-actions"><button class="primary" data-i18n="vault.enable">${t("vault.enable")}</button></div>
+        </form>
+      </details>
+    </div>
   </section>`;
 }
 

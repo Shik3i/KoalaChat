@@ -16,9 +16,9 @@ export function setupAppUpdate({ window, validateSender }: {
   const directory = join(app.getPath("userData"), "updates");
   const installation = dirname(process.execPath);
   const keyFile = join(__dirname, "../update-public.pem");
-  const supported = app.isPackaged && process.platform === "win32" && existsSync(keyFile);
+  const supported = app.isPackaged && existsSync(keyFile);
   // Only the folder the installer manages is replaced; an unpacked archive elsewhere is left alone.
-  const canInstall = supported && Boolean(process.env.LOCALAPPDATA) &&
+  const canInstall = supported && process.platform === "win32" && Boolean(process.env.LOCALAPPDATA) &&
     installation.toLowerCase() === join(process.env.LOCALAPPDATA!, "Programs", "KoalaChat").toLowerCase() &&
     existsSync(join(installation, helperName));
   const unsupported: UpdateState = { phase: "unsupported", current: app.getVersion(), canInstall: false };

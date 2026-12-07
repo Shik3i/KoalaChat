@@ -2,7 +2,7 @@ import type { Message } from "./connector";
 import { formatLongDay, getLocale, t } from "./i18n";
 
 type Anchor = { id: string; offset: number } | "end";
-type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; ready: boolean; dayKey: string; grouped: boolean };
+type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; ready: boolean; dayKey: string; grouped: boolean; groupEnd: boolean };
 
 const virtualThreshold = 80;
 const estimatedHeight = 112;
@@ -213,6 +213,12 @@ export class VirtualTimeline {
       const grouped = Boolean(!showDay && previous && !previous.missingKeys && !message.missingKeys &&
         previous.sender === message.sender && message.timestamp >= previous.timestamp &&
         message.timestamp - previous.timestamp < 180_000);
+      const next = index + 1 < this.messages.length ? this.messages[index + 1] : undefined;
+      const nextMsgDayKey = next ? localDayKey(next.timestamp) : "";
+      const nextGrouped = Boolean(next && nextMsgDayKey === dayKey && !message.missingKeys && !next.missingKeys &&
+        next.sender === message.sender && next.timestamp >= message.timestamp &&
+        next.timestamp - message.timestamp < 180_000);
+      const groupEnd = !nextGrouped;
       const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
       const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
       const marked = message.id === this.readPosition;
@@ -240,6 +246,10 @@ export class VirtualTimeline {
           row.node.querySelector<HTMLElement>(":scope > article")?.classList.toggle("grouped", grouped);
           row.grouped = grouped;
         }
+        if (row.groupEnd !== groupEnd) {
+          row.node.querySelector<HTMLElement>(":scope > article")?.classList.toggle("group-end", groupEnd);
+          row.groupEnd = groupEnd;
+        }
         if (row.marked !== marked) {
           const marker = row.node.querySelector<HTMLElement>(":scope > .read-position");
           if (marked && !marker) {
@@ -265,6 +275,7 @@ export class VirtualTimeline {
           node.append(separator);
         }
         const article = this.renderMessage(this.room!, message, quoted, grouped);
+        article.classList.toggle("group-end", groupEnd);
         if (row && message.readBy?.length && message.readBy.join("\0") !== row.message.readBy?.join("\0")) {
           article.querySelector(".read-receipt")?.classList.add("read-receipt-enter");
         }
@@ -285,7 +296,7 @@ export class VirtualTimeline {
             replacement.focus({ preventScroll: true });
           }
         }
-        row = { node, message, quoted, marked, ready: this.ready, dayKey: nextDayKey, grouped };
+        row = { node, message, quoted, marked, ready: this.ready, dayKey: nextDayKey, grouped, groupEnd };
         this.nodes.set(message.id, row);
         this.observer.observe(node);
         insertBefore = node.nextElementSibling;

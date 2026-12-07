@@ -730,12 +730,19 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
       // Unpackaged builds do not update themselves; the main process answers are replaced here.
       await expect(page.locator("#update-settings")).toBeHidden();
       await expect(page.locator("#update-pill")).toBeHidden();
+      await desktop.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.send("update:state",
+          { phase: "current", current: "0.6.0", canInstall: false });
+      });
+      await expect(page.locator("#update-settings")).toBeVisible();
+      await expect(page.locator("#update-manual-hint")).toBeVisible();
       await desktop.evaluate(({ BrowserWindow, ipcMain }) => {
         ipcMain.removeHandler("update:install");
         ipcMain.handle("update:install", () => { (globalThis as { updateClicks?: number }).updateClicks = 1; });
         BrowserWindow.getAllWindows()[0].webContents.send("update:state",
           { phase: "available", current: "0.4.0", version: "9.9.9", canInstall: true });
       });
+      await expect(page.locator("#update-manual-hint")).toBeHidden();
       await expect(page.locator("#update-pill")).toHaveText("Auf 9.9.9 aktualisieren");
       await expect(page.locator("#update-state")).toHaveText("Version 9.9.9 ist verfügbar.");
       await page.locator("#install-update").click();

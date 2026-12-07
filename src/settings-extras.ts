@@ -115,13 +115,15 @@ export function setCallServerProvider(provider: () => Promise<CallServer>) {
 }
 
 export function renderCallServer(): string {
-  return `<div id="call-server" class="setting-fields" hidden>
+  return `<div id="call-server" hidden>
     <h3>${label("callServer.title")}</h3>
-    <p id="call-server-found" class="setting-hint" aria-live="polite"></p>
-    <label class="setting-field">${label("callServer.own")}<input id="call-server-url" type="url" spellcheck="false" placeholder="https://livekit.example.org/livekit/jwt"></label>
-    <button id="call-server-check" type="button" data-i18n="callServer.check">${tDynamic("callServer.check")}</button>
-    <p id="call-server-result" class="setting-hint" aria-live="polite"></p>
-    <p class="setting-hint" data-i18n="callServer.hint">${tDynamic("callServer.hint")}</p>
+    <div class="settings-card">
+      <p id="call-server-found" class="setting-hint" aria-live="polite"></p>
+      <label class="setting-field">${label("callServer.own")}<input id="call-server-url" type="url" spellcheck="false" placeholder="https://livekit.example.org/livekit/jwt"></label>
+      <div class="settings-actions"><button id="call-server-check" type="button" data-i18n="callServer.check">${tDynamic("callServer.check")}</button></div>
+      <p id="call-server-result" class="setting-hint" aria-live="polite"></p>
+      <p class="setting-hint" data-i18n="callServer.hint">${tDynamic("callServer.hint")}</p>
+    </div>
   </div>`;
 }
 
@@ -142,7 +144,7 @@ function bindCallServer(dialog: HTMLDialogElement, context: Context) {
     discovered = server.url ?? "";
     found.textContent = tDynamic(`callServer.source.${server.source}`, { url: discovered });
   };
-  // Asked each time the page comes into view; the answer depends on servers outside this app.
+  // Asked each time the Calls page comes into view; the answer depends on servers outside this app.
   let visible = false;
   new IntersectionObserver((entries) => {
     const now = entries.some((entry) => entry.isIntersecting);
@@ -153,7 +155,7 @@ function bindCallServer(dialog: HTMLDialogElement, context: Context) {
     input.value = context.current().prefs.rtcServiceUrl;
     result.textContent = "";
     void describe();
-  }).observe(section.querySelector("h3")!);
+  }).observe(section.closest(".settings-content") ?? section.querySelector("h3")!);
   const verify = async (typed: string) => {
     // Nothing typed: check the server the homeserver names, so the button always answers.
     const value = typed || discovered.replace(/^wss:/u, "https:").replace(/^ws:/u, "http:");

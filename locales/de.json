@@ -1087,7 +1087,9 @@
     "logoutKeysAtRisk": "Achtung: Deine Raumschlüssel sind nicht vollständig gesichert. Nach dem Abmelden kannst du ältere verschlüsselte Nachrichten nur noch über ein anderes angemeldetes Gerät lesen. Richte vorher unter „Sicherheit & Geräte“ die Wiederherstellung ein.",
     "logoutAnyway": "Trotzdem abmelden",
     "shortcutSidebar": "Seitenleiste ein- und ausklappen",
-    "installApp": "Als App installieren"
+    "installApp": "Als App installieren",
+    "diagnosticsTitle": "Diagnose",
+    "sessionTitle": "Sitzung & Profil"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -1238,8 +1240,28 @@
     "tableVal1": "Wert 1",
     "tableVal2": "Wert 2"
   },
-  "controls": { "why": {"sending": "Eine Nachricht wird gerade gesendet.", "cannotSend": "Du darfst in diesem Chat nicht schreiben oder bist nicht verbunden.", "plaintext": "In unverschlüsselten Räumen nicht möglich.", "pending": "Erst die wartende Nachricht senden oder verwerfen.", "emptyDraft": "Schreibe einen Text oder füge eine Datei hinzu."} },
-  "callHistory": {"title": "Anrufverlauf", "open": "Anrufverlauf", "empty": "Noch keine Anrufe. Beendete Anrufe erscheinen hier, nur auf diesem Gerät.", "clear": "Verlauf löschen", "incoming": "Eingehend", "outgoing": "Ausgehend", "audio": "Audio", "video": "Video", "missed": "Verpasst", "declined": "Abgelehnt", "unanswered": "Nicht angenommen"},
+  "controls": {
+    "why": {
+      "sending": "Eine Nachricht wird gerade gesendet.",
+      "cannotSend": "Du darfst in diesem Chat nicht schreiben oder bist nicht verbunden.",
+      "plaintext": "In unverschlüsselten Räumen nicht möglich.",
+      "pending": "Erst die wartende Nachricht senden oder verwerfen.",
+      "emptyDraft": "Schreibe einen Text oder füge eine Datei hinzu."
+    }
+  },
+  "callHistory": {
+    "title": "Anrufverlauf",
+    "open": "Anrufverlauf",
+    "empty": "Noch keine Anrufe. Beendete Anrufe erscheinen hier, nur auf diesem Gerät.",
+    "clear": "Verlauf löschen",
+    "incoming": "Eingehend",
+    "outgoing": "Ausgehend",
+    "audio": "Audio",
+    "video": "Video",
+    "missed": "Verpasst",
+    "declined": "Abgelehnt",
+    "unanswered": "Nicht angenommen"
+  },
   "calls": {
     "outputFailed": "Der gewählte Lautsprecher lässt sich nicht verwenden ({reason}). Der Ton läuft über das Standardgerät. Wähle ihn in den Einstellungen unter Sprache & Video neu aus.",
     "mediaPending": "Der Mikrofonzugriff läuft noch. Bitte kurz warten oder den Anruf ablehnen.",
@@ -1904,7 +1926,8 @@
     "install": "Auf {version} aktualisieren",
     "restart": "Neu starten für {version}",
     "view": "Version {version} ansehen",
-    "retry": "Update erneut versuchen"
+    "retry": "Update erneut versuchen",
+    "manualHint": "Auf diesem System werden neue Versionen über GitHub Releases heruntergeladen."
   },
   "pdf": {
     "aria": "PDF-Dokument",

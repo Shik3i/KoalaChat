@@ -129,32 +129,36 @@ export function renderSettingsTemplate(): string {
         </div>
         ${renderDesignPicker()}
         <h3 data-i18n="extras.typeTitle">${t("extras.typeTitle")}</h3>
-        <div class="setting-list">
-          <label class="setting-field"><span data-i18n="settings.fontStyle">${t("settings.fontStyle")}</span>
-            <select id="pref-font-family">
-              <option value="default" data-i18n="extras.font.default">${t("extras.font.default")}</option>
-              <option value="system" data-i18n="extras.font.system">${t("extras.font.system")}</option>
-              <option value="rounded" data-i18n="extras.font.rounded">${t("extras.font.rounded")}</option>
-              <option value="humanist" data-i18n="extras.font.humanist">${t("extras.font.humanist")}</option>
-              <option value="serif" data-i18n="extras.font.serif">${t("extras.font.serif")}</option>
-              <option value="verdana" data-i18n="extras.font.verdana">${t("extras.font.verdana")}</option>
-              <option value="mono" data-i18n="extras.font.mono">${t("extras.font.mono")}</option>
-            </select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.codeFont">${t("settings.codeFont")}</span>
-            <select id="pref-code-font">
-              <option value="mono-system" data-i18n="settings.codeFontSystem">${t("settings.codeFontSystem")}</option>
-              <option value="cascadia" data-i18n="settings.codeFontCascadia">${t("settings.codeFontCascadia")}</option>
-              <option value="consolas">Consolas</option>
-              <option value="courier">Courier New</option>
-              <option value="fira" data-i18n="settings.codeFontFira">${t("settings.codeFontFira")}</option>
-              <option value="jetbrains" data-i18n="settings.codeFontJetbrains">${t("settings.codeFontJetbrains")}</option>
-            </select>
-          </label>
+        <div class="settings-card">
+          <div class="setting-list">
+            <label class="setting-field"><span data-i18n="settings.fontStyle">${t("settings.fontStyle")}</span>
+              <select id="pref-font-family">
+                <option value="default" data-i18n="extras.font.default">${t("extras.font.default")}</option>
+                <option value="system" data-i18n="extras.font.system">${t("extras.font.system")}</option>
+                <option value="rounded" data-i18n="extras.font.rounded">${t("extras.font.rounded")}</option>
+                <option value="humanist" data-i18n="extras.font.humanist">${t("extras.font.humanist")}</option>
+                <option value="serif" data-i18n="extras.font.serif">${t("extras.font.serif")}</option>
+                <option value="verdana" data-i18n="extras.font.verdana">${t("extras.font.verdana")}</option>
+                <option value="mono" data-i18n="extras.font.mono">${t("extras.font.mono")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.codeFont">${t("settings.codeFont")}</span>
+              <select id="pref-code-font">
+                <option value="mono-system" data-i18n="settings.codeFontSystem">${t("settings.codeFontSystem")}</option>
+                <option value="cascadia" data-i18n="settings.codeFontCascadia">${t("settings.codeFontCascadia")}</option>
+                <option value="consolas">Consolas</option>
+                <option value="courier">Courier New</option>
+                <option value="fira" data-i18n="settings.codeFontFira">${t("settings.codeFontFira")}</option>
+                <option value="jetbrains" data-i18n="settings.codeFontJetbrains">${t("settings.codeFontJetbrains")}</option>
+              </select>
+            </label>
+          </div>
+          ${renderFields("type")}
         </div>
-        ${renderFields("type")}
         <h3 data-i18n="extras.detailTitle">${t("extras.detailTitle")}</h3>
-        <form id="appearance-form">${renderAppearanceFields()}</form>
+        <div class="settings-card">
+          <form id="appearance-form">${renderAppearanceFields()}</form>
+        </div>
         <details id="appearance-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedAppearance">${t("settings.advancedAppearance")}</summary>
         <div class="custom-appearance-grid">
@@ -224,36 +228,40 @@ export function renderSettingsTemplate(): string {
         <button id="appearance-reset" class="settings-reset" type="button" data-i18n="settings.resetDefault">${t("settings.resetDefault")}</button>
       </section>
       <section id="settings-behavior" class="settings-content" data-i18n-aria-label="settings.pages.behavior" aria-label="${t("settings.pages.behavior")}" hidden>
-        <div class="preferences-form">
-          <label class="setting-field"><span data-i18n="settings.languageLabel">${t("settings.languageLabel")}</span>
-            <select id="pref-language">${renderLanguageOptions()}</select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.sendKey">${t("settings.sendKey")}</span>
-            <select id="pref-send-key">
-              <option value="enter" data-i18n="settings.sendKeyEnter">${t("settings.sendKeyEnter")}</option>
-              <option value="ctrl-enter" data-i18n="settings.sendKeyCtrlEnter">${t("settings.sendKeyCtrlEnter")}</option>
-            </select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.longMode">${t("settings.longMode")}</span>
-            <select id="pref-long-mode">
-              <option value="ask" data-i18n="settings.longModeAsk">${t("settings.longModeAsk")}</option>
-              <option value="split" data-i18n="settings.longModeSplit">${t("settings.longModeSplit")}</option>
-              <option value="file" data-i18n="settings.longModeFile">${t("settings.longModeFile")}</option>
-            </select>
-          </label>
+        <div class="settings-card">
+          <div class="preferences-form">
+            <label class="setting-field"><span data-i18n="settings.languageLabel">${t("settings.languageLabel")}</span>
+              <select id="pref-language">${renderLanguageOptions()}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.sendKey">${t("settings.sendKey")}</span>
+              <select id="pref-send-key">
+                <option value="enter" data-i18n="settings.sendKeyEnter">${t("settings.sendKeyEnter")}</option>
+                <option value="ctrl-enter" data-i18n="settings.sendKeyCtrlEnter">${t("settings.sendKeyCtrlEnter")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.longMode">${t("settings.longMode")}</span>
+              <select id="pref-long-mode">
+                <option value="ask" data-i18n="settings.longModeAsk">${t("settings.longModeAsk")}</option>
+                <option value="split" data-i18n="settings.longModeSplit">${t("settings.longModeSplit")}</option>
+                <option value="file" data-i18n="settings.longModeFile">${t("settings.longModeFile")}</option>
+              </select>
+            </label>
+          </div>
         </div>
         <h3 data-i18n="previews.title">${t("previews.title")}</h3>
-        ${renderFields("previews")}
+        <div class="settings-card">${renderFields("previews")}</div>
         <h3 data-i18n="extras.notationTitle">${t("extras.notationTitle")}</h3>
-        ${renderFields("notation")}
+        <div class="settings-card">${renderFields("notation")}</div>
         <h3 data-i18n="extras.storageTitle">${t("extras.storageTitle")}</h3>
-        <p class="setting-hint" data-i18n="extras.storageHint">${t("extras.storageHint")}</p>
-          <div class="accent-picker-row">
+        <div class="settings-card">
+          <p class="setting-hint" data-i18n="extras.storageHint">${t("extras.storageHint")}</p>
+          <div class="settings-actions">
             <span id="media-cache-stats" class="setting-hint"></span>
             <button id="clear-media-cache" type="button" data-i18n="settings.clearMediaCache">${t("settings.clearMediaCache")}</button>
           </div>
-        <p id="room-storage-empty" class="setting-hint" data-i18n="extras.storageEmpty">${t("extras.storageEmpty")}</p>
-        <ul id="room-storage-list" class="snippet-list"></ul>
+          <p id="room-storage-empty" class="setting-hint" data-i18n="extras.storageEmpty">${t("extras.storageEmpty")}</p>
+          <ul id="room-storage-list" class="snippet-list"></ul>
+        </div>
         <details id="behavior-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedBehavior">${t("settings.advancedBehavior")}</summary>
           <div class="preferences-form">
@@ -294,73 +302,77 @@ export function renderSettingsTemplate(): string {
       </section>
       <section id="settings-notifications" class="settings-content" data-i18n-aria-label="settings.groups.notifications" aria-label="${t("settings.groups.notifications")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.groups.notifications">${t("settings.groups.notifications")}</h3>
-        <div class="preferences-form">
-          <label class="setting-field"><span data-i18n="settings.desktopNotifications">${t("settings.desktopNotifications")}</span>
-            <select id="pref-notifications">
-              <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
-              <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
-              <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
-            </select>
-          </label>
-          <fieldset id="notification-profiles">
-            <legend data-i18n="settings.notificationProfiles">${t("settings.notificationProfiles")}</legend>
-            <p class="setting-hint" data-i18n="settings.notificationProfilesHint">${t("settings.notificationProfilesHint")}</p>
-            <div class="accent-picker-row">
-              <button type="button" data-notification-profile="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</button>
-              <button type="button" data-notification-profile="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</button>
-              <button type="button" data-notification-profile="focus" data-i18n="settings.notificationFocus">${t("settings.notificationFocus")}</button>
-              <button type="button" data-notification-profile="quiet" data-i18n="settings.notificationQuiet">${t("settings.notificationQuiet")}</button>
-            </div>
-          </fieldset>
-          <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> <span data-i18n="settings.notifyPreview">${t("settings.notifyPreview")}</span></label>
-          <div class="accent-picker-row">
-            <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> <span data-i18n="settings.notifySound">${t("settings.notifySound")}</span></label>
-            <label class="setting-field"><span data-i18n="settings.notificationVolume">${t("settings.notificationVolume")}</span>
-              <input id="pref-notification-volume" type="range" min="0" max="100">
+        <div class="settings-card">
+          <div class="preferences-form">
+            <label class="setting-field"><span data-i18n="settings.desktopNotifications">${t("settings.desktopNotifications")}</span>
+              <select id="pref-notifications">
+                <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
+                <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
+                <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
+              </select>
             </label>
-            <button id="pref-test-sound" type="button" data-i18n="settings.testSound">${t("settings.testSound")}</button>
-          </div>
-          <label class="setting-checkbox"><input id="pref-quiet-hours" type="checkbox"> <span data-i18n="settings.quietHours">${t("settings.quietHours")}</span></label>
-          <div class="custom-appearance-grid">
-            <label class="setting-field"><span data-i18n="settings.quietStart">${t("settings.quietStart")}</span><input id="pref-quiet-start" type="time" value="22:00"></label>
-            <label class="setting-field"><span data-i18n="settings.quietEnd">${t("settings.quietEnd")}</span><input id="pref-quiet-end" type="time" value="07:00"></label>
+            <fieldset id="notification-profiles">
+              <legend data-i18n="settings.notificationProfiles">${t("settings.notificationProfiles")}</legend>
+              <p class="setting-hint" data-i18n="settings.notificationProfilesHint">${t("settings.notificationProfilesHint")}</p>
+              <div class="settings-actions">
+                <button type="button" data-notification-profile="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</button>
+                <button type="button" data-notification-profile="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</button>
+                <button type="button" data-notification-profile="focus" data-i18n="settings.notificationFocus">${t("settings.notificationFocus")}</button>
+                <button type="button" data-notification-profile="quiet" data-i18n="settings.notificationQuiet">${t("settings.notificationQuiet")}</button>
+              </div>
+            </fieldset>
+            <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> <span data-i18n="settings.notifyPreview">${t("settings.notifyPreview")}</span></label>
+            <div class="accent-picker-row">
+              <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> <span data-i18n="settings.notifySound">${t("settings.notifySound")}</span></label>
+              <label class="setting-field"><span data-i18n="settings.notificationVolume">${t("settings.notificationVolume")}</span>
+                <input id="pref-notification-volume" type="range" min="0" max="100">
+              </label>
+              <button id="pref-test-sound" type="button" data-i18n="settings.testSound">${t("settings.testSound")}</button>
+            </div>
+            <label class="setting-checkbox"><input id="pref-quiet-hours" type="checkbox"> <span data-i18n="settings.quietHours">${t("settings.quietHours")}</span></label>
+            <div class="custom-appearance-grid">
+              <label class="setting-field"><span data-i18n="settings.quietStart">${t("settings.quietStart")}</span><input id="pref-quiet-start" type="time" value="22:00"></label>
+              <label class="setting-field"><span data-i18n="settings.quietEnd">${t("settings.quietEnd")}</span><input id="pref-quiet-end" type="time" value="07:00"></label>
+            </div>
           </div>
         </div>
         <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
-        ${renderFields("styles")}
+        <div class="settings-card">${renderFields("styles")}</div>
         <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
-        ${renderSoundSettings()}
+        <div class="settings-card">${renderSoundSettings()}</div>
         <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
         <ul id="room-rule-list" class="room-rule-list"></ul>
       </section>
       <section id="settings-calls" class="settings-content" aria-labelledby="settings-calls-heading" hidden>
-        <h3 id="settings-calls-heading" data-i18n="settings.pages.calls">${t("settings.pages.calls")}</h3>
-        <div class="setting-fields behavior-fields">
-          <label class="setting-field"><span data-i18n="settings.callMicrophone">${t("settings.callMicrophone")}</span>
-            <select id="pref-call-microphone"></select>
-          </label>
-          <button id="test-call-microphone" type="button">${t("settings.testMicrophone")}</button>
-          <meter id="call-microphone-level" min="0" max="1" value="0" data-i18n-aria-label="settings.microphoneLevel" aria-label="${t("settings.microphoneLevel")}" hidden></meter>
-          <label class="setting-field"><span data-i18n="settings.callSpeaker">${t("settings.callSpeaker")}</span>
-            <select id="pref-call-speaker"></select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.callVolume">${t("settings.callVolume")}</span>
-            <input id="pref-call-volume" type="range" min="1" max="300" step="1">
-            <output id="pref-call-volume-label" for="pref-call-volume" class="setting-hint"></output>
-          </label>
-          <button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button>
-          <label class="setting-field"><span data-i18n="settings.callCamera">${t("settings.callCamera")}</span>
-            <select id="pref-call-camera"></select>
-          </label>
-          <button id="test-call-camera" type="button">${t("settings.testCamera")}</button>
-          <video id="call-camera-preview" autoplay muted playsinline hidden></video>
-          <button id="refresh-call-devices" type="button" data-i18n="settings.refreshCallDevices">${t("settings.refreshCallDevices")}</button>
-          <label class="setting-checkbox"><input id="pref-call-ring" type="checkbox"> <span data-i18n="settings.callRing">${t("settings.callRing")}</span></label>
-          <label class="setting-checkbox"><input id="pref-call-noise" type="checkbox"> <span data-i18n="settings.callNoise">${t("settings.callNoise")}</span></label>
-          <label class="setting-checkbox"><input id="pref-call-echo" type="checkbox"> <span data-i18n="settings.callEcho">${t("settings.callEcho")}</span></label>
-          <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
+        <h3 id="settings-calls-heading" class="settings-section-title" data-i18n="settings.pages.calls">${t("settings.pages.calls")}</h3>
+        <div class="settings-card">
+          <div class="setting-fields behavior-fields">
+            <label class="setting-field"><span data-i18n="settings.callMicrophone">${t("settings.callMicrophone")}</span>
+              <span class="setting-control-row"><select id="pref-call-microphone"></select><button id="test-call-microphone" type="button">${t("settings.testMicrophone")}</button></span>
+            </label>
+            <meter id="call-microphone-level" min="0" max="1" value="0" data-i18n-aria-label="settings.microphoneLevel" aria-label="${t("settings.microphoneLevel")}" hidden></meter>
+            <label class="setting-field"><span data-i18n="settings.callSpeaker">${t("settings.callSpeaker")}</span>
+              <span class="setting-control-row"><select id="pref-call-speaker"></select><button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button></span>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.callVolume">${t("settings.callVolume")}</span>
+              <span class="range-field"><input id="pref-call-volume" type="range" min="1" max="300" step="1"><output id="pref-call-volume-label" for="pref-call-volume" class="range-value"></output></span>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.callCamera">${t("settings.callCamera")}</span>
+              <span class="setting-control-row"><select id="pref-call-camera"></select><button id="test-call-camera" type="button">${t("settings.testCamera")}</button></span>
+            </label>
+            <video id="call-camera-preview" autoplay muted playsinline hidden></video>
+            <div class="settings-actions"><button id="refresh-call-devices" type="button" data-i18n="settings.refreshCallDevices">${t("settings.refreshCallDevices")}</button></div>
+          </div>
+          <p id="call-device-test-status" class="setting-hint" role="status"></p>
         </div>
-        <p id="call-device-test-status" role="status"></p>
+        <div class="settings-card">
+          <div class="setting-list">
+            <label class="setting-checkbox"><input id="pref-call-ring" type="checkbox"> <span data-i18n="settings.callRing">${t("settings.callRing")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-noise" type="checkbox"> <span data-i18n="settings.callNoise">${t("settings.callNoise")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-echo" type="checkbox"> <span data-i18n="settings.callEcho">${t("settings.callEcho")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
+          </div>
+        </div>
         ${renderCallServer()}
       </section>
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
@@ -464,16 +476,20 @@ export function renderSettingsTemplate(): string {
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
         <h3 data-i18n="settings.profileFileTitle">${t("settings.profileFileTitle")}</h3>
-        <div class="profile-actions">
-          <button id="profile-import-button" type="button" data-i18n="settings.importBtn">${t("settings.importBtn")}</button>
-          <input id="profile-import" type="file" accept=".json,application/json" hidden>
-          <button id="profile-export" type="button" data-i18n="settings.exportBtn">${t("settings.exportBtn")}</button>
+        <div class="settings-card">
+          <div class="settings-actions profile-actions">
+            <button id="profile-import-button" type="button" data-i18n="settings.importBtn">${t("settings.importBtn")}</button>
+            <input id="profile-import" type="file" accept=".json,application/json" hidden>
+            <button id="profile-export" type="button" data-i18n="settings.exportBtn">${t("settings.exportBtn")}</button>
+          </div>
         </div>
         <h3 data-i18n="settings.themePackTitle">${t("settings.themePackTitle")}</h3>
-        <div class="profile-actions">
-          <button id="theme-pack-import-button" type="button" data-i18n="settings.themeImportBtn">${t("settings.themeImportBtn")}</button>
-          <input id="theme-pack-import" type="file" accept=".json,application/json" hidden>
-          <button id="theme-pack-export" type="button" data-i18n="settings.themeExportBtn">${t("settings.themeExportBtn")}</button>
+        <div class="settings-card">
+          <div class="settings-actions profile-actions">
+            <button id="theme-pack-import-button" type="button" data-i18n="settings.themeImportBtn">${t("settings.themeImportBtn")}</button>
+            <input id="theme-pack-import" type="file" accept=".json,application/json" hidden>
+            <button id="theme-pack-export" type="button" data-i18n="settings.themeExportBtn">${t("settings.themeExportBtn")}</button>
+          </div>
         </div>
       </section>
       <section id="settings-security" class="settings-content" data-i18n-aria-label="settings.pages.security" aria-label="${t("settings.pages.security")}" hidden>
@@ -487,113 +503,155 @@ export function renderSettingsTemplate(): string {
           <button id="this-device-verify" type="button" class="this-device-verify" data-i18n="trust.verifyNow" hidden>${t("trust.verifyNow")}</button>
         </div>
         ${renderProfileProtection()}
-        <div class="setting-fields behavior-fields">
-          <label class="setting-field"><span data-i18n="settings.readOnOpen">${t("settings.readOnOpen")}</span>
-            <select id="pref-read-on-open">
-              <option value="manual" data-i18n="settings.readManual">${t("settings.readManual")}</option>
-              <option value="private" data-i18n="chat.markReadPrivate">${t("chat.markReadPrivate")}</option>
-              <option value="public" data-i18n="chat.markReadPublic">${t("chat.markReadPublic")}</option>
-            </select>
-          </label>
-          <label class="setting-field"><span data-i18n="settings.defaultMessageTtl">${t("settings.defaultMessageTtl")}</span>
-            <select id="pref-message-ttl">
-              <option value="0" data-i18n="composer.ephemeralNone">${t("composer.ephemeralNone")}</option>
-              <option value="60000" data-i18n="composer.ephemeral1m">${t("composer.ephemeral1m")}</option>
-              <option value="3600000" data-i18n="composer.ephemeral1h">${t("composer.ephemeral1h")}</option>
-              <option value="86400000" data-i18n="composer.ephemeral24h">${t("composer.ephemeral24h")}</option>
-            </select>
-          </label>
-        </div>
-        <div class="security-banner warn">
-          <div>
-            <strong data-i18n="settings.policyTitle">${t("settings.policyTitle")}</strong>
-            <p data-i18n="settings.policyText">${t("settings.policyText")}</p>
+        <h3 data-i18n="settings.groups.security">${t("settings.groups.security")}</h3>
+        <div class="settings-card">
+          <div class="setting-fields">
+            <label class="setting-field"><span data-i18n="settings.readOnOpen">${t("settings.readOnOpen")}</span>
+              <select id="pref-read-on-open">
+                <option value="manual" data-i18n="settings.readManual">${t("settings.readManual")}</option>
+                <option value="private" data-i18n="chat.markReadPrivate">${t("chat.markReadPrivate")}</option>
+                <option value="public" data-i18n="chat.markReadPublic">${t("chat.markReadPublic")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.defaultMessageTtl">${t("settings.defaultMessageTtl")}</span>
+              <select id="pref-message-ttl">
+                <option value="0" data-i18n="composer.ephemeralNone">${t("composer.ephemeralNone")}</option>
+                <option value="60000" data-i18n="composer.ephemeral1m">${t("composer.ephemeral1m")}</option>
+                <option value="3600000" data-i18n="composer.ephemeral1h">${t("composer.ephemeral1h")}</option>
+                <option value="86400000" data-i18n="composer.ephemeral24h">${t("composer.ephemeral24h")}</option>
+              </select>
+            </label>
           </div>
+          <div class="security-banner warn">
+            <div>
+              <strong data-i18n="settings.policyTitle">${t("settings.policyTitle")}</strong>
+              <p data-i18n="settings.policyText">${t("settings.policyText")}</p>
+            </div>
+          </div>
+          <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> <span data-i18n="settings.allowUnverified">${t("settings.allowUnverified")}</span></label>
         </div>
-        <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> <span data-i18n="settings.allowUnverified">${t("settings.allowUnverified")}</span></label>
         <h3 data-i18n="settings.appLockTitle">${t("settings.appLockTitle")}</h3>
-        <div class="dialog-form">
-          <div class="accent-picker-row">
-            <input id="lock-pin-input" type="password" inputmode="numeric" maxlength="32" data-i18n-placeholder="settings.pinPlaceholder" placeholder="${t("settings.pinPlaceholder")}">
-            <button id="save-lock-pin" type="button" data-i18n="settings.setPin">${t("settings.setPin")}</button>
-            <button id="clear-lock-pin" type="button" data-i18n="settings.clearPin">${t("settings.clearPin")}</button>
+        <div class="settings-card">
+          <div class="dialog-form">
+            <div class="settings-actions">
+              <input id="lock-pin-input" type="password" inputmode="numeric" maxlength="32" data-i18n-placeholder="settings.pinPlaceholder" placeholder="${t("settings.pinPlaceholder")}">
+              <button id="save-lock-pin" type="button" data-i18n="settings.setPin">${t("settings.setPin")}</button>
+              <button id="clear-lock-pin" type="button" data-i18n="settings.clearPin">${t("settings.clearPin")}</button>
+            </div>
+            <label class="setting-field"><span data-i18n="settings.autoLockLabel">${t("settings.autoLockLabel")}</span>
+              <select id="pref-autolock-minutes">
+                <option value="0" data-i18n="settings.autoLockOff">${t("settings.autoLockOff")}</option>
+                <option value="5">${t("settings.autoLockMin", { minutes: 5 })}</option>
+                <option value="15">${t("settings.autoLockMin", { minutes: 15 })}</option>
+                <option value="30">${t("settings.autoLockMin", { minutes: 30 })}</option>
+              </select>
+            </label>
+            <span id="lock-pin-status" class="setting-hint"></span>
           </div>
-          <label class="setting-field"><span data-i18n="settings.autoLockLabel">${t("settings.autoLockLabel")}</span>
-            <select id="pref-autolock-minutes">
-              <option value="0" data-i18n="settings.autoLockOff">${t("settings.autoLockOff")}</option>
-              <option value="5">${t("settings.autoLockMin", { minutes: 5 })}</option>
-              <option value="15">${t("settings.autoLockMin", { minutes: 15 })}</option>
-              <option value="30">${t("settings.autoLockMin", { minutes: 30 })}</option>
-            </select>
-          </label>
-          <span id="lock-pin-status" class="setting-hint"></span>
         </div>
         <div id="update-settings" hidden>
           <h3 data-i18n="update.title">${t("update.title")}</h3>
-          ${renderFields("updates")}
-          <p id="update-state" class="setting-hint" aria-live="polite"></p>
-          <button id="check-updates" type="button" data-i18n="update.check">${t("update.check")}</button>
-          <button id="install-update" type="button" hidden></button>
+          <div class="settings-card">
+            ${renderFields("updates")}
+            <p id="update-manual-hint" class="setting-hint" data-i18n="update.manualHint" hidden>${t("update.manualHint")}</p>
+            <p id="update-state" class="setting-hint" aria-live="polite"></p>
+            <div class="settings-actions">
+              <button id="check-updates" type="button" data-i18n="update.check">${t("update.check")}</button>
+              <button id="install-update" type="button" hidden></button>
+            </div>
+          </div>
         </div>
-        <p class="setting-hint" data-i18n="settings.diagnosticsHint">${t("settings.diagnosticsHint")}</p>
-        <button id="copy-diagnostics" type="button" data-i18n="settings.copyDiagnostics" hidden>${t("settings.copyDiagnostics")}</button>
-        <button id="install-app" type="button" data-i18n="settings.installApp" hidden>${t("settings.installApp")}</button>
-        <button id="save-diagnostics" type="button" data-i18n="diagnostics.save" hidden>${t("diagnostics.save")}</button>
+        <h3 data-i18n="settings.diagnosticsTitle">${t("settings.diagnosticsTitle")}</h3>
+        <div class="settings-card">
+          <p class="setting-hint" data-i18n="settings.diagnosticsHint">${t("settings.diagnosticsHint")}</p>
+          <div class="settings-actions">
+            <button id="copy-diagnostics" type="button" data-i18n="settings.copyDiagnostics" hidden>${t("settings.copyDiagnostics")}</button>
+            <button id="save-diagnostics" type="button" data-i18n="diagnostics.save" hidden>${t("diagnostics.save")}</button>
+            <button id="install-app" type="button" data-i18n="settings.installApp" hidden>${t("settings.installApp")}</button>
+          </div>
+        </div>
       </section>
       <section id="settings-account" class="settings-content" data-i18n-aria-label="settings.pages.account" aria-label="${t("settings.pages.account")}" hidden>
-        <dl class="account-details">
-          <dt data-i18n="settings.matrixId">${t("settings.matrixId")}</dt><dd id="settings-user"></dd>
-          <dt data-i18n="settings.homeserver">${t("settings.homeserver")}</dt><dd id="settings-homeserver"></dd>
-          <dt data-i18n="settings.deviceId">${t("settings.deviceId")}</dt><dd id="settings-device"></dd>
-        </dl>
-        <button id="settings-copy-id" type="button" data-i18n="settings.copyId">${t("settings.copyId")}</button>
+        <div class="settings-card">
+          <dl class="account-details">
+            <dt data-i18n="settings.matrixId">${t("settings.matrixId")}</dt><dd id="settings-user"></dd>
+            <dt data-i18n="settings.homeserver">${t("settings.homeserver")}</dt><dd id="settings-homeserver"></dd>
+            <dt data-i18n="settings.deviceId">${t("settings.deviceId")}</dt><dd id="settings-device"></dd>
+          </dl>
+          <div class="settings-actions">
+            <button id="settings-copy-id" type="button" data-i18n="settings.copyId">${t("settings.copyId")}</button>
+          </div>
+        </div>
         <h3 data-i18n="settings.extraAccountsTitle">${t("settings.extraAccountsTitle")}</h3>
-        <ul id="extra-account-list" class="snippet-list"></ul>
-        <div id="extra-account-form" class="dialog-form">
-          <label><span data-i18n="settings.extraServer">${t("settings.extraServer")}</span><input id="extra-server" type="url" placeholder="https://matrix.example.org"></label>
-          <label><span data-i18n="settings.extraUser">${t("settings.extraUser")}</span><input id="extra-user" autocomplete="off"></label>
-          <label><span data-i18n="settings.extraPassword">${t("settings.extraPassword")}</span><input id="extra-password" type="password" autocomplete="off"></label>
-          <button id="extra-connect" type="button" data-i18n="settings.extraConnect">${t("settings.extraConnect")}</button>
+        <div class="settings-card">
+          <ul id="extra-account-list" class="snippet-list"></ul>
+          <div id="extra-account-form" class="dialog-form">
+            <label><span data-i18n="settings.extraServer">${t("settings.extraServer")}</span><input id="extra-server" type="url" placeholder="https://matrix.example.org"></label>
+            <label><span data-i18n="settings.extraUser">${t("settings.extraUser")}</span><input id="extra-user" autocomplete="off"></label>
+            <label><span data-i18n="settings.extraPassword">${t("settings.extraPassword")}</span><input id="extra-password" type="password" autocomplete="off"></label>
+            <div class="settings-actions"><button id="extra-connect" type="button" data-i18n="settings.extraConnect">${t("settings.extraConnect")}</button></div>
+          </div>
         </div>
         <h3 data-i18n="settings.editProfileTitle">${t("settings.editProfileTitle")}</h3>
-        <div class="dialog-form">
-          <label><span data-i18n="settings.displayName">${t("settings.displayName")}</span><input id="profile-displayname" maxlength="128" data-i18n-placeholder="settings.displayNamePlaceholder" placeholder="${t("settings.displayNamePlaceholder")}"></label>
-          <label><span data-i18n="settings.newAvatarLabel">${t("settings.newAvatarLabel")}</span><input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
-          <button id="profile-save" type="button" data-i18n="settings.saveProfile">${t("settings.saveProfile")}</button>
+        <div class="settings-card">
+          <div class="dialog-form">
+            <label><span data-i18n="settings.displayName">${t("settings.displayName")}</span><input id="profile-displayname" maxlength="128" data-i18n-placeholder="settings.displayNamePlaceholder" placeholder="${t("settings.displayNamePlaceholder")}"></label>
+            <label><span data-i18n="settings.newAvatarLabel">${t("settings.newAvatarLabel")}</span><input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+            <div class="settings-actions"><button id="profile-save" type="button" data-i18n="settings.saveProfile">${t("settings.saveProfile")}</button></div>
+          </div>
         </div>
-        <label><input id="keep-drafts" type="checkbox" checked> <span data-i18n="settings.keepDrafts">${t("settings.keepDrafts")}</span></label>
-        <button id="logout" type="button" data-i18n="settings.logout">${t("settings.logout")}</button>
-        <button id="remove-profile" type="button" class="danger" data-i18n="settings.removeProfile">${t("settings.removeProfile")}</button>
+        <h3 data-i18n="settings.sessionTitle">${t("settings.sessionTitle")}</h3>
+        <div class="settings-card">
+          <label class="setting-checkbox"><input id="keep-drafts" type="checkbox" checked> <span data-i18n="settings.keepDrafts">${t("settings.keepDrafts")}</span></label>
+          <div class="settings-actions">
+            <button id="logout" type="button" data-i18n="settings.logout">${t("settings.logout")}</button>
+            <button id="remove-profile" type="button" class="danger" data-i18n="settings.removeProfile">${t("settings.removeProfile")}</button>
+          </div>
+        </div>
       </section>
       <section id="settings-devices" class="settings-content" data-i18n-aria-label="settings.pages.devices" aria-label="${t("settings.pages.devices")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.pages.devices">${t("settings.pages.devices")}</h3>
         <h3 data-i18n="devices.identityTitle">${t("devices.identityTitle")}</h3>
-        <p id="identity-status" role="status"></p>
-        <button id="identity-start" type="button" data-i18n="devices.setupIdentity" hidden>${t("devices.setupIdentity")}</button>
-        <form id="identity-setup" class="dialog-form" hidden>
-          <label><span data-i18n="devices.setupPassword">${t("devices.setupPassword")}</span><input id="identity-password" type="password" autocomplete="current-password" required></label>
-          <button type="submit" data-i18n="devices.confirmSetup">${t("devices.confirmSetup")}</button>
-          <button id="identity-cancel" type="button" data-i18n="devices.cancelSetup">${t("devices.cancelSetup")}</button>
-        </form>
-        <button id="refresh-devices" type="button" data-i18n="devices.refreshDevices">${t("devices.refreshDevices")}</button>
-        <p id="device-status" role="status"></p>
-        <ul id="device-list"></ul>
+        <div class="settings-card">
+          <p id="identity-status" class="setting-hint" role="status"></p>
+          <div class="settings-actions">
+            <button id="identity-start" type="button" data-i18n="devices.setupIdentity" hidden>${t("devices.setupIdentity")}</button>
+          </div>
+          <form id="identity-setup" class="dialog-form" hidden>
+            <label><span data-i18n="devices.setupPassword">${t("devices.setupPassword")}</span><input id="identity-password" type="password" autocomplete="current-password" required></label>
+            <div class="settings-actions">
+              <button type="submit" data-i18n="devices.confirmSetup">${t("devices.confirmSetup")}</button>
+              <button id="identity-cancel" type="button" data-i18n="devices.cancelSetup">${t("devices.cancelSetup")}</button>
+            </div>
+          </form>
+          <div class="settings-actions">
+            <button id="refresh-devices" type="button" data-i18n="devices.refreshDevices">${t("devices.refreshDevices")}</button>
+          </div>
+          <p id="device-status" class="setting-hint" role="status"></p>
+          <ul id="device-list"></ul>
+        </div>
       </section>
       <section id="settings-recovery" class="settings-content" data-i18n-aria-label="settings.pages.recovery" aria-label="${t("settings.pages.recovery")}" hidden>
         <h3 class="settings-section-title" data-i18n="settings.pages.recovery">${t("settings.pages.recovery")}</h3>
-        <p id="recovery-status" role="status"></p>
-        <button id="recovery-generate" type="button" data-i18n="recovery.generateKey" hidden>${t("recovery.generateKey")}</button>
-        <form id="recovery-activate" class="dialog-form" hidden>
-          <label><span data-i18n="recovery.newKeyLabel">${t("recovery.newKeyLabel")}</span><input id="recovery-generated" type="password" autocomplete="off" readonly></label>
-          <button id="recovery-show" type="button" aria-pressed="false">${t("recovery.showKey")}</button>
-          <label><input id="recovery-saved" type="checkbox" required> <span data-i18n="recovery.savedConfirm">${t("recovery.savedConfirm")}</span></label>
-          <button type="submit" data-i18n="recovery.activateBackup">${t("recovery.activateBackup")}</button>
-        </form>
-        <form id="recovery-restore" class="dialog-form" hidden>
-          <label><span data-i18n="recovery.keyLabel">${t("recovery.keyLabel")}</span><input id="recovery-input" type="password" autocomplete="off" required></label>
-          <button type="submit">${t("recovery.restoreBackup")}</button>
-        </form>
-        <button id="recovery-refresh" type="button" data-i18n="recovery.refreshStatus">${t("recovery.refreshStatus")}</button>
+        <div class="settings-card">
+          <p id="recovery-status" class="setting-hint" role="status"></p>
+          <div class="settings-actions">
+            <button id="recovery-generate" type="button" data-i18n="recovery.generateKey" hidden>${t("recovery.generateKey")}</button>
+          </div>
+          <form id="recovery-activate" class="dialog-form" hidden>
+            <label><span data-i18n="recovery.newKeyLabel">${t("recovery.newKeyLabel")}</span><input id="recovery-generated" type="password" autocomplete="off" readonly></label>
+            <div class="settings-actions"><button id="recovery-show" type="button" aria-pressed="false">${t("recovery.showKey")}</button></div>
+            <label class="setting-checkbox"><input id="recovery-saved" type="checkbox" required> <span data-i18n="recovery.savedConfirm">${t("recovery.savedConfirm")}</span></label>
+            <div class="settings-actions"><button type="submit" data-i18n="recovery.activateBackup">${t("recovery.activateBackup")}</button></div>
+          </form>
+          <form id="recovery-restore" class="dialog-form" hidden>
+            <label><span data-i18n="recovery.keyLabel">${t("recovery.keyLabel")}</span><input id="recovery-input" type="password" autocomplete="off" required></label>
+            <div class="settings-actions"><button type="submit">${t("recovery.restoreBackup")}</button></div>
+          </form>
+          <div class="settings-actions">
+            <button id="recovery-refresh" type="button" data-i18n="recovery.refreshStatus">${t("recovery.refreshStatus")}</button>
+          </div>
+        </div>
       </section>
       </div>
     </div>
