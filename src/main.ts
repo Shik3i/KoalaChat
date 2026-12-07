@@ -32,6 +32,7 @@ import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
+import { RecentGifStore } from "./recent-gifs";
 import { appendCall, createCallTracker, formatDuration, type CallLogEntry } from "./call-history";
 import { amplifyCallAudio, stopAmplifier } from "./call-amplifier";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
@@ -116,6 +117,7 @@ let personPage: PersonPage | undefined;
 let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
+let recentGifs: RecentGifStore;
 let timelineCache: TimelineCache;
 let searchIndex: SearchIndex;
 let semanticIndex: SemanticIndex | undefined;
@@ -810,12 +812,17 @@ async function open(session: Session) {
     send: (op: Operation, cp: () => Promise<void>, t?: Parameters<Connector["send"]>[2]) =>
       (operationOwner(op)?.send(op, cp, t) ?? Promise.reject(new Error("Matrix account is disconnected"))),
   } as unknown as Connector;
+  recentGifs = new RecentGifStore(platform, stateKey);
+  void recentGifs.load();
   attachmentQueue = new AttachmentQueue(platform, routeConnector, stateKey, state.attachments ??= {}, persist, updateControls,
     (room) => roomStateKey(room.id, room.accountId),
     (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)),
     async (item, saveEdited) => {
       const { openImageEditor } = await import("./image-editor");
       await openImageEditor({ ...item, onSave: saveEdited, onError: status });
+    },
+    (sent) => {
+      if (sent.mime === "image/gif") void recentGifs.record(sent.bytes, sent.name);
     });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
@@ -1701,6 +1708,15 @@ async function open(session: Session) {
       draftInput.setRangeText(emoji, start, end, "end");
       draftInput.focus();
       edit();
+    }, {
+      onSendGif: async (name, bytes) => {
+        if (!selected?.canSend || selected.unencrypted || busy || attachmentQueue.busy) return;
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const file = new File([copy], name || "animation.gif", { type: "image/gif" });
+        await attachmentQueue.addFiles(selected, [file]);
+        await attachmentQueue.sendWaiting("");
+      },
     });
   };
   element("record-voice").onclick = async () => {
@@ -1904,6 +1920,9 @@ function bindWorkspace() {
     button.onclick = () => selectChip(button.dataset.chip as ChatChip);
   }
   element("open-search").onclick = () => {
+    if (document.documentElement.hasAttribute("data-sidebar-rail")) {
+      updatePreferences({ sidebarRail: false });
+    }
     if (view === "search" || (view === "recent" && activityFilter === "bookmarks")) selectChip("all");
     else changeView("search");
   };
@@ -2136,7 +2155,7 @@ function bindWorkspace() {
       if (event.target instanceof Node && !disclosure.contains(event.target)) disclosure.open = false;
     }
     const picker = element("emoji-picker");
-    if (!picker.hidden && event.target instanceof Node && !picker.contains(event.target)) picker.hidden = true;
+    if (!picker.hidden && event.target instanceof Node && !picker.contains(event.target)) closeEmojiPicker();
     const ctx = element("message-context-menu");
     if (!ctx.hidden && event.target instanceof Node && !ctx.contains(event.target)) ctx.hidden = true;
     if (event.target instanceof Node) {
@@ -2157,7 +2176,7 @@ function bindWorkspace() {
         if (disclosure.open && disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
         disclosure.open = false;
       }
-      element("emoji-picker").hidden = true;
+      closeEmojiPicker();
       element("message-context-menu").hidden = true;
       if (selectedMessageIds.size > 0) {
         selectedMessageIds.clear();
@@ -3352,30 +3371,154 @@ function updateJumpBottom() {
   button.hidden = !scrolledUp;
 }
 
-function openEmojiPicker(anchor: HTMLElement, onSelect: (emoji: string) => void) {
+let emojiPickerBlobUrls: string[] = [];
+
+function revokeEmojiPickerBlobs() {
+  for (const url of emojiPickerBlobUrls) URL.revokeObjectURL(url);
+  emojiPickerBlobUrls = [];
+}
+
+function closeEmojiPicker() {
+  revokeEmojiPickerBlobs();
+  const picker = element("emoji-picker");
+  picker.hidden = true;
+  picker.classList.remove("has-tabs");
+}
+
+function openEmojiPicker(
+  anchor: HTMLElement,
+  onSelect: (emoji: string) => void,
+  options?: { onSendGif?: (name: string, bytes: Uint8Array) => Promise<void> | void },
+) {
   const picker = element("emoji-picker");
   element("message-context-menu").hidden = true;
-  picker.replaceChildren(...quickEmojis.map((emoji) => {
+  revokeEmojiPickerBlobs();
+
+  const makeEmojiButtons = () => quickEmojis.map((emoji) => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = emoji;
     button.onclick = () => {
-      picker.hidden = true;
+      closeEmojiPicker();
       onSelect(emoji);
     };
     return button;
-  }));
+  });
+
+  if (!options?.onSendGif) {
+    picker.classList.remove("has-tabs");
+    picker.replaceChildren(...makeEmojiButtons());
+    picker.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const top = Math.max(8, Math.min(window.innerHeight - 60, rect.top > 72 ? rect.top - 48 : rect.bottom + 6));
+    const left = Math.max(8, Math.min(window.innerWidth - 280, rect.left));
+    picker.style.top = `${top}px`;
+    picker.style.left = `${left}px`;
+    return;
+  }
+
+  const onSendGif = options.onSendGif;
+  picker.classList.add("has-tabs");
+  const tabs = document.createElement("div");
+  tabs.className = "picker-tabs";
+  tabs.setAttribute("role", "tablist");
+  const emojiTab = document.createElement("button");
+  emojiTab.type = "button";
+  emojiTab.setAttribute("role", "tab");
+  emojiTab.textContent = t("composer.tabEmoji");
+  const gifTab = document.createElement("button");
+  gifTab.type = "button";
+  gifTab.setAttribute("role", "tab");
+  gifTab.textContent = t("composer.tabGifs");
+  tabs.append(emojiTab, gifTab);
+
+  const body = document.createElement("div");
+  const showEmojis = () => {
+    revokeEmojiPickerBlobs();
+    emojiTab.setAttribute("aria-selected", "true");
+    gifTab.setAttribute("aria-selected", "false");
+    const row = document.createElement("div");
+    row.className = "emoji-grid-row";
+    row.append(...makeEmojiButtons());
+    body.replaceChildren(row);
+  };
+
+  const showGifs = async () => {
+    revokeEmojiPickerBlobs();
+    emojiTab.setAttribute("aria-selected", "false");
+    gifTab.setAttribute("aria-selected", "true");
+    await recentGifs.load();
+    const entries = recentGifs.entries();
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "gif-empty";
+      empty.textContent = t("composer.recentGifsEmpty");
+      body.replaceChildren(empty);
+      return;
+    }
+    const grid = document.createElement("div");
+    grid.className = "gif-grid";
+    for (const entry of entries) {
+      const bytes = await recentGifs.readBytes(entry.hash);
+      if (!bytes) continue;
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const url = URL.createObjectURL(new Blob([copy], { type: "image/gif" }));
+      emojiPickerBlobUrls.push(url);
+      const tile = document.createElement("div");
+      tile.className = "gif-tile";
+      const sendBtn = document.createElement("button");
+      sendBtn.type = "button";
+      sendBtn.className = "gif-tile-send";
+      sendBtn.title = entry.name;
+      sendBtn.setAttribute("aria-label", entry.name);
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = entry.name;
+      sendBtn.append(img);
+      sendBtn.onclick = () => {
+        closeEmojiPicker();
+        void onSendGif(entry.name, bytes);
+      };
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "gif-remove";
+      removeBtn.textContent = "×";
+      removeBtn.title = t("composer.removeRecentGif");
+      removeBtn.setAttribute("aria-label", t("composer.removeRecentGif"));
+      removeBtn.onclick = async (event) => {
+        event.stopPropagation();
+        await recentGifs.remove(entry.hash);
+        void showGifs();
+      };
+      tile.append(sendBtn, removeBtn);
+      grid.append(tile);
+    }
+    if (!grid.childElementCount) {
+      const empty = document.createElement("p");
+      empty.className = "gif-empty";
+      empty.textContent = t("composer.recentGifsEmpty");
+      body.replaceChildren(empty);
+    } else {
+      body.replaceChildren(grid);
+    }
+  };
+
+  emojiTab.onclick = showEmojis;
+  gifTab.onclick = () => void showGifs();
+  showEmojis();
+  picker.replaceChildren(tabs, body);
   picker.hidden = false;
   const rect = anchor.getBoundingClientRect();
-  const top = Math.max(8, Math.min(window.innerHeight - 60, rect.top > 72 ? rect.top - 48 : rect.bottom + 6));
-  const left = Math.max(8, Math.min(window.innerWidth - 280, rect.left));
+  const top = Math.max(8, Math.min(window.innerHeight - 310, rect.top > 310 ? rect.top - 290 : rect.bottom + 6));
+  const left = Math.max(8, Math.min(window.innerWidth - 310, rect.left));
   picker.style.top = `${top}px`;
   picker.style.left = `${left}px`;
 }
 
 function openContextMenu(room: string, message: Message, event: MouseEvent) {
   const menu = element("message-context-menu");
-  element("emoji-picker").hidden = true;
+  closeEmojiPicker();
   const items: Array<{ label: string; danger?: boolean; run: () => void }> = [];
   const owner: Connector = selectedRoomOwner(room);
   const conv = roomList.find((r) => r.id === room);

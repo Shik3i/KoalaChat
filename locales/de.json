@@ -447,7 +447,11 @@
     },
     "placeholderRoom": "Nachricht an {room} … (/ für Befehle, @ für Erwähnungen)",
     "ephemeralOff": "Aus",
-    "expand": "Formatierung und weitere Werkzeuge"
+    "expand": "Formatierung und weitere Werkzeuge",
+    "tabEmoji": "Emoji",
+    "tabGifs": "GIFs",
+    "recentGifsEmpty": "Gesendete GIFs erscheinen hier, sortiert nach Häufigkeit.",
+    "removeRecentGif": "GIF aus Verlauf entfernen"
   },
   "timeline": {
     "edited": "Bearbeitet",

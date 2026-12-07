@@ -447,7 +447,11 @@
     },
     "placeholderRoom": "Message {room} … (/ for commands, @ for mentions)",
     "ephemeralOff": "Off",
-    "expand": "Formatting and more tools"
+    "expand": "Formatting and more tools",
+    "tabEmoji": "Emoji",
+    "tabGifs": "GIFs",
+    "recentGifsEmpty": "Sent GIFs appear here, sorted by frequency.",
+    "removeRecentGif": "Remove GIF from recents"
   },
   "timeline": {
     "edited": "Edited",

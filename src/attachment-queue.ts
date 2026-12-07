@@ -41,7 +41,8 @@ export class AttachmentQueue {
     private readonly onEditImage?: (
       item: { name: string; mime: string; bytes: Uint8Array },
       saveEdited: (bytes: Uint8Array, mime: string) => Promise<void>,
-    ) => Promise<void>) {
+    ) => Promise<void>,
+    private readonly onSentAttachment?: (item: { name: string; mime: string; bytes: Uint8Array }) => void) {
     this.pick.onclick = () => {
       this.pickingFor = this.room;
       this.input.click();
@@ -280,7 +281,7 @@ export class AttachmentQueue {
     this.list.hidden = !items.length;
   }
 
-  private async addFiles(conversation: Conversation, files: File[]) {
+  async addFiles(conversation: Conversation, files: File[]) {
     if (this.busy) return;
     const room = this.roomKey(conversation);
     this.storing = true;
@@ -360,6 +361,7 @@ export class AttachmentQueue {
             },
           });
           item.state = "sent";
+          this.onSentAttachment?.({ name: operation.attachment.name, mime: operation.attachment.mime, bytes });
           await this.persist();
         } catch {
           item.state = "failed";
