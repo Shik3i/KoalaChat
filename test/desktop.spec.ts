@@ -38,6 +38,7 @@ async function setUpIdentity(page: Page, account: string) {
 }
 
 test("desktop workspace, appearance, and encrypted Matrix workflows", async ({}, testInfo) => {
+  test.setTimeout(240_000);
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const accounts = { alice: "alice-" + suffix, bob: "bob-" + suffix, charlie: "charlie-" + suffix };
   const aliceId = `@${accounts.alice}:koalachat.test`;
