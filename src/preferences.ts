@@ -40,6 +40,8 @@ export type Preferences = {
   /** Map picture for shared locations, loaded from OpenStreetMap. */
   mapPreviews: boolean;
   readOnOpen: "manual" | "private" | "public";
+  /** 1 once `readOnOpen` defaults to `public` (F-38); older profiles still on `manual` are moved over once. */
+  readDefaultsVersion: number;
   defaultMessageTtl: number;
   sendKey: SendKey;
   longMessageMode: LongMessageMode;
@@ -129,7 +131,8 @@ export const defaultPreferences: Preferences = {
   linkPreviews: true,
   linkPreviewsEncrypted: true,
   mapPreviews: true,
-  readOnOpen: "manual",
+  readOnOpen: "public",
+  readDefaultsVersion: 1,
   defaultMessageTtl: 0,
   sendKey: "enter",
   longMessageMode: "ask",
@@ -252,7 +255,10 @@ export function parsePreferences(value: unknown): Preferences {
     linkPreviews: typeof input.linkPreviews === "boolean" ? input.linkPreviews : defaultPreferences.linkPreviews,
     linkPreviewsEncrypted: typeof input.linkPreviewsEncrypted === "boolean" ? input.linkPreviewsEncrypted : defaultPreferences.linkPreviewsEncrypted,
     mapPreviews: typeof input.mapPreviews === "boolean" ? input.mapPreviews : defaultPreferences.mapPreviews,
-    readOnOpen: input.readOnOpen === "private" || input.readOnOpen === "public" ? input.readOnOpen : "manual",
+    // Profiles saved before 0.6.3 stored `manual` as the default, not as a choice: they move to `public`.
+    readOnOpen: input.readOnOpen === "private" || input.readOnOpen === "public" ? input.readOnOpen
+      : input.readOnOpen === "manual" && input.readDefaultsVersion === 1 ? "manual" : "public",
+    readDefaultsVersion: 1,
     defaultMessageTtl: typeof input.defaultMessageTtl === "number" &&
       [60_000, 3_600_000, 86_400_000].includes(input.defaultMessageTtl) ? input.defaultMessageTtl : 0,
     sendKey: sendKeys.has(input.sendKey as SendKey) ? input.sendKey as SendKey : defaultPreferences.sendKey,
@@ -331,8 +337,9 @@ export function parsePreferences(value: unknown): Preferences {
     composerExpanded: input.composerExpanded === true,
     koalaPet: typeof input.koalaPet === "boolean" ? input.koalaPet : defaultPreferences.koalaPet,
     keywordHighlights: typeof input.keywordHighlights === "string" ? input.keywordHighlights.slice(0, 500) : "",
-    lockPinHash: typeof input.lockPinHash === "string" && /^[0-9a-f]{64}$/i.test(input.lockPinHash)
-      ? input.lockPinHash.toLowerCase() : "",
+    lockPinHash: typeof input.lockPinHash === "string" && (/^[0-9a-f]{64}$/iu.test(input.lockPinHash) ||
+      /^pbkdf2\$\d{5,7}\$[A-Za-z0-9+/=]{16,64}\$[0-9a-f]{64}$/u.test(input.lockPinHash))
+      ? (input.lockPinHash.startsWith("pbkdf2$") ? input.lockPinHash : input.lockPinHash.toLowerCase()) : "",
     autoLockMinutes: typeof input.autoLockMinutes === "number" && autoLockChoices.has(input.autoLockMinutes)
       ? input.autoLockMinutes : 0,
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",

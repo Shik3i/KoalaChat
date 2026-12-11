@@ -73,6 +73,8 @@ export type Message = {
   checklist?: ChecklistSummary;
   geoUri?: string;
   expiresAt?: number;
+  /** F-37: the sender asks for a yes or no, answered with one of two reactions. */
+  confirm?: { token: string; prompt?: string; confirmKey: string; cancelKey: string };
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
     audioType?: string; videoType?: string; durationMs?: number; size?: number;
@@ -271,6 +273,11 @@ export interface Connector {
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
   download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
+  /**
+   * Saves an attachment straight to a file chosen in a save dialog, without loading it into the
+   * window (E-02). Only offered where the platform can stream; resolves false when cancelled.
+   */
+  saveAttachment?(room: string, event: string, name: string): Promise<boolean>;
   toggleReaction?(room: string, eventId: string, key: string): Promise<void>;
   sendTyping?(room: string, isTyping: boolean): Promise<void>;
   /** Website preview the homeserver builds for a link in a message. */

@@ -3,7 +3,7 @@
 // loopback redirect (RFC 8252), refresh and revocation. Runs only in the main process;
 // refresh tokens never reach the renderer.
 import { createHash, randomBytes } from "node:crypto";
-import { isIP } from "node:net";
+import { guardedFetch, isLabHomeserver, isLabUrl, isPublicHttpsName } from "./net-guard.cjs";
 
 export type OAuthMetadata = {
   issuer: string;
@@ -29,31 +29,40 @@ export type OAuthTokens = { accessToken: string; refreshToken?: string; expiresA
 const clientName = "KoalaChat";
 const clientUri = "https://github.com/Shik3i/KoalaChat";
 
-/** https only, except the local lab on localhost/127.0.0.1. No credentials, no fragment. */
-export function oauthUrl(value: unknown): string {
+/**
+ * https on a public host name; the local lab (localhost/127.0.0.1) only when the homeserver is the
+ * lab itself (`allowLab`), so a remote homeserver cannot point the main process at this machine
+ * (S-02). No credentials, no fragment. Requests additionally resolve and pin the address.
+ */
+export function oauthUrl(value: unknown, allowLab = false): string {
   if (typeof value !== "string" || value.length > 2048) throw new Error("Invalid OAuth endpoint");
   const url = new URL(value);
-  const lab = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
-  if ((url.protocol !== "https:" && !lab) || url.username || url.password || url.hash) {
+  const lab = allowLab && ["http:", "https:"].includes(url.protocol) && isLabUrl(url);
+  if ((!lab && (url.protocol !== "https:" || !isPublicHttpsName(url))) || url.username || url.password || url.hash) {
     throw new Error("Invalid OAuth endpoint");
   }
-  // A homeserver must not point the main process at the local network (SSRF).
-  const host = url.hostname.replace(/^\[|\]$/gu, "").toLowerCase();
-  if (!lab && (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-      host.endsWith(".internal") || isIP(host) > 0)) throw new Error("Invalid OAuth endpoint");
   return url.href;
 }
 
-export function parseMetadata(data: unknown): OAuthMetadata {
+/** Endpoints were checked by `oauthUrl` when stored; lab ones only passed for a lab homeserver. */
+function oauthFetch(endpoint: string, init: { method: string; headers: Record<string, string>; body: string; timeout: number }) {
+  return guardedFetch(endpoint, {
+    method: init.method, headers: init.headers, body: init.body,
+    signal: AbortSignal.timeout(init.timeout), allowLab: isLabUrl(new URL(endpoint)),
+  });
+}
+
+export function parseMetadata(data: unknown, allowLab = false): OAuthMetadata {
   const raw = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const check = (value: unknown) => oauthUrl(value, allowLab);
   const metadata: OAuthMetadata = {
-    issuer: oauthUrl(raw.issuer),
-    authorization_endpoint: oauthUrl(raw.authorization_endpoint),
-    token_endpoint: oauthUrl(raw.token_endpoint),
-    registration_endpoint: oauthUrl(raw.registration_endpoint),
+    issuer: check(raw.issuer),
+    authorization_endpoint: check(raw.authorization_endpoint),
+    token_endpoint: check(raw.token_endpoint),
+    registration_endpoint: check(raw.registration_endpoint),
   };
-  if (raw.revocation_endpoint !== undefined) metadata.revocation_endpoint = oauthUrl(raw.revocation_endpoint);
-  if (raw.account_management_uri !== undefined) metadata.account_management_uri = oauthUrl(raw.account_management_uri);
+  if (raw.revocation_endpoint !== undefined) metadata.revocation_endpoint = check(raw.revocation_endpoint);
+  if (raw.account_management_uri !== undefined) metadata.account_management_uri = check(raw.account_management_uri);
   const list = (key: string) => Array.isArray(raw[key]) ? (raw[key] as unknown[]).map(String) : undefined;
   if (list("prompt_values_supported")?.includes("create")) metadata.create = true;
   if (!list("response_types_supported")?.includes("code")) throw new Error("OAuth server lacks the code flow");
@@ -75,7 +84,7 @@ export async function discoverOAuth(baseUrl: string): Promise<OAuthMetadata | un
     }
     if (response.status === 404 || response.status === 400 || response.status === 405) continue;
     if (!response.ok) return undefined;
-    try { return parseMetadata(await response.json()); }
+    try { return parseMetadata(await response.json(), isLabHomeserver(baseUrl)); }
     catch { return undefined; }
   }
   return undefined;
@@ -107,8 +116,8 @@ export async function registerClient(metadata: OAuthMetadata, redirectUri: strin
   const cacheKey = metadata.issuer + " " + redirectUri;
   const cached = store?.get(cacheKey);
   if (cached) return cached;
-  const response = await fetch(metadata.registration_endpoint, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+  const response = await oauthFetch(metadata.registration_endpoint, {
+    method: "POST", timeout: 15_000,
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
       client_name: clientName,
@@ -163,8 +172,8 @@ function parseTokens(data: unknown, previousRefresh?: string): OAuthTokens {
 }
 
 async function tokenRequest(endpoint: string, body: Record<string, string>): Promise<Response> {
-  return fetch(endpoint, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+  return oauthFetch(endpoint, {
+    method: "POST", timeout: 20_000,
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams(body).toString(),
   });
@@ -206,7 +215,7 @@ export async function revokeTokens(info: OAuthSessionInfo, tokens: { accessToken
 
 /** Account page link for actions the client cannot do itself (MSC4191). */
 export function accountActionUrl(accountUrl: string, action: "org.matrix.session_end" | "org.matrix.sessions_list" | "org.matrix.profile", deviceId?: string): string {
-  const url = new URL(oauthUrl(accountUrl));
+  const url = new URL(oauthUrl(accountUrl, isLabUrl(new URL(accountUrl))));
   url.searchParams.set("action", action);
   if (deviceId) url.searchParams.set("device_id", deviceId);
   return url.href;

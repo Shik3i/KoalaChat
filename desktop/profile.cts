@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { get as httpsGet } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
-import { discoverOAuth, oauthUrl, type OAuthSessionInfo } from "./oauth.cjs";
+import { discoverOAuth, oauthUrl as checkOAuthUrl, type OAuthSessionInfo } from "./oauth.cjs";
+import { isDisallowedHost, isLabHomeserver, isPrivateIp } from "./net-guard.cjs";
 
 export type Session = {
   baseUrl: string;
@@ -32,31 +33,9 @@ export function publicSession(session: Session): PublicSession {
   };
 }
 
-const nonPublicIpv4 = new BlockList();
-const nonPublicIpv6 = new BlockList();
-for (const [address, bits] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
-  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16],
-  ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) nonPublicIpv4.addSubnet(address, bits, "ipv4");
-for (const [address, bits] of [
-  ["::", 96], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
-  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
-] as const) nonPublicIpv6.addSubnet(address, bits, "ipv6");
-
-function isPrivateIp(address: string): boolean {
-  const clean = address.replace(/^\[|\]$/gu, "").split("%")[0];
-  const kind = isIP(clean);
-  return kind === 0 || (kind === 4 ? nonPublicIpv4.check(clean, "ipv4") : nonPublicIpv6.check(clean, "ipv6"));
-}
-
+/** Kept for callers and tests that use the discovery name; same rule as `isDisallowedHost`. */
 export function isDisallowedDiscoveryHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/u, "");
-  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") ||
-      host.endsWith(".internal")) {
-    return true;
-  }
-  return isIP(host) > 0 && isPrivateIp(host);
+  return isDisallowedHost(hostname);
 }
 
 export function homeserver(value: unknown): URL {
@@ -81,6 +60,8 @@ export function parseSession(text: string): Session {
   };
   if (session.oauth !== undefined) {
     const info = session.oauth;
+    const lab = isLabHomeserver(session.baseUrl);
+    const oauthUrl = (value: unknown) => checkOAuthUrl(value, lab);
     if (!info || typeof info !== "object" || typeof info.clientId !== "string" || !info.clientId ||
         info.clientId.length > 512) throw new Error("Invalid Matrix session");
     parsed.oauth = { issuer: oauthUrl(info.issuer), clientId: info.clientId, tokenEndpoint: oauthUrl(info.tokenEndpoint) };

@@ -1,4 +1,5 @@
 import { mt } from "./i18n.cjs";
+import { isDisallowedHost } from "./net-guard.cjs";
 export type StoredLlmProfile = {
   id: string;
   name: string;
@@ -93,6 +94,17 @@ export function normalizeLlmBaseUrl(raw: unknown): string {
   return href.replace(/\/+$/u, "");
 }
 
+/**
+ * Plain http only to this machine or the local network (S-05): API keys and chat excerpts must not
+ * cross foreign networks unencrypted. Stored profiles with such an address stay listed but refuse to run.
+ */
+export function secureLlmBaseUrl(raw: unknown): string {
+  const baseUrl = normalizeLlmBaseUrl(raw);
+  const url = new URL(baseUrl);
+  if (url.protocol === "http:" && !isDisallowedHost(url.hostname)) throw new Error(mt("ai.insecureRemoteUrl"));
+  return baseUrl;
+}
+
 export function toPublicLlmProfile(profile: StoredLlmProfile): PublicLlmProfile {
   return {
     id: profile.id,
@@ -149,7 +161,7 @@ export function parseStoredLlmProfiles(raw: string | null): StoredLlmProfile[] {
 }
 
 export async function fetchLlmModels(rawBaseUrl: unknown, apiKey: string): Promise<string[]> {
-  const baseUrl = normalizeLlmBaseUrl(rawBaseUrl);
+  const baseUrl = secureLlmBaseUrl(rawBaseUrl);
   const headers: Record<string, string> = {};
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const response = await fetch(`${baseUrl}/models`, {
@@ -187,7 +199,7 @@ export async function streamLlmCompletion(opts: {
   onDelta: (chunk: string) => void;
 }): Promise<{ totalChars: number; durationMs: number }> {
   const started = Date.now();
-  const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
+  const baseUrl = secureLlmBaseUrl(opts.baseUrl);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
   const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(180_000)]);
@@ -308,7 +320,7 @@ export async function transcribeLlmAudio(opts: {
   if (!opts.audioBytes.byteLength || opts.audioBytes.byteLength > 25 * 1024 * 1024) {
     throw new Error(mt("ai.transcribeInvalidSize"));
   }
-  const baseUrl = normalizeLlmBaseUrl(opts.baseUrl);
+  const baseUrl = secureLlmBaseUrl(opts.baseUrl);
   const form = new FormData();
   const cleanMime = (opts.mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
   const blob = new Blob([Buffer.from(opts.audioBytes)], { type: cleanMime });

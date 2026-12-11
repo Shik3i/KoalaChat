@@ -22,7 +22,7 @@ const maxRingMs = 2 * 60_000;
 const outgoingRingMs = 60_000;
 
 export type RtcTokenFetcher = (request: { roomId: string; memberId: string; transport: Record<string, unknown> }) =>
-  Promise<{ url: string; jwt: string }>;
+  Promise<{ url: string; jwt: string; release?: () => void }>;
 
 /** LiveKit keys per participant, fed from MatrixRTC's to-device key exchange (as Element Call does). */
 class MatrixKeyProvider extends BaseKeyProvider {
@@ -50,6 +50,8 @@ type RtcSession = {
   error?: string;
   timer?: ReturnType<typeof setTimeout>;
   cleanup: (() => void)[];
+  /** Gives the SFU access back when the call ends (desktop network filter). */
+  release?: () => void;
 };
 
 type Ringing = { state: ActiveCallState; sender: string; expiresAt: number; since: number; timer: ReturnType<typeof setTimeout> };
@@ -179,6 +181,7 @@ export class RtcCallManager {
     this.stopRinging();
     let local: MediaStream | undefined;
     let livekit: LiveKitRoom | undefined;
+    let release: (() => void) | undefined;
     try {
       const rtc = this.client.matrixRTC.getRoomSession(room);
       await rtc.initialMembershipCalculated;
@@ -190,6 +193,7 @@ export class RtcCallManager {
       const deviceId = this.client.getDeviceId()!;
       const memberId = `${this.account}:${deviceId}`;
       const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
+      release = sfu.release;
       local = await this.acquire(kind === "video");
       const keys = new MatrixKeyProvider();
       // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
@@ -200,7 +204,7 @@ export class RtcCallManager {
       const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
       const session: RtcSession = {
         roomId, kind, direct, rtc, livekit, worker, keys, local, audio: new MediaStream(), remote: new Map(),
-        phase: "connecting", sawRemote: false, cleanup: [],
+        phase: "connecting", sawRemote: false, cleanup: [], release: sfu.release,
       };
       this.session = session;
       this.wire(session);
@@ -231,6 +235,7 @@ export class RtcCallManager {
       else {
         for (const track of local?.getTracks() ?? []) track.stop();
         await livekit?.disconnect().catch(() => {});
+        release?.();
       }
       throw error;
     } finally {
@@ -340,6 +345,7 @@ export class RtcCallManager {
     for (const fn of session.cleanup) fn();
     for (const track of [...session.local.getTracks(), ...(session.screen?.getTracks() ?? [])]) track.stop();
     await Promise.allSettled([session.rtc.leave(5000), session.livekit.disconnect()]);
+    session.release?.();
     session.worker?.terminate();
     this.update();
   }

@@ -14,6 +14,8 @@ const checks = [
   [process.execPath, process.env.npm_execpath, "run", "typecheck"],
   [process.execPath, process.env.npm_execpath, "run", "build"],
   [process.execPath, process.env.npm_execpath, "run", "test:lab"],
+  // Budgets: room switch in a 5,000-message room and the offline start from stored history (P-02).
+  [process.execPath, "scripts/benchmark-timeline.mjs", "--check"],
 ];
 
 for (const [command, ...args] of checks) {

@@ -153,6 +153,27 @@ try {
     await page.locator(`#rooms button[data-room-id="${roomId(5000)}"]`).click();
     await original.waitFor();
   }
+  // P-02: start from the stored history with the homeserver unreachable, as after a reboot offline.
+  // The memory and profile workloads keep using this window, so the start is measured only without them.
+  if (check && !memoryWorkload && !profileWorkloads) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await desktop.close();
+    offline = true;
+    const startupRuns = [];
+    for (let run = 0; run < 3; run++) {
+      const start = performance.now();
+      desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+      const restored = await desktop.firstWindow();
+      await restored.getByText("Offline · gespeicherter Verlauf", { exact: true }).waitFor();
+      startupRuns.push(performance.now() - start);
+      await desktop.close();
+    }
+    desktop = undefined;
+    offline = false;
+    const startup = startupRuns.slice().sort((a, b) => a - b)[1];
+    console.log(JSON.stringify({ offlineStartupMedian: Math.round(startup), offlineStartupRuns: startupRuns.map(Math.round) }));
+    if (startup >= 3000) throw new Error("Offline start budget exceeded");
+  }
   if (memoryWorkload) {
     await page.locator(`#rooms button[data-room-id="${roomId(5000)}"]`).click();
     const cdp = await page.context().newCDPSession(page);

@@ -1,10 +1,11 @@
 import { setCallServerProvider } from "./settings-extras";
+import { scrollIntoNearest } from "./scroll";
 import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
-import { AttachmentAccessError, InvalidRelation, TooLarge, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { AttachmentAccessError, InvalidRelation, TooLarge, attachmentLimit, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { matchingMentions } from "./mentions";
-import { format, safeHtml } from "./format";
+import { format, htmlToPlainText, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
 import { clearMediaCache, clearRoomMedia, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
@@ -14,6 +15,7 @@ import { playCallTone } from "./call-settings";
 import { shortcutForKey, shortcutLabel } from "./shortcuts";
 import { bindProfileProtection, showVaultUnlock } from "./profile-protection";
 import { confirmAction } from "./confirm-dialog";
+import { ConfirmOverlay, ConfirmRequestError, pendingConfirmations } from "./confirm-requests";
 import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
@@ -60,7 +62,7 @@ import { bindSidebarLayout } from "./sidebar-layout";
 import { playSound } from "./sounds";
 import type { RoomSettingsHandler } from "./settings-extras";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
@@ -177,12 +179,20 @@ let resetWhisperWorkbench: (() => void) | undefined;
 let transcriptionGeneration = 0;
 let failedPinAttempts = 0;
 let pinLockoutUntil = 0;
+let pinLockouts = 0;
 let lastActivityAt = Date.now();
 let imageZoom = 1;
 const voiceRecorder = new VoiceRecorder();
 let voiceTimerId: number | undefined;
 let outboxBusy = false;
 let outboxTimerId: number | undefined;
+// Global listeners and timers of one workspace session; `open()` and `forgetSession()` end it (L-01).
+let sessionScope = new AbortController();
+function endSessionScope(): AbortSignal {
+  sessionScope.abort();
+  sessionScope = new AbortController();
+  return sessionScope.signal;
+}
 const loadingHistory = new Set<string>();
 const sendingReceipt = new Set<string>();
 const changingMembership = new Set<string>();
@@ -536,6 +546,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
 }
 
 async function open(session: Session) {
+  const sessionSignal = endSessionScope();
   const [deviceKey, accountKey] = await Promise.all([sessionKey(session), sessionAccountKey(session)]);
   stateKey = "state-" + deviceKey;
   const draftsKey = "drafts-" + accountKey;
@@ -757,6 +768,7 @@ async function open(session: Session) {
   timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
     if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
   });
+  element("timeline").addEventListener("scroll", scheduleVisibleReceipt, { passive: true });
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
       ([id, { text, markdown, fileCaption }]) => [id, { text, markdown, fileCaption }],
@@ -832,6 +844,7 @@ async function open(session: Session) {
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
   const startVerification = bindDeviceVerification(sessionConnector, platform);
   trustChip = createTrustChip({
+    signal: sessionSignal,
     connector: () => sessionConnector,
     currentDevice: () => session.deviceId,
     startVerification,
@@ -916,7 +929,7 @@ async function open(session: Session) {
   document.addEventListener("koala:formats", () => {
     timeline?.invalidate();
     render();
-  });
+  }, { signal: sessionSignal });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
       const previousAppearance = state.appearance;
@@ -1602,7 +1615,8 @@ async function open(session: Session) {
   };
   bindThreadView();
   // Waiting times pass without any sync event.
-  setInterval(() => { if (!document.hidden && Object.keys(state.bots ?? {}).length) { renderBotHeader(); renderSidebar(); } }, 30_000);
+  const botTimer = setInterval(() => { if (!document.hidden && Object.keys(state.bots ?? {}).length) { renderBotHeader(); renderSidebar(); } }, 30_000);
+  sessionSignal.addEventListener("abort", () => clearInterval(botTimer), { once: true });
   element("toggle-threads").onclick = () => {
     const panel = element("threads-panel");
     const open = panel.hidden;
@@ -1868,10 +1882,18 @@ async function open(session: Session) {
     }
     const expected = state.preferences?.lockPinHash;
     const input = element<HTMLInputElement>("app-lock-pin");
-    if (!expected || await hashPin(input.value.trim()) === expected) {
+    const pin = input.value.trim();
+    const check = expected ? await verifyPin(pin, expected) : { ok: true, upgrade: false };
+    if (check.ok) {
       appLocked = false;
       failedPinAttempts = 0;
+      pinLockouts = 0;
       pinLockoutUntil = 0;
+      if (check.upgrade && state.preferences) {
+        // Hashes from before 0.7.0 were unsalted SHA-256: store the PBKDF2 form now (S-07).
+        state.preferences = { ...state.preferences, lockPinHash: await hashPin(pin) };
+        void persist();
+      }
       lastActivityAt = Date.now();
       input.value = "";
       err.textContent = "";
@@ -1881,9 +1903,12 @@ async function open(session: Session) {
     }
     failedPinAttempts++;
     if (failedPinAttempts >= 5) {
-      pinLockoutUntil = Date.now() + 3000;
+      // Each further round of five wrong PINs doubles the wait, up to five minutes.
+      const seconds = Math.min(300, 3 * 2 ** pinLockouts);
+      pinLockouts++;
+      pinLockoutUntil = Date.now() + seconds * 1000;
       failedPinAttempts = 0;
-      err.textContent = t("settings.pinLockedOut");
+      err.textContent = t("settings.pinLockedOut", { seconds });
     } else {
       err.textContent = t("settings.pinWrong");
     }
@@ -3390,6 +3415,7 @@ async function select(room: string, accountId?: string) {
   const visibility = state.preferences?.readOnOpen;
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
     const target = visibility === "private" ? selected?.privateReadTarget : selected?.readTarget;
+    if (target) lastVisibleReceipt = `${room}\n${target}\n${visibility}`;
     if (target) void owner.markRead(room, target, visibility).catch(() => {
       if (state.selected === room) status(t("chat.readReceiptFailed"), "error");
     });
@@ -3621,12 +3647,15 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
       label: t("chat.forward"),
       run: () => openForwardMessagesDialog(room, [message]),
     });
+    // For a bot, "Copy" takes the text as shown and "Copy source" the Markdown it sent (F-08).
+    const botMessage = Boolean(state.bots?.[message.sender]);
     items.push({
       label: t("common.copy"),
-      run: () => void platform.copy(message.body).then(() => status(t("timeline.messageCopied"), "success"))
+      run: () => void platform.copy(botMessage && message.html ? htmlToPlainText(message.html) : message.body)
+        .then(() => status(t("timeline.messageCopied"), "success"))
         .catch(() => status(t("chat.copyFailed"), "error")),
     });
-    if (state.bots?.[message.sender]) {
+    if (botMessage) {
       items.push({
         label: t("bots.copySource"),
         run: () => void platform.copy(message.body).then(() => status(t("timeline.messageCopied"), "success"))
@@ -3914,6 +3943,36 @@ function render() {
   smartCompose?.messagesChanged();
   updateNotifications(fresh);
   updateControls();
+  scheduleVisibleReceipt();
+}
+
+// F-38: messages that arrive while the chat is open, in front and scrolled to the end are read.
+let visibleReceiptTimer: number | undefined;
+let lastVisibleReceipt = "";
+function scheduleVisibleReceipt() {
+  if (visibleReceiptTimer !== undefined) return;
+  visibleReceiptTimer = window.setTimeout(() => {
+    visibleReceiptTimer = undefined;
+    sendVisibleReceipt();
+  }, 800);
+}
+function sendVisibleReceipt() {
+  const room = selected;
+  const visibility = state?.preferences?.readOnOpen;
+  if (!room || room.invited || appLocked || view === "ai" || document.hidden || !document.hasFocus()) return;
+  if (visibility !== "public" && visibility !== "private") return;
+  const target = visibility === "private" ? room.privateReadTarget : room.readTarget;
+  if (!target) return;
+  const scroller = document.getElementById("timeline");
+  if (!scroller || scroller.hidden || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160) return;
+  const key = `${room.id}\n${target}\n${visibility}`;
+  if (key === lastVisibleReceipt) return;
+  const owner = registry.connectorForRoom(room.id, room.accountId);
+  if (!owner.ready) return;
+  lastVisibleReceipt = key;
+  void owner.markRead(room.id, target, visibility).catch(() => {
+    if (lastVisibleReceipt === key) lastVisibleReceipt = "";
+  });
 }
 
 let lastAudioDevicesCallId = "";
@@ -4500,7 +4559,7 @@ function renderThreadPanel() {
 function focusThreadMessage(id: string): boolean {
   const node = element("thread-messages").querySelector<HTMLElement>(`article[data-event-id="${CSS.escape(id)}"]`);
   if (!node) return false;
-  node.scrollIntoView({ block: "center" });
+  scrollIntoNearest(node, { block: "center" });
   node.focus({ preventScroll: true });
   node.classList.add("search-flash");
   setTimeout(() => node.classList.remove("search-flash"), 1_500);
@@ -4732,8 +4791,22 @@ function mutedRoomIds(): string[] {
   return [...new Set([...(state.mutedRooms ?? []), ...roomList.filter((room) => room.pushMuted).map((room) => room.id)])];
 }
 
+const confirmOverlay = new ConfirmOverlay({
+  react: async (room, message, key) => {
+    const owner = registry.connectorForRoom(room.id, room.accountId);
+    if (room.unencrypted && !owner.isPlaintextUnlocked(room.id)) throw new ConfirmRequestError(t("confirmRequest.plaintextLocked"));
+    await owner.toggleReaction?.(room.id, message.id, key);
+  },
+  open: (room, message) => {
+    void select(room.id, room.accountId).then(() => jumpToMessage(message.id)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+  },
+});
+
 function updateNotifications(fresh: boolean) {
   applyNewRoomDefault(fresh);
+  // F-37: requests of every account, not only the one the sidebar filters to.
+  confirmOverlay.sync(pendingConfirmations(fresh ? registry.allConversations() : [], registry.readyAccounts(),
+    state.roomNotificationRules), appLocked || !fresh);
   notificationTracker.update(
     fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
@@ -5541,8 +5614,28 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   original.onclick = () => void showAttachment(room, message);
   dialog.onclose = () => { ocrJob.abort(); mediaRequest++; clear(); original.onclick = null; };
   if (!dialog.open) dialog.showModal();
+  const owner = selectedRoomOwner(room);
+  const canStream = kind === "original" && typeof owner.saveAttachment === "function" && typeof platform.saveMedia === "function";
+  const offerStreamSave = () => {
+    // E-02: too large for the window; saved straight to disk in the main process.
+    status.textContent = t("panels.attachmentLargeSave");
+    download.hidden = false;
+    download.onclick = async () => {
+      status.textContent = t("panels.attachmentSaving");
+      try {
+        const saved = await owner.saveAttachment!(room, message.id, attachment.name);
+        if (request === mediaRequest) status.textContent = saved ? t("panels.attachmentSaved") : t("panels.attachmentLargeSave");
+      } catch (error) {
+        if (request !== mediaRequest) return;
+        status.textContent = error instanceof AttachmentAccessError ? t("panels.attachmentMissingKeys")
+          : error instanceof Error && error.message ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/u, "") : t("panels.attachmentSaveFailed");
+      }
+    };
+  };
+  // The size comes from the sender; a missing or wrong one falls back below when the download hits the limit.
+  if (canStream && (attachment.size ?? 0) > attachmentLimit) return offerStreamSave();
   try {
-    const bytes = await selectedRoomOwner(room).download(room, message.id, kind);
+    const bytes = await owner.download(room, message.id, kind);
     if (!dialog.open || request !== mediaRequest) return;
     if (kind === "original") {
       download.onclick = () => void platform.download(attachment.name, bytes).catch(() => {
@@ -5623,6 +5716,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     status.textContent = "";
   } catch (error) {
     if (!dialog.open || request !== mediaRequest) return;
+    if (canStream && error instanceof Error && error.message.includes(t("desktop.attachmentExceeds25Mib"))) return offerStreamSave();
     status.textContent = error instanceof AttachmentAccessError
       ? error.reason === "keys" ? t("panels.attachmentMissingKeys") : t("panels.attachmentDecryptFailed")
       : kind === "preview" ? t("panels.attachmentPreviewLoadFailed") : t("panels.attachmentDownloadFailed");
@@ -5720,12 +5814,14 @@ function clearTranscription() {
 }
 
 async function forgetSession() {
+  endSessionScope();
   clearTranscription();
   resetVoiceRecorder();
   llmUi?.reset();
   appLocked = false;
   failedPinAttempts = 0;
   pinLockoutUntil = 0;
+  pinLockouts = 0;
   setWorkspaceInert(false);
   if (outboxTimerId !== undefined) {
     clearInterval(outboxTimerId);
@@ -5742,7 +5838,11 @@ const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
 if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
 window.addEventListener("blur", () => document.documentElement.toggleAttribute("data-window-blurred", true));
-window.addEventListener("focus", () => document.documentElement.toggleAttribute("data-window-blurred", false));
+window.addEventListener("focus", () => {
+  document.documentElement.toggleAttribute("data-window-blurred", false);
+  if (registry) scheduleVisibleReceipt();
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && registry) scheduleVisibleReceipt(); });
 // WebRTC hardware encoder probe is triggered lazily on first call instead of at startup.
 if (!platform) {
   app.innerHTML = `<section class="login" role="alert"><h1>KoalaChat</h1>

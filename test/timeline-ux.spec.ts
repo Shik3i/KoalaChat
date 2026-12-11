@@ -230,6 +230,17 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
     await expect(page.locator("#settings-status")).toHaveText("Profil aktualisiert.");
     expect(currentDisplayName).toBe("Koala Tester Neu");
     await page.locator("#settings-close").click();
+
+    // F-36: the window itself never scrolls, also when the wheel runs past the end of the history
+    // and when a message is brought into view.
+    const timeline = page.locator("#timeline");
+    await timeline.hover();
+    for (let turn = 0; turn < 6; turn++) await page.mouse.wheel(0, 4000);
+    await page.evaluate(() => document.querySelector("#timeline article")?.scrollIntoView({ block: "end" }));
+    expect(await page.evaluate(() => ({
+      top: document.scrollingElement!.scrollTop,
+      overflow: document.scrollingElement!.scrollHeight - document.scrollingElement!.clientHeight,
+    }))).toEqual({ top: 0, overflow: 0 });
   } finally {
     await desktop.close();
     await new Promise<void>((done) => server.close(() => done()));

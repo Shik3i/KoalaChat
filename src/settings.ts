@@ -1,3 +1,4 @@
+import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
@@ -43,10 +44,38 @@ export const defaultAppearance: Appearance = {
 
 const keys = Object.keys(choices) as Choice[];
 
+const pinIterations = 210_000;
+const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+async function derivePin(pin: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
+}
+
+/** PBKDF2-SHA-256 with a random salt (S-07), stored as `pbkdf2$iterations$salt$hash`. */
 export async function hashPin(pin: string): Promise<string> {
-  const bytes = new TextEncoder().encode("koala-lock:" + pin);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const saltText = btoa(String.fromCharCode(...salt));
+  return `pbkdf2$${pinIterations}$${saltText}$${await derivePin(pin, salt, pinIterations)}`;
+}
+
+/** True when the PIN matches; `upgrade` is set for a hash from before 0.7.0 that should be stored anew. */
+export async function verifyPin(pin: string, stored: string): Promise<{ ok: boolean; upgrade: boolean }> {
+  const parts = /^pbkdf2\$(\d{5,7})\$([A-Za-z0-9+/=]{16,64})\$([0-9a-f]{64})$/u.exec(stored);
+  let actual: string;
+  if (parts) {
+    const salt = Uint8Array.from(atob(parts[2]), (char) => char.charCodeAt(0));
+    actual = await derivePin(pin, salt, Number(parts[1]));
+  } else {
+    actual = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("koala-lock:" + pin)));
+  }
+  const expected = parts ? parts[3] : stored;
+  let difference = actual.length ^ expected.length;
+  for (let index = 0; index < Math.min(actual.length, expected.length); index++) {
+    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
+  }
+  const ok = difference === 0;
+  return { ok, upgrade: ok && !parts };
 }
 
 export function parseAppearance(value: unknown): Appearance | undefined {
@@ -531,6 +560,7 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> <span data-i18n="settings.allowUnverified">${t("settings.allowUnverified")}</span></label>
         </div>
         <h3 data-i18n="settings.appLockTitle">${t("settings.appLockTitle")}</h3>
+        <p class="setting-hint" data-i18n="settings.appLockPrivacyHint">${t("settings.appLockPrivacyHint")}</p>
         <div class="settings-card">
           <div class="dialog-form">
             <div class="settings-actions">
@@ -1028,7 +1058,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const page = settingsGroupOf(target);
     for (const button of navigation) button.setAttribute("aria-current", String(button.dataset.settingsPage === page));
     for (const name of settingsSections) $(`#settings-${name}`).hidden = !sectionsOf(page).includes(name);
-    if (target !== page) $(`#settings-${target}`).scrollIntoView({ block: "start" });
+    if (target !== page) scrollIntoNearest($(`#settings-${target}`), { block: "start" });
     else $("#settings-pages").scrollTop = 0;
     if (page === "security") {
       showDevices();

@@ -20,6 +20,7 @@ import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
   type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
+import { parseConfirmRequest } from "./confirm-requests";
 import { MatrixCallManager } from "./calls";
 import {
   aggregateChecklist, buildChecklistContent, buildChecklistToggleContent, buildScratchpadContent,
@@ -205,8 +206,18 @@ export class MatrixConnector implements ChatProvider {
   private readonly changedIdentities = new Set<string>();
   private readonly loadingMembers = new Set<string>();
   private readonly contextEvents = new Map<string, Map<string, MatrixEvent>>();
-  private readonly threadExtra = new Map<string, Map<string, MatrixEvent>>();
+  /** Thread history loaded on demand: room → thread root → events (P-06: no scan over all rooms). */
+  private readonly threadExtra = new Map<string, Map<string, Map<string, MatrixEvent>>>();
+  /**
+   * Member lists per room, kept across snapshots (P-05): a new message or receipt no longer maps and
+   * sorts every member again; only membership, display name and power level changes rebuild them.
+   */
+  private readonly memberLists = new Map<string, { members: RoomMemberInfo[]; banned: BannedMemberInfo[] }>();
+  /** Who is typing per room, maintained by typing events instead of scanning all members. */
+  private readonly typingByRoom = new Map<string, string[]>();
   private serverUploadLimit = attachmentLimit;
+  /** `m.upload.size` as announced, without the client cap; 0 when unknown. Bounds saving (E-02). */
+  private serverUploadSize = 0;
   private readonly calls: MatrixCallManager;
   private constructor(private readonly client: MatrixClient, private readonly session: Session,
     private readonly unlockedPlaintextRooms: Set<string>,
@@ -215,7 +226,17 @@ export class MatrixConnector implements ChatProvider {
     private readonly recoveryKeys = new Map<string, Uint8Array<ArrayBuffer>>(),
     private readonly cryptoDatabasePrefix?: string) {
     this.calls = new MatrixCallManager(client, session.userId, onUpdate,
-      platform?.rtcToken ? (request) => platform.rtcToken!(session.userId, request) : undefined,
+      platform?.rtcToken ? async (request) => {
+        const token = await platform.rtcToken!(session.userId, request).catch((error: unknown) => {
+          throw String(error).includes("RTC_FOREIGN_DECLINED") ? new Error(t("calls.foreignDeclined")) : error;
+        });
+        let released = false;
+        return { ...token, release: () => {
+          if (released) return;
+          released = true;
+          void platform.rtcRelease?.(token.url).catch(() => {});
+        } };
+      } : undefined,
       platform?.rtcWellKnown ? () => platform.rtcWellKnown!(session.userId) : undefined);
   }
 
@@ -283,7 +304,18 @@ export class MatrixConnector implements ChatProvider {
     client.on(ClientEvent.Sync, (state) => {
       const wasSynced = connector.synced;
       connector.synced = state === SyncState.Prepared || state === SyncState.Syncing;
-      if (wasSynced !== connector.synced) connector.roomSnapshots.clear();
+      if (wasSynced !== connector.synced) {
+        connector.roomSnapshots.clear();
+        connector.memberLists.clear();
+        // Typing notices are not repeated after a gap; rebuild from the SDK's member state.
+        connector.typingByRoom.clear();
+        for (const room of client.getRooms()) {
+          if (room.getMyMembership() !== "join") continue;
+          const names = room.getMembers().filter((member) => member.typing && member.userId !== connector.account)
+            .map((member) => member.name || member.userId);
+          if (names.length) connector.typingByRoom.set(room.roomId, names);
+        }
+      }
       if (state === SyncState.Prepared) {
         connector.initialSyncMs ??= Math.round(performance.now() - connector.openedAt);
         if (!dirtyMarked) {
@@ -301,18 +333,23 @@ export class MatrixConnector implements ChatProvider {
     };
     const updateVolatileRoomMeta = (room?: Room, kind?: "typing" | "unread") => {
       if (!room) { update(); return; }
+      if (kind === "typing") {
+        const names = room.getMyMembership() === "join" ? room.getMembers()
+          .filter((member) => member.typing && member.userId !== connector.account)
+          .map((member) => member.name || member.userId) : [];
+        if (names.length) connector.typingByRoom.set(room.roomId, names);
+        else connector.typingByRoom.delete(room.roomId);
+      }
       const cached = connector.roomSnapshots.get(room.roomId);
       if (!cached) { update(); return; }
       if (kind === "typing") {
-        const typingNames = room.getMyMembership() === "join"
-          ? room.getMembers().filter((member) => member.typing && member.userId !== connector.account).map((member) => member.name || member.userId)
-          : [];
-        connector.roomSnapshots.set(room.roomId, { ...cached, typingNames });
+        const typingNames = connector.typingByRoom.get(room.roomId) ?? [];
+        connector.roomSnapshots.set(room.roomId, { ...cached, typingNames: typingNames.length ? typingNames : undefined });
         update();
         return;
       }
       if (kind === "unread") {
-        const unread = room.getUnreadNotificationCount();
+        const unread = connector.unreadMessages(room);
         if (cached.unread !== unread) {
           connector.roomSnapshots.set(room.roomId, { ...cached, unread });
           update();
@@ -344,14 +381,24 @@ export class MatrixConnector implements ChatProvider {
     client.on(RoomEvent.RedactionCancelled, eventChanged);
     client.on(RoomEvent.Receipt, eventChanged);
     client.on(RoomEvent.LocalEchoUpdated, eventChanged);
-    client.on(RoomEvent.MyMembership, roomChanged);
-    client.on(RoomMemberEvent.Name, (event) => event && eventChanged(event));
+    client.on(RoomEvent.MyMembership, (room) => {
+      connector.memberLists.delete(room.roomId);
+      roomChanged(room);
+    });
+    client.on(RoomMemberEvent.Name, (event, member) => {
+      connector.memberLists.delete(member.roomId);
+      if (event) eventChanged(event);
+    });
     client.on(RoomMemberEvent.Typing, (_event, member) => updateVolatileRoomMeta(client.getRoom(member.roomId) ?? undefined, "typing"));
     client.on(RoomStateEvent.Members, (_event, state) => {
+      connector.memberLists.delete(state.roomId);
       connector.roomSnapshots.delete(state.roomId);
       update();
     });
     client.on(RoomStateEvent.Events, (event, state) => {
+      if (event.getType() === EventType.RoomPowerLevels || event.getType() === EventType.RoomMember) {
+        connector.memberLists.delete(state.roomId);
+      }
       connector.roomSnapshots.delete(state.roomId);
       connector.calls.handleEvent(event, client.getRoom(state.roomId) ?? undefined);
       update();
@@ -376,6 +423,8 @@ export class MatrixConnector implements ChatProvider {
     this.roomSnapshots.clear();
     this.contextEvents.clear();
     this.threadExtra.clear();
+    this.memberLists.clear();
+    this.typingByRoom.clear();
     this.recentDirectRooms.clear();
     this.changedIdentities.clear();
     this.loadingMembers.clear();
@@ -1025,6 +1074,8 @@ export class MatrixConnector implements ChatProvider {
             edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
             ...(notify === false ? { notify } : {}), ...(highlight ? { highlight } : {}),
           };
+          const confirm = evType === EventType.RoomMessage ? parseConfirmRequest(content) : undefined;
+          if (confirm) message.confirm = confirm;
           if (content.format === "org.matrix.custom.html" && typeof content.formatted_body === "string") {
             message.html = content.formatted_body;
           }
@@ -1082,8 +1133,7 @@ export class MatrixConnector implements ChatProvider {
           const root = this.threadRootOf(event);
           if (id && root && root !== id) threadEvents.set(id, event);
         }
-        for (const [key, bucket] of this.threadExtra) {
-          if (!key.startsWith(`${room.roomId}:`)) continue;
+        for (const bucket of this.threadExtra.get(room.roomId)?.values() ?? []) {
           for (const [id, event] of bucket) if (!threadEvents.has(id)) threadEvents.set(id, event);
         }
         const threadReplies = [...threadEvents.values()].flatMap((event): Message[] => {
@@ -1102,9 +1152,7 @@ export class MatrixConnector implements ChatProvider {
         const directMembership = directUser ? room.getMember(directUser)?.membership : undefined;
         const encryption = room.currentState.getStateEvents(EventType.RoomEncryption, "");
         // Lazy-loaded members are fetched on demand when a room is opened (ensureRoomMembers).
-        const typingNames = joined ? room.getMembers()
-          .filter((member) => member.typing && member.userId !== this.account)
-          .map((member) => member.name || member.userId) : [];
+        const typingNames = joined ? this.typingByRoom.get(room.roomId) ?? [] : [];
         const avatarUrl = (directUser ? room.getMember(directUser)?.getMxcAvatarUrl() : undefined) ||
           room.getMxcAvatarUrl() || undefined;
         const topicRaw = room.currentState.getStateEvents(EventType.RoomTopic, "")?.getContent().topic;
@@ -1125,22 +1173,28 @@ export class MatrixConnector implements ChatProvider {
           ? plContent.events["m.room.pinned_events"] : stateDefault;
         const joinRuleRaw = room.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent().join_rule;
         const historyVisRaw = room.currentState.getStateEvents(EventType.RoomHistoryVisibility, "")?.getContent().history_visibility;
-        const bannedMembers: BannedMemberInfo[] = joined ? room.getMembersWithMembership("ban").map((m) => ({
-          userId: m.userId,
-          displayName: m.name || m.userId,
-          reason: typeof m.events.member?.getContent().reason === "string" ? m.events.member.getContent().reason : undefined,
-        })) : [];
-        const members: RoomMemberInfo[] = joined ? room.getJoinedMembers().map((member) => {
-          const level = typeof userLevels[member.userId] === "number" ? userLevels[member.userId] : defaultLevel;
-          const role: RoomMemberInfo["role"] = level >= 100 ? "admin" : level >= 50 ? "mod" : "member";
-          return {
-            userId: member.userId,
-            displayName: member.name || member.userId,
-            avatarUrl: member.getMxcAvatarUrl() || undefined,
-            powerLevel: level,
-            role,
-          };
-        }).sort((a, b) => b.powerLevel - a.powerLevel || compareText(a.displayName, b.displayName)) : [];
+        let memberList = joined ? this.memberLists.get(room.roomId) : undefined;
+        if (!memberList) {
+          const bannedMembers: BannedMemberInfo[] = joined ? room.getMembersWithMembership("ban").map((m) => ({
+            userId: m.userId,
+            displayName: m.name || m.userId,
+            reason: typeof m.events.member?.getContent().reason === "string" ? m.events.member.getContent().reason : undefined,
+          })) : [];
+          const members: RoomMemberInfo[] = joined ? room.getJoinedMembers().map((member) => {
+            const level = typeof userLevels[member.userId] === "number" ? userLevels[member.userId] : defaultLevel;
+            const role: RoomMemberInfo["role"] = level >= 100 ? "admin" : level >= 50 ? "mod" : "member";
+            return {
+              userId: member.userId,
+              displayName: member.name || member.userId,
+              avatarUrl: member.getMxcAvatarUrl() || undefined,
+              powerLevel: level,
+              role,
+            };
+          }).sort((a, b) => b.powerLevel - a.powerLevel || compareText(a.displayName, b.displayName)) : [];
+          memberList = { members, banned: bannedMembers };
+          if (joined) this.memberLists.set(room.roomId, memberList);
+        }
+        const { members, banned: bannedMembers } = memberList;
         const inbox = joined ? collectInbox(liveEvents.flatMap((event) => {
           const id = event.getId();
           const type = event.getType();
@@ -1174,7 +1228,7 @@ export class MatrixConnector implements ChatProvider {
           directMembership: directMembership === "join" || directMembership === "invite" ? directMembership : undefined,
           favorite: Object.hasOwn(room.tags, favoriteTag),
           pushMuted: this.roomPushMuted(room.roomId) || undefined,
-          memberCount, updatedAt: room.getLastActiveTimestamp(), unread: room.getUnreadNotificationCount(),
+          memberCount, updatedAt: room.getLastActiveTimestamp(), unread: this.unreadMessages(room),
           markedUnread: room.getAccountData(EventType.MarkedUnread)?.getContent().unread === true,
           canLoadOlder: joined && this.ready && Boolean(timeline.getPaginationToken(Direction.Backward)),
           readTarget: unreadForPublic ? latest : undefined,
@@ -1495,6 +1549,26 @@ export class MatrixConnector implements ChatProvider {
     return { complete, totalScanned };
   }
 
+  /**
+   * Messages from others after the own read position (F-38): what "unread" means in the room list,
+   * independent of push rules. Falls back to the server's notification count when the read position
+   * lies before the loaded part of the timeline.
+   */
+  unreadMessages(room: Room): number {
+    const fallback = room.getUnreadNotificationCount();
+    if (!this.ready || room.getMyMembership() !== "join") return fallback;
+    const events = room.getLiveTimeline().getEvents();
+    let count = 0;
+    for (let index = events.length - 1; index >= 0; index--) {
+      const event = events[index];
+      const id = event.getId();
+      if (event.getSender() === this.account || (id && room.hasUserReadEvent(this.account, id))) return count;
+      const root = this.threadRootOf(event);
+      if (this.canAcknowledge(event) && (!root || root === id)) count++;
+    }
+    return Math.max(count, fallback);
+  }
+
   private canAcknowledge(event: MatrixEvent): boolean {
     return Boolean(event.getSender() && event.getSender() !== this.account && this.canReplyTo(event));
   }
@@ -1766,10 +1840,10 @@ export class MatrixConnector implements ChatProvider {
     if (!event_id) throw new Error(t("errors.matrixRedactUnconfirmed"));
   }
 
-  async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
+  private encryptedSource(room: string, id: string, kind: "original" | "preview") {
     const conversation = this.client.getRoom(room);
-    const event = conversation?.findEventById(id) ?? [...this.threadExtra]
-      .find(([key, bucket]) => key.startsWith(`${room}:`) && bucket.has(id))?.[1].get(id);
+    const event = conversation?.findEventById(id) ?? [...this.threadExtra.get(room)?.values() ?? []]
+      .find((bucket) => bucket.has(id))?.get(id);
     if (!event?.isEncrypted()) throw new Error(t("errors.encryptedAttachmentUnavailable"));
     const related = conversation?.relations.getChildEventsForEvent(id, RelationType.Replace, EventType.RoomMessage)?.getRelations() ?? [];
     const replacement = latestReplacement(event, related);
@@ -1786,6 +1860,23 @@ export class MatrixConnector implements ChatProvider {
     if (!url || new URL(url).origin !== new URL(this.session.baseUrl).origin) {
       throw new Error(t("errors.invalidMediaAddress"));
     }
+    return { file: file as Record<string, unknown> & { url: string }, url };
+  }
+
+  async saveAttachment(room: string, id: string, name: string): Promise<boolean> {
+    if (!this.platform?.saveMedia) throw new Error(t("panels.attachmentDownloadFailed"));
+    const { file, url } = this.encryptedSource(room, id, "original");
+    const key = file.key as { k?: unknown } | undefined;
+    const hashes = file.hashes as { sha256?: unknown } | undefined;
+    if (typeof key?.k !== "string" || typeof file.iv !== "string" || typeof hashes?.sha256 !== "string") {
+      throw new AttachmentAccessError("keys");
+    }
+    return this.platform.saveMedia(url, this.session.userId, this.session.deviceId, name,
+      { key: key.k, iv: file.iv, sha256: hashes.sha256 }, this.serverUploadSize);
+  }
+
+  async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
+    const { file, url } = this.encryptedSource(room, id, kind);
     const bytes = this.platform?.downloadMedia
       ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId) : await this.fetchMedia(url);
     const { url: _url, ...metadata } = file;
@@ -2119,7 +2210,10 @@ export class MatrixConnector implements ChatProvider {
     try {
       const data = await this.client.http.authedRequest<{ "m.upload.size"?: unknown }>(Method.Get, "/_matrix/media/v3/config", undefined);
       const size = typeof data?.["m.upload.size"] === "number" ? data["m.upload.size"] : 0;
-      if (size > 0) this.serverUploadLimit = Math.min(attachmentLimit, size);
+      if (size > 0) {
+        this.serverUploadLimit = Math.min(attachmentLimit, size);
+        this.serverUploadSize = size;
+      }
     } catch {
       // Fall back to default client cap.
     }
@@ -2234,14 +2328,15 @@ export class MatrixConnector implements ChatProvider {
     const room = this.client.getRoom(roomId);
     if (!this.ready || !room) return;
     const res = await this.client.relations(roomId, threadRootId, RelationType.Thread, null, { limit: 50 });
-    const key = `${roomId}:${threadRootId}`;
-    const bucket = this.threadExtra.get(key) ?? new Map<string, MatrixEvent>();
+    const threads = this.threadExtra.get(roomId) ?? new Map<string, Map<string, MatrixEvent>>();
+    const bucket = threads.get(threadRootId) ?? new Map<string, MatrixEvent>();
     for (const event of res.originalEvent ? [res.originalEvent, ...res.events] : res.events) {
       await this.client.decryptEventIfNeeded(event).catch(() => {});
       const id = event.getId();
       if (id) bucket.set(id, event);
     }
-    this.threadExtra.set(key, bucket);
+    threads.set(threadRootId, bucket);
+    this.threadExtra.set(roomId, threads);
     this.roomSnapshots.delete(roomId);
     this.onUpdate();
   }

@@ -256,6 +256,8 @@
 :root[data-code-font="cascadia"] { --code-font: "Cascadia Code", "Cascadia Mono", Consolas, monospace; }
 :root[data-code-font="fira"] { --code-font: "Fira Code", Consolas, monospace; }
 :root[data-code-font="jetbrains"] { --code-font: "JetBrains Mono", Consolas, monospace; }
+/* The window itself never scrolls: only inner panes do (F-36). */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { margin: 0; background: var(--custom-page, var(--page)); color: var(--ink); }
 [hidden] { display: none !important; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -308,8 +310,8 @@ svg { width: 1.35rem; height: 1.35rem; flex: none; vertical-align: middle; }
 summary { list-style: none; }
 summary::-webkit-details-marker { display: none; }
 
-#app { min-height: 100vh; display: grid; }
-#app.has-sidebar { grid-template-columns: var(--sidebar-col) minmax(0, 1fr); height: 100vh; }
+#app { height: 100vh; height: 100dvh; display: grid; overflow-y: auto; overscroll-behavior: contain; }
+#app.has-sidebar { grid-template-columns: var(--sidebar-col) minmax(0, 1fr); overflow: hidden; }
 
 .sidebar {
   min-height: 0;
@@ -733,7 +735,7 @@ details[open] > .room-action-list {
 .security-banner-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .security-banner button { font-size: .8rem; font-weight: 600; background: var(--panel); }
 
-#timeline { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; padding: .8rem clamp(.8rem, 2.6vw, 2rem) var(--composer-clearance, 96px); display: flex; flex-direction: column; }
+#timeline { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; padding: .8rem clamp(.8rem, 2.6vw, 2rem) var(--composer-clearance, 96px); display: flex; flex-direction: column; }
 #timeline::before { content: ""; margin-top: auto; }
 .timeline-row, .timeline-spacer { flex: none; }
 .timeline-row { display: flow-root; }
@@ -1796,6 +1798,13 @@ article.keyword-match {
 .confirm-dialog-text h2 { margin: .1rem 0 .3rem; font-size: 1.05rem; letter-spacing: -.01em; }
 .confirm-dialog-text p { margin: 0; color: var(--muted); line-height: 1.45; white-space: pre-line; }
 .confirm-dialog-actions { grid-column: 1 / -1; display: flex; justify-content: end; gap: var(--space-2); margin-top: .85rem; }
+.confirm-request { width: min(32rem, 94vw); grid-template-columns: 1fr; border-top: 3px solid var(--accent); }
+.confirm-request .confirm-dialog-text p#confirm-request-text { color: var(--text); max-height: 40vh; overflow: auto; }
+.confirm-request .confirm-request-room, .confirm-request .confirm-request-queue { font-size: .82rem; }
+.confirm-request .confirm-request-error { color: var(--danger); }
+.confirm-request .confirm-request-error:empty, .confirm-request .confirm-request-queue:empty { display: none; }
+.confirm-request .confirm-dialog-actions { flex-wrap: wrap; }
+.confirm-request [data-request-open] { margin-inline-end: auto; }
 .danger-solid { background: var(--danger); border-color: var(--danger); color: light-dark(#fff, #2b0812); font-weight: 600; }
 .danger-solid:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
 
@@ -3102,3 +3111,25 @@ article.keyword-match {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* F-08: formulas (MathML from Temml) */
+.message-body .maths-inline math { font-size: 1.08em; }
+.message-body .maths-display { display: block; margin: .35rem 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.message-body .maths-display math { display: block math; font-size: 1.15em; }
+
+/* F-08: consecutive messages of one bot run read as one block, not a chain of bubbles */
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message:not(.bot-status):is(.grouped, :not(.group-end)) {
+  width: min(88%, var(--reading));
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message:not(.bot-status):not(.group-end) {
+  margin-bottom: 0;
+  border-bottom-color: transparent;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) {
+  border-top: 1px dashed color-mix(in srgb, var(--line) 70%, transparent);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) .message-meta :is(strong, .bot-badge, .bot-run) { display: none; }

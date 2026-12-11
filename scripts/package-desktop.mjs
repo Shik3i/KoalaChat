@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { flipFuses, FuseState, FuseV1Options, FuseVersion, getCurrentFuseWire } from "@electron/fuses";
 import { buildMacBundle } from "./macos-bundle.mjs";
 import { buildSetup } from "./windows-setup.mjs";
 
@@ -70,6 +71,8 @@ cpSync(resolve(root, "release/update-public.pem"), join(appDir, "update-public.p
 if (extensionPublicKey) {
   writeFileSync(join(appDir, "extensions", "catalog-public.pem"), extensionPublicKey.export({ type: "spki", format: "pem" }));
 }
+// Release builds ignore lab and test environment switches (desktop/release-env.cts).
+if (production) writeFileSync(join(appDir, "release-build"), "");
 
 const lsOutput = execFileSync(npmCmd, ["ls", "--omit=dev", "--parseable", "--all"], {
   cwd: root,
@@ -88,6 +91,27 @@ for (const pkgPath of prodPackages) {
   cpSync(pkgPath, target, { recursive: true, filter: (source) => !/[\/]\.bin$/u.test(source) });
 }
 
+// S-04: release binaries cannot run as plain Node, take NODE_OPTIONS or open an inspector.
+// Development and smoke-test packages keep them, Playwright drives the app through the inspector.
+// Set before the binary is renamed and (on macOS) signed, so the signature covers the fuses.
+const electronBinary = mac ? join(bundle, "Contents", "MacOS", "Electron")
+  : join(releaseDir, process.platform === "win32" ? "electron.exe" : "electron");
+if (production) {
+  const fuses = {
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.EnableCookieEncryption]: true,
+    [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+  };
+  await flipFuses(electronBinary, { version: FuseVersion.V1, ...fuses });
+  // Read the wire back: a release must not ship with a fuse silently left as it was.
+  const wire = await getCurrentFuseWire(electronBinary);
+  for (const [option, enabled] of Object.entries(fuses)) {
+    if (wire[option] !== (enabled ? FuseState.ENABLE : FuseState.DISABLE)) throw new Error(`Electron fuse ${option} was not set`);
+  }
+  console.log("Electron fuses set for the release build.");
+}
 const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
 const appIcon = readFileSync(join(appDir, "dist", "brand", "icon.png"));
 const iconFile = join(releaseDir, "KoalaChat.ico");

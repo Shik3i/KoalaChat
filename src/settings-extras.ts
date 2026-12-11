@@ -11,6 +11,7 @@ import { defaultPreferences, parseRtcService, type Preferences } from "./prefere
 import type { CallServer } from "./rtc-override";
 import type { Appearance } from "./settings";
 import { playSound, soundEvents, soundIds, type SoundEvent, type SoundId } from "./sounds";
+import { scrollIntoNearest } from "./scroll";
 
 export type RoomSetting = {
   key: string;
@@ -281,6 +282,8 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
           muted ? "current" : "0", (next) => next === "current" ? {} : { mutedUntil: Number(next) ? Date.now() + Number(next) * 3_600_000 : undefined }),
         choose("extras.roomSound", [["", "person.soundDefault"], ...soundIds.map((id) => [id, `extras.sound.${id}`] as [string, string])],
           room.rule?.messageSound ?? "", (next) => ({ messageSound: (next || undefined) as RoomNotificationRule["messageSound"] })),
+        choose("extras.roomConfirm", [["modal", "extras.roomConfirmModal"], ["inline", "extras.roomConfirmInline"]],
+          room.rule?.confirm ?? "modal", (next) => ({ confirm: next === "inline" ? "inline" : undefined })),
         check("silent", "extras.roomSilent"), check("allowMentions", "extras.roomAllowMentions"));
       return item;
     }));
@@ -365,7 +368,7 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
           open(section.id.replace(/^settings-/u, ""));
           for (let node = target.parentElement; node; node = node.parentElement) if (node instanceof HTMLDetailsElement) node.open = true;
           const row = target.closest<HTMLElement>("label, fieldset, details") ?? target;
-          row.scrollIntoView({ block: "center" });
+          scrollIntoNearest(row, { block: "center" });
           row.classList.remove("search-flash");
           void row.offsetWidth;
           row.classList.add("search-flash");

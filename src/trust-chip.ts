@@ -24,6 +24,8 @@ export type TrustInput = {
 };
 
 export type TrustChipDeps = {
+  /** Ends the document-wide listener when the workspace session ends. */
+  signal?: AbortSignal;
   connector: () => MatrixConnector;
   currentDevice: () => string;
   startVerification: (deviceId: string) => void;
@@ -282,7 +284,7 @@ export function createTrustChip(deps: TrustChipDeps) {
   });
   document.addEventListener("pointerdown", (event) => {
     if (!popover.hidden && event.target instanceof Node && !popover.contains(event.target) && !chip.contains(event.target)) close();
-  });
+  }, { signal: deps.signal });
 
   return {
     update(next: TrustInput) {

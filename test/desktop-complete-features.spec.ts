@@ -537,6 +537,12 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
       });
     }, mapTile.toString("base64"));
 
+    // Opening a chat reads it by default (F-38); the inbox steps below need the mention to stay unread.
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="security"]').click();
+    await page.locator("#pref-read-on-open").selectOption("manual");
+    await page.locator("#settings-close").click();
+
     await page.locator(`#rooms [data-room-id="${roomId}"]`).click();
     await page.locator("#unlock-plaintext").click();
 

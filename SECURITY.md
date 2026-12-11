@@ -6,6 +6,10 @@
 - Raumschlüssel gehen standardmäßig nur an Geräte, die vom eigenen Konto signiert sind. Die Freigabe für unverifizierte Geräte ist eine bewusste Einstellung mit dauerhafter Warnung.
 - Der Desktop schützt lokale Profilzustände mit Electron `safeStorage`. Der experimentelle Web-Pfad verwendet einen nicht exportierbaren AES-GCM-Schlüssel in IndexedDB. Android Keystore ist für eine spätere Android-Auslieferung vorgesehen.
 - Update-Manifeste benötigen eine Ed25519-Signatur, eine HTTPS-URL, eine SHA-512-Prüfsumme und eine höhere Version als die installierte.
+- OAuth-/MAS-Endpunkte, Matrix-RTC-Token-Dienste und SFUs werden per DNS geprüft, auf die geprüfte öffentliche Adresse festgelegt und ohne Weiterleitung abgefragt. Lokale Adressen nur, wenn der Homeserver selbst lokal ist. Vor einem Anruf über einen Call-Server außerhalb der eigenen Homeserver-Domain fragt KoalaChat nach, bevor ein OpenID-Token das Gerät verlässt.
+- Release-Pakete setzen Electron-Fuses (kein `RunAsNode`, keine `NODE_OPTIONS`, kein `--inspect`) und ignorieren Labor- und Test-Umgebungsvariablen.
+- Die Sichtschutz-PIN ist mit PBKDF2-SHA-256 und Salz gespeichert und hat eine wachsende Wartezeit. Sie verdeckt die Oberfläche, verschlüsselt das Profil aber nicht; dafür gibt es den Profilschutz.
+- Große Anhänge werden im Hauptprozess gestreamt entschlüsselt und erst nach bestandener SHA-256-Prüfung unter ihrem Namen abgelegt.
 - Diagnoseberichte enthalten keine Matrix-IDs, Tokens, Server-URLs oder Nachrichteninhalte.
 
 ## Schwachstellen melden

@@ -5,6 +5,8 @@ import { readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
+import "./release-env.cjs";
+import { idleSignal, maxSavedAttachment, parseEncryptedFile, saveDecrypted } from "./media-save.cjs";
 import { createBadgePng } from "./icon.cjs";
 import { screenAccessDenied, setupMacShell } from "./mac.cjs";
 import { setupTestBackground, testBackground } from "./test-background.cjs";
@@ -15,7 +17,7 @@ import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import {
   fetchLlmModels,
-  normalizeLlmBaseUrl,
+  secureLlmBaseUrl,
   embedLlmTexts,
   normalizeLlmAlias,
   normalizeLlmKind,
@@ -30,8 +32,9 @@ import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
 import { setupAppUpdate } from "./app-update-host.cjs";
 import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
-import { checkRtcService, fetchSfuToken, sfuOrigins, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
+import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
+import { isLabHomeserver } from "./net-guard.cjs";
 import {
   accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
   registerClient, revokeTokens, type ClientStore, type OAuthSessionInfo,
@@ -409,8 +412,10 @@ async function open() {
   }
   let active: { origin: string; keys: ReturnType<typeof profileKeys>; session: Session } | undefined;
   let extraSessions: Session[] = [];
-  // SFU origins returned by a MatrixRTC token exchange in this session (see rtc:token).
-  const rtcOrigins = new Set<string>();
+  // SFU origins returned by a MatrixRTC token exchange, counted per running call (see rtc:token, rtc:release).
+  const rtcOrigins = new Map<string, number>();
+  // Call servers outside the own homeserver that the user agreed to in this run (S-03).
+  const approvedCallHosts = new Set<string>();
   let llmProfiles: StoredLlmProfile[] = [];
   const llmStreams = new Map<string, AbortController>();
   const visibleNotifications = new Set<Notification>();
@@ -749,7 +754,7 @@ async function open() {
             }
             if (process.env.KOALA_TEST_BROWSER_LOGIN_FILE && process.env.KOALA_LAB_PROFILE) {
               writeFileSync(process.env.KOALA_TEST_BROWSER_LOGIN_FILE, target);
-            } else if (process.env.KOALA_TEST_SSO_AUTO === "1") {
+            } else if (process.env.KOALA_TEST_SSO_AUTO === "1" && process.env.KOALA_LAB_PROFILE) {
               void fetch(target, { redirect: "follow" }).catch(rejectParams);
             } else {
               await shell.openExternal(target);
@@ -845,7 +850,7 @@ async function open() {
   });
   ipcMain.handle("rtc:check", (event, service: unknown) => {
     validateSender(event);
-    return checkRtcService(service);
+    return checkRtcService(service, isLabHomeserver(active?.session.baseUrl));
   });
   // Homeservers without a transport of their own may announce one on the domain of the user ID.
   ipcMain.handle("rtc:well-known", async (event, userId: unknown) => {
@@ -854,7 +859,7 @@ async function open() {
     try {
       const response = await fetchPublicMedia(new URL(`https://${domain}/.well-known/matrix/client`), AbortSignal.timeout(8_000));
       const text = response.ok ? await response.text() : "";
-      return text && text.length <= 65_536 ? wellKnownTransports(JSON.parse(text)) : [];
+      return text && text.length <= 65_536 ? wellKnownTransports(JSON.parse(text), isLabHomeserver(ownSession(userId).baseUrl)) : [];
     } catch {
       return [];
     }
@@ -866,12 +871,37 @@ async function open() {
     if (!request || typeof request !== "object") throw new Error("Invalid RTC request");
     const raw = request as Record<string, unknown>;
     const transport = raw.transport && typeof raw.transport === "object" ? raw.transport as Record<string, unknown> : {};
+    // S-03: a call membership of another room member can name any server; say so before joining.
+    // With MSC4195 (`url`) the homeserver itself fetches the token, so only the older direct
+    // service hands the OpenID token to a server outside it.
+    const host = new URL(transportHost({ livekit_service_url: transport.livekit_service_url, url: transport.url },
+      isLabHomeserver(session.baseUrl))).host;
+    if (typeof transport.url !== "string" && !ownCallHost("https://" + host, session) && !approvedCallHosts.has(host)) {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning", title: mt("desktop.foreignCallTitle"), message: mt("desktop.foreignCallMessage", { host }),
+        detail: mt("desktop.foreignCallDetail"), buttons: [mt("common.cancel"), mt("desktop.foreignCallJoin")],
+        defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (response !== 1) throw new Error("RTC_FOREIGN_DECLINED");
+      approvedCallHosts.add(host);
+    }
     const token = await fetchSfuToken(session, {
       roomId: raw.roomId as string, memberId: raw.memberId as string,
       transport: { livekit_service_url: transport.livekit_service_url, url: transport.url, server_name: transport.server_name },
     } satisfies RtcTokenRequest);
-    for (const origin of sfuOrigins(token.url)) rtcOrigins.add(origin);
+    for (const origin of sfuOrigins(token.url)) rtcOrigins.set(origin, (rtcOrigins.get(origin) ?? 0) + 1);
     return { url: token.url, jwt: token.jwt };
+  });
+  // A call that ended no longer needs its SFU: the renderer may not reach it afterwards (S-06).
+  ipcMain.handle("rtc:release", (event, url: unknown) => {
+    validateSender(event, true);
+    let origins: string[];
+    try { origins = sfuOrigins(sfuUrl(url, true)); } catch { return; }
+    for (const origin of origins) {
+      const count = (rtcOrigins.get(origin) ?? 0) - 1;
+      if (count > 0) rtcOrigins.set(origin, count);
+      else rtcOrigins.delete(origin);
+    }
   });
   ipcMain.handle("session:list-extra", (event) => {
     validateSender(event);
@@ -1043,10 +1073,13 @@ async function open() {
     if (!target.canceled && target.filePath) await writeFile(target.filePath, bytes);
   });
   const activeMediaReads = new Set<Promise<void>>();
-  ipcMain.handle("session:download-media", async (event, value: unknown, userId: unknown, deviceId: unknown) => {
-    validateSender(event);
+  /**
+   * Opens a media response of one of the signed-in accounts: own homeserver media paths only,
+   * at most three at once, redirects followed to the same server or a public host. The caller
+   * reads the body and must call `release`.
+   */
+  const openMedia = async (value: unknown, userId: unknown, deviceId: unknown, signal: AbortSignal) => {
     if (!active || typeof value !== "string" || value.length > 8192) throw new Error("Invalid media URL");
-    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(30_000)]);
     let current = new URL(value);
     const ownerSession = [active.session, ...extraSessions].find((item) =>
       item.userId === userId && item.deviceId === deviceId && new URL(item.baseUrl).origin === current.origin);
@@ -1063,6 +1096,7 @@ async function open() {
       if (signal.aborted) reject(signal.reason);
       else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
     });
+    abortWait.catch(() => {});
     while (activeMediaReads.size >= 3) {
       await Promise.race([...activeMediaReads, abortWait]);
       signal.throwIfAborted();
@@ -1070,6 +1104,10 @@ async function open() {
     let releaseSlot!: () => void;
     const slot = new Promise<void>((resolve) => { releaseSlot = resolve; });
     activeMediaReads.add(slot);
+    const release = () => {
+      activeMediaReads.delete(slot);
+      releaseSlot();
+    };
     try {
       let response: Response | undefined;
       for (let hop = 0; hop < 4; hop++) {
@@ -1090,22 +1128,37 @@ async function open() {
         break;
       }
       if (!response?.ok || !response.body) throw new Error(mt("desktop.downloadFailed"));
-      const limit = 25 * 1024 * 1024;
       const length = response.headers.get("content-length");
       const declared = length !== null && !response.headers.get("content-encoding") && /^\d+$/u.test(length)
         ? Number(length) : undefined;
+      return { body: response.body, declared, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  };
+  ipcMain.handle("session:download-media", async (event, value: unknown, userId: unknown, deviceId: unknown) => {
+    validateSender(event);
+    // E-02: a stalled transfer ends after 30 s without data, a slow but steady one is not cut off.
+    const idle = idleSignal(30_000);
+    const signal = AbortSignal.any([profileAbort.signal, idle.signal]);
+    const opened = await openMedia(value, userId, deviceId, signal).catch((error) => { idle.stop(); throw error; });
+    const { body, declared, release } = opened;
+    try {
+      const limit = 25 * 1024 * 1024;
       if (declared !== undefined && declared > limit) {
-        await response.body.cancel();
+        await body.cancel();
         throw new Error(mt("desktop.attachmentExceeds25Mib"));
       }
       const sized = declared === undefined ? undefined : new Uint8Array(declared);
       const chunks: Uint8Array[] = [];
-      const reader = response.body.getReader();
+      const reader = body.getReader();
       let total = 0;
       try {
         for (;;) {
           const { done, value: chunk } = await reader.read();
           if (done) break;
+          idle.touch();
           const start = total;
           total += chunk.byteLength;
           if (total > limit) throw new Error(mt("desktop.attachmentExceeds25Mib"));
@@ -1128,8 +1181,43 @@ async function open() {
         return bytes;
       } finally { await reader.cancel().catch(() => {}); }
     } finally {
-      activeMediaReads.delete(slot);
-      releaseSlot();
+      idle.stop();
+      release();
+    }
+  });
+  /**
+   * E-02: saves an encrypted attachment of any size up to the server's upload limit straight to a
+   * file. The save dialog comes first; the ciphertext is decrypted and hash-checked while streaming.
+   */
+  ipcMain.handle("session:save-media", async (event, value: unknown, userId: unknown, deviceId: unknown,
+    name: unknown, fileInfo: unknown, limit: unknown) => {
+    validateSender(event);
+    if (typeof name !== "string") throw new Error("Invalid download");
+    const file = parseEncryptedFile(fileInfo);
+    const maxBytes = typeof limit === "number" && Number.isFinite(limit) && limit > 0
+      ? Math.min(limit, maxSavedAttachment) : maxSavedAttachment;
+    const sanitized = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 180).replace(/^[. ]+|[. ]+$/g, "");
+    const filename = !sanitized || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized)
+      ? mt("desktop.downloadFallbackName") : sanitized;
+    const target = await dialog.showSaveDialog(window, { defaultPath: join(app.getPath("downloads"), filename) });
+    if (target.canceled || !target.filePath) return false;
+    const idle = idleSignal(60_000);
+    const signal = AbortSignal.any([profileAbort.signal, idle.signal]);
+    const opened = await openMedia(value, userId, deviceId, signal).catch((error) => { idle.stop(); throw error; });
+    const { body, declared, release } = opened;
+    try {
+      if (declared !== undefined && declared > maxBytes) {
+        await body.cancel();
+        throw new Error(mt("desktop.attachmentTooLargeForServer"));
+      }
+      await saveDecrypted(body, file, target.filePath, { signal, idle: idle.touch, limit: maxBytes });
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message === "ATTACHMENT_INTEGRITY") throw new Error(mt("desktop.attachmentIntegrity"));
+      throw error;
+    } finally {
+      idle.stop();
+      release();
     }
   });
   ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown) => {
@@ -1246,7 +1334,7 @@ async function open() {
     const id = typeof input.id === "string" && input.id.trim() ? input.id.trim().slice(0, 80) : randomUUID();
     const existing = llmProfiles.find((p) => p.id === id);
     const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : mt("ai.defaultProfileName");
-    const baseUrl = normalizeLlmBaseUrl(input.baseUrl);
+    const baseUrl = secureLlmBaseUrl(input.baseUrl);
     const apiKey = input.clearApiKey === true
       ? ""
       : typeof input.apiKey === "string" && input.apiKey.trim().length > 0

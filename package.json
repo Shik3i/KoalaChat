@@ -1,6 +1,6 @@
 {
   "name": "koalachat",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "main": "dist-main/main.cjs",
@@ -25,16 +25,18 @@
     "dompurify": "3.5.1",
     "highlight.js": "11.12.0",
     "jsqr": "1.4.0",
-    "livekit-client": "2.24.1",
+    "livekit-client": "2.26.3",
     "markdown-it": "15.0.3",
     "matrix-js-sdk": "45.2.0",
-    "qrcode": "1.5.4"
+    "qrcode": "1.5.4",
+    "temml": "0.14.1"
   },
   "devDependencies": {
+    "@electron/fuses": "2.1.3",
     "@playwright/test": "1.65.2",
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "@types/qrcode": "1.5.6",
-    "electron": "45.6.1",
+    "electron": "45.7.0",
     "pdfjs-dist": "6.5.438",
     "typescript": "7.0.2",
     "vite": "8.4.1"

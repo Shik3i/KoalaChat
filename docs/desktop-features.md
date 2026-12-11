@@ -87,3 +87,20 @@ Bei „Animationen reduzieren“ (System oder App) zeigt jeder Koala ein Standbi
 - **Anruf-Server:** *Einstellungen → Sprache & Video* zeigt den gefundenen LiveKit-Token-Dienst (Homeserver, sonst `.well-known`) und erlaubt einen eigenen Eintrag mit Prüfung. Nötig sind LiveKit **und** lk-jwt-service.
 - **Statistik:** Das Raummenü öffnet eine Auswertung der geladenen Nachrichten (Personen, Gesprächsanfänge, Medien, Links, Zeiten, Wörter, Emojis, Rekorde). Berechnung nur auf dem Gerät; „Ganzen Verlauf laden“ streamt `/messages` direkt in einen Web Worker (`src/room-stats-worker.ts`) mit konstantem Speicherverbrauch (`O(1)`), ohne 50.000-Nachrichten-Limit und ohne die Live-Timeline aufzublähen. Nicht entschlüsselbare Nachrichten und Anhänge in unverschlüsselten Räumen werden nicht nach Art gezählt.
 - **Updates:** Prüfung gegen `api.github.com`, siehe [Release](release.md).
+
+## Bestätigungsanfragen (F-37)
+
+Seit 0.7.0. Ein Bot oder Agent markiert eine gewöhnliche `m.room.message` als Frage, die ein Ja oder Nein braucht. Andere Clients zeigen weiter den Text in `body`.
+
+```json
+{
+  "msgtype": "m.text",
+  "body": "Deploy auf Produktion starten? (✅ bestätigen, ❌ abbrechen)",
+  "net.shik3i.koala.confirm": { "token": "deploy-4711", "prompt": "Deploy auf Produktion starten?", "confirm": "✅", "cancel": "❌" }
+}
+```
+
+- `token` (Pflicht, 1–128 Zeichen) ordnet die Antwort beim Absender zu. `prompt` (optional, bis 500 Zeichen) ist der Text im Overlay, sonst `body`. `confirm` und `cancel` sind die Reaktionsschlüssel, Standard ✅ und ❌.
+- KoalaChat zeigt die Frage als Overlay über jedem Chat, eine nach der anderen. Die Antwort ist eine Reaktion `m.annotation` mit dem gewählten Schlüssel auf genau diese Nachricht. Der Absender wertet also nur Reaktionen aus, egal von welchem Client.
+- Das Overlay schließt sich, sobald ein eigenes Gerät mit einem der beiden Schlüssel reagiert hat. „Später“ blendet die Frage für 10 Minuten aus. Fragen älter als 7 Tage, eigene Nachrichten, stummgeschaltete Räume und Räume mit „Bestätigungen nur im Chat“ erscheinen nicht als Overlay.
+- In unverschlüsselten Räumen im Lesemodus kann das Overlay nicht antworten und sagt das. Antworten verlangt dort die Klartext-Freigabe des Raums.

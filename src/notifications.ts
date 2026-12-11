@@ -22,6 +22,8 @@ export type RoomNotificationRule = {
   messageSound?: SoundId | "";
   /** Custom ringtone for incoming calls in this room. */
   callSound?: SoundId | "";
+  /** F-37: "inline" keeps confirmation requests in the chat instead of the overlay (default "modal"). */
+  confirm?: "modal" | "inline";
 };
 
 export function roomNotificationMode(globalMode: NotificationMode, rule?: RoomNotificationRule, now = Date.now()): NotificationMode {
@@ -77,7 +79,8 @@ export class NotificationTracker {
     const counts = (room: Conversation) => prefs.messageStyle !== "off" ||
       (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight));
     const unreadTotal = roomList.reduce((sum, room) => sum +
-      (muted.has(room.id) || (rules[room.id]?.mutedUntil ?? 0) > now.getTime() || !room.unread || !counts(room) ? 0 : room.unread), 0);
+      (muted.has(room.id) || room.pushMuted || rules[room.id]?.mode === "off" ||
+      (rules[room.id]?.mutedUntil ?? 0) > now.getTime() || !room.unread || !counts(room) ? 0 : room.unread), 0);
     if (unreadTotal !== this.lastBadge) {
       this.lastBadge = unreadTotal;
       void platform.setBadge?.(unreadTotal);

@@ -37,3 +37,28 @@ test("the largest supported audio file stays usable at the cache budget", async 
     expect(getCachedMediaUrl("limit")).toBe(url);
   } finally { clearMediaCache(); }
 });
+
+test("profile pictures have their own pool and a failed load is tried again later (P-04)", async () => {
+  clearMediaCache();
+  const realNow = Date.now;
+  try {
+    const picture = await loadCachedAudioUrl("img:!room:$1", async () => ({ bytes: Uint8Array.of(1), mime: "image/png" }));
+    for (let index = 0; index < 200; index++) {
+      await loadCachedAudioUrl(`avatar:@me:mxc://example.org/${index}`, async () => ({ bytes: Uint8Array.of(index & 255), mime: "image/png" }));
+    }
+    expect(getCachedMediaUrl("img:!room:$1")).toBe(picture);
+    expect(getCachedMediaUrl("avatar:@me:mxc://example.org/0")).toBeTruthy();
+
+    let calls = 0;
+    const flaky = async () => { calls++; if (calls === 1) throw new Error("offline"); return { bytes: Uint8Array.of(9), mime: "image/png" }; };
+    await expect(loadCachedAudioUrl("avatar:@me:mxc://example.org/flaky", flaky)).resolves.toBeUndefined();
+    await expect(loadCachedAudioUrl("avatar:@me:mxc://example.org/flaky", flaky)).resolves.toBeUndefined();
+    expect(calls).toBe(1);
+    Date.now = () => realNow() + 31_000;
+    await expect(loadCachedAudioUrl("avatar:@me:mxc://example.org/flaky", flaky)).resolves.toBeTruthy();
+    expect(calls).toBe(2);
+  } finally {
+    Date.now = realNow;
+    clearMediaCache();
+  }
+});

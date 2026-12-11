@@ -135,6 +135,23 @@ export class ProviderRegistry {
     return all.filter((room) => room.accountId === this.accountFilter);
   }
 
+  /** Rooms of every ready account, regardless of the sidebar's account filter. */
+  allConversations(): Conversation[] {
+    const all: Conversation[] = [];
+    for (const [userId, provider] of this.providers) {
+      if (!provider.ready) continue;
+      for (const room of provider.conversations()) {
+        let view = this.roomViews.get(room);
+        if (!view) {
+          view = { ...room, accountId: userId };
+          this.roomViews.set(room, view);
+        }
+        all.push(view);
+      }
+    }
+    return all;
+  }
+
   spaces(): SpaceInfo[] {
     const result: SpaceInfo[] = [];
     for (const provider of this.providers.values()) {

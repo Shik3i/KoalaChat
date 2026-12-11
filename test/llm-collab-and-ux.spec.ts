@@ -11,7 +11,7 @@ import { parseThinkBlocks } from "../src/llm";
 import { parsePreferences } from "../src/preferences";
 
 const require = createRequire(import.meta.url);
-const { fetchLlmModels, normalizeLlmBaseUrl } = require("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
+const { fetchLlmModels, normalizeLlmBaseUrl, secureLlmBaseUrl } = require("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
 
 test("LLM URL normalization, <think> parser, collab LWW reducers, command palette scoring, and customization preferences work reliably", () => {
   expect(normalizeLlmBaseUrl("https://api.example.org/v1/chat/completions/")).toBe("https://api.example.org/v1");
@@ -539,4 +539,12 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await new Promise<void>((r) => matrixServer.close(() => r()));
     await rm(profile, { force: true, recursive: true });
   }
+});
+
+test("AI endpoints use https unless they run on this computer or in the local network (S-05)", () => {
+  expect(secureLlmBaseUrl("https://api.example.org/v1/")).toBe("https://api.example.org/v1");
+  for (const local of ["http://localhost:11434/v1", "http://127.0.0.1:8080", "http://192.168.1.20:11434", "http://gpu.local:8000"]) {
+    expect(() => secureLlmBaseUrl(local)).not.toThrow();
+  }
+  for (const remote of ["http://api.example.org/v1", "http://203.0.113.4:8000"]) expect(() => secureLlmBaseUrl(remote)).toThrow();
 });

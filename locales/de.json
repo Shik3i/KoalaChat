@@ -648,7 +648,10 @@
     "threadReplies_other": "{count} Antworten",
     "threadsOpen": "Threads anzeigen",
     "threadsTitle": "Threads",
-    "threadUnread": "{count} neu"
+    "threadUnread": "{count} neu",
+    "attachmentLargeSave": "Dieser Anhang ist größer als 25 MiB und wird ohne Vorschau direkt gespeichert.",
+    "attachmentSaving": "Wird gespeichert und geprüft …",
+    "attachmentSaved": "Gespeichert und geprüft."
   },
   "ai": {
     "workspaceAria": "KI-Workspace",
@@ -727,6 +730,7 @@
     "tokPerSec": "{tokens} tok · {rate} tok/s",
     "requestFailed": "KI-Anfrage fehlgeschlagen.",
     "invalidResponseSize": "Antwort des KI-Endpunkts überschreitet das Größenlimit.",
+    "insecureRemoteUrl": "Unverschlüsseltes http ist nur für KI-Endpunkte auf diesem Rechner oder im lokalen Netz erlaubt. Verwende https.",
     "invalidUrl": "Ungültige KI-Endpunkt-URL",
     "streamLineLimit": "KI-Stream-Zeile überschreitet Sicherheitslimit.",
     "streamSizeLimit": "KI-Antwort überschreitet Größenlimit.",
@@ -1010,7 +1014,8 @@
     "policyTitle": "Geräte- und Raum-Richtlinien",
     "policyText": "Standardmäßig teilt KoalaChat Raumschlüssel nur mit verifizierten Geräten und blockiert das Senden in unverschlüsselten Räumen bis zur ausdrücklichen Freigabe pro Raum.",
     "allowUnverified": "Raumschlüssel auch an unverifizierte Geräte senden (reduzierte Sicherheit, zeigt große Warnung im Chat)",
-    "appLockTitle": "Lokale App-Sperre (PIN)",
+    "appLockTitle": "Sichtschutz-Sperre (PIN)",
+    "appLockPrivacyHint": "Verdeckt die Oberfläche, wenn du kurz weggehst. Nachrichten bleiben dabei im Speicher. Für echten Schutz auf diesem Gerät den privaten Tresor einrichten.",
     "pinPlaceholder": "Neue PIN (mind. 4 Zeichen)",
     "setPin": "PIN setzen",
     "clearPin": "PIN entfernen",
@@ -1028,7 +1033,7 @@
     "lockPinPlaceholder": "PIN eingeben",
     "unlock": "Entsperren",
     "pinTooManyAttempts": "Zu viele Fehlversuche. Bitte kurz warten.",
-    "pinLockedOut": "Falsche PIN · 3 Sek. Sperre.",
+    "pinLockedOut": "Falsche PIN · {seconds} Sek. Sperre.",
     "pinWrong": "Falsche PIN.",
     "diagnosticsHint": "Der Diagnosebericht enthält Versions- und Zählerangaben, Zustand der Erweiterungen, Namen der Audiogeräte und die letzten Warnungen ohne Nachrichteninhalte – keine Konten, Tokens, Server oder Nachrichten.",
     "copyDiagnostics": "Diagnosebericht kopieren",
@@ -1273,6 +1278,7 @@
     "mediaWaiting": "Mikrofon wird freigegeben …",
     "noLongerRinging": "Dieser Anruf klingelt nicht mehr.",
     "rtcNoPermission": "Du darfst in diesem Raum keinem Anruf beitreten. Ein Raumadmin muss Mitgliedern Anrufe erlauben.",
+    "foreignDeclined": "Anruf nicht beigetreten: Der fremde Anrufserver wurde nicht bestätigt.",
     "rtcUnavailable": "Dein Homeserver bietet keinen MatrixRTC-Dienst (LiveKit) für Anrufe an.",
     "rtcEncryptionError": "Ein Teil der Anrufmedien konnte nicht entschlüsselt werden.",
     "joinGroup": "Gruppenanruf beitreten",
@@ -1554,6 +1560,10 @@
   },
   "desktop": {
     "chooseShareSource": "Welchen Bildschirm oder welches Fenster möchtest du teilen?",
+    "foreignCallTitle": "Anruf über einen fremden Server",
+    "foreignCallMessage": "Dieser Anruf läuft über {host}.",
+    "foreignCallDetail": "Dieser Server gehört nicht zu deinem Homeserver. Er erhält einen Nachweis deiner Matrix-Identität und vermittelt die verschlüsselten Anrufdaten. Festgelegt hat ihn das Raummitglied, das den Anruf begonnen hat.",
+    "foreignCallJoin": "Trotzdem beitreten",
     "trayOpen": "KoalaChat öffnen",
     "trayQuit": "Beenden",
     "closeConfirmWarning": "Die App konnte das Speichern der Entwürfe nicht bestätigen.",
@@ -1565,7 +1575,9 @@
     "badgeUnread_other": "{count} ungelesene Nachrichten",
     "downloadFailed": "Download fehlgeschlagen.",
     "attachmentExceeds25Mib": "Der Anhang überschreitet 25 MiB.",
-    "macScreenPermission": "Zum Teilen des Bildschirms braucht KoalaChat die Freigabe unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme. Danach die App neu starten."
+    "macScreenPermission": "Zum Teilen des Bildschirms braucht KoalaChat die Freigabe unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme. Danach die App neu starten.",
+    "attachmentTooLargeForServer": "Der Anhang ist größer, als der Server erlaubt.",
+    "attachmentIntegrity": "Der Anhang wurde verändert oder ist unvollständig. Die Datei wurde nicht gespeichert."
   },
   "onboarding": {
     "title": "Willkommen bei KoalaChat",
@@ -1882,7 +1894,10 @@
     "roomAllowMentions": "Erwähnungen durchlassen",
     "undo": "Rückgängig",
     "incomingCall": "Eingehender Anruf",
-    "roomSound": "Nachrichtenton"
+    "roomSound": "Nachrichtenton",
+    "roomConfirm": "Bestätigungsanfragen",
+    "roomConfirmModal": "Bestätigungen als Overlay",
+    "roomConfirmInline": "Bestätigungen nur im Chat"
   },
   "bots": {
     "badge": "BOT",
@@ -2111,5 +2126,16 @@
       "wordy": "Längste Nachrichten im Schnitt (Wörter)",
       "fastest": "Antwortet am schnellsten"
     }
+  },
+  "confirmRequest": {
+    "title": "Bestätigung erbeten",
+    "from": "{name} in {room}",
+    "confirm": "Bestätigen",
+    "cancel": "Abbrechen",
+    "later": "Später",
+    "open": "Im Chat zeigen",
+    "queue": "Danach noch {count} offen",
+    "failed": "Die Antwort konnte nicht gesendet werden. Bitte erneut versuchen.",
+    "plaintextLocked": "Dieser Raum ist unverschlüsselt und im Lesemodus. Antworte im Chat, nachdem du Klartext freigegeben hast."
   }
 }

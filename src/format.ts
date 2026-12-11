@@ -56,6 +56,8 @@ if (typeof DOMPurify.addHook === "function") {
       if (!/^https?:\/\//iu.test(data.attrValue)) data.keepAttr = false;
     } else if (data.attrName === "data-mx-color" || data.attrName === "data-mx-bg-color" || data.attrName === "color") {
       if (!/^#[0-9a-f]{6}$/iu.test(data.attrValue)) data.keepAttr = false;
+    } else if (data.attrName === "data-mx-maths") {
+      if (!["SPAN", "DIV"].includes(node.tagName) || data.attrValue.length > 2_000) data.keepAttr = false;
     } else if (data.attrName === "start" && node.tagName !== "OL") {
       data.keepAttr = false;
     }
@@ -79,6 +81,8 @@ export function richFragment(html: string): DocumentFragment {
       "data-mx-maths", "color", "src", "alt", "open"],
     ALLOWED_URI_REGEXP: /^(?:https?|mxc):\/\//iu,
     ADD_FORBID_CONTENTS: ["mx-reply"],
+    // TeX is not a URL; without this DOMPurify tests it against ALLOWED_URI_REGEXP and drops it.
+    ADD_URI_SAFE_ATTR: ["data-mx-maths"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
@@ -97,9 +101,11 @@ export function richFragment(html: string): DocumentFragment {
 export function safeHtml(html: string): string {
   return DOMPurify.sanitize(html, {
     ALLOWED_TAGS: basicTags,
-    ALLOWED_ATTR: ["href", "title", "start", "class", "data-mx-spoiler"],
+    ALLOWED_ATTR: ["href", "title", "start", "class", "data-mx-spoiler", "data-mx-maths"],
     ALLOWED_URI_REGEXP: /^https?:\/\//i,
     ADD_FORBID_CONTENTS: ["mx-reply"],
+    // TeX is not a URL; without this DOMPurify tests it against ALLOWED_URI_REGEXP and drops it.
+    ADD_URI_SAFE_ATTR: ["data-mx-maths"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
@@ -107,4 +113,23 @@ export function safeHtml(html: string): string {
 
 export function format(text: string): string {
   return safeHtml(markdown.render(text));
+}
+
+const blockTags = new Set(["P", "DIV", "LI", "PRE", "BLOCKQUOTE", "TR", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "TABLE", "UL", "OL", "DETAILS", "SUMMARY"]);
+
+/** The text a formatted message shows, with line breaks between blocks (for "Copy" next to "Copy source"). */
+export function htmlToPlainText(html: string): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) { parts.push(node.textContent ?? ""); return; }
+    if (!(node instanceof Element)) return;
+    if (node.tagName === "BR") { parts.push("\n"); return; }
+    const maths = node.getAttribute("data-mx-maths");
+    if (maths) { parts.push(maths); return; }
+    if (node.tagName === "LI") parts.push("• ");
+    for (const child of node.childNodes) walk(child);
+    if (blockTags.has(node.tagName)) parts.push("\n");
+  };
+  for (const child of richFragment(html).childNodes) walk(child);
+  return parts.join("").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
 }

@@ -1,43 +1,58 @@
 import { attachmentLimit } from "./connector";
 import { checkImageDimensions } from "./qr-image-size";
 
-const maxEntries = 48;
-const maxTotalBytes = attachmentLimit;
-const maxSingleCachedBytes = 5 * 1024 * 1024;
 const maxCompressEdge = 1920;
+const maxSingleCachedBytes = 5 * 1024 * 1024;
 
+/**
+ * Two pools (P-04): pictures, voice and video of messages share 48 entries up to the attachment
+ * limit; profile pictures, map tiles and link previews are small and many, so they get their own
+ * pool and no longer push each other out while the room list scrolls.
+ */
+type Pool = { maxEntries: number; maxBytes: number; entries: Map<string, Entry>; bytes: number };
 type Entry = { url: string; size: number };
-const cache = new Map<string, Entry>();
+const mediaPool: Pool = { maxEntries: 48, maxBytes: attachmentLimit, entries: new Map(), bytes: 0 };
+const smallPool: Pool = { maxEntries: 384, maxBytes: 24 * 1024 * 1024, entries: new Map(), bytes: 0 };
+const maxTotalBytes = attachmentLimit;
 const pending = new Map<string, Promise<string | undefined>>();
-const failed = new Set<string>();
-let totalBytes = 0;
+/** Failed loads wait before the next try: 30 s, doubling up to 10 minutes, instead of until restart. */
+const failed = new Map<string, { until: number; attempts: number }>();
 let generation = 0;
 
-function evictOverflow() {
-  while ((cache.size > maxEntries || totalBytes > maxTotalBytes) && cache.size > 0) {
-    const oldestKey = cache.keys().next().value!;
-    const oldest = cache.get(oldestKey)!;
-    cache.delete(oldestKey);
-    totalBytes -= oldest.size;
+function poolFor(key: string): Pool {
+  return /^(?:avatar|tile|link):/u.test(key) ? smallPool : mediaPool;
+}
+
+function evictOverflow(pool: Pool) {
+  while ((pool.entries.size > pool.maxEntries || pool.bytes > pool.maxBytes) && pool.entries.size > 0) {
+    const oldestKey = pool.entries.keys().next().value!;
+    const oldest = pool.entries.get(oldestKey)!;
+    pool.entries.delete(oldestKey);
+    pool.bytes -= oldest.size;
     URL.revokeObjectURL(oldest.url);
   }
 }
 
+function* allEntries(): Generator<[string, Entry, Pool]> {
+  for (const pool of [mediaPool, smallPool]) for (const [key, entry] of pool.entries) yield [key, entry, pool];
+}
+
 export function clearMediaCache() {
   generation++;
-  for (const entry of cache.values()) URL.revokeObjectURL(entry.url);
-  cache.clear();
+  for (const pool of [mediaPool, smallPool]) {
+    for (const entry of pool.entries.values()) URL.revokeObjectURL(entry.url);
+    pool.entries.clear();
+    pool.bytes = 0;
+  }
   pending.clear();
   failed.clear();
-  totalBytes = 0;
 }
 
 export function mediaCacheStats(roomId?: string): { count: number; bytes: number } {
-  if (!roomId) return { count: cache.size, bytes: totalBytes };
   let count = 0;
   let bytes = 0;
-  for (const [key, entry] of cache) {
-    if (!key.includes(`${roomId}:`)) continue;
+  for (const [key, entry] of allEntries()) {
+    if (roomId && !key.includes(`${roomId}:`)) continue;
     count++;
     bytes += entry.size;
   }
@@ -45,19 +60,20 @@ export function mediaCacheStats(roomId?: string): { count: number; bytes: number
 }
 
 export function clearRoomMedia(roomId: string) {
-  for (const [key, entry] of cache) {
+  for (const [key, entry, pool] of [...allEntries()]) {
     if (!key.includes(`${roomId}:`)) continue;
     URL.revokeObjectURL(entry.url);
-    totalBytes -= entry.size;
-    cache.delete(key);
+    pool.bytes -= entry.size;
+    pool.entries.delete(key);
   }
 }
 
 export function getCachedMediaUrl(key: string): string | undefined {
-  const hit = cache.get(key);
+  const pool = poolFor(key);
+  const hit = pool.entries.get(key);
   if (!hit) return undefined;
-  cache.delete(key);
-  cache.set(key, hit);
+  pool.entries.delete(key);
+  pool.entries.set(key, hit);
   return hit.url;
 }
 
@@ -82,7 +98,8 @@ async function loadCachedUrl(
 ): Promise<string | undefined> {
   const existing = getCachedMediaUrl(key);
   if (existing) return existing;
-  if (failed.has(key)) return undefined;
+  const failure = failed.get(key);
+  if (failure && failure.until > Date.now()) return undefined;
   const active = pending.get(key);
   if (active) return active;
   const started = generation;
@@ -96,14 +113,18 @@ async function loadCachedUrl(
         ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         : new Uint8Array(bytes);
       const url = URL.createObjectURL(new Blob([blobBytes], { type: mime }));
-      cache.set(key, { url, size: loaded.bytes.byteLength });
-      totalBytes += loaded.bytes.byteLength;
-      evictOverflow();
+      const pool = poolFor(key);
+      pool.entries.set(key, { url, size: loaded.bytes.byteLength });
+      pool.bytes += loaded.bytes.byteLength;
+      failed.delete(key);
+      evictOverflow(pool);
       return url;
     } catch {
       if (started === generation) {
-        failed.add(key);
-        if (failed.size > 256) failed.delete(failed.values().next().value!);
+        const attempts = (failed.get(key)?.attempts ?? 0) + 1;
+        failed.delete(key);
+        failed.set(key, { attempts, until: Date.now() + Math.min(600_000, 30_000 * 2 ** (attempts - 1)) });
+        if (failed.size > 256) failed.delete(failed.keys().next().value!);
       }
       return undefined;
     } finally {

@@ -5,19 +5,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { checkRtcService, rtcServiceUrl, sfuOrigins, sfuUrl, wellKnownTransports } = require("../dist-main/rtc.cjs");
+const { checkRtcService, ownCallHost, rtcServiceUrl, sfuOrigins, sfuUrl, wellKnownTransports } = require("../dist-main/rtc.cjs");
 
 test("MatrixRTC service and SFU URLs stay on public https hosts or the local lab", () => {
   expect(rtcServiceUrl("https://livekit-jwt.call.matrix.org/")).toBe("https://livekit-jwt.call.matrix.org");
-  expect(rtcServiceUrl("http://localhost:8070")).toBe("http://localhost:8070");
+  // S-03: the lab is reachable only for a lab homeserver.
+  expect(rtcServiceUrl("http://localhost:8070", true)).toBe("http://localhost:8070");
+  for (const lab of ["http://localhost:8070", "http://127.0.0.1:9/", "https://localhost"]) expect(() => rtcServiceUrl(lab)).toThrow();
+  expect(() => sfuUrl("ws://localhost:7880")).toThrow();
   for (const bad of ["http://jwt.example.org", "https://10.0.0.5", "https://router.local", "https://user:pw@jwt.example.org",
     "https://jwt.example.org/?x=1", "file:///etc/passwd", 42]) expect(() => rtcServiceUrl(bad)).toThrow();
   expect(sfuUrl("wss://sfu.example.org/livekit/sfu")).toBe("wss://sfu.example.org/livekit/sfu");
-  expect(sfuUrl("ws://localhost:7880")).toBe("ws://localhost:7880/");
+  expect(sfuUrl("ws://localhost:7880", true)).toBe("ws://localhost:7880/");
+  expect(() => sfuUrl("wss://203.0.113.9")).toThrow();
   for (const bad of ["ws://sfu.example.org", "wss://192.168.1.2", "wss://sfu.internal", "javascript:alert(1)"]) {
     expect(() => sfuUrl(bad)).toThrow();
   }
   expect(sfuOrigins("wss://sfu.example.org:8443/x")).toEqual(["wss://sfu.example.org:8443", "https://sfu.example.org:8443"]);
+  const session = { baseUrl: "https://matrix.example.org", userId: "@me:example.org" };
+  expect(ownCallHost("https://livekit-jwt.example.org/x", session)).toBe(true);
+  expect(ownCallHost("https://matrix.example.org", session)).toBe(true);
+  expect(ownCallHost("https://call.attacker.test", session)).toBe(false);
+  expect(ownCallHost("https://example.org.attacker.test", session)).toBe(false);
+  // Shared parent domains (dynamic DNS, hosting) are not the user's own.
+  const shared = { baseUrl: "https://alice.duckdns.org", userId: "@alice:alice.duckdns.org" };
+  expect(ownCallHost("https://jwt.alice.duckdns.org", shared)).toBe(true);
+  expect(ownCallHost("https://evil.duckdns.org", shared)).toBe(false);
 });
 
 test("an announced or entered call token service is recognised", async () => {
@@ -27,26 +40,16 @@ test("an announced or entered call token service is recognised", async () => {
   ] })).toEqual([{ type: "livekit", livekit_service_url: "https://livekit.example.org/livekit/jwt" }]);
   for (const none of [undefined, {}, { "org.matrix.msc4143.rtc_foci": "x" }]) expect(wellKnownTransports(none)).toEqual([]);
 
-  const original = globalThis.fetch;
-  const answers = (routes: Record<string, string>) => {
-    globalThis.fetch = (async (url: string) => {
-      const body = routes[new URL(url).pathname];
-      return new Response(body ?? "", { status: body === undefined ? 404 : 200 });
-    }) as typeof fetch;
+  const answers = (routes: Record<string, string>) => async (url: string) => {
+    const body = routes[new URL(url).pathname];
+    return new Response(body ?? "", { status: body === undefined ? 404 : 200 });
   };
-  try {
-    answers({ "/healthz": "" });
-    expect(await checkRtcService("https://jwt.example.org")).toBe("ok");
-    answers({ "/": "OK" });
-    expect(await checkRtcService("https://sfu.example.org")).toBe("sfu-only");
-    answers({ "/": "<html></html>" });
-    expect(await checkRtcService("https://www.example.org")).toBe("other");
-    globalThis.fetch = (async () => { throw new TypeError("offline"); }) as typeof fetch;
-    expect(await checkRtcService("https://sfu.example.org")).toBe("unreachable");
-    expect(await checkRtcService("ftp://sfu.example.org")).toBe("invalid");
-  } finally {
-    globalThis.fetch = original;
-  }
+  expect(await checkRtcService("https://jwt.example.org", false, answers({ "/healthz": "" }))).toBe("ok");
+  expect(await checkRtcService("https://sfu.example.org", false, answers({ "/": "OK" }))).toBe("sfu-only");
+  expect(await checkRtcService("https://www.example.org", false, answers({ "/": "<html></html>" }))).toBe("other");
+  expect(await checkRtcService("https://sfu.example.org", false, async () => { throw new TypeError("offline"); })).toBe("unreachable");
+  expect(await checkRtcService("ftp://sfu.example.org")).toBe("invalid");
+  expect(await checkRtcService("http://localhost:8070")).toBe("invalid");
 });
 
 // MatrixRTC calls (Element Call / Element X compatible) through the rtc lab:

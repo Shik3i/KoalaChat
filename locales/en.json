@@ -648,7 +648,10 @@
     "threadReplies_other": "{count} replies",
     "threadsOpen": "Show threads",
     "threadsTitle": "Threads",
-    "threadUnread": "{count} new"
+    "threadUnread": "{count} new",
+    "attachmentLargeSave": "This attachment is larger than 25 MiB and is saved directly without a preview.",
+    "attachmentSaving": "Saving and checking …",
+    "attachmentSaved": "Saved and checked."
   },
   "ai": {
     "workspaceAria": "AI workspace",
@@ -727,6 +730,7 @@
     "tokPerSec": "{tokens} tok · {rate} tok/s",
     "requestFailed": "AI request failed.",
     "invalidResponseSize": "AI endpoint response exceeds size limit.",
+    "insecureRemoteUrl": "Plain http is only allowed for AI endpoints on this computer or the local network. Use https.",
     "invalidUrl": "Invalid AI endpoint URL",
     "streamLineLimit": "AI stream line exceeds safety limit.",
     "streamSizeLimit": "AI response exceeds size limit.",
@@ -1010,7 +1014,8 @@
     "policyTitle": "Device & room security policies",
     "policyText": "By default, KoalaChat only shares room keys with verified devices and blocks sending in unencrypted rooms until explicitly enabled per room.",
     "allowUnverified": "Share room keys with unverified devices too (reduced security, displays warning banner)",
-    "appLockTitle": "Local app lock (PIN)",
+    "appLockTitle": "Privacy screen lock (PIN)",
+    "appLockPrivacyHint": "Covers the interface while you step away. Messages stay in memory meanwhile. For real protection on this device, set up the private vault.",
     "pinPlaceholder": "New PIN (min. 4 characters)",
     "setPin": "Set PIN",
     "clearPin": "Remove PIN",
@@ -1028,7 +1033,7 @@
     "lockPinPlaceholder": "Enter PIN",
     "unlock": "Unlock",
     "pinTooManyAttempts": "Too many failed attempts. Please wait briefly.",
-    "pinLockedOut": "Incorrect PIN · 3s lockout.",
+    "pinLockedOut": "Incorrect PIN · {seconds}s lockout.",
     "pinWrong": "Incorrect PIN.",
     "diagnosticsHint": "The diagnostic report holds versions and counters, extension state, audio device names and recent warnings without message contents – no accounts, tokens, servers or messages.",
     "copyDiagnostics": "Copy diagnostics report",
@@ -1273,6 +1278,7 @@
     "mediaWaiting": "Releasing the microphone …",
     "noLongerRinging": "This call is no longer ringing.",
     "rtcNoPermission": "You may not join calls in this room. A room admin has to allow calls for members.",
+    "foreignDeclined": "Did not join the call: the other call server was not confirmed.",
     "rtcUnavailable": "Your homeserver offers no MatrixRTC service (LiveKit) for calls.",
     "rtcEncryptionError": "Some call media could not be decrypted.",
     "joinGroup": "Join group call",
@@ -1554,6 +1560,10 @@
   },
   "desktop": {
     "chooseShareSource": "Which screen or window would you like to share?",
+    "foreignCallTitle": "Call through another server",
+    "foreignCallMessage": "This call runs through {host}.",
+    "foreignCallDetail": "This server does not belong to your homeserver. It receives proof of your Matrix identity and relays the encrypted call data. The room member who started the call chose it.",
+    "foreignCallJoin": "Join anyway",
     "trayOpen": "Open KoalaChat",
     "trayQuit": "Quit",
     "closeConfirmWarning": "The app could not confirm saving your drafts.",
@@ -1565,7 +1575,9 @@
     "badgeUnread_other": "{count} unread messages",
     "downloadFailed": "Download failed.",
     "attachmentExceeds25Mib": "Attachment exceeds 25 MiB.",
-    "macScreenPermission": "To share your screen, allow KoalaChat under System Settings → Privacy & Security → Screen Recording, then restart the app."
+    "macScreenPermission": "To share your screen, allow KoalaChat under System Settings → Privacy & Security → Screen Recording, then restart the app.",
+    "attachmentTooLargeForServer": "The attachment is larger than the server allows.",
+    "attachmentIntegrity": "The attachment was changed or is incomplete. The file was not saved."
   },
   "onboarding": {
     "title": "Welcome to KoalaChat",
@@ -1882,7 +1894,10 @@
     "roomAllowMentions": "Let mentions through",
     "undo": "Undo",
     "incomingCall": "Incoming call",
-    "roomSound": "Message sound"
+    "roomSound": "Message sound",
+    "roomConfirm": "Confirmation requests",
+    "roomConfirmModal": "Confirmations as overlay",
+    "roomConfirmInline": "Confirmations in the chat only"
   },
   "bots": {
     "badge": "BOT",
@@ -2111,5 +2126,16 @@
       "wordy": "Longest messages on average (words)",
       "fastest": "Answers fastest"
     }
+  },
+  "confirmRequest": {
+    "title": "Confirmation requested",
+    "from": "{name} in {room}",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "later": "Later",
+    "open": "Show in chat",
+    "queue": "{count} more waiting",
+    "failed": "The answer could not be sent. Please try again.",
+    "plaintextLocked": "This room is unencrypted and read-only. Answer in the chat after allowing plaintext."
   }
 }

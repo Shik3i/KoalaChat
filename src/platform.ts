@@ -96,6 +96,9 @@ export interface Platform {
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
   downloadMedia?(url: string, userId: string, deviceId: string): Promise<Uint8Array>;
+  /** Streams an encrypted attachment into a file picked in a save dialog; false when cancelled. */
+  saveMedia?(url: string, userId: string, deviceId: string, name: string,
+    file: { key: string; iv: string; sha256: string }, limit: number): Promise<boolean>;
   listExtraSessions?(): Promise<Session[]>;
   addExtraSession?(server: string, user: string, password: string): Promise<Session>;
   /** Adds an account through the server's sign-in page (OAuth 2.0 or SSO) in the system browser. */
@@ -106,6 +109,8 @@ export interface Platform {
   revokeSession?(userId: string): Promise<boolean>;
   /** MatrixRTC: LiveKit SFU URL and token for a call transport (desktop main process). */
   rtcToken?(userId: string, request: { roomId: string; memberId: string; transport: Record<string, unknown> }): Promise<{ url: string; jwt: string }>;
+  /** Ends the renderer's access to an SFU that `rtcToken` opened, once the call is over. */
+  rtcRelease?(url: string): Promise<void>;
   /** What answers at an entered call token service address. */
   rtcCheck?(service: string): Promise<"ok" | "sfu-only" | "other" | "unreachable" | "invalid">;
   /** LiveKit transports announced in the well-known file of the user's domain. */

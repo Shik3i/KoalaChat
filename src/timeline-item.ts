@@ -2,6 +2,7 @@ import { createVoicePlayer } from "./voice-ui";
 import type { BotSettings } from "./bots";
 import type { Connector, Message } from "./connector";
 import { richFragment, safeHtml } from "./format";
+import { renderMaths } from "./maths";
 import { formatDateTime, t, tp, getLocale } from "./i18n";
 import { linkPreviewCard, previewTarget } from "./link-preview";
 import { mapPreview } from "./map-preview";
@@ -178,6 +179,7 @@ export function createMessageArticle(
       void context.loadAvatar?.(image.dataset.mxc!).then((url) => { if (url) image.src = url; });
     }
     context.decorateCode(body);
+    void renderMaths(body);
   } else if (message.html) {
     body.classList.add("formatted");
     const cacheKey = "html:" + message.id + ":" + (message.edited ? 1 : 0) + ":" + message.html.length;
@@ -195,6 +197,7 @@ export function createMessageArticle(
     }
     body.innerHTML = clean;
     context.decorateCode(body);
+    void renderMaths(body);
   } else {
     body.textContent = message.body;
   }

@@ -1,3 +1,4 @@
+import { scrollIntoNearest } from "./scroll";
 import type { Message } from "./connector";
 import { formatLongDay, getLocale, t } from "./i18n";
 
@@ -123,7 +124,7 @@ export class VirtualTimeline {
     }
     const article = this.nodes.get(id)?.node.querySelector("article");
     article?.focus({ preventScroll: true });
-    article?.scrollIntoView({ block: "nearest" });
+    if (article) scrollIntoNearest(article, { block: "nearest" });
     return Boolean(article);
   }
 

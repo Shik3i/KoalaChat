@@ -51,3 +51,5 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [UI- und Bewegungsaudit](ui-motion-audit-2026-12-05.md) | 5. Dezember 2026 | Einfrieren beim ersten Anruf, Bewegung an allen Oberflächen, ruhige Raumliste, Koala-Prüfung mit echten Eingaben |
 | [Gesamtaudit](audit-2026-12-06.md) | 6. Dezember 2026 | Sicherheit, Performance, Edge Cases, Use Cases und Komfort; Profilbilder auf dem Desktop, Standardmenü im Release, offene URL-Prüfungen |
 | [Performance- und Freeze-Audit](performance-audit-2026-12-06.md) | 6. Dezember 2026 | Streaming-Statistiken (500k+ Nachrichten), asynchroner Tresor, Whisper-Drosselung, Renderer-/GPU-/Leak-Fixes, schwebender Composer und Avatar-Rail |
+| [Audit 0.6.2](audit-2026-12-11.md) | 11. Dezember 2026 | Offene Issues, Sicherheit (S-02/S-03, SFU-Freigabe, App-PIN), große Räume, Ungelesen-Logik, Fensterscrollen, Implementierungsplan |
+| [Umsetzung 0.7.0](implementation-0.7.0-2026-12-11.md) | 11. Dezember 2026 | Was aus dem Audit umgesetzt wurde, Prüfstand und offene Abnahme |

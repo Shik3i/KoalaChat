@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   refreshSession: (userId: string) => ipcRenderer.invoke("session:refresh", userId),
   revokeSession: (userId: string) => ipcRenderer.invoke("session:revoke", userId),
   rtcToken: (userId: string, request: unknown) => ipcRenderer.invoke("rtc:token", userId, request),
+  rtcRelease: (url: string) => ipcRenderer.invoke("rtc:release", url),
   openAccountPage: (userId: string, action: string, deviceId?: string) =>
     ipcRenderer.invoke("session:account-url", userId, action, deviceId),
   forgetSession: () => ipcRenderer.invoke("vault:forget-session"),
@@ -99,6 +100,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
   downloadMedia: (url: string, userId: string, deviceId: string) =>
     ipcRenderer.invoke("session:download-media", url, userId, deviceId),
+  saveMedia: (url: string, userId: string, deviceId: string, name: string,
+    file: { key: string; iv: string; sha256: string }, limit: number) =>
+    ipcRenderer.invoke("session:save-media", url, userId, deviceId, name, file, limit),
   notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
   onWindowMove: (handler: ((x: number, y: number) => void) | undefined) => {
