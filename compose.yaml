@@ -49,14 +49,14 @@ services:
       retries: 30
   mas-keys:
     profiles: [mas]
-    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.31.0
     command: ["config", "generate", "-o", "/keys/generated.yaml"]
     user: "0:0"
     volumes:
       - mas-keys:/keys
   mas:
     profiles: [mas]
-    image: ghcr.io/element-hq/matrix-authentication-service:1.30.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.31.0
     command: ["server", "-c", "/keys/generated.yaml", "-c", "/lab/mas.yaml"]
     volumes:
       - ./lab:/lab:ro
