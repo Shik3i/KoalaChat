@@ -125,7 +125,7 @@ services:
   # The JWT service checks OpenID tokens over federation (https, port 8448) at the server name.
   rtc-federation:
     profiles: [rtc]
-    image: caddy:2.10.2-alpine
+    image: caddy:2.11.9-alpine
     command: ["caddy", "reverse-proxy", "--from", "koalachat-rtc.test:8448", "--to", "synapse-rtc:8008", "--internal-certs", "--disable-redirects"]
     networks:
       default:
