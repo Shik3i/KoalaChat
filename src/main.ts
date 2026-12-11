@@ -1873,9 +1873,12 @@ async function open(session: Session) {
       },
     );
   };
+  let pinChecking = false;
   element<HTMLFormElement>("app-lock-form").onsubmit = async (event) => {
     event.preventDefault();
     const err = element("app-lock-error");
+    // One check at a time: PBKDF2 takes a moment, and parallel submits would each count as a free try.
+    if (pinChecking) return;
     if (Date.now() < pinLockoutUntil) {
       err.textContent = t("settings.pinTooManyAttempts");
       return;
@@ -1883,7 +1886,14 @@ async function open(session: Session) {
     const expected = state.preferences?.lockPinHash;
     const input = element<HTMLInputElement>("app-lock-pin");
     const pin = input.value.trim();
-    const check = expected ? await verifyPin(pin, expected) : { ok: true, upgrade: false };
+    pinChecking = true;
+    const submit = element<HTMLFormElement>("app-lock-form").querySelector<HTMLButtonElement>("button.primary");
+    if (submit) submit.disabled = true;
+    const check = await (expected ? verifyPin(pin, expected) : Promise.resolve({ ok: true, upgrade: false }))
+      .finally(() => {
+        pinChecking = false;
+        if (submit) submit.disabled = false;
+      });
     if (check.ok) {
       appLocked = false;
       failedPinAttempts = 0;

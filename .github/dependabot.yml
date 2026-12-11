@@ -6,6 +6,12 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # Types follow the pinned runtime (.node-version, Node 24), not the newest Node line.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # matrix-js-sdk pins this exact version; it moves together with an SDK update, by hand.
+      - dependency-name: "@matrix-org/matrix-sdk-crypto-wasm"
     groups:
       dev-tooling:
         dependency-type: development
