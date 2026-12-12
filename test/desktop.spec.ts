@@ -428,7 +428,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await bob.page.locator("#compose-room").click();
     await bob.page.locator("#invitee").fill(aliceId);
     await bob.page.getByRole("button", { name: "Chat öffnen", exact: true }).click();
-    await bob.page.getByRole("button", { name: "Beitreten" }).click();
+    await bob.page.getByRole("button", { name: "Beitreten", exact: true }).click();
     expect(directCreates).toBe(1);
     await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     await bob.page.getByRole("button", { name: "Alle", exact: true }).click();
@@ -602,7 +602,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.getByRole("region", { name: "Favoriten", exact: true }).locator(`[data-room-id="${group}"]`)).toBeVisible();
       const join = async (page: Page) => {
         await page.locator(invitation).click();
-        await page.getByRole("button", { name: "Beitreten" }).click();
+        await page.getByRole("button", { name: "Beitreten", exact: true }).click();
         await expect(page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
       };
       const send = async (page: Page, text: string) => {

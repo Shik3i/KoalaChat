@@ -121,7 +121,7 @@ test("a PDF is sent in an encrypted chat and read inside the app on both sides",
     await bob.page.getByRole("button", { name: "Einladungen", exact: true }).click();
     await expect(bob.page.locator("#rooms .entry").first()).toBeVisible();
     await openChat(bob.page, `@${accounts.alice}:koalachat.test`);
-    await bob.page.getByRole("button", { name: "Beitreten" }).click();
+    await bob.page.getByRole("button", { name: "Beitreten", exact: true }).click();
     await expect(bob.page.locator("#encryption")).toHaveText("Ende-zu-Ende-verschlüsselt");
     await bob.page.getByRole("button", { name: "Alle", exact: true }).click();
 
