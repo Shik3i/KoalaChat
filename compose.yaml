@@ -142,7 +142,7 @@ services:
       - "127.0.0.1:8070:8080"
   lk-jwt:
     profiles: [rtc]
-    image: ghcr.io/element-hq/lk-jwt-service:0.4.1
+    image: ghcr.io/element-hq/lk-jwt-service:0.11.0
     network_mode: "service:livekit"
     environment:
       LIVEKIT_URL: ws://localhost:7880
