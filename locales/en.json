@@ -190,11 +190,13 @@
       "archived": "Archive",
       "unreadChats": "Chats",
       "directChats": "Chats",
-      "messages": "Messages"
+      "messages": "Messages",
+      "bots": "AI"
     },
     "collapse": "Collapse sidebar",
     "expand": "Expand sidebar",
-    "resize": "Drag to resize the sidebar (double-click resets)"
+    "resize": "Drag to resize the sidebar (double-click resets)",
+    "emptyBots": "No chats with marked bots yet."
   },
   "chat": {
     "roomNotificationEffective": "Current mode: {mode}",
@@ -955,7 +957,7 @@
     "quietEnd": "Quiet hours end",
     "closeToTray": "Minimize to system tray on close",
     "launchAtLogin": "Start KoalaChat automatically on login",
-    "startMinimized": "Start minimized in system tray",
+    "startMinimized": "Stay minimized in the system tray when started automatically",
     "autoLoadImages": "Load preview images inline in timeline",
     "compressImages": "Automatically resize large images to max. 1920 px before upload",
     "sendTyping": "Send typing indicators",
@@ -1098,7 +1100,16 @@
     "shortcutSidebar": "Collapse or expand the sidebar",
     "installApp": "Install as app",
     "diagnosticsTitle": "Diagnostics",
-    "sessionTitle": "Session & profile"
+    "sessionTitle": "Session & profile",
+    "accountNotifications": "Messages per account",
+    "accountNotifyDefault": "Same as general",
+    "settingsFileTitle": "All settings",
+    "settingsFileHint": "Without PIN, accounts, device choices and security settings. Keys and messages are never included.",
+    "settingsLoaded": "Settings loaded. \"Undo\" brings the previous ones back.",
+    "settingsInvalid": "This is not a valid settings file.",
+    "settingsExportFilename": "KoalaChat-settings.json",
+    "settingsImportBtn": "Load settings",
+    "settingsExportBtn": "Save settings"
   },
   "devices": {
     "identityTitle": "Device identity",
@@ -1903,7 +1914,7 @@
     "badge": "BOT",
     "heading": "Bot",
     "mark": "Mark as bot",
-    "markHint": "Stored in this profile only. Others and other clients never learn about it.",
+    "markHint": "Applies on all your devices with this account. The mark is stored in the account data on your homeserver; other people do not see it.",
     "suggestion": "Name or domain look like a bot.",
     "format": "Formatting",
     "formatRich": "Rich (details, colours, footnotes)",
@@ -1922,7 +1933,17 @@
     "deliveryRead": "message was read",
     "notifyFilter": "Notification filter",
     "notifyFilterPlaceholder": "e.g. permission, ✅, ❌",
-    "notifyFilterHint": "Comma-separated words or emojis – sound and alert only fire on a match."
+    "notifyFilterHint": "Comma-separated words or emojis – sound and alert only fire on a match.",
+    "notifyDone": "Notify once when the bot is done",
+    "commands": "Commands of the bot for the / menu",
+    "stopCommand": "Command of the stop button",
+    "stopCommandHint": "The button appears in the composer while the bot is working. Leave empty to turn it off.",
+    "stop": "Stop",
+    "stopHint": "Cancel the running task",
+    "stopFailed": "Could not send the stop command.",
+    "command": "Command of the bot",
+    "done_one": "Done · {count} message",
+    "done_other": "Done · {count} messages"
   },
   "diagnostics": {
     "save": "Save diagnostics",

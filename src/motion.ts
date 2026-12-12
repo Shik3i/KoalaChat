@@ -75,3 +75,30 @@ export function replay(element: Element, className: string) {
   element.classList.add(className);
   element.addEventListener("animationend", () => element.classList.remove(className), { once: true });
 }
+
+let crossFade: ViewTransition | undefined;
+
+/**
+ * Runs `change` while the chat pane dissolves from the old into the new conversation. The new one is
+ * there at once and usable, only its picture fades in; a second switch meanwhile cuts the first short.
+ * Without motion (or in a hidden window) `change` simply runs. Resolves when `change` has run.
+ */
+export async function crossFadeChat(change: () => void): Promise<void> {
+  if (prefersReducedMotion() || document.hidden || typeof document.startViewTransition !== "function") {
+    change();
+    return;
+  }
+  crossFade?.skipTransition();
+  const root = document.documentElement;
+  root.dataset.chatSwitch = "true";
+  const transition = document.startViewTransition(change);
+  crossFade = transition;
+  // Skipping rejects `ready`; that is expected.
+  transition.ready.catch(() => {});
+  void transition.finished.catch(() => {}).then(() => {
+    if (crossFade !== transition) return;
+    crossFade = undefined;
+    delete root.dataset.chatSwitch;
+  });
+  await transition.updateCallbackDone;
+}

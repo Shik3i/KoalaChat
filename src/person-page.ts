@@ -86,10 +86,13 @@ export function renderPersonPageTemplate() {
               <label><span data-i18n="bots.wait">${t("bots.wait")}</span><select id="person-bot-wait">
                 ${botWaitChoices.map((minutes) => `<option value="${minutes}">${minutes || "–"}</option>`).join("")}
               </select></label>
-              ${(["card", "collapseStatus", "quiet", "subdued"] as const).map((key) =>
+              ${(["card", "collapseStatus", "quiet", "notifyDone", "subdued"] as const).map((key) =>
                 `<label class="setting-checkbox"><input id="person-bot-${key}" type="checkbox"> <span data-i18n="bots.${key}">${t(`bots.${key}`)}</span></label>`).join("")}
               <label><span data-i18n="bots.notifyFilter">${t("bots.notifyFilter")}</span><input id="person-bot-filter" type="text" maxlength="500" data-i18n-placeholder="bots.notifyFilterPlaceholder" placeholder="${t("bots.notifyFilterPlaceholder")}"></label>
               <p class="setting-hint" data-i18n="bots.notifyFilterHint">${t("bots.notifyFilterHint")}</p>
+              <label><span data-i18n="bots.commands">${t("bots.commands")}</span><input id="person-bot-commands" type="text" maxlength="1000" placeholder="/new, /model, /reset"></label>
+              <label><span data-i18n="bots.stopCommand">${t("bots.stopCommand")}</span><input id="person-bot-stop" type="text" maxlength="100" placeholder="/stop"></label>
+              <p class="setting-hint" data-i18n="bots.stopCommandHint">${t("bots.stopCommandHint")}</p>
             </div>
           </section>
           <section id="person-sounds-section" class="person-section" hidden>
@@ -198,7 +201,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     get("person-devices-status").textContent = !trust ? t("person.loadingDevices") : devices.length ? "" : t("person.noDevices");
   }
 
-  const botFlags = ["card", "collapseStatus", "quiet", "subdued"] as const;
+  const botFlags = ["card", "collapseStatus", "quiet", "notifyDone", "subdued"] as const;
 
   function renderBot() {
     if (!person) return;
@@ -212,6 +215,8 @@ export function bindPersonPage(deps: PersonPageDeps) {
     get<HTMLSelectElement>("person-bot-format").value = settings.format;
     get<HTMLSelectElement>("person-bot-wait").value = String(settings.waitMinutes);
     get<HTMLInputElement>("person-bot-filter").value = settings.notifyFilter ?? "";
+    get<HTMLInputElement>("person-bot-commands").value = settings.commands;
+    get<HTMLInputElement>("person-bot-stop").value = settings.stopCommand;
     for (const key of botFlags) get<HTMLInputElement>(`person-bot-${key}`).checked = settings[key];
   }
 
@@ -228,6 +233,9 @@ export function bindPersonPage(deps: PersonPageDeps) {
       quiet: get<HTMLInputElement>("person-bot-quiet").checked,
       subdued: get<HTMLInputElement>("person-bot-subdued").checked,
       notifyFilter: get<HTMLInputElement>("person-bot-filter").value.slice(0, 500),
+      notifyDone: get<HTMLInputElement>("person-bot-notifyDone").checked,
+      stopCommand: get<HTMLInputElement>("person-bot-stop").value.trim(),
+      commands: get<HTMLInputElement>("person-bot-commands").value.trim(),
     });
     renderBot();
   });

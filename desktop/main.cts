@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import "./release-env.cjs";
+import { Autostart } from "./autostart.cjs";
 import { idleSignal, maxSavedAttachment, parseEncryptedFile, saveDecrypted } from "./media-save.cjs";
 import { createBadgePng } from "./icon.cjs";
 import { screenAccessDenied, setupMacShell } from "./mac.cjs";
@@ -1253,6 +1254,14 @@ async function open() {
     );
   };
   let startupMinApplied = false;
+  const autostart = new Autostart(app, process.platform, process.argv);
+  // A development run would register the bare Electron binary.
+  const autostartUsable = autostart.supported && !process.env.KOALA_LAB_PROFILE && app.isPackaged;
+  if (autostartUsable) try { autostart.migrate(); } catch {}
+  ipcMain.handle("platform:launch-at-login", (event) => {
+    validateSender(event);
+    return autostartUsable ? autostart.enabled() : null;
+  });
   ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
     validateSender(event);
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
@@ -1267,12 +1276,12 @@ async function open() {
     if (typeof obj.closeToTray === "boolean") {
       closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && obj.closeToTray;
     }
-    if (!process.env.KOALA_LAB_PROFILE && typeof obj.launchAtLogin === "boolean") {
-      try { app.setLoginItemSettings({ openAtLogin: obj.launchAtLogin }); } catch {}
+    if (autostartUsable && typeof obj.launchAtLogin === "boolean") {
+      try { autostart.set(obj.launchAtLogin); } catch {}
     }
     if (!startupMinApplied && typeof obj.startMinimized === "boolean") {
       startupMinApplied = true;
-      if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed()) {
+      if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed() && autostart.startedAtLogin()) {
         if (tray && closeToTray) window.hide();
         else window.minimize();
       }

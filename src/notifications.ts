@@ -73,13 +73,14 @@ export class NotificationTracker {
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
-    const modeFor = (roomId: string) => muted.has(roomId) ? "off" :
-      roomNotificationMode(prefs.desktopNotifications, rules[roomId], now.getTime());
+    const modeFor = (roomId: string, accountId?: string) => muted.has(roomId) ? "off" :
+      roomNotificationMode(prefs.accountNotifications[accountId ?? ""] ?? prefs.desktopNotifications, rules[roomId], now.getTime());
     // A message style of "off" keeps ordinary messages out of the badge; rooms with a mention still count.
     const counts = (room: Conversation) => prefs.messageStyle !== "off" ||
       (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight));
     const unreadTotal = roomList.reduce((sum, room) => sum +
       (muted.has(room.id) || room.pushMuted || rules[room.id]?.mode === "off" ||
+      (!rules[room.id]?.mode && prefs.accountNotifications[room.accountId ?? ""] === "off") ||
       (rules[room.id]?.mutedUntil ?? 0) > now.getTime() || !room.unread || !counts(room) ? 0 : room.unread), 0);
     if (unreadTotal !== this.lastBadge) {
       this.lastBadge = unreadTotal;
@@ -97,7 +98,7 @@ export class NotificationTracker {
     const quiet = prefs.quietHoursEnabled && isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);
     let chimed = false;
     for (const room of roomList) {
-      const mode = modeFor(room.id);
+      const mode = modeFor(room.id, room.accountId);
       const rule = rules[room.id];
       for (const message of room.messages) {
         if (!message.id || this.seenIncoming.has(message.id)) continue;

@@ -1,5 +1,5 @@
 import { setCallServerProvider } from "./settings-extras";
-import { scrollIntoNearest } from "./scroll";
+import { EndGlide, scrollIntoNearest } from "./scroll";
 import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
@@ -19,7 +19,7 @@ import { ConfirmOverlay, ConfirmRequestError, pendingConfirmations } from "./con
 import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
-import { dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
+import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, createKoala, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
 import { bindTooltips } from "./tooltips";
@@ -62,7 +62,7 @@ import { bindSidebarLayout } from "./sidebar-layout";
 import { playSound } from "./sounds";
 import type { RoomSettingsHandler } from "./settings-extras";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, setDiagnosticsProvider, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { applyAppearance, bindSettings, setDiagnosticsProvider, setNotificationAccounts, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
@@ -70,7 +70,8 @@ import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
 import { onUpdateFound, startUpdates } from "./updates";
 import { openRegistration } from "./registration";
-import { botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots } from "./bots";
+import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
+import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -90,6 +91,8 @@ type State = {
   knownRooms?: string[];
   /** Locally marked bots by user id. */
   bots?: Bots;
+  /** Time of the last change per bot mark, for the exchange between devices. */
+  botStamps?: BotStamps;
   /** Per-contact notification sound and call ringtone overrides. */
   contactSounds?: ContactSounds;
   /** Latest reply seen per thread, and the time from which unseen replies count. */
@@ -148,7 +151,7 @@ let allowFile = false;
 let selected: Conversation | undefined;
 let roomList: Conversation[] = [];
 let view: View = "recent";
-type ActivityFilter = "all" | "unread" | "invites" | "archived" | "bookmarks" | "inbox";
+type ActivityFilter = "all" | "bots" | "unread" | "invites" | "archived" | "bookmarks" | "inbox";
 let activityFilter: ActivityFilter = "all";
 /** Room-name filter field opened with Ctrl+K in list views. */
 let filterOpen = false;
@@ -577,6 +580,7 @@ async function open(session: Session) {
   ]);
   if (saved) state = JSON.parse(saved);
   state.bots = parseBots(state.bots);
+  state.botStamps = parseBotStamps(state.botStamps);
   state.threadSeenSince ??= Date.now();
   const savedLanguage = state.preferences?.language;
   state.preferences = parsePreferences({
@@ -603,7 +607,6 @@ async function open(session: Session) {
   applyPreferences(state.preferences);
   void platform.configureDesktop?.({
     closeToTray: state.preferences.closeToTray,
-    launchAtLogin: state.preferences.launchAtLogin,
     startMinimized: state.preferences.startMinimized,
     locale: activeLocale,
   });
@@ -670,7 +673,6 @@ async function open(session: Session) {
     if (timeline && document.getElementById("rooms")) render();
     void platform.configureDesktop?.({
       closeToTray: state.preferences?.closeToTray !== false,
-      launchAtLogin: state.preferences?.launchAtLogin,
       startMinimized: state.preferences?.startMinimized,
       locale: nextLocale,
     });
@@ -875,6 +877,8 @@ async function open(session: Session) {
       const bots = state.bots ??= {};
       if (settings) bots[userId] = settings;
       else delete bots[userId];
+      (state.botStamps ??= {})[userId] = Date.now();
+      botRevision++;
       void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
       timeline.invalidate();
       threadArticles.clear();
@@ -924,6 +928,7 @@ async function open(session: Session) {
       recentProblems: recentProblems(),
     }, null, 2);
   };
+  setNotificationAccounts(() => registry.accounts().map((account) => account.userId));
   setDiagnosticsProvider(diagnosticsReport, () => void saveDiagnostics());
   setCallServerProvider(async () => connector?.callServer() ?? { source: "none" });
   document.addEventListener("koala:formats", () => {
@@ -1947,9 +1952,9 @@ async function open(session: Session) {
     updateControls();
   };
   element("schedule-at").addEventListener("input", updateControls);
+  element("bot-stop").onclick = () => void stopBotRun();
   element("jump-bottom").onclick = () => {
-    const timelineEl = element("timeline");
-    timelineEl.scrollTop = timelineEl.scrollHeight;
+    timeline.glideToEnd();
     updateJumpBottom();
   };
   element("timeline").addEventListener("scroll", updateJumpBottom, { passive: true });
@@ -2061,7 +2066,10 @@ function bindWorkspace() {
   const updateClearance = () => {
     const composerVisible = !element("composer").hidden;
     const clearance = composerVisible ? Math.max(88, dock.offsetHeight + 16) : 24;
-    conversation.style.setProperty("--composer-clearance", clearance + "px");
+    // The room below the last message grows with the composer; at the end the view stays at the end.
+    const apply = () => conversation.style.setProperty("--composer-clearance", clearance + "px");
+    if (timeline) timeline.keepEnd(apply);
+    else apply();
   };
   new ResizeObserver(updateClearance).observe(dock);
   updateClearance();
@@ -2395,13 +2403,13 @@ function activeChip(): ChatChip | undefined {
   if (view === "group") return "group";
   if (view !== "recent") return undefined;
   if (activityFilter === "unread" || activityFilter === "inbox") return "unread";
-  if (activityFilter === "invites" || activityFilter === "archived") return activityFilter;
+  if (activityFilter === "invites" || activityFilter === "archived" || activityFilter === "bots") return activityFilter;
   return activityFilter === "bookmarks" ? undefined : "all";
 }
 
 /** The chips map onto the existing views and activity filters, so every list keeps its logic. */
 function selectChip(chip: ChatChip) {
-  activityFilter = chip === "unread" || chip === "invites" || chip === "archived" ? chip : "all";
+  activityFilter = chip === "unread" || chip === "invites" || chip === "archived" || chip === "bots" ? chip : "all";
   const next: View = chip === "direct" ? "direct" : chip === "group" ? "group" : "recent";
   filterOpen = false;
   if (next !== view) changeView(next);
@@ -2432,6 +2440,9 @@ function chipSubviews(): Array<{ key: string; label: string; pressed: boolean; r
 let chipSubviewsKey = "";
 function renderChipBar(term: string) {
   const chip = activeChip();
+  // The chip for AI chats exists once a bot is marked.
+  const hasBots = Object.keys(state.bots ?? {}).length > 0;
+  document.querySelector<HTMLElement>('[data-chip="bots"]')!.hidden = !hasBots && chip !== "bots";
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-chip]")) {
     button.setAttribute("aria-pressed", String(button.dataset.chip === chip));
     const dot = button.querySelector<HTMLElement>(".chip-dot");
@@ -2756,6 +2767,8 @@ function renderSidebar() {
     }
     if (view === "recent" && activityFilter === "invites" && !room.invited) return false;
     if (view === "recent" && activityFilter === "unread" && (room.invited || (!room.markedUnread && room.unread < 1))) return false;
+    if (view === "recent" && activityFilter === "bots" &&
+        !chatBot(room, registry.connectorForRoom(room.id, room.accountId).account, state.bots ?? {})) return false;
     return contains(room.name) || Boolean(room.direct && (contains(room.direct) || contains(room.directName ?? "")));
   });
   const primary = directChats(matchingRooms);
@@ -2804,6 +2817,7 @@ function renderSidebar() {
   else if (view === "group") showSidebarEmpty(t("sidebar.emptyGroups"), "group", createChat(t("sidebar.emptyActionGroup")));
   else if (activityFilter === "invites") showSidebarEmpty(t("sidebar.emptyInvites"), "recent", showAll);
   else if (activityFilter === "archived") showSidebarEmpty(t("sidebar.emptyArchive"), "recent", showAll);
+  else if (activityFilter === "bots") showSidebarEmpty(t("sidebar.emptyBots"), "recent", showAll);
   else if (activityFilter === "unread") showSidebarEmpty(t("sidebar.emptyUnread"), "recent", showAll);
   else showSidebarEmpty(t("sidebar.emptyConversations"), "direct", createChat(t("sidebar.emptyActionCreate")));
 
@@ -3257,7 +3271,7 @@ async function removeMessage(room: string, message: Message) {
 
 function renderSlashMenu(text: string) {
   const menu = element("slash-menu");
-  const matches = matchingSlashCommands(text, state.preferences?.slashSnippets ?? []);
+  const matches = matchingSlashCommands(text, state.preferences?.slashSnippets ?? [], selectedBotCommands());
   menu.hidden = !matches.length;
   if (!matches.length) {
     slashIndex = 0;
@@ -3419,8 +3433,14 @@ async function select(room: string, accountId?: string) {
   state.selected = room;
   state.selectedAccount = owner.account;
   if (owner.ready) owner.ensureRoomMembers(room);
-  render();
-  if (opening) replay(element("timeline"), "room-switch");
+  if (opening && selected && view !== "ai") {
+    await crossFadeChat(render);
+    // Another chat was chosen in the same moment: that call does the rest.
+    if (state.selected !== room || state.selectedAccount !== owner.account) return;
+  } else {
+    render();
+    if (opening) replay(element("timeline"), "room-switch");
+  }
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   const visibility = state.preferences?.readOnOpen;
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
@@ -3458,7 +3478,7 @@ function updateJumpBottom() {
   const button = element("jump-bottom");
   const scroller = element("timeline");
   if (!button || !scroller) return;
-  const scrolledUp = Boolean(selected) && (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160);
+  const scrolledUp = Boolean(selected) && !timeline?.following && (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 160);
   button.hidden = !scrolledUp;
 }
 
@@ -3952,6 +3972,8 @@ function render() {
   timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
   smartCompose?.messagesChanged();
   updateNotifications(fresh);
+  syncBotMarks(fresh);
+  updateBotRuns(fresh);
   updateControls();
   scheduleVisibleReceipt();
 }
@@ -4454,6 +4476,7 @@ function renderMediaPanel() {
 }
 
 const threadDrafts = new Map<string, string>();
+let threadGlide: EndGlide | undefined;
 const threadArticles = new Map<string, { source: Message; grouped: boolean; node: HTMLElement }>();
 let shownThread = "";
 
@@ -4535,7 +4558,8 @@ function renderThreadPanel() {
     clearThreadRelation();
     threadArticles.clear();
   }
-  const atBottom = switched || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const atBottom = switched || threadGlide?.active || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const scrollBefore = list.scrollTop;
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const nodes: HTMLElement[] = [];
   let previous: Message | undefined;
@@ -4548,11 +4572,13 @@ function renderThreadPanel() {
       next.timestamp - entry.timestamp < 5 * 60_000);
     const groupEnd = !nextGrouped;
     let cached = threadArticles.get(entry.id);
+    const arriving = !cached && atBottom && !switched && i === entries.length - 1;
     if (!cached || cached.source !== entry || cached.grouped !== grouped) {
       const shown: Message = { ...entry, threadCount: undefined };
       const quoted = entry.replyTo ? byId.get(entry.replyTo) : undefined;
       cached = { source: entry, grouped, node: renderMessageArticle(room, shown, quoted, grouped) };
       cached.node.classList.toggle("thread-root", entry.id === rootId);
+      if (arriving) cached.node.classList.add("message-arrive");
       threadArticles.set(entry.id, cached);
     }
     cached.node.classList.toggle("group-end", groupEnd);
@@ -4561,7 +4587,14 @@ function renderThreadPanel() {
   }
   if (nodes.length !== list.children.length || nodes.some((node, index) => list.children[index] !== node)) {
     list.replaceChildren(...nodes);
-    if (atBottom) list.scrollTop = list.scrollHeight;
+    if (atBottom && switched) {
+      threadGlide?.cancel();
+      list.scrollTop = list.scrollHeight;
+    } else if (atBottom) {
+      const glide = threadGlide ??= new EndGlide(list);
+      const end = list.scrollHeight - list.clientHeight;
+      glide.start(Math.max(0, end - scrollBefore));
+    }
   }
   element("thread-form").hidden = !selected.canSend || !owner.sendThreadReply;
 }
@@ -4621,6 +4654,102 @@ function renderThreadOverview() {
     item.append(button);
     return item;
   }));
+}
+
+/** The marked bot of the open chat. */
+function selectedBot(): BotSettings | undefined {
+  if (!selected || selected.invited) return;
+  const bot = chatBot(selected, selectedRoomOwner(selected.id).account, state.bots ?? {});
+  return bot ? state.bots![bot] : undefined;
+}
+
+function selectedBotCommands(): string[] {
+  const bot = selectedBot();
+  return bot ? botCommands(bot.commands) : [];
+}
+
+let botRevision = 0;
+const botSyncState = new Map<string, { remote: unknown; revision: number; retryAt: number; busyUntil: number }>();
+/** Exchanges the bot marks with the account data of every connected account. */
+function syncBotMarks(fresh: boolean) {
+  if (!fresh) return;
+  let changed = false;
+  for (const { userId, ready } of registry.accounts()) {
+    const owner = registry.getAccount(userId);
+    if (!ready || !owner) continue;
+    const remote = owner.accountSetting(botMarksType);
+    const last = botSyncState.get(userId);
+    if (last && (Date.now() < last.busyUntil || (last.remote === remote && last.revision === botRevision && Date.now() < last.retryAt))) continue;
+    let rooms: Conversation[] | undefined;
+    const result = mergeBotMarks(state.bots ??= {}, state.botStamps ??= {}, remote, (bot) =>
+      (rooms ??= owner.conversations()).some((room) => !room.invited &&
+        (room.direct === bot || room.members?.some((member) => member.userId === bot))));
+    changed ||= result.changed;
+    const entry = { remote, revision: botRevision, retryAt: Infinity, busyUntil: result.content ? Date.now() + 30_000 : 0 };
+    botSyncState.set(userId, entry);
+    if (result.content) {
+      void owner.setAccountSetting(botMarksType, result.content).catch(() => { entry.retryAt = Date.now() + 60_000; })
+        .finally(() => {
+          entry.busyUntil = 0;
+          // A change made meanwhile goes out now.
+          if (entry.revision !== botRevision) syncBotMarks(registry.anyReady());
+        });
+    }
+  }
+  if (!changed) return;
+  void persist().catch(() => {});
+  timeline.invalidate();
+  threadArticles.clear();
+  shownThread = "";
+  // After the current render: marks change rows, badges and the chip.
+  queueMicrotask(render);
+}
+
+const botRuns = new BotRuns();
+let botRunTimer: number | undefined;
+/** Stop button of the open chat and one notification per finished run. */
+function updateBotRuns(fresh: boolean) {
+  if (botRunTimer !== undefined) clearTimeout(botRunTimer);
+  botRunTimer = undefined;
+  const bots = state.bots ?? {};
+  const finished = fresh ? botRuns.update(roomList, (room) => room.accountId ?? registry.connectorForRoom(room.id).account, bots) : [];
+  const bot = selectedBot();
+  element("bot-stop").hidden = !(fresh && bot?.stopCommand && selected?.canSend && botRuns.running(selected));
+  for (const run of finished) if (bots[run.bot]?.notifyDone) notifyRunDone(run);
+  if (botRuns.anyRunning) botRunTimer = window.setTimeout(() => updateBotRuns(registry.anyReady()), 3000);
+}
+
+function notifyRunDone({ room, messages }: FinishedRun) {
+  const prefs = state.preferences ?? defaultPreferences;
+  const rule = state.roomNotificationRules?.[room.id];
+  const now = new Date();
+  const quiet = prefs.quietHoursEnabled && isWithinQuietHours(
+    now.getHours() * 60 + now.getMinutes(), prefs.quietHoursStart, prefs.quietHoursEnd);
+  if (appLocked || quiet || document.hasFocus() || mutedRoomIds().includes(room.id) ||
+      roomNotificationMode(prefs.accountNotifications[room.accountId ?? ""] ?? prefs.desktopNotifications, rule, now.getTime()) === "off" ||
+      prefs.messageStyle === "off" || prefs.messageStyle === "badge") return;
+  const sound = rule?.messageSound || prefs.sounds.message.sound;
+  if (prefs.messageStyle !== "popup" && prefs.notificationSound && !rule?.silent && sound !== "none") {
+    void playSound(sound, prefs.notificationVolume / 100 * prefs.sounds.message.volume / 100).catch(() => {});
+  }
+  void platform.notify?.(room.name, tp("bots.done", messages), room.id);
+}
+
+async function stopBotRun() {
+  const room = selected;
+  const command = selectedBot()?.stopCommand;
+  const button = element<HTMLButtonElement>("bot-stop");
+  if (!room || !command || button.disabled) return;
+  const owner = registry.connectorForRoom(room.id, room.accountId);
+  button.disabled = true;
+  try {
+    await owner.send({ id: crypto.randomUUID(), room: room.id, accountId: owner.account, text: command, markdown: false, asFile: false },
+      async () => {});
+  } catch (error) {
+    status(error instanceof Error ? error.message : t("bots.stopFailed"), "error");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /** Bot badge next to the room title and the "no reaction yet" state of bot chats. */
@@ -5161,7 +5290,10 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       askRoomAssistant(selected, assistant.question, { profileId: assistant.alias ? llmUi.profileForAlias(assistant.alias)?.id : undefined });
       return;
     }
-    const locMatch = /^\/location\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+([\s\S]+))?$/iu.exec(trimmed);
+    // Commands of the bot in this chat go to it as typed, also where KoalaChat has one of that name.
+    const forBot = selected?.id === room && selectedBotCommands().includes(/^\/([a-z0-9_-]+)(?:\s|$)/iu.exec(trimmed)?.[1].toLowerCase() ?? "");
+    const slash = forBot ? "" : trimmed;
+    const locMatch = /^\/location\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s+([\s\S]+))?$/iu.exec(slash);
     if (locMatch && owner.sendLocation && owner.ready) {
       try {
         await owner.sendLocation(room, Number(locMatch[1]), Number(locMatch[2]), locMatch[3]?.trim());
@@ -5174,7 +5306,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       }
       return;
     }
-    const pollMatch = /^\/poll\s+(.+)$/iu.exec(trimmed);
+    const pollMatch = /^\/poll\s+(.+)$/iu.exec(slash);
     if (pollMatch && owner.startPoll && owner.ready) {
       const parts = pollMatch[1].split("|").map((p) => p.trim()).filter(Boolean);
       if (parts.length >= 3) {
@@ -5190,7 +5322,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
         return;
       }
     }
-    const todoMatch = /^\/todo\s+(.+)$/iu.exec(trimmed);
+    const todoMatch = /^\/todo\s+(.+)$/iu.exec(slash);
     if (todoMatch && owner.startChecklist && owner.ready) {
       const parts = todoMatch[1].split("|").map((p) => p.trim()).filter(Boolean);
       if (parts.length >= 2) {
@@ -5206,7 +5338,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
         return;
       }
     }
-    const expanded = expandSlashCommand(active.text, state.preferences?.slashSnippets ?? []);
+    const expanded: ReturnType<typeof expandSlashCommand> = forBot ? { text: active.text } : expandSlashCommand(active.text, state.preferences?.slashSnippets ?? []);
     active.text = expanded.text;
     if (expanded.markdown !== undefined) active.markdown = expanded.markdown;
   }

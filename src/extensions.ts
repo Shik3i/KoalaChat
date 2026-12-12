@@ -40,7 +40,8 @@ export function parseSlashSnippets(value: unknown): SlashSnippet[] {
   return result;
 }
 
-export function matchingSlashCommands(draft: string, snippets: readonly SlashSnippet[]): SlashCommand[] {
+export function matchingSlashCommands(draft: string, snippets: readonly SlashSnippet[],
+  botCommands: readonly string[] = []): SlashCommand[] {
   if (!draft.startsWith("/") || draft.includes("\n")) return [];
   const space = draft.indexOf(" ");
   if (space >= 0) return [];
@@ -49,7 +50,10 @@ export function matchingSlashCommands(draft: string, snippets: readonly SlashSni
     trigger: s.trigger,
     description: s.expansion.replace(/\s+/gu, " ").trim().slice(0, 60),
   }));
-  return [...getBuiltinSlashCommands(), ...custom].filter((cmd) => cmd.trigger.startsWith(query));
+  // In a bot chat the bot's own commands come first and replace built-in ones of the same name.
+  const own = botCommands.map<SlashCommand>((trigger) => ({ trigger, description: t("bots.command") }));
+  return [...own, ...[...getBuiltinSlashCommands(), ...custom].filter((cmd) => !botCommands.includes(cmd.trigger))]
+    .filter((cmd) => cmd.trigger.startsWith(query));
 }
 
 export function expandSlashCommand(text: string, snippets: readonly SlashSnippet[]): { text: string; markdown?: boolean } {

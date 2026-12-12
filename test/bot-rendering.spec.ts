@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { answerConfirm } from "./helpers/confirm";
 
 const me = "@me:koalachat.test";
 const agent = "@agent:koalachat.test";
@@ -20,9 +21,13 @@ test("bot messages render formulas, read as one block and copy as text or as Mar
     "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "content-type": "application/json",
   };
   let batch = 1;
+  let typing = false;
+  let marks: { bots: Record<string, { at: number; settings: { commands: string } | null }> } | undefined;
+  const sent: string[] = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
-    request.resume();
+    let raw = "";
+    request.setEncoding("utf8").on("data", (part: string) => { raw += part; });
     const reply = (body: unknown, status = 200) => {
       if (!response.destroyed) response.writeHead(status, cors).end(body === null ? "" : JSON.stringify(body));
     };
@@ -33,6 +38,17 @@ test("bot messages render formulas, read as one block and copy as text or as Mar
     if (url.pathname.includes("/pushrules")) return reply({ global: {} });
     if (url.pathname.includes("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
     if (url.pathname.includes("/keys/query")) return reply({ device_keys: {}, failures: {} });
+    if (request.method === "PUT") {
+      request.on("end", () => {
+        if (url.pathname.endsWith("/account_data/net.shik3i.koala.bots")) marks = JSON.parse(raw);
+        else if (url.pathname.includes("/send/m.room.message/")) {
+          sent.push(JSON.parse(raw).body);
+          return reply({ event_id: `$sent-${sent.length}` });
+        }
+        reply({});
+      });
+      return;
+    }
     if (url.pathname.endsWith("/sync")) {
       if (!url.searchParams.get("since")) {
         return reply({ next_batch: "b1", rooms: { join: { [roomId]: {
@@ -51,7 +67,9 @@ test("bot messages render formulas, read as one block and copy as text or as Mar
           ] },
         } } } });
       }
-      const timer = setTimeout(() => reply({ next_batch: `b${++batch}` }), 800);
+      const timer = setTimeout(() => reply({ next_batch: `b${++batch}`,
+        account_data: { events: marks ? [{ type: "net.shik3i.koala.bots", content: marks }] : [] }, rooms: { join: { [roomId]: {
+        ephemeral: { events: [{ type: "m.typing", content: { user_ids: typing ? [agent] : [] } }] } } } } }), 300);
       response.on("close", () => clearTimeout(timer));
       return;
     }
@@ -76,7 +94,12 @@ test("bot messages render formulas, read as one block and copy as text or as Mar
     // Mark the agent as a bot (local setting).
     await page.locator("#toggle-members").click();
     await page.locator("#member-list li", { hasText: "Agent" }).locator(".member-open").click();
+    await expect(page.locator('[data-chip="bots"]')).toBeHidden();
     await page.locator("#person-bot").check();
+    await page.locator("#person-bot-commands").fill("/new, /model");
+    await page.locator("#person-bot-commands").press("Tab");
+    // The mark goes to the account, for the other devices.
+    await expect.poll(() => marks?.bots[agent]?.settings?.commands).toBe("/new, /model");
     await page.keyboard.press("Escape");
     await page.locator("#toggle-members").click();
 
@@ -110,6 +133,20 @@ test("bot messages render formulas, read as one block and copy as text or as Mar
     await page.locator("#message-context-menu button", { hasText: "Quelltext kopieren" }).click();
     await expect.poll(clipboard).toBe("**Fertig.** Kaputt: $\\href{https://evil.test}{x}$");
     expect(errors.filter((text) => /Content Security Policy|temml|maths/iu.test(text))).toEqual([]);
+
+    // The filter for AI chats, the commands of the bot and the stop button while it works.
+    await page.locator('[data-chip="bots"]').click();
+    await expect(page.locator(`#rooms [data-room-id="${roomId}"]`)).toBeVisible();
+    await page.locator("#unlock-plaintext").click();
+    await answerConfirm(page, true);
+    await page.locator("#draft").fill("/mo");
+    await expect(page.locator("#slash-menu button")).toHaveText(["/modelBefehl des Bots"]);
+    await page.locator("#draft").fill("");
+    await expect(page.locator("#bot-stop")).toBeHidden({ timeout: 30_000 });
+    typing = true;
+    await expect(page.locator("#bot-stop")).toBeVisible();
+    await page.locator("#bot-stop").click();
+    await expect.poll(() => sent).toEqual(["/stop"]);
   } finally {
     await desktop.evaluate(({ app }) => app.quit()).catch(() => {});
     await desktop.close().catch(() => {});

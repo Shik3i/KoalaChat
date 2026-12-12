@@ -190,11 +190,13 @@
       "archived": "Archiv",
       "unreadChats": "Chats",
       "directChats": "Chats",
-      "messages": "Nachrichten"
+      "messages": "Nachrichten",
+      "bots": "KI"
     },
     "collapse": "Seitenleiste einklappen",
     "expand": "Seitenleiste ausklappen",
-    "resize": "Breite der Seitenleiste ziehen (Doppelklick setzt zurück)"
+    "resize": "Breite der Seitenleiste ziehen (Doppelklick setzt zurück)",
+    "emptyBots": "Noch keine Chats mit markierten Bots."
   },
   "chat": {
     "roomNotificationEffective": "Aktueller Modus: {mode}",
@@ -955,7 +957,7 @@
     "quietEnd": "Ruhezeit Ende",
     "closeToTray": "Beim Schließen in das System-Tray minimieren",
     "launchAtLogin": "KoalaChat automatisch bei Systemanmeldung starten",
-    "startMinimized": "Beim Start im Tray minimiert bleiben",
+    "startMinimized": "Beim automatischen Start minimiert im Tray bleiben",
     "autoLoadImages": "Vorschau-Bilder direkt im Chatverlauf laden",
     "compressImages": "Große Bilder vor dem Versand automatisch auf max. 1920 px verkleinern",
     "sendTyping": "Tipp-Indikator („schreibt …“) senden",
@@ -1098,7 +1100,16 @@
     "shortcutSidebar": "Seitenleiste ein- und ausklappen",
     "installApp": "Als App installieren",
     "diagnosticsTitle": "Diagnose",
-    "sessionTitle": "Sitzung & Profil"
+    "sessionTitle": "Sitzung & Profil",
+    "accountNotifications": "Nachrichten je Konto",
+    "accountNotifyDefault": "Wie allgemein",
+    "settingsFileTitle": "Alle Einstellungen",
+    "settingsFileHint": "Ohne PIN, Konten, Geräteauswahl und Sicherheitseinstellungen. Schlüssel und Nachrichten sind nie enthalten.",
+    "settingsLoaded": "Einstellungen geladen. „Rückgängig“ stellt die vorherigen wieder her.",
+    "settingsInvalid": "Das ist keine gültige Einstellungsdatei.",
+    "settingsExportFilename": "KoalaChat-Einstellungen.json",
+    "settingsImportBtn": "Einstellungen laden",
+    "settingsExportBtn": "Einstellungen sichern"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -1903,7 +1914,7 @@
     "badge": "BOT",
     "heading": "Bot",
     "mark": "Als Bot markieren",
-    "markHint": "Gilt nur in diesem Profil. Andere und andere Clients erfahren nichts davon.",
+    "markHint": "Gilt auf allen deinen Geräten mit diesem Konto. Die Markierung liegt in den Kontodaten deines Homeservers; andere Personen sehen sie nicht.",
     "suggestion": "Name oder Domain sehen nach einem Bot aus.",
     "format": "Formatierung",
     "formatRich": "Reich (Klapp-Blöcke, Farben, Fußnoten)",
@@ -1922,7 +1933,17 @@
     "deliveryRead": "Nachricht wurde gelesen",
     "notifyFilter": "Benachrichtigungs-Filter",
     "notifyFilterPlaceholder": "z. B. Berechtigung, ✅, ❌",
-    "notifyFilterHint": "Kommagetrennte Begriffe oder Emojis – Ton und Hinweis kommen nur bei einem Treffer."
+    "notifyFilterHint": "Kommagetrennte Begriffe oder Emojis – Ton und Hinweis kommen nur bei einem Treffer.",
+    "notifyDone": "Einmal melden, wenn der Bot fertig ist",
+    "commands": "Befehle des Bots für die /-Auswahl",
+    "stopCommand": "Befehl des Stopp-Knopfs",
+    "stopCommandHint": "Der Knopf erscheint im Eingabefeld, solange der Bot arbeitet. Leer schaltet ihn aus.",
+    "stop": "Stopp",
+    "stopHint": "Laufenden Auftrag abbrechen",
+    "stopFailed": "Stopp konnte nicht gesendet werden.",
+    "command": "Befehl des Bots",
+    "done_one": "Fertig · {count} Nachricht",
+    "done_other": "Fertig · {count} Nachrichten"
   },
   "diagnostics": {
     "save": "Diagnose speichern",

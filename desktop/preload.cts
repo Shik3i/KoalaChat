@@ -110,6 +110,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   },
   configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }) =>
     ipcRenderer.invoke("platform:configure-desktop", config),
+  launchAtLogin: () => ipcRenderer.invoke("platform:launch-at-login"),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
   loginFlows: (server: string) => ipcRenderer.invoke("session:login-flows", server),
   loginSso: (server: string, create?: boolean) => ipcRenderer.invoke("session:login-sso", server, create === true),

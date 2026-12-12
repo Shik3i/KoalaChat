@@ -124,6 +124,8 @@ export interface Platform {
   /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
+  /** Whether the operating system starts the app at login; null where this does not apply. */
+  launchAtLogin?(): Promise<boolean | null>;
   setBadge?(count: number): Promise<void>;
   /** One OpenStreetMap tile (PNG) for the map of a shared location. */
   mapTile?(z: number, x: number, y: number): Promise<Uint8Array>;

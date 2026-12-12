@@ -45,7 +45,7 @@ Die Erweiterungsoberfläche (Einstellungen → Erweiterungen & KI) zeigt Karten 
 
 ## Bedienung und Bewegung
 
-Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).
+Alle Elemente mit `title` zeigen eine eigene Tooltip-Blase (`src/tooltips.ts`). Leere Listen erklären sich und bieten den nächsten Schritt an. Das Löschen einer Nachricht löst sie sichtbar auf, und die Nachbarn rücken weich nach; bei einem Fehler kehrt sie zurück. „Senden“ pulsiert kurz, wenn es verfügbar wird. Der Composer zeigt den Fokus mit einem Glow. Bestätigungsdialoge öffnen federnd. Neue Nachrichten gleiten am Verlaufsende weich ein (`EndGlide` in `src/scroll.ts`, Zielposition wird pro Frame neu gelesen), hochgescrollt bewegt sich nichts. Chatwechsel blenden über die View Transitions API (`crossFadeChat` in `src/motion.ts`), der neue Verlauf ist dabei sofort im DOM. Alle Effekte entfallen bei „Bewegung reduzieren“ (System oder App).
 
 ### Anrufpanel
 
@@ -87,6 +87,10 @@ Bei „Animationen reduzieren“ (System oder App) zeigt jeder Koala ein Standbi
 - **Anruf-Server:** *Einstellungen → Sprache & Video* zeigt den gefundenen LiveKit-Token-Dienst (Homeserver, sonst `.well-known`) und erlaubt einen eigenen Eintrag mit Prüfung. Nötig sind LiveKit **und** lk-jwt-service.
 - **Statistik:** Das Raummenü öffnet eine Auswertung der geladenen Nachrichten (Personen, Gesprächsanfänge, Medien, Links, Zeiten, Wörter, Emojis, Rekorde). Berechnung nur auf dem Gerät; „Ganzen Verlauf laden“ streamt `/messages` direkt in einen Web Worker (`src/room-stats-worker.ts`) mit konstantem Speicherverbrauch (`O(1)`), ohne 50.000-Nachrichten-Limit und ohne die Live-Timeline aufzublähen. Nicht entschlüsselbare Nachrichten und Anhänge in unverschlüsselten Räumen werden nicht nach Art gezählt.
 - **Updates:** Prüfung gegen `api.github.com`, siehe [Release](release.md).
+
+## Bots und KI-Agenten
+
+Seit 0.7.1. Eine Markierung (Personenseite) gilt auf allen Geräten des Kontos: Kontodaten `net.shik3i.koala.bots`, Inhalt `{ version: 1, bots: { "@id": { at, settings } } }`, `settings: null` heißt entfernt. Je Bot gewinnt die spätere Änderung (`src/bot-sync.ts`). Die Daten sind nicht Ende-zu-Ende-verschlüsselt. `BotRuns` in `src/bots.ts` erkennt laufende Aufträge an eigener Nachricht, Tippen, neuen Nachrichten und Bearbeitungen; daran hängen Stopp-Knopf und „Fertig“-Meldung.
 
 ## Bestätigungsanfragen (F-37)
 

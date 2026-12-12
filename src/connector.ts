@@ -266,6 +266,9 @@ export interface Connector {
   leave(room: string): Promise<void>;
   setFavorite(room: string, favorite: boolean): Promise<void>;
   setMarkedUnread(room: string, unread: boolean): Promise<void>;
+  /** Own account data of KoalaChat, shared between the devices of the account. */
+  accountSetting?(type: string): Record<string, unknown> | undefined;
+  setAccountSetting?(type: string, content: Record<string, unknown>): Promise<void>;
   setRoomMuted?(room: string, muted: boolean): Promise<void>;
   loadOlder(room: string, limit?: number): Promise<void>;
   markRead(room: string, event: string, visibility: "public" | "private"): Promise<void>;

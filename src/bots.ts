@@ -22,11 +22,18 @@ export type BotSettings = {
   waitMinutes: number;
   /** Comma-separated keywords or emojis; when non-empty, notifications only fire if a message matches. */
   notifyFilter: string;
+  /** One notification when the bot has finished its run, also while its messages are muted. */
+  notifyDone: boolean;
+  /** Text the stop button sends while a run is going on; empty hides the button. */
+  stopCommand: string;
+  /** Commands of the bot ("/new, /model") offered in the composer of its chat. */
+  commands: string;
 };
 
 export type Bots = Record<string, BotSettings>;
 
-export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2, notifyFilter: "" };
+export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2, notifyFilter: "",
+  notifyDone: false, stopCommand: "/stop", commands: "" };
 
 export function parseBots(input: unknown): Bots {
   const result: Bots = {};
@@ -42,6 +49,9 @@ export function parseBots(input: unknown): Bots {
       subdued: typeof raw.subdued === "boolean" ? raw.subdued : defaultBot.subdued,
       waitMinutes: (botWaitChoices as readonly number[]).includes(raw.waitMinutes!) ? raw.waitMinutes! : defaultBot.waitMinutes,
       notifyFilter: typeof raw.notifyFilter === "string" ? raw.notifyFilter.slice(0, 500) : defaultBot.notifyFilter,
+      notifyDone: typeof raw.notifyDone === "boolean" ? raw.notifyDone : defaultBot.notifyDone,
+      stopCommand: typeof raw.stopCommand === "string" ? raw.stopCommand.trim().slice(0, 100) : defaultBot.stopCommand,
+      commands: typeof raw.commands === "string" ? raw.commands.slice(0, 1000) : defaultBot.commands,
     };
   }
   return result;
@@ -105,4 +115,65 @@ export function roomThreads(room: Conversation, own: string, seenAt: (rootId: st
     }
   }
   return [...threads.values()].sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0) || b.lastActivity - a.lastActivity);
+}
+
+/** The commands of a bot without the slash, as far as the composer can offer them. */
+export function botCommands(commands: string): string[] {
+  const names = commands.split(/[\s,;]+/u).map((part) => part.replace(/^\/+/u, "").toLowerCase());
+  return [...new Set(names.filter((name) => /^[a-z0-9_-]{1,32}$/u.test(name)))].slice(0, 50);
+}
+
+/** A bot counts as finished after this long without a new message, an edit or typing. */
+export const runQuietMs = 15_000;
+
+export type FinishedRun = { room: Conversation; bot: string; messages: number };
+type Run = { signature: string; changedAt: number; active: boolean };
+
+/**
+ * Follows the runs of marked bots: a run starts with your message, goes on while the bot types,
+ * writes or edits, and ends when it has been quiet for a while. Old history never counts as a run.
+ */
+export class BotRuns {
+  private readonly runs = new Map<string, Run>();
+
+  static key(room: Conversation): string {
+    return `${room.accountId ?? ""}\n${room.id}`;
+  }
+
+  running(room: Conversation): boolean {
+    return this.runs.get(BotRuns.key(room))?.active === true;
+  }
+
+  get anyRunning(): boolean {
+    for (const run of this.runs.values()) if (run.active) return true;
+    return false;
+  }
+
+  /** Returns the runs that ended since the last call. */
+  update(rooms: readonly Conversation[], ownFor: (room: Conversation) => string, bots: Bots, now = Date.now()): FinishedRun[] {
+    const finished: FinishedRun[] = [];
+    const seen = new Set<string>();
+    for (const room of Object.keys(bots).length ? rooms : []) {
+      const own = ownFor(room);
+      const bot = room.invited ? undefined : chatBot(room, own, bots);
+      if (!bot) continue;
+      const key = BotRuns.key(room);
+      seen.add(key);
+      const start = room.messages.findLastIndex((message) => message.sender === own);
+      const replies = room.messages.slice(start + 1).filter((message) => message.sender === bot);
+      const last = replies.at(-1) ?? room.messages[start];
+      const signature = last ? `${replies.length}:${last.id}:${last.body.length}` : "";
+      const previous = this.runs.get(key);
+      // What is there on first sight keeps its own time, so a chat opened later is no new run.
+      const changedAt = previous ? (previous.signature === signature ? previous.changedAt : now) : last?.timestamp ?? 0;
+      const typing = Boolean(room.typingNames?.length);
+      const waiting = start >= 0 && !replies.length;
+      const patience = waiting ? Math.max(1, bots[bot].waitMinutes) * 60_000 : runQuietMs;
+      const active = typing || Boolean(last && now - changedAt < patience);
+      if (previous?.active && !active && replies.length) finished.push({ room, bot, messages: replies.length });
+      this.runs.set(key, { signature, changedAt: typing ? now : changedAt, active });
+    }
+    for (const key of this.runs.keys()) if (!seen.has(key)) this.runs.delete(key);
+    return finished;
+  }
 }

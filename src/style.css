@@ -1381,6 +1381,7 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .sound-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, 12rem) minmax(5rem, 9rem) auto; align-items: center; gap: 10px; }
 .room-rule-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .room-rule-list li { display: grid; grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 11rem)); align-items: center; gap: 6px 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.account-rule-list li { grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); }
 .room-rule-list li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) {
   #settings .setting-field { grid-template-columns: minmax(0, 1fr); }
@@ -1441,6 +1442,10 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
   @starting-style { opacity: 0; transform: translateY(3px); }
 }
+@keyframes message-arrive { from { opacity: 0; translate: 0 10px; scale: .985; } }
+/* New messages in the open chat; the view glides along at the same time (EndGlide in scroll.ts). */
+article.message-arrive { animation: message-arrive 320ms var(--ease-out) backwards; transform-origin: 0 100%; }
+article.message-arrive.outgoing { transform-origin: 100% 100%; }
 article.message-enter { animation: koala-msg-in var(--dur-med) var(--ease-out); }
 .emoji-picker:not([hidden]), .context-menu:not([hidden]), .slash-menu:not([hidden]),
 .pinned-bar:not([hidden]), .call-panel:not([hidden]), .voice-bar:not([hidden]) {
@@ -2421,6 +2426,9 @@ article.keyword-match {
 .menu-check input:checked + .menu-check-mark { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .menu-check input:focus-visible + .menu-check-mark { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.bot-stop { flex: none; align-self: center; padding: 0 12px; min-height: 34px; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: transparent; color: var(--danger); font-weight: 500; animation: reveal-fade var(--dur-med) var(--ease-out); }
+.bot-stop:not(:disabled):hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.bot-stop[hidden] { display: none; }
 #send.send-outline {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 14px;
   border: 1px solid var(--accent); border-radius: var(--radius-md); background: transparent; color: var(--accent-text); font-weight: 500;
@@ -2737,7 +2745,17 @@ article.keyword-match {
 /* Room list: only new rows fade in; kept rows stay calm (moved rows slide, see main.ts). */
 #rooms .entry.entry-kept { animation: none; }
 #rooms .entry.entry-new { animation: reveal-down var(--dur-med) var(--ease-out); animation-delay: 0ms; }
-/* Switching rooms eases the new conversation in. */
+/* Switching rooms: the conversation and its title dissolve into the next ones, the rest stays live. */
+:root[data-chat-switch] { view-transition-name: none; }
+:root[data-chat-switch] #timeline { view-transition-name: chat-timeline; }
+:root[data-chat-switch] #room-title { view-transition-name: chat-title; }
+::view-transition { pointer-events: none; }
+::view-transition-group(chat-timeline), ::view-transition-group(chat-title) { animation: none; }
+::view-transition-old(chat-timeline), ::view-transition-old(chat-title) { animation: chat-out 120ms ease-out both; height: auto; width: auto; }
+::view-transition-new(chat-timeline), ::view-transition-new(chat-title) { animation: chat-in 200ms var(--ease-out) both; height: auto; width: auto; }
+@keyframes chat-out { to { opacity: 0; } }
+@keyframes chat-in { from { opacity: 0; translate: 0 8px; } }
+/* The first conversation eases in on its own. */
 #timeline.room-switch { animation: room-switch-in var(--dur-med) var(--ease-out); }
 
 #call-server { display: grid; gap: .6rem; justify-items: start; }

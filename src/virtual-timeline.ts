@@ -1,4 +1,4 @@
-import { scrollIntoNearest } from "./scroll";
+import { EndGlide, scrollIntoNearest } from "./scroll";
 import type { Message } from "./connector";
 import { formatLongDay, getLocale, t } from "./i18n";
 
@@ -8,6 +8,10 @@ type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: bool
 const virtualThreshold = 80;
 const estimatedHeight = 112;
 const emptyMessages: Message[] = [];
+/** Length of the CSS animation `message-arrive`. */
+const arrivalMs = 320;
+/** More new messages than this at once (catching up after a break) appear without the entrance. */
+const maxArrivals = 6;
 
 function localDayKey(timestamp: number): string {
   const date = new Date(timestamp);
@@ -42,12 +46,16 @@ export class VirtualTimeline {
   private ready = false;
   private scrollFrame?: number;
   private renderedLocale = getLocale();
+  private readonly glide: EndGlide;
+  /** When a message came in; a row that is rendered anew meanwhile continues its entrance. */
+  private readonly arrivals = new Map<string, number>();
   invalidate() { this.renderedLocale = ""; }
 
   constructor(private readonly scroller: HTMLElement,
     private readonly renderMessage: (room: string, message: Message, quoted?: Message, grouped?: boolean) => HTMLElement,
     private readonly updated: () => void, private readonly loadEarlier: () => void) {
     scroller.append(this.before, this.after);
+    this.glide = new EndGlide(scroller);
     this.observer = new ResizeObserver((entries) => {
       const anchor = this.capture();
       let firstChanged = this.messages.length;
@@ -62,8 +70,14 @@ export class VirtualTimeline {
         }
       }
       if (firstChanged < this.messages.length) {
+        // A message that just came in and grows (picture, formula) keeps gliding; opening a chat does not.
+        const arrived = this.arrivals.get(this.messages[firstChanged].id);
+        const glide = anchor === "end" && !this.glide.active && arrived !== undefined && performance.now() - arrived < 3000;
+        const before = scroller.scrollTop;
         this.measureOffsets(firstChanged);
         this.restore(anchor);
+        const growth = scroller.scrollTop - before;
+        if (glide && growth > 1) this.glide.start(growth);
       }
     });
     scroller.addEventListener("scroll", () => {
@@ -87,7 +101,12 @@ export class VirtualTimeline {
     const sameLocale = this.renderedLocale === locale;
     if (sameRoom && sameLocale && this.messages === items && this.readPosition === readPosition && this.ready === ready) return;
     let anchor = this.capture();
+    // The last message that stays: how far it moves up is how far the view glides.
+    const follow = sameRoom && sameLocale && anchor === "end" ? this.followed(items) : undefined;
+    const visibleBefore = follow ? this.positionOf(follow) : undefined;
     if (!sameRoom || !sameLocale) {
+      this.glide.cancel();
+      this.arrivals.clear();
       if (!sameRoom && this.room) {
         this.roomPositions.delete(this.room);
         this.roomPositions.set(this.room, { anchor, heights: this.heights });
@@ -111,12 +130,64 @@ export class VirtualTimeline {
       for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
       this.measureOffsets();
     }
+    if (follow && !sameItems) this.noteArrivals(follow);
+    if (visibleBefore === undefined) {
+      this.restore(anchor);
+      return;
+    }
+    this.glide.cancel();
     this.restore(anchor);
+    const visibleAfter = this.positionOf(follow!);
+    const shift = visibleAfter === undefined ? 0 : visibleBefore - visibleAfter;
+    if (shift > 0.5) this.glide.start(shift);
+  }
+
+  /** Back to the newest message: from far up the view starts one screen above it. */
+  glideToEnd() {
+    const { scrollHeight, scrollTop, clientHeight } = this.scroller;
+    const distance = scrollHeight - scrollTop - clientHeight;
+    this.restore("end");
+    this.glide.start(distance);
+  }
+
+  /** Runs a layout change around the list; a view at the end stays there. */
+  keepEnd(change: () => void) {
+    const atEnd = this.capture() === "end";
+    change();
+    if (atEnd && !this.glide.active) this.scroller.scrollTop = this.scroller.scrollHeight;
+  }
+
+  /** True while the view glides after new messages: it counts as being at the end. */
+  get following(): boolean {
+    return this.glide.active;
+  }
+
+  private followed(items: Message[]): string | undefined {
+    if (!this.messages.length || !items.length) return;
+    const last = this.messages[this.messages.length - 1].id;
+    if (items[items.length - 1].id === last) return last;
+    const next = new Set(items.map((message) => message.id));
+    return this.messages.findLast((message) => next.has(message.id))?.id;
+  }
+
+  /** Top of a row relative to the visible area. */
+  private positionOf(id: string): number | undefined {
+    const node = this.nodes.get(id)?.node;
+    return node ? node.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top : undefined;
+  }
+
+  private noteArrivals(follow: string) {
+    const now = performance.now();
+    for (const [id, at] of this.arrivals) if (now - at > 3000) this.arrivals.delete(id);
+    const fresh = this.messages.slice((this.indices.get(follow) ?? this.messages.length) + 1);
+    if (fresh.length > maxArrivals) return;
+    for (const message of fresh) if (!this.arrivals.has(message.id)) this.arrivals.set(message.id, now);
   }
 
   focusMessage(id: string): boolean {
     const index = this.indices.get(id);
     if (index === undefined) return false;
+    this.glide.cancel();
     if (!this.nodes.has(id)) {
       const offset = this.offsets[index];
       this.renderAt(offset);
@@ -167,12 +238,17 @@ export class VirtualTimeline {
 
   private capture(): Anchor {
     const { scrollTop, scrollHeight, clientHeight } = this.scroller;
-    if (!this.messages.length || scrollHeight - scrollTop - clientHeight < 80) return "end";
+    if (!this.messages.length || this.glide.active || scrollHeight - scrollTop - clientHeight < 80) return "end";
     const index = this.indexAt(scrollTop);
     return { id: this.messages[index].id, offset: scrollTop - this.offsets[index] };
   }
 
   private restore(anchor: Anchor) {
+    // A running glide reads the new end on its next frame.
+    if (anchor === "end" && this.glide.active) {
+      this.renderAt(this.scroller.scrollTop);
+      return;
+    }
     const index = anchor === "end" ? undefined : this.indices.get(anchor.id);
     const offset = index === undefined ? Math.max(0, this.offsets.at(-1)! - this.scroller.clientHeight) :
       this.offsets[index] + (anchor === "end" ? 0 : anchor.offset);
@@ -277,6 +353,12 @@ export class VirtualTimeline {
         }
         const article = this.renderMessage(this.room!, message, quoted, grouped);
         article.classList.toggle("group-end", groupEnd);
+        const arrived = this.arrivals.get(message.id);
+        const entering = arrived === undefined ? arrivalMs : performance.now() - arrived;
+        if (entering < arrivalMs) {
+          article.classList.add("message-arrive");
+          article.style.animationDelay = `${-Math.round(entering)}ms`;
+        }
         if (row && message.readBy?.length && message.readBy.join("\0") !== row.message.readBy?.join("\0")) {
           article.querySelector(".read-receipt")?.classList.add("read-receipt-enter");
         }

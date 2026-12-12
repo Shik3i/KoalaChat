@@ -56,12 +56,13 @@ export const viewNames: Record<View, string> = {
 };
 
 /** One chat list, filtered by chips (redesign task 2). Order and icons as in the handoff. */
-export type ChatChip = "all" | "unread" | "direct" | "group" | "invites" | "archived";
+export type ChatChip = "all" | "unread" | "direct" | "group" | "bots" | "invites" | "archived";
 export const chatChips: ReadonlyArray<{ chip: ChatChip; icon: keyof typeof paths; label: `sidebar.chips.${ChatChip}` }> = [
   { chip: "all", icon: "chats", label: "sidebar.chips.all" },
   { chip: "unread", icon: "unread", label: "sidebar.chips.unread" },
   { chip: "direct", icon: "person", label: "sidebar.chips.direct" },
   { chip: "group", icon: "group", label: "sidebar.chips.group" },
+  { chip: "bots", icon: "ai", label: "sidebar.chips.bots" },
   { chip: "invites", icon: "envelope", label: "sidebar.chips.invites" },
   { chip: "archived", icon: "archive", label: "sidebar.chips.archived" },
 ];
@@ -399,6 +400,7 @@ export function renderWorkspaceTemplate(): string {
         <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="1" maxlength="1000000"></textarea>
         <button type="button" id="insert-emoji" class="icon-button" data-i18n-aria-label="composer.insertEmoji" data-i18n-title="composer.insertEmoji" aria-label="${t("composer.insertEmoji")}" title="${t("composer.insertEmoji")}">${icon("smile")}</button>
         <button type="button" id="composer-expand" class="icon-button" aria-expanded="false" aria-controls="composer-extra" data-i18n-aria-label="composer.expand" data-i18n-title="composer.expand" aria-label="${t("composer.expand")}" title="${t("composer.expand")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 18 5-12 5 12M4.8 14h6.4"/><path d="M21 12.5v5.5m0-2.7c0-1.6-1.2-2.8-2.8-2.8s-2.7 1.2-2.7 2.8 1.1 2.7 2.7 2.7 2.8-1.1 2.8-2.7Z"/></svg></button>
+        <button type="button" id="bot-stop" class="bot-stop" data-i18n="bots.stop" data-i18n-title="bots.stopHint" title="${t("bots.stopHint")}" hidden>${t("bots.stop")}</button>
         <button id="send" class="send-outline" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">${t("composer.send")}</span> ${icon("send")}</button>
       </div>
       <div id="preview" class="message-body" hidden></div>

@@ -112,6 +112,8 @@ export type Preferences = {
   slashSnippets: SlashSnippet[];
   /** Bundled extensions switched on or off by the owner; missing ids use the extension's default. */
   extensions: Record<string, boolean>;
+  /** Message notifications per account; a missing account follows `desktopNotifications`. */
+  accountNotifications: Record<string, NotificationMode>;
 };
 
 export const defaultPreferences: Preferences = {
@@ -192,6 +194,7 @@ export const defaultPreferences: Preferences = {
   customCssVars: "",
   slashSnippets: [],
   extensions: {},
+  accountNotifications: {},
 };
 
 export const sidebarMinPx = 230;
@@ -231,6 +234,12 @@ export function parseRtcService(value: unknown): string {
     if ((url.protocol !== "https:" && !lab) || url.username || url.password || url.search || url.hash) return "";
     return url.href.replace(/\/+$/u, "");
   } catch { return ""; }
+}
+
+function parseAccountNotifications(value: unknown): Record<string, NotificationMode> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, NotificationMode] =>
+    entry[0].startsWith("@") && ["all", "mentions", "off"].includes(entry[1] as string)).slice(0, 50));
 }
 
 export function parsePreferences(value: unknown): Preferences {
@@ -345,6 +354,7 @@ export function parsePreferences(value: unknown): Preferences {
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
     slashSnippets: parseSlashSnippets(input.slashSnippets),
     extensions: parseExtensionSwitches(input.extensions),
+    accountNotifications: parseAccountNotifications(input.accountNotifications),
   };
 }
 

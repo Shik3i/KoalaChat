@@ -1412,8 +1412,17 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await (await chooser).setFiles({ name: "sicherung.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
       await alice.page.getByRole("button", { name: "Datei senden", exact: true }).click();
       await expect(alice.page.getByRole("button", { name: "Bild öffnen: sicherung.png", exact: true })).toBeVisible();
-      await expect.poll(async () => Object.keys((await backup("keys?version=" + encodeURIComponent(version)))
-        .rooms?.[room!]?.sessions ?? {}).length).toBeGreaterThan(0);
+      // The key of the newest message, not just any key of the room: uploads come in delayed batches.
+      const newest = await fetch(`${homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(room!)}/messages?dir=b&limit=20`, {
+        headers: { authorization: aliceAuthorization },
+      }).then((response) => response.json());
+      const sessions: string[] = newest.chunk.filter((event: { type: string }) => event.type === "m.room.encrypted")
+        .slice(0, 2).map((event: { content: { session_id: string } }) => event.content.session_id);
+      expect(sessions).toHaveLength(2);
+      await expect.poll(async () => {
+        const saved = (await backup("keys?version=" + encodeURIComponent(version))).rooms?.[room!]?.sessions ?? {};
+        return sessions.every((id) => id in saved);
+      }, { timeout: 60_000 }).toBe(true);
 
       const restored = await launch("alice-recovery");
       await login(restored.page, homeserver, accounts.alice);

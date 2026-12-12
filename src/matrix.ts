@@ -1598,6 +1598,15 @@ export class MatrixConnector implements ChatProvider {
     await this.client.setRoomAccountData(roomId, EventType.MarkedUnread, { unread });
   }
 
+  accountSetting(type: string): Record<string, unknown> | undefined {
+    return this.client.getAccountData(type as EventType.Direct)?.getContent();
+  }
+
+  async setAccountSetting(type: string, content: Record<string, unknown>): Promise<void> {
+    if (!this.ready || !type.startsWith("net.shik3i.koala.")) throw new Error("Account setting unavailable");
+    await this.client.setAccountData(type as EventType.Direct, content as never);
+  }
+
   async saveReadPosition(roomId: string, id: string): Promise<void> {
     const room = this.client.getRoom(roomId);
     const event = room?.findEventById(id);

@@ -2,11 +2,12 @@ import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
+import { parseSettingsFile, serializeSettings } from "./settings-file";
 import { availableLocales, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
 import { clearMediaCache, mediaCacheStats } from "./media-cache";
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
-import { applyPreferences, defaultPreferences, parsePreferences, type Preferences } from "./preferences";
+import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
 import { parseThemePack, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
@@ -365,6 +366,10 @@ export function renderSettingsTemplate(): string {
             </div>
           </div>
         </div>
+        <section id="account-notifications" hidden>
+          <h3 data-i18n="settings.accountNotifications">${t("settings.accountNotifications")}</h3>
+          <ul id="account-rule-list" class="room-rule-list account-rule-list"></ul>
+        </section>
         <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
         <div class="settings-card">${renderFields("styles")}</div>
         <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
@@ -510,6 +515,15 @@ export function renderSettingsTemplate(): string {
             <button id="profile-import-button" type="button" data-i18n="settings.importBtn">${t("settings.importBtn")}</button>
             <input id="profile-import" type="file" accept=".json,application/json" hidden>
             <button id="profile-export" type="button" data-i18n="settings.exportBtn">${t("settings.exportBtn")}</button>
+          </div>
+        </div>
+        <h3 data-i18n="settings.settingsFileTitle">${t("settings.settingsFileTitle")}</h3>
+        <div class="settings-card">
+          <p class="setting-hint" data-i18n="settings.settingsFileHint">${t("settings.settingsFileHint")}</p>
+          <div class="settings-actions profile-actions">
+            <button id="settings-import-button" type="button" data-i18n="settings.settingsImportBtn">${t("settings.settingsImportBtn")}</button>
+            <input id="settings-import" type="file" accept=".json,application/json" hidden>
+            <button id="settings-export" type="button" data-i18n="settings.settingsExportBtn">${t("settings.settingsExportBtn")}</button>
           </div>
         </div>
         <h3 data-i18n="settings.themePackTitle">${t("settings.themePackTitle")}</h3>
@@ -711,6 +725,12 @@ let diagnosticsSave: (() => void) | undefined;
 export function setDiagnosticsProvider(report: () => Promise<string>, save: () => void) {
   diagnosticsReport = report;
   diagnosticsSave = save;
+}
+
+let notificationAccounts: () => string[] = () => [];
+/** Accounts for the notification rules; with a single one the general setting is enough. */
+export function setNotificationAccounts(accounts: () => string[]) {
+  notificationAccounts = accounts;
 }
 
 let settingsListenersAbort: AbortController | undefined;
@@ -1065,6 +1085,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       showRecovery();
     }
     if (page === "notifications" || page === "behavior") extras.renderRooms();
+    if (page === "notifications") renderAccountRules();
     if (page === "calls") void refreshCallDevices();
     else callTests.stop();
     if (page === "extensions") {
@@ -1079,6 +1100,31 @@ export function bindSettings(platform: Platform, current: () => Appearance,
         }).catch(() => {});
       }
     }
+  }
+
+  function renderAccountRules() {
+    const accounts = notificationAccounts();
+    $("#account-notifications").hidden = accounts.length < 2;
+    $("#account-rule-list").replaceChildren(...accounts.map((userId) => {
+      const item = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = userId;
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", `${t("settings.accountNotifications")}: ${userId}`);
+      select.append(...([["", "settings.accountNotifyDefault"], ["all", "settings.notifyAll"], ["mentions", "settings.notifyMentions"],
+        ["off", "settings.notifyOff"]] as const).map(([value, label]) => new Option(t(label), value)));
+      select.value = prefDraft.accountNotifications[userId] ?? "";
+      select.onchange = () => {
+        remember();
+        const rules = { ...prefDraft.accountNotifications };
+        if (select.value) rules[userId] = select.value as NotificationMode;
+        else delete rules[userId];
+        prefDraft = { ...readPrefs(), accountNotifications: rules };
+        scheduleSave();
+      };
+      item.append(name, select);
+      return item;
+    }));
   }
 
   function preview(value: Appearance, prefs = prefDraft) {
@@ -1204,6 +1250,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       customCssVars: customCssVars.value,
       slashSnippets: prefDraft.slashSnippets,
       extensions: prefDraft.extensions,
+      accountNotifications: prefDraft.accountNotifications,
       sendKey: sendKey.value,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,
@@ -1244,6 +1291,13 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     showPage("appearance");
     dialog.showModal();
     $("#settings-pages").scrollTop = 0;
+    // The system's own switch (Task Manager, macOS settings) decides, not the stored choice.
+    const shown = launchAtLogin.checked;
+    void platform.launchAtLogin?.().then((actual) => {
+      if (actual === null || actual === shown || launchAtLogin.checked !== shown) return;
+      launchAtLogin.checked = actual;
+      prefDraft = { ...prefDraft, launchAtLogin: actual };
+    }).catch(() => {});
   };
   // The dialog's "close" event arrives a task later; apply on the close button and on Escape right
   // away so a shortcut pressed directly afterwards already sees the new preferences.
@@ -1400,6 +1454,31 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   $<HTMLButtonElement>("#profile-export").onclick = () => {
     const content = JSON.stringify({ format: "koalachat.appearance", version: 1, appearance: draft }, null, 2);
     void platform.download(t("settings.profileExportFilename"), new TextEncoder().encode(content)).catch(() => {
+      status.textContent = t("settings.profileExportFailed");
+    });
+  };
+  const settingsFile = $<HTMLInputElement>("#settings-import");
+  $<HTMLButtonElement>("#settings-import-button").onclick = () => settingsFile.click();
+  settingsFile.onchange = async () => {
+    const request = ++importRequest;
+    const selected = settingsFile.files?.[0];
+    settingsFile.value = "";
+    if (!selected) return;
+    try {
+      if (selected.size > 262_144) throw new Error("Settings file too large");
+      const raw = JSON.parse(await selected.text());
+      if (request !== importRequest || !dialog.open || saving) return;
+      const loaded = parseSettingsFile(raw, prefDraft);
+      if (!loaded) throw new Error("Invalid settings file");
+      preview(loaded.appearance, loaded.preferences);
+      renderSnippets();
+      status.textContent = t("settings.settingsLoaded");
+    } catch {
+      if (request === importRequest && dialog.open) status.textContent = t("settings.settingsInvalid");
+    }
+  };
+  $<HTMLButtonElement>("#settings-export").onclick = () => {
+    void platform.download(t("settings.settingsExportFilename"), new TextEncoder().encode(serializeSettings(draft, prefDraft))).catch(() => {
       status.textContent = t("settings.profileExportFailed");
     });
   };
