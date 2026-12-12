@@ -47,6 +47,8 @@ const requiredNode = readFileSync(".node-version", "utf8").trim();
 if (process.versions.node !== requiredNode) throw new Error(`Use Node ${requiredNode} (found ${process.versions.node})`);
 if (git("status", "--porcelain")) throw new Error("Commit or stash local changes first");
 if (git("rev-parse", "--abbrev-ref", "HEAD") !== "main") throw new Error("Release from main");
+// The commit everything below is checked and built from; the tag goes on exactly this one.
+const releaseCommit = git("rev-parse", "HEAD");
 let releaseTagActionForPublish = "create";
 if (publish) {
   git("fetch", "--quiet", "origin", "main", "--tags");
@@ -94,13 +96,17 @@ if (!publish) {
   process.exit(0);
 }
 
+// A commit or edit made while this ran would otherwise end up under the release tag.
+if (git("rev-parse", "HEAD") !== releaseCommit || git("status", "--porcelain")) {
+  throw new Error(`HEAD or the working tree changed during the release; nothing was tagged or published (built from ${releaseCommit})`);
+}
 if (releaseTagActionForPublish === "reuse") {
   console.log(`Reusing verified local tag ${tag} at HEAD.`);
 } else if (releaseTagActionForPublish === "move") {
   git("tag", "-d", tag);
-  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
+  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`, releaseCommit);
 } else {
-  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`);
+  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`, releaseCommit);
 }
 run("git", ["push", "origin", tag]);
 run("gh", ["release", "create", tag, "--repo", repo, "--prerelease", "--verify-tag",
