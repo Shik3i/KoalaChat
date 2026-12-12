@@ -4,6 +4,9 @@ import { cpus, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { _electron } from "@playwright/test";
 
+// Windows stay out of sight and silent; KOALA_TEST_VISIBLE=1 shows them.
+process.env.KOALA_TEST_BACKGROUND = process.env.KOALA_TEST_VISIBLE === "1" ? "0" : "1";
+
 const sizes = [100, 1000, 5000];
 const check = process.argv.includes("--check");
 const profileWorkloads = process.argv.includes("--profile");

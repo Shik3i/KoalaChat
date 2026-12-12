@@ -6,6 +6,9 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
+// Windows stay out of sight and silent; KOALA_TEST_VISIBLE=1 shows them.
+process.env.KOALA_TEST_BACKGROUND = process.env.KOALA_TEST_VISIBLE === "1" ? "0" : "1";
+
 const size = 5000;
 const baseUrl = "http://127.0.0.1:8008";
 const user = "encrypted-bench-" + crypto.randomUUID().slice(0, 8);
