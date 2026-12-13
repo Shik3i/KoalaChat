@@ -43,6 +43,18 @@ Das Update-Manifest signiert weiterhin das ZIP; für den Installer gibt es die S
   ```
   Ein Wechsel des Katalogschlüssels braucht ein neues App-Release, weil der öffentliche Schlüssel im Paket steckt.
 
+## Build-Provenance (GitHub Artifact Attestations)
+
+Die CI-Workflows [macOS build](../.github/workflows/macos.yml), [Whisper macOS](../.github/workflows/whisper-macos.yml) sowie die CI-Release-Alternative [Desktop release](../.github/workflows/release.yml) erzeugen für ihre gebauten Artefakte kryptographische SLSA-Build-Provenance-Attestierungen über `actions/attest-build-provenance` (Sigstore/OIDC).
+
+Heruntergeladene CI-Artefakte lassen sich mit der GitHub CLI prüfen:
+
+```powershell
+gh attestation verify <Datei> --repo Shik3i/KoalaChat
+```
+
+Hinweis zur Abgrenzung: Lokale Windows-Releases über `npm run release` entstehen auf dem Rechner des Maintainers und werden durch das Ed25519-signierte `latest-manifest.json` sowie SHA-512-/SHA-256-Prüfsummen abgesichert; GitHub Artifact Attestations liegen ausschließlich für Artefakte vor, die in den genannten GitHub-Actions-Workflows gebaut wurden.
+
 ## Windows-Codesignatur
 
 Noch offen. Ein selbstsigniertes Zertifikat hilft gegen SmartScreen nicht. Optionen für eine spätere Version:
