@@ -138,3 +138,62 @@ export function htmlToPlainText(html: string): string {
   for (const child of richFragment(html).childNodes) walk(child);
   return parts.join("").replace(/[ \t]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
 }
+
+const urlPattern = /https?:\/\/[^\s<>"'`|]+/giu;
+const closingPairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (/[.,;:!?]/u.test(ch)) {
+      end--;
+      continue;
+    }
+    const open = closingPairs[ch];
+    if (open) {
+      const slice = raw.slice(0, end);
+      let opens = 0;
+      let closes = 0;
+      for (const c of slice) {
+        if (c === open) opens++;
+        else if (c === ch) closes++;
+      }
+      if (closes > opens) {
+        end--;
+        continue;
+      }
+    }
+    break;
+  }
+  return raw.slice(0, end);
+}
+
+/** Converts http/https URLs in plain text into safe anchor elements using DOM APIs only. */
+export function linkifyText(text: string): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  let lastIndex = 0;
+  urlPattern.lastIndex = 0;
+  for (const match of text.matchAll(urlPattern)) {
+    const start = match.index ?? 0;
+    const raw = match[0];
+    const candidate = trimTrailingUrlPunctuation(raw);
+    let validHref: string | undefined;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") validHref = parsed.href;
+    } catch {
+      validHref = undefined;
+    }
+    if (!validHref) continue;
+    if (start > lastIndex) fragment.append(document.createTextNode(text.slice(lastIndex, start)));
+    const anchor = document.createElement("a");
+    anchor.href = validHref;
+    anchor.rel = "noopener noreferrer";
+    anchor.textContent = candidate;
+    fragment.append(anchor);
+    lastIndex = start + candidate.length;
+  }
+  if (lastIndex < text.length) fragment.append(document.createTextNode(text.slice(lastIndex)));
+  return fragment;
+}

@@ -33,6 +33,7 @@ import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
 import { setupAppUpdate } from "./app-update-host.cjs";
 import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
+import { setupToastWindow } from "./toast-window.cjs";
 import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
 import { isLabHomeserver } from "./net-guard.cjs";
@@ -92,7 +93,6 @@ setupTestBackground();
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  if (process.platform === "win32") app.setAppUserModelId("net.shik3i.koalachat");
   void app.whenReady().then(open);
 }
 
@@ -175,12 +175,14 @@ async function open() {
 
   const window = new BrowserWindow({
     ...initialBounds,
+    title: "KoalaChat",
     minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon, show: !testBackground,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
     },
   });
+  window.on("focus", () => { if (!window.isDestroyed()) window.flashFrame(false); });
   if (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_MUTE_AUDIO === "1") {
     window.webContents.setAudioMuted(true);
   }
@@ -539,9 +541,11 @@ async function open() {
   }
   loadSession();
   let closePopup: (() => void) | undefined;
+  let closeToast: (() => void) | undefined;
   let clearPendingUpdate: (() => void) | undefined;
   function clearSessionMemory() {
     closePopup?.();
+    closeToast?.();
     clearMapTileCache();
     profileAbort.abort();
     profileAbort = new AbortController();
@@ -1298,18 +1302,13 @@ async function open() {
   ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown) => {
     validateSender(event);
     if ((process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1") ||
-        typeof title !== "string" || typeof body !== "string" || !Notification.isSupported()) return;
-    const note = new Notification({ title: title.slice(0, 120), body: body.slice(0, 280), icon: appIcon });
-    if (visibleNotifications.size >= 32) visibleNotifications.values().next().value?.close();
-    visibleNotifications.add(note);
-    note.on("close", () => { visibleNotifications.delete(note); });
-    note.on("click", () => {
-      restoreWindow();
-      if (typeof roomId === "string" && roomId.length > 0 && roomId.length <= 256) {
-        window.webContents.send("notification:open-room", roomId);
-      }
-    });
-    if (!testBackground) note.show();
+        typeof title !== "string" || typeof body !== "string") return;
+    if (!window.isDestroyed() && (!window.isFocused() || !window.isVisible() || window.isMinimized())) {
+      window.flashFrame(true);
+    }
+    if (!testBackground) {
+      toastPopup.show(title, body, typeof roomId === "string" ? roomId : undefined);
+    }
   });
   let unreadBadgeCount = 0;
   let badgeIconCache: Electron.NativeImage | null = null;
@@ -1368,6 +1367,10 @@ async function open() {
     app.setBadgeCount(unreadBadgeCount);
     updateBadgeOverlay();
   });
+  const toastPopup = setupToastWindow({
+    window, restoreWindow, origin, preload: join(__dirname, "toast-preload.cjs"),
+  });
+  closeToast = toastPopup.close;
   closePopup = setupGlobalShortcuts({
     window, restoreWindow, validateSender, isLocked: () => protectedVault.locked, origin,
     preload: join(__dirname, "quick-preload.cjs"),

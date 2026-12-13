@@ -12,7 +12,9 @@ import { clearMediaCache, clearRoomMedia, loadCachedImageUrl, maybeCompressImage
 import { clearLinkPreviews } from "./link-preview";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
+import { clearInAppNotifications, showInAppNotification } from "./in-app-notifications";
 import { playCallTone } from "./call-settings";
+import { unlockAudio } from "./sounds";
 import { shortcutForKey, shortcutLabel } from "./shortcuts";
 import { bindProfileProtection, showVaultUnlock } from "./profile-protection";
 import { confirmAction } from "./confirm-dialog";
@@ -938,6 +940,12 @@ async function open(session: Session) {
   document.addEventListener("koala:formats", () => {
     timeline?.invalidate();
     render();
+  }, { signal: sessionSignal });
+  document.addEventListener("koala:test-notification", () => {
+    showInAppNotification({
+      title: t("common.appName"),
+      body: t("settings.testNotificationBody"),
+    });
   }, { signal: sessionSignal });
   bindSettings(platform, () => state.appearance!, () => state.preferences ?? defaultPreferences,
     async (appearance, prefs) => {
@@ -2582,6 +2590,7 @@ function lockApp() {
   resetVoiceRecorder();
   stopAllVoicePlayback();
   clearTranscription();
+  clearInAppNotifications();
   if (privateProfileEnabled && platform.lockProfile) {
     form.hidden = true;
     overlay.setAttribute("aria-busy", "true");
@@ -4768,14 +4777,22 @@ function notifyRunDone({ room, messages }: FinishedRun) {
   const now = new Date();
   const quiet = prefs.quietHoursEnabled && isWithinQuietHours(
     now.getHours() * 60 + now.getMinutes(), prefs.quietHoursStart, prefs.quietHoursEnd);
-  if (appLocked || quiet || document.hasFocus() || mutedRoomIds().includes(room.id) ||
+  const focusedOnRoom = document.hasFocus() && selected?.id === room.id;
+  if (appLocked || quiet || focusedOnRoom || mutedRoomIds().includes(room.id) ||
       roomNotificationMode(prefs.accountNotifications[room.accountId ?? ""] ?? prefs.desktopNotifications, rule, now.getTime()) === "off" ||
       prefs.messageStyle === "off" || prefs.messageStyle === "badge") return;
   const sound = rule?.messageSound || prefs.sounds.message.sound;
   if (prefs.messageStyle !== "popup" && prefs.notificationSound && !rule?.silent && sound !== "none") {
     void playSound(sound, prefs.notificationVolume / 100 * prefs.sounds.message.volume / 100).catch(() => {});
   }
-  void platform.notify?.(room.name, tp("bots.done", messages), room.id);
+  const body = tp("bots.done", messages);
+  showInAppNotification({
+    title: room.name,
+    body,
+    roomId: room.id,
+    onOpen: () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed"), "error")),
+  });
+  void platform.notify?.(room.name, body, room.id);
 }
 
 async function stopBotRun() {
@@ -5024,6 +5041,13 @@ function updateNotifications(fresh: boolean) {
     },
     (sender, roomId) => (state.roomNotificationRules?.[roomId]?.messageSound || state.contactSounds?.[sender]?.messageSound || undefined),
     selected?.id,
+    (note) => showInAppNotification({
+      title: note.title,
+      body: note.body,
+      roomId: note.roomId,
+      mentioned: note.mentioned,
+      onOpen: () => void select(note.roomId).catch(() => status(t("sidebar.roomSelectFailed"), "error")),
+    }),
   );
 }
 
@@ -6051,6 +6075,7 @@ async function forgetSession() {
   smartCompose = undefined;
   semanticIndex?.reset();
   confirmOverlay.dispose();
+  clearInAppNotifications();
   clearLinkPreviews();
   formattedCache.clear();
   stopRinging();
@@ -6075,6 +6100,8 @@ app.querySelector(".koala-splash")?.setAttribute("aria-label", t("koala.loading"
 const splashKoala = app.querySelector<HTMLElement>(".koala-splash .koala");
 if (splashKoala) upgradeKoala(splashKoala);
 bindTooltips();
+window.addEventListener("pointerdown", unlockAudio, { once: true, capture: true, passive: true });
+window.addEventListener("keydown", unlockAudio, { once: true, capture: true, passive: true });
 window.addEventListener("blur", () => document.documentElement.toggleAttribute("data-window-blurred", true));
 window.addEventListener("focus", () => {
   document.documentElement.toggleAttribute("data-window-blurred", false);

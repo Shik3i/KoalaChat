@@ -643,6 +643,7 @@ export function renderWorkspaceTemplate(): string {
       <button id="image-editor-save" type="button" class="primary" data-i18n="panels.applyChanges">${t("panels.applyChanges")}</button>
     </div>
   </dialog>
+  <div id="in-app-notifications" class="in-app-notifications" aria-live="polite"></div>
   <div id="app-lock-overlay" class="app-lock-overlay" hidden>
     <p id="vault-lock-error" class="app-lock-card" role="alert" hidden></p>
     <form id="app-lock-form" class="app-lock-card">

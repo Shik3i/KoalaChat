@@ -45,6 +45,15 @@ type SharedAudio = AudioContext & { setSinkId?(deviceId: string): Promise<void> 
 let sharedContext: SharedAudio | undefined;
 let sharedDeviceId = "";
 
+export function unlockAudio() {
+  if (!globalThis.AudioContext) return;
+  if (!sharedContext || sharedContext.state === "closed") {
+    sharedContext = new AudioContext() as SharedAudio;
+    sharedDeviceId = "";
+  }
+  if (sharedContext.state === "suspended") void sharedContext.resume().catch(() => {});
+}
+
 export async function playSound(id: SoundId, volume = 1, deviceId = "") {
   if (id === "none" || volume <= 0 || !globalThis.AudioContext) return;
   const { wave, notes } = library[id];
@@ -60,7 +69,7 @@ export async function playSound(id: SoundId, volume = 1, deviceId = "") {
   }
   await context.resume();
   const now = context.currentTime;
-  const peak = (wave === "square" ? 0.035 : 0.08) * volume;
+  const peak = (wave === "square" ? 0.09 : 0.22) * volume;
   for (const [frequency, start, duration] of notes) {
     const note = context.createOscillator();
     const level = context.createGain();

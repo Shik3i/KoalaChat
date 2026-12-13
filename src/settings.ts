@@ -1412,6 +1412,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   $<HTMLButtonElement>("#pref-test-sound").onclick = () => playNotificationChime(Number(notificationVolume.value) / 100);
   $<HTMLButtonElement>("#pref-test-notification").onclick = () => {
     if (notificationSound.checked) playNotificationChime(Number(notificationVolume.value) / 100);
+    document.dispatchEvent(new CustomEvent("koala:test-notification"));
     void platform.notify?.(t("common.appName"), t("settings.testNotificationBody"));
   };
   profileSave.onclick = async () => {

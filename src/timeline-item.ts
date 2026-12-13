@@ -1,7 +1,7 @@
 import { createVoicePlayer } from "./voice-ui";
 import type { BotSettings } from "./bots";
 import type { Connector, Message } from "./connector";
-import { richFragment, safeHtml } from "./format";
+import { linkifyText, richFragment, safeHtml } from "./format";
 import { renderMaths } from "./maths";
 import { formatDateTime, t, tp, getLocale } from "./i18n";
 import { linkPreviewCard, previewTarget } from "./link-preview";
@@ -201,7 +201,7 @@ export function createMessageArticle(
     context.decorateCode(body);
     void renderMaths(body);
   } else {
-    body.textContent = message.body;
+    body.replaceChildren(linkifyText(message.body));
   }
   // A file name that only repeats the attachment adds nothing; the attachment itself shows it where useful.
   // A checklist's text is the stand-in for other clients; the card below shows the same.

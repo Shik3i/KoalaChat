@@ -77,6 +77,7 @@ export class NotificationTracker {
     quietSender: (sender: string, roomId: string, body: string) => boolean = () => false,
     soundFor?: (sender: string, roomId: string, mentioned: boolean) => SoundId | undefined,
     selectedRoomId?: string,
+    onInApp?: (note: { title: string; body: string; roomId: string; sender: string; mentioned: boolean }) => void,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
@@ -112,8 +113,8 @@ export class NotificationTracker {
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
         const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);
-        if (locked || focusedOnRoom || room.invited || accounts.has(message.sender) ||
-            message.missingKeys || message.notify === false) continue;
+        if (locked || focusedOnRoom || room.invited || room.pushMuted || accounts.has(message.sender) ||
+            message.missingKeys) continue;
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
           shortAccounts.some((short) => message.body.includes(short));
         if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
@@ -135,6 +136,7 @@ export class NotificationTracker {
             void playSound(soundId, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
           }
         }
+        onInApp?.({ title: room.name, body: preview, roomId: room.id, sender: message.sender, mentioned });
         void platform.notify?.(room.name, preview, room.id);
       }
     }

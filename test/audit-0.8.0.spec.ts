@@ -3,6 +3,7 @@ import { createAppUpdater } from "../desktop/app-update.cts";
 import { trustedUpdateKeys } from "../desktop/updater.cts";
 import { BotRuns, defaultBot } from "../src/bots";
 import type { Conversation } from "../src/connector";
+import { linkifyText } from "../src/format";
 import { NotificationTracker } from "../src/notifications";
 import { defaultPreferences } from "../src/preferences";
 import { generateKeyPairSync } from "node:crypto";
@@ -99,4 +100,59 @@ test("createAppUpdater rejects redirects to untrusted origins", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("linkifyText turns http/https URLs into safe anchors and preserves surrounding text", () => {
+  const previousDoc = (globalThis as { document?: unknown }).document;
+  type MockNode = { kind: "text"; textContent: string } | { kind: "el"; tag: string; href: string; rel: string; textContent: string };
+  (globalThis as { document?: unknown }).document = {
+    createDocumentFragment: () => {
+      const children: MockNode[] = [];
+      return { children, append: (...nodes: MockNode[]) => children.push(...nodes) };
+    },
+    createTextNode: (textContent: string): MockNode => ({ kind: "text", textContent }),
+    createElement: (tag: string): MockNode => ({ kind: "el", tag, href: "", rel: "", textContent: "" }),
+  };
+  try {
+    const frag = linkifyText(
+      "Siehe (https://example.com/a), https://en.wikipedia.org/wiki/Foo_(bar)! Und javascript:alert(1).",
+    ) as unknown as { children: MockNode[] };
+    const links = frag.children.filter((n): n is Extract<MockNode, { kind: "el" }> => n.kind === "el");
+    expect(links.map((a) => ({ href: a.href, text: a.textContent, rel: a.rel }))).toEqual([
+      { href: "https://example.com/a", text: "https://example.com/a", rel: "noopener noreferrer" },
+      { href: "https://en.wikipedia.org/wiki/Foo_(bar)", text: "https://en.wikipedia.org/wiki/Foo_(bar)", rel: "noopener noreferrer" },
+    ]);
+    const combined = frag.children.map((n) => n.textContent).join("");
+    expect(combined).toBe("Siehe (https://example.com/a), https://en.wikipedia.org/wiki/Foo_(bar)! Und javascript:alert(1).");
+  } finally {
+    if (previousDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = previousDoc;
+  }
+});
+
+test("NotificationTracker fires onInApp even with notify:false unless room.pushMuted is true", () => {
+  const tracker = new NotificationTracker();
+  const inApp: Array<{ title: string; body: string; roomId: string }> = [];
+  const platform = { notify: async () => {}, setBadge: () => {} } as never;
+  const accounts = new Set(["@alice:example.org"]);
+  const prefs = { ...defaultPreferences, desktopNotifications: "all" as const, notificationSound: false };
+  const roomA: Conversation = {
+    id: "!a:example.org", name: "Room A", encrypted: true, invited: false, direct: undefined, unread: 0, canSend: true,
+    messages: [{ id: "$1", sender: "@bob:example.org", body: "init", timestamp: 1000, encrypted: true }],
+  };
+  const roomMuted: Conversation = {
+    id: "!m:example.org", name: "Muted", encrypted: true, invited: false, direct: undefined, unread: 0, canSend: true, pushMuted: true,
+    messages: [{ id: "$2", sender: "@carol:example.org", body: "init", timestamp: 1000, encrypted: true }],
+  };
+  tracker.update(true, [roomA, roomMuted], [], accounts, prefs, platform);
+  tracker.update(
+    true,
+    [
+      { ...roomA, messages: [...roomA.messages, { id: "$3", sender: "@bob:example.org", body: "Ping!", timestamp: 2000, encrypted: true, notify: false }] },
+      { ...roomMuted, messages: [...roomMuted.messages, { id: "$4", sender: "@carol:example.org", body: "Muted!", timestamp: 2000, encrypted: true }] },
+    ],
+    [], accounts, prefs, platform, new Date(), {}, false, undefined, undefined, undefined,
+    (note) => inApp.push({ title: note.title, body: note.body, roomId: note.roomId }),
+  );
+  expect(inApp).toEqual([{ title: "Room A", body: "Ping!", roomId: "!a:example.org" }]);
 });
