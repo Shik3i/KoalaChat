@@ -330,9 +330,10 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     await expect(page.locator("#ai-messages .ai-think-body")).toContainText("Prüfe Anfrage", { timeout: 15_000 });
     await expect(page.locator("#ai-stop")).toBeHidden();
     await expect(page.locator("#ai-messages .code-block-head span")).toHaveText("ts · 1 Zeile");
-    await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("Code kopieren");
-    await page.locator("#ai-messages .code-block-head button").click();
-    await expect(page.locator("#ai-messages .code-block-head button")).toHaveText("✓ Kopiert");
+    const copyCodeBtn = page.locator("#ai-messages .code-block-head button").first();
+    await expect(copyCodeBtn).toHaveText("Code kopieren");
+    await copyCodeBtn.click();
+    await expect(copyCodeBtn).toHaveText("✓ Kopiert");
     expect(seenAuthHeaders.every((h) => h === "Bearer sk-local-test-secret")).toBe(true);
     await page.locator('#ai-messages button:has-text("Ab hier verzweigen")').click();
     await expect(page.locator("#ai-threads-pane")).toContainText("(Zweig)");

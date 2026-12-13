@@ -36,6 +36,12 @@ const headers = { "user-agent": "KoalaChat-Updater" };
 const archiveLimit = 1024 * 1024 * 1024;
 const requestTimeout = 20_000;
 const stallTimeout = 60_000;
+const allowedUpdateOrigins = new Set([
+  "https://api.github.com",
+  "https://github.com",
+  "https://objects.githubusercontent.com",
+  "https://release-assets.githubusercontent.com",
+]);
 
 export function createAppUpdater(options: Options) {
   const request: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
@@ -53,9 +59,23 @@ export function createAppUpdater(options: Options) {
   };
 
   const get = async (url: string, signal: AbortSignal, accept: string) => {
-    const response = await request(url, { headers: { ...headers, accept }, signal });
-    if (!response.ok || (response.url && !response.url.startsWith("https:"))) throw new Error(`Update request failed (${response.status})`);
-    return response;
+    let target = new URL(url);
+    for (let hop = 0; hop < 5; hop++) {
+      if (target.protocol !== "https:" || target.username || target.password || !allowedUpdateOrigins.has(target.origin)) {
+        throw new Error("Blocked update redirect");
+      }
+      const response = await request(target.href, { headers: { ...headers, accept }, signal, redirect: "manual" });
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        const location = response.headers.get("location");
+        if (!location || hop === 4) throw new Error(`Update request failed (${response.status})`);
+        target = new URL(location, target);
+        continue;
+      }
+      if (!response.ok || (response.url && !response.url.startsWith("https:"))) throw new Error(`Update request failed (${response.status})`);
+      return response;
+    }
+    throw new Error("Update request failed (too many redirects)");
   };
 
   async function find() {

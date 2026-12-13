@@ -76,6 +76,7 @@ export class NotificationTracker {
     locked = false,
     quietSender: (sender: string, roomId: string, body: string) => boolean = () => false,
     soundFor?: (sender: string, roomId: string, mentioned: boolean) => SoundId | undefined,
+    selectedRoomId?: string,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
@@ -110,7 +111,8 @@ export class NotificationTracker {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
-        if (locked || globalThis.document?.hasFocus?.() || room.invited || accounts.has(message.sender) ||
+        const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);
+        if (locked || focusedOnRoom || room.invited || accounts.has(message.sender) ||
             message.missingKeys || message.notify === false) continue;
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
           shortAccounts.some((short) => message.body.includes(short));

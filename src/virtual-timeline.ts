@@ -3,7 +3,7 @@ import type { Message } from "./connector";
 import { formatLongDay, getLocale, t } from "./i18n";
 
 type Anchor = { id: string; offset: number } | "end";
-type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; ready: boolean; dayKey: string; grouped: boolean; groupEnd: boolean };
+type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; unread: boolean; ready: boolean; dayKey: string; grouped: boolean; groupEnd: boolean };
 
 const virtualThreshold = 80;
 const estimatedHeight = 112;
@@ -43,6 +43,7 @@ export class VirtualTimeline {
   private messages = emptyMessages;
   private room?: string;
   private readPosition?: string;
+  private unreadStart?: string;
   private ready = false;
   private scrollFrame?: number;
   private renderedLocale = getLocale();
@@ -94,13 +95,14 @@ export class VirtualTimeline {
     scroller.addEventListener("keydown", (event) => this.navigate(event));
   }
 
-  set(room: string | undefined, messages: Message[] | undefined, readPosition: string | undefined, ready: boolean) {
+  set(room: string | undefined, messages: Message[] | undefined, readPosition: string | undefined, ready: boolean, unreadStart?: string) {
     const items = messages ?? emptyMessages;
     const sameRoom = this.room === room;
     const sameItems = this.messages === items;
     const locale = getLocale();
     const sameLocale = this.renderedLocale === locale;
-    if (sameRoom && sameLocale && this.messages === items && this.readPosition === readPosition && this.ready === ready) return;
+    if (sameRoom && sameLocale && this.messages === items && this.readPosition === readPosition &&
+        this.unreadStart === unreadStart && this.ready === ready) return;
     let anchor = this.capture();
     // The last message that stays: how far it moves up is how far the view glides.
     const follow = sameRoom && sameLocale && anchor === "end" ? this.followed(items) : undefined;
@@ -126,6 +128,7 @@ export class VirtualTimeline {
     this.room = room;
     this.messages = items;
     this.readPosition = readPosition;
+    this.unreadStart = unreadStart;
     this.ready = ready;
     if (!sameRoom || !sameItems) {
       this.indices = new Map(items.map((message, index) => [message.id, index]));
@@ -313,6 +316,7 @@ export class VirtualTimeline {
       const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
       const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
       const marked = message.id === this.readPosition;
+      const unread = message.id === this.unreadStart;
       const nextDayKey = showDay ? dayKey : "";
       let row = this.nodes.get(message.id);
       const sameContent = Boolean(row && row.message === message && row.quoted === quoted && row.ready === this.ready);
@@ -353,6 +357,23 @@ export class VirtualTimeline {
           }
           row.marked = marked;
         }
+        if (row.unread !== unread) {
+          const divider = row.node.querySelector<HTMLElement>(":scope > .unread-divider");
+          if (unread && !divider) {
+            const nextDivider = document.createElement("div");
+            nextDivider.className = "unread-divider";
+            nextDivider.setAttribute("role", "separator");
+            const label = document.createElement("span");
+            label.textContent = t("timeline.unreadDivider");
+            nextDivider.append(label);
+            const art = row.node.querySelector(":scope > article");
+            if (art) row.node.insertBefore(nextDivider, art);
+            else row.node.prepend(nextDivider);
+          } else if (!unread && divider) {
+            divider.remove();
+          }
+          row.unread = unread;
+        }
         if (row.node !== insertBefore) this.scroller.insertBefore(row.node, insertBefore);
         insertBefore = row.node.nextElementSibling;
       } else {
@@ -364,6 +385,15 @@ export class VirtualTimeline {
           separator.className = "date-separator";
           separator.textContent = formatDayLabel(message.timestamp);
           node.append(separator);
+        }
+        if (unread) {
+          const divider = document.createElement("div");
+          divider.className = "unread-divider";
+          divider.setAttribute("role", "separator");
+          const label = document.createElement("span");
+          label.textContent = t("timeline.unreadDivider");
+          divider.append(label);
+          node.append(divider);
         }
         const article = this.renderMessage(this.room!, message, quoted, grouped);
         article.classList.toggle("group-end", groupEnd);
@@ -393,7 +423,7 @@ export class VirtualTimeline {
             replacement.focus({ preventScroll: true });
           }
         }
-        row = { node, message, quoted, marked, ready: this.ready, dayKey: nextDayKey, grouped, groupEnd };
+        row = { node, message, quoted, marked, unread, ready: this.ready, dayKey: nextDayKey, grouped, groupEnd };
         this.nodes.set(message.id, row);
         this.observer.observe(node);
         insertBefore = node.nextElementSibling;

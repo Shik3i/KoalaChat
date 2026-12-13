@@ -33,7 +33,7 @@ export type BotSettings = {
 export type Bots = Record<string, BotSettings>;
 
 export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2, notifyFilter: "",
-  notifyDone: false, stopCommand: "/stop", commands: "" };
+  notifyDone: true, stopCommand: "/stop", commands: "" };
 
 export function parseBots(input: unknown): Bots {
   const result: Bots = {};
@@ -127,7 +127,7 @@ export function botCommands(commands: string): string[] {
 export const runQuietMs = 15_000;
 
 export type FinishedRun = { room: Conversation; bot: string; messages: number };
-type Run = { signature: string; changedAt: number; active: boolean };
+type Run = { signature: string; changedAt: number; startedAt: number; active: boolean };
 
 /**
  * Follows the runs of marked bots: a run starts with your message, goes on while the bot types,
@@ -142,6 +142,12 @@ export class BotRuns {
 
   running(room: Conversation): boolean {
     return this.runs.get(BotRuns.key(room))?.active === true;
+  }
+
+  elapsedSeconds(room: Conversation, now = Date.now()): number | undefined {
+    const run = this.runs.get(BotRuns.key(room));
+    if (!run?.active || !run.startedAt) return undefined;
+    return Math.max(0, Math.floor((now - run.startedAt) / 1000));
   }
 
   get anyRunning(): boolean {
@@ -170,8 +176,11 @@ export class BotRuns {
       const waiting = start >= 0 && !replies.length;
       const patience = waiting ? Math.max(1, bots[bot].waitMinutes) * 60_000 : runQuietMs;
       const active = typing || Boolean(last && now - changedAt < patience);
+      const startedAt = active
+        ? (previous?.active ? previous.startedAt : (last?.timestamp || now))
+        : 0;
       if (previous?.active && !active && replies.length) finished.push({ room, bot, messages: replies.length });
-      this.runs.set(key, { signature, changedAt: typing ? now : changedAt, active });
+      this.runs.set(key, { signature, changedAt: typing ? now : changedAt, startedAt, active });
     }
     for (const key of this.runs.keys()) if (!seen.has(key)) this.runs.delete(key);
     return finished;

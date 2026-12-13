@@ -131,14 +131,16 @@ export class WhisperExtension {
     }
   }
 
-  async verified(): Promise<boolean> {
+  async verified(forceRuntimeHash = false): Promise<boolean> {
     if (!this.status().installed) return false;
     try {
       const root = await lstat(this.path);
       if (!root.isDirectory() || root.isSymbolicLink()) return false;
       const entries = await readdir(this.path);
       if (entries.length !== this.manifest.files.length) return false;
-      return (await Promise.all(this.manifest.files.map((file) => verifyFile(this.path, file, this.verifiedStamps)))).every(Boolean);
+      const runtimeChecks = this.runtimeFiles.map((file) =>
+        verifyFile(this.path, file, forceRuntimeHash ? undefined : this.verifiedStamps));
+      return (await Promise.all([...runtimeChecks, verifyFile(this.path, this.model, this.verifiedStamps)])).every(Boolean);
     } catch {
       return false;
     }
@@ -153,7 +155,7 @@ export class WhisperExtension {
     }
     this.running = true;
     try {
-      if (!await this.verified()) throw new Error(mt("extensions.integrityFailed"));
+      if (!await this.verified(true)) throw new Error(mt("extensions.integrityFailed"));
       signal.throwIfAborted();
       const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
       const threads = String(Math.max(1, Math.floor(cpus().length / 2)));

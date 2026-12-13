@@ -150,6 +150,7 @@ let visibleRoom: string | undefined;
 let timeline: VirtualTimeline;
 let allowFile = false;
 let selected: Conversation | undefined;
+let unreadDivider: { room: string; firstUnreadId: string } | undefined;
 let roomList: Conversation[] = [];
 let view: View = "recent";
 type ActivityFilter = "all" | "bots" | "unread" | "invites" | "archived" | "bookmarks" | "inbox";
@@ -2259,6 +2260,16 @@ function bindWorkspace() {
       }
     }
     if (event.defaultPrevented || event.repeat || appLocked || document.querySelector("dialog[open]")) return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !event.isComposing && view !== "ai" && selected?.canSend) {
+      const active = document.activeElement;
+      const inField = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement || (active as HTMLElement | null)?.isContentEditable;
+      const onInteractive = event.key === " " && (active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement || active?.tagName === "SUMMARY");
+      if (!inField && !onInteractive) {
+        const draftEl = element<HTMLTextAreaElement>("draft");
+        if (!draftEl.disabled && !draftEl.hidden) draftEl.focus({ preventScroll: true });
+      }
+    }
     const combo = shortcutForKey(event);
     if (!combo) return;
     const shortcuts = (state.preferences ?? defaultPreferences).shortcuts;
@@ -2325,6 +2336,15 @@ function bindWorkspace() {
       if (event.key === "Escape") {
         event.preventDefault();
         mentionMenu.hidden = true;
+        return;
+      }
+    }
+    if (event.key === "ArrowUp" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        !draftInput.value && selected?.canSend) {
+      const lastEditable = selected.messages.findLast((m) => m.canEdit);
+      if (lastEditable) {
+        event.preventDefault();
+        beginEdit(selected.id, lastEditable);
         return;
       }
     }
@@ -2831,7 +2851,7 @@ function renderSidebar() {
     rooms.map((room) => [
       room.id, room.name, room.accountId, room.direct, showIdentity(room), room.invited, room.favorite,
       pinnedSet.has(room.id), archivedSet.has(room.id), room.updatedAt, room.unread, room.markedUnread,
-      sidebarCaption(room),
+      botRuns.running(room), sidebarCaption(room),
     ]),
   ]);
   if (sidebarRevision === signature) return;
@@ -2882,6 +2902,7 @@ function renderSidebar() {
         (u) => loadAvatar(u, room.accountId), accountBadge);
       button.onclick = () => void select(room.id, room.accountId).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
       button.dataset.accountId = room.accountId;
+      button.classList.toggle("bot-running", botRuns.running(room));
       if (previousRows.size) button.classList.add(previousRows.has(rowKey(button)) ? "entry-kept" : "entry-new");
       if (room.id === focused) restoreFocus = button;
       return button;
@@ -3423,6 +3444,12 @@ function updatePreview() {
   preview.classList.toggle("formatted", current.markdown);
 }
 
+function focusComposerIfReady() {
+  if (appLocked || view === "ai" || !selected?.canSend || document.querySelector("dialog[open]")) return;
+  const draftEl = element<HTMLTextAreaElement>("draft");
+  if (!draftEl.disabled && !draftEl.hidden) draftEl.focus({ preventScroll: true });
+}
+
 async function select(room: string, accountId?: string) {
   // Opening a chat from anywhere (sidebar, palette, notification) leaves the person page.
   personPage?.close(false);
@@ -3434,6 +3461,11 @@ async function select(room: string, accountId?: string) {
     if (previous >= 0) recentlyVisitedRooms.splice(previous, 1);
     recentlyVisitedRooms.unshift(room);
     if (recentlyVisitedRooms.length > 12) recentlyVisitedRooms.pop();
+    const targetRoom = roomList.find((item) => item.id === room && item.accountId === owner.account);
+    const firstUnreadId = targetRoom && targetRoom.unread > 0
+      ? targetRoom.messages[Math.max(0, targetRoom.messages.length - targetRoom.unread)]?.id
+      : undefined;
+    unreadDivider = firstUnreadId ? { room, firstUnreadId } : undefined;
   }
   state.selected = room;
   state.selectedAccount = owner.account;
@@ -3446,6 +3478,7 @@ async function select(room: string, accountId?: string) {
     render();
     if (opening) replay(element("timeline"), "room-switch");
   }
+  focusComposerIfReady();
   if (opening && selected?.markedUnread) void setUnread(selected, false);
   const visibility = state.preferences?.readOnOpen;
   if (opening && owner.ready && !selected?.invited && (visibility === "public" || visibility === "private")) {
@@ -3974,7 +4007,8 @@ function render() {
   if (!element("scratchpad-panel").hidden) renderScratchpadPanel();
   if (!element("thread-panel").hidden) renderThreadPanel();
   element("missing-room-keys").hidden = !fresh || !selected?.messages.some((message) => message.missingKeys && !message.trustIssue);
-  timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh);
+  timeline.set(selected?.id, selected?.messages, selected?.readPosition, fresh,
+    unreadDivider?.room === selected?.id ? unreadDivider?.firstUnreadId : undefined);
   smartCompose?.messagesChanged();
   updateNotifications(fresh);
   syncBotMarks(fresh);
@@ -4721,6 +4755,10 @@ function updateBotRuns(fresh: boolean) {
   const bot = selectedBot();
   element("bot-stop").hidden = !(fresh && bot?.stopCommand && selected?.canSend && botRuns.running(selected));
   for (const run of finished) if (bots[run.bot]?.notifyDone) notifyRunDone(run);
+  if (botRuns.anyRunning || finished.length) {
+    renderBotHeader();
+    renderSidebar();
+  }
   if (botRuns.anyRunning) botRunTimer = window.setTimeout(() => updateBotRuns(registry.anyReady()), 3000);
 }
 
@@ -4764,7 +4802,31 @@ function renderBotHeader() {
   const bots = state.bots ?? {};
   const bot = selected && !selected.invited ? chatBot(selected, account, bots) : undefined;
   heading.classList.toggle("is-bot", Boolean(bot));
+  const chips = element("bot-command-chips");
+  const cmds = bot && selected?.canSend ? botCommands(bots[bot].commands).slice(0, 8) : [];
+  chips.hidden = !cmds.length;
+  chips.replaceChildren(...cmds.map((cmd) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bot-command-chip";
+    btn.textContent = `/${cmd}`;
+    btn.onclick = () => {
+      const draftEl = element<HTMLTextAreaElement>("draft");
+      draftEl.value = `/${cmd} `;
+      draftEl.focus();
+      edit();
+    };
+    return btn;
+  }));
   const note = element("bot-silence");
+  const runningSeconds = bot && selected ? botRuns.elapsedSeconds(selected) : undefined;
+  if (runningSeconds !== undefined) {
+    note.hidden = false;
+    note.dataset.running = "true";
+    note.textContent = t("bots.working", { seconds: runningSeconds });
+    return;
+  }
+  delete note.dataset.running;
   const silence = bot ? botSilence(selected!, account, bots) : undefined;
   note.hidden = !silence;
   if (!silence) return;
@@ -4961,6 +5023,7 @@ function updateNotifications(fresh: boolean) {
       return Boolean(bot.quiet);
     },
     (sender, roomId) => (state.roomNotificationRules?.[roomId]?.messageSound || state.contactSounds?.[sender]?.messageSound || undefined),
+    selected?.id,
   );
 }
 
@@ -5442,6 +5505,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       throw new Error(t("composer.sendStatusSaveFailed"));
     }
     if (state.selected === room) {
+      if (unreadDivider?.room === room) unreadDivider = undefined;
       allowFile = false;
       loadComposer(current);
       if (!operation.editOf) {
@@ -5569,6 +5633,20 @@ function decorateCode(parent: HTMLElement) {
       setTimeout(() => { if (copy.isConnected) copy.textContent = t("timeline.copyCode"); }, 1400);
     }).catch(() => status(t("chat.copyFailed"), "error"));
     actions.append(copy);
+    const saveExtMap: Record<string, string> = {
+      typescript: "ts", ts: "ts", tsx: "tsx", javascript: "js", js: "js", jsx: "jsx",
+      python: "py", py: "py", bash: "sh", sh: "sh", shell: "sh", zsh: "sh",
+      json: "json", yaml: "yaml", yml: "yml", html: "html", css: "css", sql: "sql",
+      rust: "rs", rs: "rs", go: "go", csharp: "cs", cs: "cs", java: "java", markdown: "md", md: "md",
+    };
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.textContent = t("timeline.saveCode");
+    saveBtn.onclick = () => {
+      const ext = saveExtMap[(language ?? "").toLowerCase()] ?? "txt";
+      void platform.download(`snippet.${ext}`, new TextEncoder().encode(source)).catch(() => status(t("desktop.downloadFailed"), "error"));
+    };
+    actions.append(saveBtn);
     head.append(title, actions);
     pre.replaceWith(wrapper);
     wrapper.append(head, pre);

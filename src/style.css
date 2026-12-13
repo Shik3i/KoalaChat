@@ -1393,8 +1393,18 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .bot-badge { display: inline-block; padding: 0 .35rem; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text, var(--accent)); font-size: .64rem; font-weight: 700; letter-spacing: .06em; line-height: 1.55; vertical-align: .08em; }
 .chat-heading.is-bot h2::after { content: "BOT"; margin-left: .45rem; padding: .05rem .35rem; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-size: .62rem; font-weight: 700; letter-spacing: .06em; vertical-align: .25em; }
 .bot-silence { color: var(--warn); }
+.bot-silence[data-running="true"] { color: var(--accent-text, var(--accent)); }
 .bot-silence::before { content: "· "; }
 .bot-silence[hidden] { display: none; }
+.bot-command-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-1) var(--space-1); }
+.bot-command-chips[hidden] { display: none; }
+.bot-command-chip { padding: .16rem .5rem; font-size: .74rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); color: var(--accent-text, var(--accent)); }
+.bot-command-chip:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.entry.bot-running .entry-title::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: .4rem; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: bot-pulse 1.4s ease-in-out infinite; }
+@keyframes bot-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.75); } }
+.unread-divider { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-1); color: var(--accent-text, var(--accent)); font-size: .72rem; font-weight: 600; letter-spacing: .02em; }
+.unread-divider::before, .unread-divider::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.unread-divider span { padding: .08rem .5rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 :is(#timeline, #thread-messages) article.bot-subdued { opacity: .72; }
 :is(#timeline, #thread-messages) article.bot-subdued:is(:hover, :focus-within) { opacity: 1; }
 :is(#timeline, #thread-messages) article.bot-status { padding-block: .15rem; border-style: dashed; background: transparent; color: var(--muted); font-size: .86em; }

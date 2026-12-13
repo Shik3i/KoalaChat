@@ -92,6 +92,7 @@ setupTestBackground();
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  if (process.platform === "win32") app.setAppUserModelId("net.shik3i.koalachat");
   void app.whenReady().then(open);
 }
 
@@ -1185,8 +1186,9 @@ async function open() {
       let response: Response | undefined;
       for (let hop = 0; hop < 4; hop++) {
         const sameOrigin = current.origin === ownerOrigin;
+        if (sameOrigin && !isMediaPath(current)) throw new Error("Invalid media URL");
         const next = sameOrigin ? await fetch(current, {
-          headers: isMediaPath(current) ? { Authorization: "Bearer " + ownerSession.accessToken } : undefined,
+          headers: { Authorization: "Bearer " + ownerSession.accessToken },
           redirect: "manual",
           signal,
         }) : await fetchPublicMedia(current, signal);

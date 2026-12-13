@@ -358,6 +358,7 @@ export function renderSettingsTemplate(): string {
                 <input id="pref-notification-volume" type="range" min="0" max="100">
               </label>
               <button id="pref-test-sound" type="button" data-i18n="settings.testSound">${t("settings.testSound")}</button>
+              <button id="pref-test-notification" type="button" data-i18n="settings.testNotification">${t("settings.testNotification")}</button>
             </div>
             <label class="setting-checkbox"><input id="pref-quiet-hours" type="checkbox"> <span data-i18n="settings.quietHours">${t("settings.quietHours")}</span></label>
             <div class="custom-appearance-grid">
@@ -1409,6 +1410,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
   };
   $<HTMLButtonElement>("#pref-test-sound").onclick = () => playNotificationChime(Number(notificationVolume.value) / 100);
+  $<HTMLButtonElement>("#pref-test-notification").onclick = () => {
+    if (notificationSound.checked) playNotificationChime(Number(notificationVolume.value) / 100);
+    void platform.notify?.(t("common.appName"), t("settings.testNotificationBody"));
+  };
   profileSave.onclick = async () => {
     if (!profileHandler) return;
     profileSave.disabled = true;

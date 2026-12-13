@@ -395,6 +395,7 @@ export function renderWorkspaceTemplate(): string {
         </details>
       </div>
       <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
+      <div id="bot-command-chips" class="bot-command-chips" hidden></div>
       <div class="composer-row">
         <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
         <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="1" maxlength="1000000"></textarea>

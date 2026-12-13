@@ -18,6 +18,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -28,6 +29,8 @@ static class Setup
     const string Binary = "KoalaChat.exe";
     const string Uninstaller = "Uninstall-KoalaChat.exe";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\KoalaChat";
+    const string AppUserModelId = "net.shik3i.koalachat";
+    const long MaxExtractedBytes = 1024L * 1024 * 1024;
     static readonly bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
 
     static string Text(string de, string en) { return German ? de : en; }
@@ -287,6 +290,7 @@ static class Setup
                 if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid package entry");
                 if (relative.EndsWith("/")) { Directory.CreateDirectory(path); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
+                if (entry.Length < 0 || size + entry.Length > MaxExtractedBytes) throw new InvalidOperationException("Invalid package size");
                 entry.ExtractToFile(path, true);
                 size += entry.Length;
                 if (progress != null && done % 25 == 0) progress(Math.Min(99, done * 100 / archive.Entries.Count));
@@ -334,6 +338,7 @@ static class Setup
             Set(link, "WorkingDirectory", target);
             Set(link, "IconLocation", Path.Combine(target, "KoalaChat.ico"));
             link.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+            TrySetShortcutAppUserModelId(path, AppUserModelId);
         }
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
@@ -354,6 +359,55 @@ static class Setup
     static void Set(object item, string property, string value)
     {
         item.GetType().InvokeMember(property, BindingFlags.SetProperty, null, item, new object[] { value });
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct PropertyKey
+    {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct PropVariant
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr pwszVal;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore
+    {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PropertyKey pkey);
+        int GetValue(ref PropertyKey key, out PropVariant pv);
+        int SetValue(ref PropertyKey key, ref PropVariant pv);
+        int Commit();
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHGetPropertyStoreFromParsingName(string pszPath, IntPtr pbc, uint flags, ref Guid riid, out IPropertyStore ppv);
+
+    static void TrySetShortcutAppUserModelId(string shortcutPath, string appId)
+    {
+        try
+        {
+            Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            IPropertyStore store;
+            if (SHGetPropertyStoreFromParsingName(shortcutPath, IntPtr.Zero, 2, ref iid, out store) != 0 || store == null) return;
+            try
+            {
+                PropertyKey key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+                PropVariant pv = new PropVariant { vt = 31, pwszVal = Marshal.StringToCoTaskMemUni(appId) };
+                try
+                {
+                    if (store.SetValue(ref key, ref pv) == 0) store.Commit();
+                }
+                finally { Marshal.FreeCoTaskMem(pv.pwszVal); }
+            }
+            finally { Marshal.ReleaseComObject(store); }
+        }
+        catch { }
     }
 
     static int Remove(string target, bool silent, bool shortcuts, bool relocated)

@@ -142,7 +142,10 @@ async function getPublicHttps(url: URL, signal: AbortSignal): Promise<IncomingMe
     httpsGet(url, {
       signal, agent: false, family: selected.family,
       headers: { "accept-encoding": "identity" },
-      lookup: (_host, _options, callback) => callback(null, selected.address, selected.family),
+      lookup: ((_host: string, options: { all?: boolean } | undefined, callback: (...args: unknown[]) => void) => {
+        if (options?.all) callback(null, [{ address: selected.address, family: selected.family }]);
+        else callback(null, selected.address, selected.family);
+      }) as never,
     }, resolve).once("error", reject);
   });
 }

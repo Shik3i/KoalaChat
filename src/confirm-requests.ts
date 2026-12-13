@@ -141,6 +141,16 @@ export class ConfirmOverlay {
       </div>`;
     // Escape means "Later", not an answer.
     dialog.oncancel = (event) => { event.preventDefault(); this.later(); };
+    dialog.onkeydown = (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLButtonElement && !focused.hasAttribute("data-request-confirm")) return;
+      const confirmBtn = dialog!.querySelector<HTMLButtonElement>("[data-request-confirm]");
+      if (confirmBtn && !confirmBtn.disabled) {
+        event.preventDefault();
+        confirmBtn.click();
+      }
+    };
     document.body.append(dialog);
     return dialog;
   }
