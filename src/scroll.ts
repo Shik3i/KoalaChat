@@ -9,7 +9,7 @@ export function scrollIntoNearest(node: Element, options: ScrollIntoViewOptions 
 }
 
 /** Time constant of the glide: about 95 % of the way is done after three of these. */
-const glideTau = 75;
+const glideTau = 85;
 
 /**
  * Follows the end of a scroll container softly: instead of jumping there, the view glides after new

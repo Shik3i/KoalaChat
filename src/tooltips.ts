@@ -15,6 +15,7 @@ export function bindTooltips(root: Document = document) {
   bubble.className = "koala-tooltip";
   bubble.setAttribute("role", "tooltip");
   bubble.hidden = true;
+  if ("popover" in bubble) bubble.popover = "manual";
   root.body.append(bubble);
 
   let target: HTMLElement | undefined;
@@ -48,9 +49,12 @@ export function bindTooltips(root: Document = document) {
     if (!text || !element.isConnected) return;
     bubble.textContent = text;
     bubble.hidden = false;
+    if ("showPopover" in bubble) {
+      try { if (!bubble.matches(":popover-open")) bubble.showPopover(); } catch { /* fallback if unsupported */ }
+    }
     bubble.classList.remove("visible");
     place(element);
-    requestAnimationFrame(() => bubble.classList.add("visible"));
+    requestAnimationFrame(() => { if (!bubble.hidden) bubble.classList.add("visible"); });
   };
 
   const hide = () => {
@@ -60,6 +64,9 @@ export function bindTooltips(root: Document = document) {
     if (!bubble.hidden) hiddenAt = performance.now();
     target = undefined;
     bubble.classList.remove("visible");
+    if ("hidePopover" in bubble) {
+      try { if (bubble.matches(":popover-open")) bubble.hidePopover(); } catch { /* ignore */ }
+    }
     bubble.hidden = true;
   };
 

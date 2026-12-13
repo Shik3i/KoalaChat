@@ -281,9 +281,13 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
   let worker: Worker | undefined;
   let streamedStats: { stats: RoomStats; total: number; oldest: number; complete: boolean } | undefined;
 
+  let abortPendingSnapshots: (() => void) | undefined;
+
   const stopWorker = () => {
     streamAbort?.abort();
     streamAbort = undefined;
+    abortPendingSnapshots?.();
+    abortPendingSnapshots = undefined;
     worker?.terminate();
     worker = undefined;
   };
@@ -350,18 +354,27 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
       const useWorker = typeof Worker !== "undefined";
       let fallbackAcc: StatsAccumulator | undefined;
       let snapshotSeq = 0;
-      const pendingSnapshots = new Map<number, (stats: RoomStats) => void>();
+      const pendingSnapshots = new Map<number, { resolve: (stats: RoomStats) => void; reject: (err: unknown) => void }>();
+      const rejectPending = () => {
+        for (const entry of pendingSnapshots.values()) entry.reject(new Error("Stats worker stopped"));
+        pendingSnapshots.clear();
+      };
+      abortPendingSnapshots = rejectPending;
 
       if (useWorker) {
         worker = new Worker(new URL("./room-stats-worker.ts", import.meta.url), { type: "module" });
         worker.onmessage = (ev: MessageEvent<{ type: "snapshot"; id: number; stats: RoomStats }>) => {
           if (ev.data.type === "snapshot") {
-            const resolve = pendingSnapshots.get(ev.data.id);
-            if (resolve) {
+            const entry = pendingSnapshots.get(ev.data.id);
+            if (entry) {
               pendingSnapshots.delete(ev.data.id);
-              resolve(ev.data.stats);
+              entry.resolve(ev.data.stats);
             }
           }
+        };
+        worker.onerror = () => {
+          failed = true;
+          stopWorker();
         };
         worker.postMessage({ type: "init", since });
       } else {
@@ -371,8 +384,8 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
       const requestSnapshot = (complete: boolean): Promise<RoomStats> => {
         if (!worker) return Promise.resolve(fallbackAcc!.snapshot({ complete }));
         const id = ++snapshotSeq;
-        return new Promise((resolve) => {
-          pendingSnapshots.set(id, resolve);
+        return new Promise((resolve, reject) => {
+          pendingSnapshots.set(id, { resolve, reject });
           worker!.postMessage({ type: "snapshot", id, complete });
         });
       };

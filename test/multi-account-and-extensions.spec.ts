@@ -93,7 +93,7 @@ test("Extensions slash commands and theme pack sanitization validate safely", ()
   expect(parsed).toBeDefined();
   expect(parsed!.preferences.allowUnverifiedDevices).toBe(false);
   expect(parsed!.preferences.customOwnBubble).toBe("#223344");
-  expect(parsed!.preferences.slashSnippets).toEqual(snippets);
+  expect(parsed!.preferences.slashSnippets).toEqual([]);
   expect(JSON.parse(serializeThemePack(defaultAppearance, { ...defaultPreferences, allowUnverifiedDevices: true })).preferences.allowUnverifiedDevices)
     .toBe(false);
 });

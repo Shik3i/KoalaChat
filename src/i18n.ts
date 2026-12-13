@@ -212,9 +212,12 @@ export function setLocale(setting?: string): string {
   return next;
 }
 
-export function onLocaleChange(listener: (locale: string) => void): () => void {
+export function onLocaleChange(listener: (locale: string) => void, signal?: AbortSignal): () => void {
+  if (signal?.aborted) return () => {};
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  const unsubscribe = () => listeners.delete(listener);
+  signal?.addEventListener("abort", unsubscribe, { once: true });
+  return unsubscribe;
 }
 
 function interpolate(template: string, params?: TranslationParams): string {

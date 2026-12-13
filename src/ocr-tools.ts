@@ -37,7 +37,7 @@ export async function runOcr(file: Blob, version: string, cancellation: AbortSig
   }
 }
 
-export function bindOcrTools(platform: Platform) {
+export function bindOcrTools(platform: Platform, signal?: AbortSignal) {
   if (!platform.ocrStatus || !platform.installOcr || !platform.enableOcr) return;
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const root = get("ocr-extension");
@@ -110,9 +110,9 @@ export function bindOcrTools(platform: Platform) {
       cancel.hidden = true;
     }
   };
-  window.addEventListener("pagehide", () => job?.abort(), { once: true });
+  window.addEventListener("pagehide", () => job?.abort(), { once: true, signal });
   onLocaleChange(() => {
     if (!install.disabled) void refresh().catch(() => { info.textContent = t("extensions.downloadFailed"); });
-  });
+  }, signal);
   void refresh().catch(() => { info.textContent = t("extensions.downloadFailed"); });
 }

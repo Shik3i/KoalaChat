@@ -1,3 +1,4 @@
+import { BlockList, isIP } from "node:net";
 import { mt } from "./i18n.cjs";
 import { isDisallowedHost } from "./net-guard.cjs";
 export type StoredLlmProfile = {
@@ -94,6 +95,20 @@ export function normalizeLlmBaseUrl(raw: unknown): string {
   return href.replace(/\/+$/u, "");
 }
 
+const unsafeHttpLlmIpv4 = new BlockList();
+unsafeHttpLlmIpv4.addSubnet("0.0.0.0", 8, "ipv4");
+unsafeHttpLlmIpv4.addSubnet("169.254.0.0", 16, "ipv4");
+const unsafeHttpLlmIpv6 = new BlockList();
+unsafeHttpLlmIpv6.addSubnet("fe80::", 10, "ipv6");
+
+function isUnsafeHttpLlmHost(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/gu, "").split("%")[0];
+  const kind = isIP(clean);
+  if (kind === 4) return unsafeHttpLlmIpv4.check(clean, "ipv4");
+  if (kind === 6) return unsafeHttpLlmIpv6.check(clean, "ipv6");
+  return false;
+}
+
 /**
  * Plain http only to this machine or the local network (S-05): API keys and chat excerpts must not
  * cross foreign networks unencrypted. Stored profiles with such an address stay listed but refuse to run.
@@ -101,7 +116,9 @@ export function normalizeLlmBaseUrl(raw: unknown): string {
 export function secureLlmBaseUrl(raw: unknown): string {
   const baseUrl = normalizeLlmBaseUrl(raw);
   const url = new URL(baseUrl);
-  if (url.protocol === "http:" && !isDisallowedHost(url.hostname)) throw new Error(mt("ai.insecureRemoteUrl"));
+  if (url.protocol === "http:" && (!isDisallowedHost(url.hostname) || isUnsafeHttpLlmHost(url.hostname))) {
+    throw new Error(mt("ai.insecureRemoteUrl"));
+  }
   return baseUrl;
 }
 

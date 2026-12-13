@@ -153,6 +153,7 @@ test("an incoming call stays closed when its end signal arrives before the invit
       getRoomId: () => roomId,
       getSender: () => sender,
       getTs: () => timestamp,
+      isEncrypted: () => true,
       isDecryptionFailure: () => false,
       getContent: () => ({ call_id: "fixture", offer: { sdp: "test" } }),
     } as unknown as import("matrix-js-sdk").MatrixEvent;

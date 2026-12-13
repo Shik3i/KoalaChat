@@ -203,8 +203,9 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       const body = document.createElement("div");
       body.className = "ai-panel-answer message-body formatted";
       if (entry.error) body.textContent = entry.error;
+      else if (!entry.answer) body.textContent = t("panels.aiSummaryRunning");
       else {
-        body.innerHTML = entry.answer ? format(entry.answer) : t("panels.aiSummaryRunning");
+        body.innerHTML = format(entry.answer);
         deps.decorateCode(body);
       }
       card.append(question, meta, body);
@@ -259,8 +260,9 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
         const body = card.querySelector<HTMLElement>(".ai-panel-answer");
         if (body) {
           if (last.error) body.textContent = last.error;
+          else if (!last.answer) body.textContent = t("panels.aiSummaryRunning");
           else {
-            body.innerHTML = last.answer ? format(last.answer) : t("panels.aiSummaryRunning");
+            body.innerHTML = format(last.answer);
             deps.decorateCode(body);
           }
           list.scrollTop = list.scrollHeight;

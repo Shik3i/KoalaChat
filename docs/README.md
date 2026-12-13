@@ -53,3 +53,4 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Performance- und Freeze-Audit](performance-audit-2026-12-06.md) | 6. Dezember 2026 | Streaming-Statistiken (500k+ Nachrichten), asynchroner Tresor, Whisper-Drosselung, Renderer-/GPU-/Leak-Fixes, schwebender Composer und Avatar-Rail |
 | [Audit 0.6.2](audit-2026-12-11.md) | 11. Dezember 2026 | Offene Issues, Sicherheit (S-02/S-03, SFU-Freigabe, App-PIN), große Räume, Ungelesen-Logik, Fensterscrollen, Implementierungsplan |
 | [Umsetzung 0.7.0](implementation-0.7.0-2026-12-11.md) | 11. Dezember 2026 | Was aus dem Audit umgesetzt wurde, Prüfstand und offene Abnahme |
+| [Gesamtaudit 0.7.1 → 0.7.2](audit-2026-12-13.md) | 13. Dezember 2026 | Komplettes Code-Audit (Main, Matrix/E2EE, Renderer, Web/PWA, A11y, Ops) und direkte Korrekturen für 0.7.2 |

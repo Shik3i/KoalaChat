@@ -73,7 +73,14 @@ export function replay(element: Element, className: string) {
   element.classList.remove(className);
   void (element as HTMLElement).offsetWidth;
   element.classList.add(className);
-  element.addEventListener("animationend", () => element.classList.remove(className), { once: true });
+  const cleanup = (event: Event) => {
+    if (event.target !== element) return;
+    element.classList.remove(className);
+    element.removeEventListener("animationend", cleanup);
+    element.removeEventListener("animationcancel", cleanup);
+  };
+  element.addEventListener("animationend", cleanup);
+  element.addEventListener("animationcancel", cleanup);
 }
 
 let crossFade: ViewTransition | undefined;

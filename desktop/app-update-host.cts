@@ -59,4 +59,7 @@ export function setupAppUpdate({ window, validateSender }: {
     // The normal quit path saves drafts first; the helper starts once the app really exits.
     app.quit();
   });
+  return {
+    clearPending: () => { pending = undefined; },
+  };
 }

@@ -243,6 +243,7 @@ export class AttachmentQueue {
                 { name: item.operation.attachment.name, mime: item.operation.attachment.mime, bytes },
                 async (nextBytes, nextMime) => {
                   await this.platform.storeAttachment(this.scope, id, nextBytes);
+                  this.forget(id);
                   item.operation.attachment = {
                     name: item.operation.attachment.name.replace(/\.[^.]+$/u, "") + ".png",
                     mime: nextMime,
@@ -256,7 +257,7 @@ export class AttachmentQueue {
                 },
               );
             } catch {
-              this.notices.set(item.operation.room, t("composer.imageOpenEditFailed"));
+              this.notices.set(key ?? item.operation.room, t("composer.imageOpenEditFailed"));
               this.render();
             }
           };
@@ -274,7 +275,7 @@ export class AttachmentQueue {
       remove.type = "button";
       remove.disabled = this.busy;
       remove.textContent = t("composer.removeEntry");
-      remove.onclick = () => void this.remove(item);
+      remove.onclick = () => { if (key) void this.remove(key, item); };
       row.append(remove);
       return row;
     }));
@@ -387,13 +388,13 @@ export class AttachmentQueue {
     }
   }
 
-  private async remove(item: Item) {
+  private async remove(key: string, item: Item) {
     if (this.busy) return;
-    const { room, id } = item.operation;
-    this.forget(id);
-    const queue = this.drafts[room];
+    const { id } = item.operation;
+    const queue = this.drafts[key];
     const index = queue?.indexOf(item) ?? -1;
     if (index < 0) return;
+    this.forget(id);
     this.storing = true;
     queue.splice(index, 1);
     this.changed();
@@ -403,7 +404,7 @@ export class AttachmentQueue {
     } catch {
       queue.splice(index, 0, item);
       await this.persist().catch(() => {});
-      this.notices.set(room, t("composer.entryRemoveFailed"));
+      this.notices.set(key, t("composer.entryRemoveFailed"));
     } finally {
       this.storing = false;
       this.changed();

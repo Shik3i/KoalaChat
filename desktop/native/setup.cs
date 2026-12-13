@@ -51,7 +51,12 @@ static class Setup
             else if (arg.Equals("/update", StringComparison.OrdinalIgnoreCase)) update = true;
             else if (arg.StartsWith("/payload=", StringComparison.OrdinalIgnoreCase)) payload = Path.GetFullPath(arg.Substring(9).Trim('"'));
             else if (arg.StartsWith("/version=", StringComparison.OrdinalIgnoreCase)) version = arg.Substring(9).Trim('"');
-            else if (arg.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase)) target = Path.GetFullPath(arg.Substring(5).Trim('"'));
+            else if (arg.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase))
+            {
+                string full = Path.GetFullPath(arg.Substring(5).Trim('"'));
+                string root = Path.GetPathRoot(full);
+                target = string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ? full : full.TrimEnd('\\', '/');
+            }
         }
         Application.EnableVisualStyles();
         try

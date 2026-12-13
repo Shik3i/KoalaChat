@@ -8,6 +8,7 @@ export const releaseBuild = app.isPackaged && existsSync(join(app.getAppPath(), 
 
 if (releaseBuild) {
   for (const name of Object.keys(process.env)) {
-    if (name.startsWith("KOALA_LAB_") || name.startsWith("KOALA_TEST_")) delete process.env[name];
+    const upper = name.toUpperCase();
+    if (upper.startsWith("KOALA_LAB_") || upper.startsWith("KOALA_TEST_")) delete process.env[name];
   }
 }

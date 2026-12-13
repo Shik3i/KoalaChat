@@ -54,9 +54,15 @@ export type NotifyStyle = "off" | "badge" | "popup" | "sound" | "preview";
 export const notifyStyles: NotifyStyle[] = ["off", "badge", "popup", "sound", "preview"];
 
 export class NotificationTracker {
-  private readonly seenIncoming = new Set<string>();
+  private seenIncoming = new Set<string>();
   private primed = false;
   private lastBadge = -1;
+
+  reset() {
+    this.seenIncoming.clear();
+    this.primed = false;
+    this.lastBadge = -1;
+  }
 
   update(
     fresh: boolean,

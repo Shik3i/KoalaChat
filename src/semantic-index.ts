@@ -244,7 +244,11 @@ export class SemanticIndex {
     for (const [key, entry] of this.entries) {
       if (entry.roomId === roomId && (accountId === undefined || entry.accountId === accountId)) this.entries.delete(key);
     }
-    this.pending = this.pending.filter((item) => !(item.roomId === roomId && (accountId === undefined || item.accountId === accountId)));
+    this.pending = this.pending.filter((item) => {
+      const drop = item.roomId === roomId && (accountId === undefined || item.accountId === accountId);
+      if (drop) this.queued.delete(item.key);
+      return !drop;
+    });
     this.scheduleSave();
   }
 
@@ -431,10 +435,13 @@ export class SemanticIndex {
   }
 
   async flush(): Promise<void> {
-    if (this.saveTimer === undefined) return;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = undefined;
-    await this.platform.save(this.key, this.serialize());
+    if (this.saveTimer !== undefined) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = undefined;
+      const value = this.serialize();
+      this.saveWrites = this.saveWrites.then(() => this.platform.save(this.key, value)).catch(() => {});
+    }
+    await this.saveWrites;
   }
 
   private async drain() {

@@ -1389,6 +1389,7 @@
     "invalidImageFormat": "Invalid image format.",
     "imageDimensionsExceeded": "Image dimensions exceed the safety limit.",
     "idbError": "IndexedDB error",
+    "mapTileUnavailable": "Map tile unavailable",
     "idbUnavailable": "IndexedDB unavailable",
     "corruptedVaultEntry": "Corrupted vault entry",
     "invalidHomeserverAddress": "Invalid homeserver address",

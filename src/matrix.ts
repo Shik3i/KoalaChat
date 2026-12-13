@@ -198,6 +198,8 @@ export class MatrixConnector implements ChatProvider {
   private synced = false;
   private readonly roomSnapshots = new Map<string, Conversation>();
   private readonly messageSnapshots = new WeakMap<MatrixEvent, { inputs: unknown[]; message: Message }>();
+  private readonly pushActionCache = new WeakMap<MatrixEvent, { revision: number; notify?: boolean; highlight?: boolean }>();
+  private pushRulesRevision = 0;
   private readonly recentDirectRooms = new Map<string, string>();
   private readonly openingDirect = new Map<string, Promise<{ room: string; created: boolean }>>();
   private directWrites: Promise<void> = Promise.resolve();
@@ -249,7 +251,9 @@ export class MatrixConnector implements ChatProvider {
       : undefined;
     const { baseUrl, userId, deviceId, accessToken } = session;
     const client = createClient({ baseUrl, userId, deviceId, accessToken,
-      fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId), tokens, new URL(baseUrl).origin),
+      fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId) &&
+        !client.getRoom(roomId)?.currentState.getStateEvents(EventType.RoomEncryption, ""),
+      tokens, new URL(baseUrl).origin),
       logger, timelineSupport: true,
       verificationMethods: [
         VerificationMethod.Sas, VerificationMethod.ShowQrCode, VerificationMethod.ScanQrCode, VerificationMethod.Reciprocate,
@@ -360,7 +364,10 @@ export class MatrixConnector implements ChatProvider {
     };
     const eventChanged = (event: MatrixEvent, room?: Room) => {
       const id = room?.roomId ?? event.getRoomId();
-      if (id) connector.roomSnapshots.delete(id);
+      if (id) {
+        if (event.getType() === EventType.RoomEncryption) connector.unlockedPlaintextRooms.delete(id);
+        connector.roomSnapshots.delete(id);
+      }
       connector.calls.handleEvent(event, room);
       update();
     };
@@ -369,6 +376,7 @@ export class MatrixConnector implements ChatProvider {
       roomChanged(room);
     });
     client.on(ClientEvent.AccountData, (event) => {
+      if (event.getType() === EventType.PushRules) connector.pushRulesRevision++;
       if (event.getType() === EventType.Direct || event.getType() === EventType.PushRules) connector.roomSnapshots.clear();
       update();
     });
@@ -396,6 +404,9 @@ export class MatrixConnector implements ChatProvider {
       update();
     });
     client.on(RoomStateEvent.Events, (event, state) => {
+      if (event.getType() === EventType.RoomEncryption) {
+        connector.unlockedPlaintextRooms.delete(state.roomId);
+      }
       if (event.getType() === EventType.RoomPowerLevels || event.getType() === EventType.RoomMember) {
         connector.memberLists.delete(state.roomId);
       }
@@ -839,9 +850,8 @@ export class MatrixConnector implements ChatProvider {
         if (!(error instanceof MatrixError) || error.errcode !== "M_UNKNOWN_TOKEN") throw error;
       }
     }
-    this.tokens?.stop();
     this.synced = false;
-    this.client.stopClient();
+    this.stop();
   }
 
   async clearProfileCrypto(): Promise<void> {
@@ -980,8 +990,11 @@ export class MatrixConnector implements ChatProvider {
           users?: Record<string, number>; users_default?: number; redact?: number;
         };
         const defLv = typeof plForPoll.users_default === "number" ? plForPoll.users_default : 0;
-        const selfLv = typeof plForPoll.users?.[this.account] === "number" ? plForPoll.users[this.account] : defLv;
-        const canModPolls = selfLv >= (typeof plForPoll.redact === "number" ? plForPoll.redact : 50);
+        const redactLv = typeof plForPoll.redact === "number" ? plForPoll.redact : 50;
+        const canModPolls = (userId: string) => {
+          const lv = typeof plForPoll.users?.[userId] === "number" ? plForPoll.users[userId] : defLv;
+          return lv >= redactLv;
+        };
         const mapRoomEvent = (event: MatrixEvent, includeThreadReplies: boolean): Message | undefined => {
           const evType = event.getType();
           if (event.status || event.isRelation(RelationType.Replace) || evType === EventType.Reaction ||
@@ -1003,9 +1016,18 @@ export class MatrixConnector implements ChatProvider {
           const senderName = room.getMember(sender)?.name;
           const missingKeys = event.isDecryptionFailure();
           // The server's push rules decide whether this event notifies (room mutes and keyword rules set in other clients).
-          const pushActions = sender && sender !== this.account ? this.client.getPushActionsForEvent(event) : null;
-          const notify = pushActions ? pushActions.notify : undefined;
-          const highlight = pushActions?.tweaks?.highlight === true ? true : undefined;
+          let cachedPush = this.pushActionCache.get(event);
+          if (!cachedPush || cachedPush.revision !== this.pushRulesRevision) {
+            const pushActions = sender && sender !== this.account ? this.client.getPushActionsForEvent(event) : null;
+            cachedPush = {
+              revision: this.pushRulesRevision,
+              notify: pushActions ? pushActions.notify : undefined,
+              highlight: pushActions?.tweaks?.highlight === true ? true : undefined,
+            };
+            this.pushActionCache.set(event, cachedPush);
+          }
+          const notify = cachedPush.notify;
+          const highlight = cachedPush.highlight;
           const canReply = evType === EventType.RoomMessage ? this.canReplyTo(event) : false;
           const canEdit = evType === EventType.RoomMessage && content.msgtype === MsgType.Text && this.canEdit(event);
           const canRemove = evType === EventType.RoomMessage ? this.canRemove(event) : false;
@@ -1562,8 +1584,10 @@ export class MatrixConnector implements ChatProvider {
     for (let index = events.length - 1; index >= 0; index--) {
       const event = events[index];
       const id = event.getId();
-      if (event.getSender() === this.account || (id && room.hasUserReadEvent(this.account, id))) return count;
       const root = this.threadRootOf(event);
+      const isOwnMainMessage = event.getSender() === this.account && !event.status &&
+        (this.canReplyTo ? this.canReplyTo(event) : true) && (!root || root === id);
+      if (isOwnMainMessage || (id && room.hasUserReadEvent(this.account, id))) return count;
       if (this.canAcknowledge(event) && (!root || root === id)) count++;
     }
     return Math.max(count, fallback);
@@ -1589,6 +1613,7 @@ export class MatrixConnector implements ChatProvider {
       await this.client.deletePushRule("global", PushRuleKind.Override, roomId);
     }
     this.client.pushRules = await this.client.getPushRules();
+    this.pushRulesRevision++;
     this.roomSnapshots.delete(roomId);
   }
 
@@ -2207,6 +2232,7 @@ export class MatrixConnector implements ChatProvider {
         if (mappedId) bucket.set(mappedId, mapped);
       }
       this.contextEvents.set(roomId, bucket);
+      while (this.contextEvents.size > 32) this.contextEvents.delete(this.contextEvents.keys().next().value!);
       this.roomSnapshots.delete(roomId);
       this.onUpdate();
       return Boolean(bucket.has(eventId));
@@ -2216,15 +2242,20 @@ export class MatrixConnector implements ChatProvider {
   }
 
   private async fetchMediaConfig(): Promise<void> {
-    try {
-      const data = await this.client.http.authedRequest<{ "m.upload.size"?: unknown }>(Method.Get, "/_matrix/media/v3/config", undefined);
-      const size = typeof data?.["m.upload.size"] === "number" ? data["m.upload.size"] : 0;
-      if (size > 0) {
-        this.serverUploadLimit = Math.min(attachmentLimit, size);
-        this.serverUploadSize = size;
+    for (const path of ["/_matrix/client/v1/media/config", "/_matrix/media/v3/config"]) {
+      try {
+        const data = await this.client.http.authedRequest<{ "m.upload.size"?: unknown }>(
+          Method.Get, path, undefined, undefined, { prefix: "" },
+        );
+        const size = typeof data?.["m.upload.size"] === "number" ? data["m.upload.size"] : 0;
+        if (size > 0) {
+          this.serverUploadLimit = Math.min(attachmentLimit, size);
+          this.serverUploadSize = size;
+        }
+        return;
+      } catch {
+        // Try next endpoint or fall back to default client cap.
       }
-    } catch {
-      // Fall back to default client cap.
     }
   }
 
@@ -2346,14 +2377,29 @@ export class MatrixConnector implements ChatProvider {
     }
     threads.set(threadRootId, bucket);
     this.threadExtra.set(roomId, threads);
+    while (this.threadExtra.size > 32) this.threadExtra.delete(this.threadExtra.keys().next().value!);
     this.roomSnapshots.delete(roomId);
     this.onUpdate();
   }
 
   private async fetchMedia(url: string): Promise<Uint8Array> {
-    const response = await fetch(url, {
-      headers: { Authorization: "Bearer " + (this.client.getAccessToken() ?? this.session.accessToken) }, redirect: "error",
+    const requestWithToken = (token: string) => fetch(url, {
+      headers: { Authorization: "Bearer " + token }, redirect: "error",
     });
+    const stale = this.client.getAccessToken() ?? this.session.accessToken;
+    let response = await requestWithToken(stale);
+    if (response.status === 401 && this.tokens) {
+      try {
+        const payload = await response.clone().json() as { errcode?: unknown };
+        if (payload?.errcode === "M_UNKNOWN_TOKEN") {
+          const fresh = await this.tokens.renew(stale);
+          if (fresh) {
+            this.client.setAccessToken(fresh);
+            response = await requestWithToken(fresh);
+          }
+        }
+      } catch { /* Non-JSON 401 or refresh failure; handled by !response.ok below. */ }
+    }
     if (!response.ok || !response.body) throw new Error(t("desktop.downloadFailed"));
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];

@@ -18,7 +18,7 @@ export type TimelineItemContext = {
   account(): string;
   connectorFor(room: string): Connector;
   autoLoadImages(): boolean;
-  formattedCache: Map<string, string>;
+  formattedCache: Map<string, { raw: string; clean: string }>;
   senderName(message: Message): string;
   excerpt(message?: Message): string;
   decorateCode(parent: HTMLElement): void;
@@ -161,8 +161,9 @@ export function createMessageArticle(
     body.textContent = message.body;
   } else if (bot?.format === "rich" && message.html) {
     body.classList.add("formatted");
-    const cacheKey = "rich:" + message.id + ":" + (message.edited ? 1 : 0) + ":" + message.html.length;
-    let clean = context.formattedCache.get(cacheKey);
+    const cacheKey = "rich:" + message.id;
+    const hit = context.formattedCache.get(cacheKey);
+    let clean = hit?.raw === message.html ? hit.clean : undefined;
     if (clean === undefined) {
       const frag = richFragment(message.html);
       const tmp = document.createElement("div");
@@ -172,7 +173,7 @@ export function createMessageArticle(
         const oldest = context.formattedCache.keys().next().value;
         if (oldest !== undefined) context.formattedCache.delete(oldest);
       }
-      context.formattedCache.set(cacheKey, clean);
+      context.formattedCache.set(cacheKey, { raw: message.html, clean });
     }
     body.innerHTML = clean;
     for (const image of body.querySelectorAll<HTMLImageElement>("img[data-mxc]")) {
@@ -182,18 +183,19 @@ export function createMessageArticle(
     void renderMaths(body);
   } else if (message.html) {
     body.classList.add("formatted");
-    const cacheKey = "html:" + message.id + ":" + (message.edited ? 1 : 0) + ":" + message.html.length;
-    let clean = context.formattedCache.get(cacheKey);
+    const cacheKey = "html:" + message.id;
+    const hit = context.formattedCache.get(cacheKey);
+    let clean = hit?.raw === message.html ? hit.clean : undefined;
     if (clean === undefined) {
       clean = safeHtml(message.html);
       if (context.formattedCache.size >= 500) {
         const oldest = context.formattedCache.keys().next().value;
         if (oldest !== undefined) context.formattedCache.delete(oldest);
       }
-      context.formattedCache.set(cacheKey, clean);
+      context.formattedCache.set(cacheKey, { raw: message.html, clean });
     } else {
       context.formattedCache.delete(cacheKey);
-      context.formattedCache.set(cacheKey, clean);
+      context.formattedCache.set(cacheKey, { raw: message.html, clean });
     }
     body.innerHTML = clean;
     context.decorateCode(body);

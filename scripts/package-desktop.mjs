@@ -88,7 +88,7 @@ for (const pkgPath of prodPackages) {
   const target = join(appDir, "node_modules", rel);
   mkdirSync(resolve(target, ".."), { recursive: true });
   // Command links in .bin point outside the bundle, which a signed bundle must not contain; the app runs no commands.
-  cpSync(pkgPath, target, { recursive: true, filter: (source) => !/[\/]\.bin$/u.test(source) });
+  cpSync(pkgPath, target, { recursive: true, filter: (source) => !/[\\/]\.bin$/u.test(source) });
 }
 
 // S-04: release binaries cannot run as plain Node, take NODE_OPTIONS or open an inspector.

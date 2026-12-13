@@ -49,6 +49,7 @@ export class VirtualTimeline {
   private readonly glide: EndGlide;
   /** When a message came in; a row that is rendered anew meanwhile continues its entrance. */
   private readonly arrivals = new Map<string, number>();
+  private readonly animatedOutgoing = new Map<string, number>();
   invalidate() { this.renderedLocale = ""; }
 
   constructor(private readonly scroller: HTMLElement,
@@ -107,6 +108,7 @@ export class VirtualTimeline {
     if (!sameRoom || !sameLocale) {
       this.glide.cancel();
       this.arrivals.clear();
+      this.animatedOutgoing.clear();
       if (!sameRoom && this.room) {
         this.roomPositions.delete(this.room);
         this.roomPositions.set(this.room, { anchor, heights: this.heights });
@@ -179,9 +181,20 @@ export class VirtualTimeline {
   private noteArrivals(follow: string) {
     const now = performance.now();
     for (const [id, at] of this.arrivals) if (now - at > 3000) this.arrivals.delete(id);
+    for (const [fp, at] of this.animatedOutgoing) if (now - at > 5000) this.animatedOutgoing.delete(fp);
     const fresh = this.messages.slice((this.indices.get(follow) ?? this.messages.length) + 1);
     if (fresh.length > maxArrivals) return;
-    for (const message of fresh) if (!this.arrivals.has(message.id)) this.arrivals.set(message.id, now);
+    for (const message of fresh) {
+      if (this.arrivals.has(message.id)) continue;
+      const fp = `${message.sender}\u0000${message.body}`;
+      if (message.id.startsWith("~")) {
+        this.animatedOutgoing.set(fp, now);
+      } else {
+        const seen = this.animatedOutgoing.get(fp);
+        if (seen !== undefined && now - seen < 5000) continue;
+      }
+      this.arrivals.set(message.id, now);
+    }
   }
 
   focusMessage(id: string): boolean {
@@ -257,6 +270,7 @@ export class VirtualTimeline {
   }
 
   private remove(node: HTMLElement) {
+    for (const media of node.querySelectorAll<HTMLMediaElement>("audio, video")) media.pause();
     this.observer.unobserve(node);
     node.remove();
   }

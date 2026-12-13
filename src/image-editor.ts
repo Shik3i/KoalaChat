@@ -194,6 +194,12 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
   dialog.addEventListener("close", () => {
     history.length = 0;
     preCropSnapshot = undefined;
+    canvas.onpointerdown = null;
+    canvas.onpointermove = null;
+    canvas.onpointerup = null;
+    canvas.onpointercancel = null;
+    if (saveBtn) saveBtn.onclick = null;
+    if (undoBtn) undoBtn.onclick = null;
     canvas.width = 0;
     canvas.height = 0;
   }, { once: true });

@@ -2,7 +2,6 @@ import { attachmentLimit } from "./connector";
 import { checkImageDimensions } from "./qr-image-size";
 
 const maxCompressEdge = 1920;
-const maxSingleCachedBytes = 5 * 1024 * 1024;
 
 /**
  * Two pools (P-04): pictures, voice and video of messages share 48 entries up to the attachment
@@ -105,15 +104,15 @@ async function loadCachedUrl(
   const started = generation;
   const promise = Promise.resolve().then(async () => {
     try {
+      const pool = poolFor(key);
       const loaded = await loader();
-      if (started !== generation || !loaded || !loaded.bytes.byteLength || loaded.bytes.byteLength > maxTotalBytes) return undefined;
+      if (started !== generation || !loaded || !loaded.bytes.byteLength || loaded.bytes.byteLength > pool.maxBytes) return undefined;
       if (checkDimensions) checkImageDimensions(loaded.bytes);
       const { bytes, mime } = loaded;
       const blobBytes = bytes.buffer instanceof ArrayBuffer
         ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         : new Uint8Array(bytes);
       const url = URL.createObjectURL(new Blob([blobBytes], { type: mime }));
-      const pool = poolFor(key);
       pool.entries.set(key, { url, size: loaded.bytes.byteLength });
       pool.bytes += loaded.bytes.byteLength;
       failed.delete(key);

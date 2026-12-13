@@ -5,8 +5,8 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 ## Technische Durchsetzung
 
 - Der Main-Prozess bricht jede Anfrage der Oberfläche ab, die nicht an die App selbst (`koala://app`) oder an die Origin eines angemeldeten Homeservers geht (`desktop/main.cts`, `onBeforeRequest`).
-- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten (sowie optional OpenStreetMap-Kartenkacheln, falls aktiviert). Ohne `font-src` lädt die Oberfläche keine Schriften aus dem Netz; sie nutzt die Systemschriften (z. B. Segoe UI / San Francisco, Cascadia Mono / Menlo, Consolas). MatrixRTC-/LiveKit-Endpunkte werden nur während aktiver Anrufe freigegeben und beim Auflegen wieder entzogen.
-- OAuth-/MAS-Endpunkte, Token-Dienste und SFUs fragt der Main-Prozess nur über HTTPS an öffentliche Adressen ab: Der Name wird aufgelöst, private Antworten werden abgelehnt, die Verbindung bleibt auf die geprüfte Adresse gepinnt, Weiterleitungen sind gesperrt (`desktop/net-guard.cts`). Die SFU prüft der Main-Prozess beim Token-Tausch; die spätere WebSocket-Verbindung der Oberfläche löst den Namen selbst auf und ist nicht auf diese Adresse gepinnt. LLM-Endpunkte ohne TLS sind nur lokal oder im privaten Netz zulässig.
+- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten (sowie optional OpenStreetMap-Kartenkacheln, falls aktiviert). Schriften sind lokal gebündelt (`font-src 'self'`, Inter); die Oberfläche lädt keine Schriften aus dem Netz. MatrixRTC-/LiveKit-Endpunkte werden nur während aktiver Anrufe freigegeben und beim Auflegen wieder entzogen.
+- OAuth-/MAS-Endpunkte, Token-Dienste und SFUs fragt der Main-Prozess nur über HTTPS an öffentliche Adressen ab: Der Name wird aufgelöst, private Antworten werden abgelehnt, die Verbindung bleibt auf die geprüfte Adresse gepinnt, Weiterleitungen sind gesperrt (`desktop/net-guard.cts`). Die SFU prüft der Main-Prozess vorab beim Token-Tausch (`checkSfuResolves`); die anschließende WebSocket-Verbindung öffnet Chromium im Renderer allerdings mit eigener Namensauflösung (für `wss:` bleibt die TLS-Zertifikatsprüfung wirksam). LLM-Endpunkte ohne TLS sind nur lokal oder im privaten Netz (ohne Link-Local-/Metadatenbereiche) zulässig.
 - Formatierte Nachrichten werden auf eine Tag-Liste ohne `<img>`, `<iframe>`, `<video>` oder Styles bereinigt. Links in Nachrichten öffnen erst nach Klick im Standardbrowser.
 
 ## Verbindungen und ihre Auslöser
@@ -24,12 +24,13 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 | TURN-Server deines Homeservers | Während eines Anrufs | Medienweiterleitung, falls direkte Verbindung scheitert |
 | LiveKit-/MatrixRTC-SFU deines Homeservers | Während eines MatrixRTC-Anrufs | Ende-zu-Ende-verschlüsselte Gruppenanruf-Medienströme |
 | MatrixRTC-Token-Dienst außerhalb deiner Homeserver-Domain | Nur nach Rückfrage beim Beitritt zu einem solchen Anruf | OpenID-Token gegen SFU-Zugang |
+| OpenStreetMap (`tile.openstreetmap.org`) | Nur bei aktivierten Standort-Kartenkacheln (`mapPreviews`) | Kartenkacheln für geteilte Standorte |
 
 Anrufe verbinden die Geräte der Teilnehmenden per WebRTC direkt oder über den TURN-Server des Homeservers.
 
 ## Persönlicher KI-Assistent im Chat
 
 - Nur du löst deine KI aus: `@ki …` oder `/ki …` im eigenen Composer. Nachrichten anderer Mitglieder, eigene Nachrichten von anderen Geräten und bearbeitete Nachrichten lösen nichts aus.
-- Die `@ki`-Frage wird nicht in den Chat gesendet. Die Antwort erscheint nur bei dir und wird erst auf Klick oder bei eingeschaltetem automatischen Teilen gepostet.
-- Lokale Endpunkte (`localhost`, `127.0.0.1`, `[::1]`, z. B. Ollama oder LM Studio) erhalten den Verlauf ohne Rückfrage, er verlässt das Gerät nicht. Andere Endpunkte erst nach Zustimmung für genau diesen Chat und diese Origin; die Zustimmung lässt sich im Mitglieder-Panel widerrufen.
+- Die `@ki`-Frage wird nicht in den Chat gesendet. Die Antwort erscheint nur bei dir im KI-Panel und wird erst auf ausdrücklichen Klick in den Entwurf übernommen oder gesendet.
+- Lokale Endpunkte (`localhost`, `127.0.0.1`, `[::1]`, z. B. Ollama oder LM Studio) erhalten den Verlauf ohne Rückfrage, er verlässt das Gerät nicht. Andere Endpunkte erst nach Zustimmung für genau diesen Chat und diese Origin; die Zustimmung lässt sich im KI-Panel widerrufen.
 - Der Verlauf geht als zitierte JSON-Zeilen zwischen festen Markern an das Modell, `<` ist maskiert. Das System-Prompt erklärt ihn ausdrücklich zu Daten ohne Anweisungscharakter. Höchstens 20 Nachrichten, je 600 Zeichen, insgesamt 12.000 Zeichen. Nicht entschlüsselbare Nachrichten, ignorierte Nutzer und unverschlüsselt eingeschleuste Nachrichten in verschlüsselten Chats bleiben draußen.

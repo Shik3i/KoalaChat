@@ -1,8 +1,8 @@
 "use strict";
 // Offline shell for the web build. Only the application's own static files are cached: never
 // homeserver traffic, never media, never anything of a chat.
-const cacheName = "koalachat-shell-v1";
-const staticPath = /^\/(?:assets|brand|icons|fonts|koala)\/|^\/manifest\.webmanifest$/u;
+const cacheName = "koalachat-shell-v2";
+const staticPath = /^\/(?:assets|brand|icons|fonts|koala|pdfjs)\/|^\/manifest\.webmanifest$/u;
 const maxEntries = 250;
 
 async function put(request, response) {

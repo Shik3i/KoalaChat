@@ -88,7 +88,12 @@ export function richFragment(html: string): DocumentFragment {
   });
   // A template's content is inert, so nothing loads before the images are neutralised.
   const template = document.createElement("template");
-  template.innerHTML = clean.replace(/<img\b([^>]*?)\ssrc=/giu, "<img$1 data-mxc=");
+  template.innerHTML = clean;
+  for (const image of template.content.querySelectorAll<HTMLImageElement>("img[src]")) {
+    const src = image.getAttribute("src");
+    image.removeAttribute("src");
+    if (src) image.setAttribute("data-mxc", src);
+  }
   for (const node of template.content.querySelectorAll<HTMLElement>("[data-mx-color], font[color]")) {
     node.style.color = node.getAttribute("data-mx-color") ?? node.getAttribute("color") ?? "";
   }

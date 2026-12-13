@@ -65,8 +65,9 @@ export function aggregatePoll(
   startSender: string,
   related: readonly RawPollRelationEvent[],
   selfId: string,
-  canModerate: boolean,
+  canModerate: boolean | ((userId: string) => boolean),
 ): PollInfo | undefined {
+  const mayModerate = typeof canModerate === "function" ? canModerate : () => canModerate;
   const startBlock = (startContent[pollStartType] ?? startContent["m.poll.start"]) as {
     question?: { "m.text"?: unknown; body?: unknown };
     answers?: Array<{ id?: unknown; "m.text"?: unknown }>;
@@ -84,7 +85,7 @@ export function aggregatePoll(
   let closed = false;
   const votesByUser = new Map<string, string>();
   for (const item of sorted) {
-    if (item.type === pollEndType && (item.sender === startSender || canModerate)) {
+    if (item.type === pollEndType && (item.sender === startSender || mayModerate(item.sender))) {
       closed = true;
       continue;
     }
@@ -109,6 +110,6 @@ export function aggregatePoll(
     })),
     totalVotes: votesByUser.size,
     closed,
-    canClose: !closed && (startSender === selfId || canModerate),
+    canClose: !closed && (startSender === selfId || mayModerate(selfId)),
   };
 }

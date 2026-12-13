@@ -33,15 +33,17 @@ export async function openPdf(host: HTMLElement, bytes: Uint8Array, pageLabel: (
     enableXfa: false,
   });
   let pdf: PDFDocumentProxy;
-  try { pdf = await task.promise; }
-  catch (error) {
+  let first;
+  try {
+    pdf = await task.promise;
+    first = (await pdf.getPage(1)).getViewport({ scale: 1 });
+  } catch (error) {
     void task.destroy();
     throw error;
   }
 
   let factor = 1;
   let closed = false;
-  const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
   const sheets = Array.from({ length: pdf.numPages }, (_, index) => {
     const sheet = document.createElement("div");
     sheet.className = "pdf-page";

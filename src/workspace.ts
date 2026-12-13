@@ -623,10 +623,10 @@ export function renderWorkspaceTemplate(): string {
   </dialog>
   <dialog id="command-palette" data-i18n-aria-label="commands.ariaLabel" aria-label="${t("commands.ariaLabel")}">
     <div class="palette-head">
-      <input id="command-palette-input" type="text" data-i18n-placeholder="commands.placeholder" placeholder="${t("commands.placeholder")}" autocomplete="off">
+      <input id="command-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-palette-list" data-i18n-placeholder="commands.placeholder" placeholder="${t("commands.placeholder")}" autocomplete="off">
       <form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" data-i18n-title="common.close" aria-label="${t("common.close")}" title="${t("common.close")}">${icon("close")}</button></form>
     </div>
-    <div id="command-palette-list"></div>
+    <div id="command-palette-list" role="listbox"></div>
   </dialog>
   <dialog id="image-editor-dialog" aria-labelledby="image-editor-title">
     <header class="dialog-head"><h2 id="image-editor-title" data-i18n="panels.imageEditorTitle">${t("panels.imageEditorTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>

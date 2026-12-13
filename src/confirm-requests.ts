@@ -41,7 +41,7 @@ export function pendingConfirmations(rooms: readonly Conversation[], ownAccounts
   rules: Readonly<Record<string, RoomNotificationRule>> = {}, now = Date.now()): PendingConfirmation[] {
   const pending: PendingConfirmation[] = [];
   for (const room of rooms) {
-    if (room.invited) continue;
+    if (room.invited || room.pushMuted) continue;
     const rule = rules[room.id];
     if (rule?.confirm === "inline" || roomNotificationMode("all", rule, now) === "off") continue;
     for (const message of room.messages) {
@@ -87,11 +87,25 @@ export class ConfirmOverlay {
       // Answered here, on another device, or the app was locked.
       this.current = undefined;
       if (dialog.open) dialog.close();
+    } else {
+      this.current = still;
     }
-    if (still) this.current = still;
     if (!blocked && !this.current && this.queue.length) this.show(this.queue[0]);
     else if (this.current) this.fill(this.current);
     this.schedule();
+  }
+
+  dispose() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.current = undefined;
+    this.queue = [];
+    this.snoozed.clear();
+    const dialog = document.getElementById("confirm-request") as HTMLDialogElement | null;
+    if (dialog) {
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    }
   }
 
   get size() { return this.queue.length; }
@@ -126,7 +140,7 @@ export class ConfirmOverlay {
         <button type="button" class="primary" data-request-confirm></button>
       </div>`;
     // Escape means "Later", not an answer.
-    dialog.addEventListener("cancel", (event) => { event.preventDefault(); this.later(); });
+    dialog.oncancel = (event) => { event.preventDefault(); this.later(); };
     document.body.append(dialog);
     return dialog;
   }

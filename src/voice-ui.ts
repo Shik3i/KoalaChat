@@ -170,6 +170,14 @@ export type VoicePlayer = { element: HTMLElement; audio: HTMLAudioElement; tools
 
 let playing: HTMLAudioElement | undefined;
 
+export function stopAllVoicePlayback() {
+  if (playing) {
+    playing.pause();
+    playing = undefined;
+  }
+  decodedPeaks.clear();
+}
+
 export function createVoicePlayer(options: VoicePlayerOptions): VoicePlayer {
   const element = document.createElement("div");
   element.className = "voice-player";

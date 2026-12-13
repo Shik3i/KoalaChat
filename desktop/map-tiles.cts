@@ -17,6 +17,28 @@ export function clearMapTileCache() {
   cacheBytes = 0;
 }
 
+async function readBoundedBytes(response: Response, limit: number): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) throw new Error("Map tile too large");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+  return out;
+}
+
 export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => void) {
   ipcMain.handle("map:tile", async (event, z: unknown, x: unknown, y: unknown) => {
     validateSender(event);
@@ -38,8 +60,7 @@ export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => voi
         headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
       });
       if (!response.ok || Number(response.headers.get("content-length") ?? 0) > tileLimit) throw new Error("Map tile unavailable");
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > tileLimit) throw new Error("Map tile too large");
+      const bytes = await readBoundedBytes(response, tileLimit);
       cache.set(path, bytes);
       cacheBytes += bytes.byteLength;
       while ((cache.size > cacheEntries || cacheBytes > cacheByteLimit) && cache.size > 0) {

@@ -64,7 +64,13 @@ export function confirmAction(message: string, options: ConfirmOptions = {}): Pr
     cancel.onclick = () => finish(false);
     current.oncancel = (event) => { event.preventDefault(); finish(false); };
     current.onclose = () => finish(false);
-    current.onclick = (event) => { if (event.target === current) finish(false); };
+    current.onclick = (event) => {
+      if (event.target !== current) return;
+      const box = current.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+        finish(false);
+      }
+    };
     current.showModal();
     (options.danger ? cancel : accept).focus();
   });

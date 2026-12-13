@@ -1389,6 +1389,7 @@
     "invalidImageFormat": "Ungültiges Bildformat.",
     "imageDimensionsExceeded": "Bildabmessungen überschreiten das Sicherheitslimit.",
     "idbError": "IndexedDB-Fehler",
+    "mapTileUnavailable": "Kartenkachel nicht verfügbar",
     "idbUnavailable": "IndexedDB nicht verfügbar",
     "corruptedVaultEntry": "Beschädigter Tresoreintrag",
     "invalidHomeserverAddress": "Ungültige Homeserver-Adresse",

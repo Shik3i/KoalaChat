@@ -50,12 +50,15 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
       .map((entry) => entry.item);
     activeIndex = Math.max(0, Math.min(activeIndex, Math.max(0, visible.length - 1)));
     if (!visible.length) {
+      input.removeAttribute("aria-activedescendant");
       list.textContent = t("commands.noResults");
       return;
     }
     list.replaceChildren(...visible.map((item, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.id = `command-palette-option-${idx}`;
+      btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", String(idx === activeIndex));
       const strong = document.createElement("span");
       strong.textContent = item.label;
@@ -71,6 +74,7 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
       };
       return btn;
     }));
+    input.setAttribute("aria-activedescendant", `command-palette-option-${activeIndex}`);
   };
 
   input.oninput = () => {

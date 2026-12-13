@@ -18,7 +18,7 @@ for (const [address, bits] of [
 ] as const) nonPublicIpv4.addSubnet(address, bits, "ipv4");
 for (const [address, bits] of [
   ["::", 96], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
-  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+  ["100::", 64], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
 ] as const) nonPublicIpv6.addSubnet(address, bits, "ipv6");
 
 export function isPrivateIp(address: string): boolean {

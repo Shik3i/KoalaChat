@@ -9,6 +9,7 @@ import { format, htmlToPlainText, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
 import { clearMediaCache, clearRoomMedia, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
+import { clearLinkPreviews } from "./link-preview";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
 import { playCallTone } from "./call-settings";
@@ -44,7 +45,7 @@ import { TimelineCache } from "./timeline-cache";
 import { botBadge, createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
-import { createVoicePlayer, createWaveform, formatVoiceTime, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
+import { createVoicePlayer, createWaveform, formatVoiceTime, stopAllVoicePlayback, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
 import { dueOutboxItems, enqueueOutbox, type OutboxItem } from "./outbox";
 import { acquireWebTabLock, createWebPlatform, showMultiTabGuard } from "./web-platform";
 import {
@@ -117,7 +118,7 @@ function resolvePlatform(): Platform | undefined {
   try { return createWebPlatform(); } catch { return undefined; }
 }
 const platform = resolvePlatform() as Platform;
-const formattedCache = new Map<string, string>();
+const formattedCache = new Map<string, { raw: string; clean: string }>();
 const notificationTracker = new NotificationTracker();
 let trustChip: TrustChip | undefined;
 let personPage: PersonPage | undefined;
@@ -371,30 +372,32 @@ function showLogin(prefillServer = "", prefillUser = "") {
   const preLoginSetting = detectPreLoginLanguageSetting();
   const locale = setLocale(preLoginSetting);
   void platform.configureDesktop?.({ locale });
+  const esc = (value: string) =>
+    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const sysName = getLocaleMeta(systemPreferredLocale()).name;
   const langOptions = [
-    `<option value="system">${t("login.languageSystem", { name: sysName })}</option>`,
+    `<option value="system">${esc(t("login.languageSystem", { name: sysName }))}</option>`,
     ...availableLocales().map((loc) =>
-      `<option value="${loc.code}">${loc.name}${loc.englishName !== loc.name ? ` (${loc.englishName})` : ""}</option>`),
+      `<option value="${esc(loc.code)}">${esc(loc.name)}${loc.englishName !== loc.name ? ` (${esc(loc.englishName)})` : ""}</option>`),
   ].join("");
   app.innerHTML = `
     <section class="login">
       <img class="login-mascot" src="/brand/mascot.webp" alt="" width="110" height="110">
-      <h1>${t("common.appName")}</h1>
-      <p class="login-intro" data-i18n="login.intro">${t("login.intro")}</p>
+      <h1>${esc(t("common.appName"))}</h1>
+      <p class="login-intro" data-i18n="login.intro">${esc(t("login.intro"))}</p>
       <form id="login-form" novalidate>
-        <label><span data-i18n="login.homeserver">${t("login.homeserver")}</span><input id="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="off" aria-describedby="server-check" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${t("login.homeserverPlaceholder")}" required></label>
-        <p id="server-check" class="field-hint" aria-live="polite" data-state="idle">${t("login.serverHint")}</p>
-        <label id="user-field"><span data-i18n="login.username">${t("login.username")}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${t("login.userPlaceholder")}" required></label>
-        <label id="password-field"><span data-i18n="login.password">${t("login.password")}</span><input id="password" type="password" autocomplete="current-password" aria-describedby="caps-hint" required></label>
-        <p id="caps-hint" class="field-hint" data-state="warn" hidden>${t("login.capsLock")}</p>
-        <label><span data-i18n="login.language">${t("login.language")}</span><select id="login-language">${langOptions}</select></label>
-        <button id="password-login" class="primary" data-i18n="login.signIn">${t("login.signIn")}</button>
-        ${platform.loginSso ? `<button id="sso-login" type="button" data-i18n="login.sso">${t("login.sso")}</button>` : ""}
-        <button id="register-start" type="button" class="link-button" data-i18n="register.start" hidden>${t("register.start")}</button>
+        <label><span data-i18n="login.homeserver">${esc(t("login.homeserver"))}</span><input id="server" type="text" inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="off" aria-describedby="server-check" data-i18n-placeholder="login.homeserverPlaceholder" placeholder="${esc(t("login.homeserverPlaceholder"))}" required></label>
+        <p id="server-check" class="field-hint" aria-live="polite" data-state="idle">${esc(t("login.serverHint"))}</p>
+        <label id="user-field"><span data-i18n="login.username">${esc(t("login.username"))}</span><input id="user" autocomplete="username" spellcheck="false" autocapitalize="off" data-i18n-placeholder="login.userPlaceholder" placeholder="${esc(t("login.userPlaceholder"))}" required></label>
+        <label id="password-field"><span data-i18n="login.password">${esc(t("login.password"))}</span><input id="password" type="password" autocomplete="current-password" aria-describedby="caps-hint" required></label>
+        <p id="caps-hint" class="field-hint" data-state="warn" hidden>${esc(t("login.capsLock"))}</p>
+        <label><span data-i18n="login.language">${esc(t("login.language"))}</span><select id="login-language">${langOptions}</select></label>
+        <button id="password-login" class="primary" data-i18n="login.signIn">${esc(t("login.signIn"))}</button>
+        ${platform.loginSso ? `<button id="sso-login" type="button" data-i18n="login.sso">${esc(t("login.sso"))}</button>` : ""}
+        <button id="register-start" type="button" class="link-button" data-i18n="register.start" hidden>${esc(t("register.start"))}</button>
       </form>
       <p id="login-status" class="login-status" role="status"></p>
-      <button id="what-is-matrix" class="link-button" type="button" data-i18n="login.whatIsMatrix">${t("login.whatIsMatrix")}</button>
+      <button id="what-is-matrix" class="link-button" type="button" data-i18n="login.whatIsMatrix">${esc(t("login.whatIsMatrix"))}</button>
     </section>`;
   const serverInput = element<HTMLInputElement>("server");
   const userInput = element<HTMLInputElement>("user");
@@ -676,7 +679,7 @@ async function open(session: Session) {
       startMinimized: state.preferences?.startMinimized,
       locale: nextLocale,
     });
-  });
+  }, sessionSignal);
   llmUi = createLlmController({
     platform,
     decorateCode,
@@ -844,7 +847,7 @@ async function open(session: Session) {
     });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
-  const startVerification = bindDeviceVerification(sessionConnector, platform);
+  const startVerification = bindDeviceVerification(sessionConnector, platform, sessionSignal);
   trustChip = createTrustChip({
     signal: sessionSignal,
     connector: () => sessionConnector,
@@ -1110,7 +1113,7 @@ async function open(session: Session) {
     timeline.invalidate();
     render();
   });
-  if (platform.ocrStatus) void import("./ocr-tools").then(({ bindOcrTools }) => bindOcrTools(platform));
+  if (platform.ocrStatus) void import("./ocr-tools").then(({ bindOcrTools }) => bindOcrTools(platform, sessionSignal));
   platform.onExtensionDownloadProgress?.((id, received, total) => {
     const progress = document.getElementById(id + "-download-progress") as HTMLProgressElement | null;
     if (progress && !progress.hidden) {
@@ -1914,6 +1917,7 @@ async function open(session: Session) {
       err.textContent = "";
       setWorkspaceInert(false);
       element("app-lock-overlay").hidden = true;
+      render();
       return;
     }
     failedPinAttempts++;
@@ -2233,7 +2237,7 @@ function bindWorkspace() {
       const folderAssign = element<HTMLDetailsElement>("folder-assign");
       if (!menu.contains(event.target) && folderAssign) folderAssign.open = false;
     }
-  });
+  }, { signal: sessionScope.signal });
   document.addEventListener("keydown", (event) => {
     lastActivityAt = Date.now();
     if (event.key === "Escape" && !event.defaultPrevented && activeThread && !appLocked && !document.querySelector("dialog[open]") &&
@@ -2278,7 +2282,7 @@ function bindWorkspace() {
       event.preventDefault();
       element("open-settings").click();
     }
-  });
+  }, { signal: sessionScope.signal });
   const draftInput = element<HTMLTextAreaElement>("draft");
   draftInput.addEventListener("focus", () => smartCompose?.focus(true));
   draftInput.addEventListener("blur", () => smartCompose?.focus(false));
@@ -2556,6 +2560,7 @@ function lockApp() {
   overlay.hidden = false;
   registry.endCalls();
   resetVoiceRecorder();
+  stopAllVoicePlayback();
   clearTranscription();
   if (privateProfileEnabled && platform.lockProfile) {
     form.hidden = true;
@@ -4786,7 +4791,7 @@ function lastMention() {
 }
 
 function bindGlobalCommands() {
-  document.addEventListener("koala:shortcut-rejected", () => status(t("globalShortcuts.rejected"), "error"));
+  document.addEventListener("koala:shortcut-rejected", () => status(t("globalShortcuts.rejected"), "error"), { signal: sessionScope.signal });
   platform.onGlobalCommand?.((name) => {
     const mention = appLocked ? undefined : lastMention();
     if (name === "focus-mention") {
@@ -5419,10 +5424,8 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
   busy = true;
   current.pending = operation;
   updateControls();
-  status(t("composer.waitingStatus"));
   try {
     await persist();
-    if (state.selected === room) status(t("composer.sendingStatus"));
     await owner.send(operation, persist);
     const before = { ...current };
     if (operation.editOf) delete current.editing;
@@ -5441,7 +5444,11 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     if (state.selected === room) {
       allowFile = false;
       loadComposer(current);
-      status(t("common.accepted"), "success");
+      if (!operation.editOf) {
+        timeline.glideToEnd();
+        replay(element("composer"), "composer-sent");
+      }
+      status("");
     }
   } catch (error) {
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
@@ -5959,6 +5966,17 @@ async function forgetSession() {
   endSessionScope();
   clearTranscription();
   resetVoiceRecorder();
+  stopAllVoicePlayback();
+  assistantPanel?.reset();
+  assistantPanel = undefined;
+  smartCompose?.reset();
+  smartCompose = undefined;
+  semanticIndex?.reset();
+  confirmOverlay.dispose();
+  clearLinkPreviews();
+  formattedCache.clear();
+  stopRinging();
+  notificationTracker.reset();
   llmUi?.reset();
   appLocked = false;
   failedPinAttempts = 0;

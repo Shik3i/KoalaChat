@@ -63,6 +63,7 @@ function intentKind(intent: unknown): "audio" | "video" {
 export class RtcCallManager {
   private session?: RtcSession;
   private opening = false;
+  private generation = 0;
   private ringing?: Ringing;
   private transports?: Promise<{ source: CallServer["source"]; list: Transport[] }>;
   private readonly declined = new Set<string>();
@@ -177,36 +178,67 @@ export class RtcCallManager {
     if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) throw new Error(t("calls.encryptedOnly"));
     if (!this.mayJoin(roomId)) throw new Error(t("calls.rtcNoPermission"));
     this.opening = true;
+    const gen = ++this.generation;
     const ringing = this.ringing;
     this.stopRinging();
     let local: MediaStream | undefined;
     let livekit: LiveKitRoom | undefined;
+    let worker: Worker | undefined;
     let release: (() => void) | undefined;
+    let activeSession: RtcSession | undefined;
     try {
       const rtc = this.client.matrixRTC.getRoomSession(room);
       await rtc.initialMembershipCalculated;
+      if (this.generation !== gen) return;
       // Everyone meets on the SFU of the oldest membership; a new call uses our server's SFU.
       const oldest = this.othersIn(rtc)[0];
       const transport = (oldest ? selectLivekitTransport(oldest.transports) : undefined) ??
         selectLivekitTransport(await this.ownTransports());
+      if (this.generation !== gen) return;
       if (!transport) throw new Error(t("calls.rtcUnavailable"));
       const deviceId = this.client.getDeviceId()!;
       const memberId = `${this.account}:${deviceId}`;
       const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
       release = sfu.release;
+      if (this.generation !== gen) { release?.(); release = undefined; return; }
       local = await this.acquire(kind === "video");
+      if (this.generation !== gen) {
+        for (const track of local.getTracks()) track.stop();
+        release?.();
+        release = undefined;
+        return;
+      }
       const keys = new MatrixKeyProvider();
       // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
       const { default: E2EEWorker } = await import("livekit-client/e2ee-worker?worker");
-      const worker = new E2EEWorker();
+      if (this.generation !== gen) {
+        for (const track of local.getTracks()) track.stop();
+        release?.();
+        release = undefined;
+        return;
+      }
+      worker = new E2EEWorker();
       livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
       await livekit.setE2EEEnabled(true);
+      if (this.generation !== gen) {
+        for (const track of local.getTracks()) track.stop();
+        await livekit.disconnect().catch(() => {});
+        worker.terminate();
+        release?.();
+        release = undefined;
+        return;
+      }
       const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
       const session: RtcSession = {
         roomId, kind, direct, rtc, livekit, worker, keys, local, audio: new MediaStream(), remote: new Map(),
         phase: "connecting", sawRemote: false, cleanup: [], release: sfu.release,
       };
       this.session = session;
+      activeSession = session;
+      release = undefined;
+      worker = undefined;
+      livekit = undefined;
+      local = undefined;
       this.wire(session);
       rtc.join({ userId: this.account, deviceId, memberId }, [transport], {
         manageMediaKeys: true,
@@ -216,10 +248,10 @@ export class RtcCallManager {
       rtc.reemitEncryptionKeys();
       await webRtcReady();
       if (this.session !== session) return;
-      await livekit.connect(sfu.url, sfu.jwt, { autoSubscribe: true });
+      await session.livekit.connect(sfu.url, sfu.jwt, { autoSubscribe: true });
       if (this.session !== session) return;
-      for (const track of local.getTracks()) {
-        await livekit.localParticipant.publishTrack(track, {
+      for (const track of session.local.getTracks()) {
+        await session.livekit.localParticipant.publishTrack(track, {
           source: track.kind === "audio" ? Track.Source.Microphone : Track.Source.Camera,
         });
       }
@@ -231,10 +263,11 @@ export class RtcCallManager {
       }
       this.update();
     } catch (error) {
-      if (this.session?.livekit === livekit) await this.leave();
+      if (activeSession && this.session === activeSession) await this.leave();
       else {
         for (const track of local?.getTracks() ?? []) track.stop();
         await livekit?.disconnect().catch(() => {});
+        worker?.terminate();
         release?.();
       }
       throw error;
@@ -314,6 +347,10 @@ export class RtcCallManager {
       this.update();
     });
     livekit.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      const departed = session.remote.get(participant.identity);
+      if (departed) {
+        for (const track of departed.stream.getTracks()) session.audio.removeTrack(track);
+      }
       session.remote.delete(participant.identity);
       if (this.session === session && session.direct && session.sawRemote && session.remote.size === 0) void this.leave();
       this.update();
@@ -338,6 +375,7 @@ export class RtcCallManager {
   }
 
   async leave() {
+    this.generation++;
     const session = this.session;
     if (!session) return;
     this.session = undefined;
@@ -355,6 +393,7 @@ export class RtcCallManager {
     const ringing = this.ringing;
     if (!ringing) return;
     this.declined.add(ringing.state.callId);
+    while (this.declined.size > 256) this.declined.delete(this.declined.values().next().value!);
     this.stopRinging();
     void this.client.sendEvent(ringing.state.roomId, "org.matrix.msc4310.rtc.decline" as never, {
       "m.relates_to": { rel_type: "m.reference", event_id: ringing.state.callId },
@@ -388,7 +427,13 @@ export class RtcCallManager {
     const video = stream.getVideoTracks()[0];
     if (!video || this.session !== session) { video?.stop(); return true; }
     session.local.addTrack(video);
-    await session.livekit.localParticipant.publishTrack(video, { source: Track.Source.Camera });
+    try {
+      await session.livekit.localParticipant.publishTrack(video, { source: Track.Source.Camera });
+    } catch (error) {
+      session.local.removeTrack(video);
+      video.stop();
+      throw error;
+    }
     this.update();
     return false;
   }
@@ -401,7 +446,13 @@ export class RtcCallManager {
     const next = stream.getAudioTracks()[0];
     if (!next || this.session !== session) { next?.stop(); return; }
     const previous = mic.track.mediaStreamTrack;
-    await mic.track.replaceTrack(next, { userProvidedTrack: true });
+    try {
+      await mic.track.replaceTrack(next, { userProvidedTrack: true });
+    } catch (error) {
+      next.stop();
+      throw error;
+    }
+    if (this.session !== session) { next.stop(); return; }
     session.local.removeTrack(previous);
     session.local.addTrack(next);
     previous.stop();
@@ -424,7 +475,13 @@ export class RtcCallManager {
     if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
     session.screen = display;
     track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare(); };
-    await session.livekit.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
+    try {
+      await session.livekit.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
+    } catch (error) {
+      if (session.screen === display) session.screen = undefined;
+      for (const item of display.getTracks()) item.stop();
+      throw error;
+    }
     this.update();
     return true;
   }
@@ -449,6 +506,7 @@ export class RtcCallManager {
     const expiresAt = basis + lifetime;
     if (expiresAt <= Date.now() || event.getTs() < this.startedAt - maxRingMs) return;
     if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) return;
+    if (!event.isEncrypted()) return;
     const intent = content["m.call.intent"] ?? (content as { intent?: unknown }).intent;
     const sender = event.getSender()!;
     this.stopRinging();
@@ -481,6 +539,7 @@ export class RtcCallManager {
   }
 
   stop() {
+    this.generation++;
     this.stopRinging();
     this.client.matrixRTC?.removeAllListeners?.();
     void this.leave();

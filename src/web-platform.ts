@@ -17,7 +17,7 @@ declare global {
 }
 
 const dbName = "koalachat-web-vault";
-const vaultKeyPattern = /^(?:session|extra-sessions|llm-profiles|(?:state|cache|index|llm)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
+const vaultKeyPattern = /^(?:session|extra-sessions|llm-profiles|(?:state|cache|index|llm|semantic)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const maxEntry = 8 * 1024 * 1024;
 const maxAttachment = 25 * 1024 * 1024;
@@ -140,10 +140,13 @@ export async function acquireWebTabLock(): Promise<boolean> {
   });
 }
 
+const esc = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 export function showMultiTabGuard(app: HTMLElement) {
   app.innerHTML = `<section class="login" id="multi-tab-guard" role="alert">
     <h1>KoalaChat</h1>
-    <p>${t("login.multiTabGuard")}</p>
+    <p>${esc(t("login.multiTabGuard"))}</p>
   </section>`;
 }
 
@@ -199,13 +202,21 @@ export function createWebPlatform(): Platform {
     }
   }
 
-  window.addEventListener("beforeunload", () => { void flush?.(); });
+  const triggerFlush = () => { void flush?.(); };
+  window.addEventListener("pagehide", triggerFlush);
+  window.addEventListener("beforeunload", triggerFlush);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") triggerFlush();
+  });
 
   return {
     async mapTile(z, x, y) {
+      if (![z, x, y].every((v) => Number.isInteger(v) && v >= 0) || z > 19 || x >= 2 ** z || y >= 2 ** z) {
+        throw new Error(t("errors.mapTileUnavailable"));
+      }
       // The tile service asks browsers to say which site is calling; the origin alone does that.
       const response = await fetch(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, { referrerPolicy: "origin" });
-      if (!response.ok) throw new Error("Map tile unavailable");
+      if (!response.ok) throw new Error(t("errors.mapTileUnavailable"));
       return new Uint8Array(await response.arrayBuffer());
     },
     async load(key) {

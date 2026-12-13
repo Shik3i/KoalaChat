@@ -39,7 +39,7 @@ export function renderVerificationTemplate(): string {
   </dialog>`;
 }
 
-export function bindDeviceVerification(connector: MatrixConnector, platform: Pick<Platform, "readClipboardImage">) {
+export function bindDeviceVerification(connector: MatrixConnector, platform: Pick<Platform, "readClipboardImage">, signal?: AbortSignal) {
   const dialog = document.querySelector<HTMLDialogElement>("#device-verification")!;
   const find = <T extends HTMLElement>(id: string) => dialog.querySelector<T>("#" + id)!;
   const device = find("verification-device");
@@ -249,7 +249,7 @@ export function bindDeviceVerification(connector: MatrixConnector, platform: Pic
     if (!image || readCode.hidden) return;
     event.preventDefault();
     scanImage(image);
-  });
+  }, { signal });
   function scanImage(image: File | undefined) {
     const request = active;
     if (!image || !request || request.phase !== VerificationPhase.Ready) return;
@@ -271,8 +271,12 @@ export function bindDeviceVerification(connector: MatrixConnector, platform: Pic
     if (!finished) status.textContent = t("verification.waitQrFinish");
   };
   close.onclick = () => {
-    if (finished) dialog.close();
-    else if (!sending && active) void act(() => active!.cancel());
+    if (finished || !active) { dialog.close(); return; }
+    if (!sending) {
+      void act(() => active!.cancel().catch(() => {})).finally(() => {
+        if (dialog.open) dialog.close();
+      });
+    }
   };
   dialog.oncancel = (event) => {
     event.preventDefault();

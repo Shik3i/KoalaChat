@@ -70,8 +70,23 @@ export type ThemePack = {
   preferences: Preferences;
 };
 
+const visualPreferenceKeys = [
+  "palette", "chatStyle", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
+  "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
+  "wallpaperDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
+  "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "customCssVars",
+] as const satisfies ReadonlyArray<keyof Preferences>;
+
+function pickVisualPreferences(source: Preferences, base: Preferences): Preferences {
+  const result: Preferences = { ...base, allowUnverifiedDevices: base.allowUnverifiedDevices };
+  const target = result as Record<string, unknown>;
+  const from = source as Record<string, unknown>;
+  for (const key of visualPreferenceKeys) target[key] = from[key];
+  return result;
+}
+
 export function serializeThemePack(appearance: Appearance, preferences: Preferences): string {
-  const safePrefs: Preferences = { ...preferences, allowUnverifiedDevices: false };
+  const safePrefs = pickVisualPreferences(preferences, { ...defaultPreferences, allowUnverifiedDevices: false });
   return JSON.stringify({
     format: "koalachat.theme",
     version: 1,
@@ -87,16 +102,11 @@ export function parseThemePack(input: unknown, fallbackPrefs: Preferences = defa
   const appearance = parseAppearance(raw.appearance);
   if (!appearance) return undefined;
   const importedPrefs = parsePreferences(raw.preferences);
-  // Importing a visual theme pack must never relax E2EE device verification policy.
+  // Importing a visual theme pack must never leak or alter security, privacy, or device settings.
   return {
     format: "koalachat.theme",
     version: 1,
     appearance,
-    preferences: {
-      ...importedPrefs,
-      language: fallbackPrefs.language,
-      lockPinHash: fallbackPrefs.lockPinHash,
-      allowUnverifiedDevices: fallbackPrefs.allowUnverifiedDevices,
-    },
+    preferences: pickVisualPreferences(importedPrefs, fallbackPrefs),
   };
 }

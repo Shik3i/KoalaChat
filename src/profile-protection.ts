@@ -79,17 +79,20 @@ export function bindProfileProtection(platform: Platform, enabled: boolean, lock
   };
 }
 
+const esc = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 export function showVaultUnlock(app: HTMLElement, platform: Platform) {
   app.innerHTML = `<section class="login" aria-labelledby="vault-title">
-    <h1 id="vault-title">${t("vault.title")}</h1>
+    <h1 id="vault-title">${esc(t("vault.title"))}</h1>
     <form id="private-vault-unlock">
-      <label id="private-vault-credential-label"><span>${t("vault.passphrase")}</span>
+      <label id="private-vault-credential-label"><span>${esc(t("vault.passphrase"))}</span>
         <input id="private-vault-credential" type="password" autocomplete="current-password" maxlength="1024" required autofocus>
       </label>
       <label><input id="private-vault-use-recovery" type="checkbox">
-        <span>${t("vault.useRecovery")}</span>
+        <span>${esc(t("vault.useRecovery"))}</span>
       </label>
-      <button class="primary">${t("vault.unlock")}</button>
+      <button class="primary">${esc(t("vault.unlock"))}</button>
       <p role="status" id="private-vault-status"></p>
     </form>
   </section>`;

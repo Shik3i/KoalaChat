@@ -42,6 +42,11 @@ export class TimelineCache {
   private staged?: Conversation[];
   private timer?: number;
   private writes = Promise.resolve();
+  private pendingSignature = "";
+
+  private signatureOf(rooms: readonly Conversation[]): string {
+    return rooms.length + ":" + rooms.map((r) => r.id + "=" + r.messages.length + "=" + (r.messages[r.messages.length - 1]?.id ?? "") + "=" + r.unread).join(",");
+  }
 
   constructor(private readonly platform: Platform, private readonly key: string) {}
 
@@ -53,7 +58,8 @@ export class TimelineCache {
       if (cache?.version !== 1 || !Array.isArray(cache.rooms)) return;
       this.rooms = snapshot(cache.rooms.filter((room: Conversation | null) =>
         room && typeof room.id === "string" && typeof room.name === "string" && Array.isArray(room.messages)));
-      this.lastSignature = this.rooms.length + ":" + this.rooms.map((r) => r.id + "=" + (r.messages[r.messages.length - 1]?.id ?? "")).join(",");
+      this.lastSignature = this.signatureOf(this.rooms);
+      this.pendingSignature = this.lastSignature;
     } catch {
       // A missing or unreadable cache must not prevent opening the session.
     }
@@ -90,12 +96,15 @@ export class TimelineCache {
     if (!this.staged) return;
     const rooms = snapshot(this.staged);
     this.staged = undefined;
-    const signature = rooms.length + ":" + rooms.map((r) => r.id + "=" + r.messages.length + "=" + (r.messages[r.messages.length - 1]?.id ?? "") + "=" + r.unread).join(",");
-    if (this.lastSignature === signature) return;
+    const signature = this.signatureOf(rooms);
+    if (this.pendingSignature === signature) return;
+    this.pendingSignature = signature;
     const value = JSON.stringify({ version: 1, rooms });
     this.writes = this.writes.then(async () => {
       await this.platform.save(this.key, value);
       this.lastSignature = signature;
-    }).catch(() => {});
+    }).catch(() => {
+      if (this.pendingSignature === signature) this.pendingSignature = this.lastSignature;
+    });
   }
 }

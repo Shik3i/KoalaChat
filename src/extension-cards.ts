@@ -76,6 +76,7 @@ export type ExtensionCardOptions = {
   isEnabled(id: string): boolean;
   setEnabled(id: string, enabled: boolean): void;
   openLink(url: string): void;
+  signal?: AbortSignal;
 };
 
 export function bindExtensionCards(options: ExtensionCardOptions) {
@@ -369,15 +370,21 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
   search.oninput = render;
   // Mirror the native package controls (install, progress, toggle) on the cards.
   let queued = false;
+  let unsubLocale: (() => void) | undefined;
   const observer = new MutationObserver(() => {
+    if (!list.isConnected) { observer.disconnect(); unsubLocale?.(); return; }
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; render(); });
+    requestAnimationFrame(() => { queued = false; if (list.isConnected) render(); });
   });
   for (const id of ["whisper-extension", "ocr-extension"]) {
     observer.observe(get(id), { attributes: true, attributeFilter: ["hidden", "value", "max", "disabled"], subtree: true, childList: true, characterData: true });
   }
-  onLocaleChange(render);
+  unsubLocale = onLocaleChange(() => {
+    if (!list.isConnected) { observer.disconnect(); unsubLocale?.(); return; }
+    render();
+  }, options.signal);
+  options.signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
   render();
   return {
     render,

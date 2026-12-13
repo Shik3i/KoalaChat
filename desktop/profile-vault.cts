@@ -44,12 +44,10 @@ function atomicWrite(path: string, bytes: Buffer) {
   renameSync(path + ".tmp", path);
 }
 
-async function atomicWriteAsync(path: string, bytes: Buffer, flush = false) {
-  const tmp = path + ".tmp";
-  await writeFile(tmp, bytes, { mode: 0o600, flush });
+async function renameWithRetry(from: string, to: string) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rename(tmp, path);
+      await rename(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -60,6 +58,12 @@ async function atomicWriteAsync(path: string, bytes: Buffer, flush = false) {
       throw error;
     }
   }
+}
+
+async function atomicWriteAsync(path: string, bytes: Buffer, flush = false) {
+  const tmp = path + ".tmp";
+  await writeFile(tmp, bytes, { mode: 0o600, flush });
+  await renameWithRetry(tmp, path);
 }
 
 // Operate only on app-owned migration directories. Never follow links.
@@ -118,7 +122,7 @@ export class ProfileVault {
   private busy = false;
   private nextAttempt = 0;
   private readonly pendingWrites = new Map<string, { value: string; flush: boolean; waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }> }>();
-  private readonly activeWrites = new Set<string>();
+  private readonly writeDrains = new Map<string, Promise<void>>();
 
   constructor(userData: string, private readonly legacy: LegacyStorage) {
     mkdirSync(userData, { recursive: true, mode: 0o700 });
@@ -169,12 +173,13 @@ export class ProfileVault {
         passphrase: seal(key, derived, "passphrase").toString("base64"),
         recovery: seal(key, recovery, "recovery").toString("base64"),
       };
+      await Promise.allSettled([...this.writeDrains.values()]);
       await copyVaultAsync(this.root, this.stage, this.legacy, key);
       await atomicWriteAsync(join(this.stage, protectionName), Buffer.from(JSON.stringify(protection)), true);
-      await rename(this.root, this.previous);
-      try { await rename(this.stage, this.root); }
+      await renameWithRetry(this.root, this.previous);
+      try { await renameWithRetry(this.stage, this.root); }
       catch (error) {
-        await rename(this.previous, this.root);
+        await renameWithRetry(this.previous, this.root);
         throw error;
       }
       await removeTreeAsync(this.previous);
@@ -223,6 +228,7 @@ export class ProfileVault {
   }
 
   encode(path: string, value: string) {
+    if (this.busy) throw new Error("Vault migration in progress");
     const context = this.context(path);
     if (!this.configured) return this.legacy.encryptString(value);
     if (!this.key) throw new Error("Vault is locked");
@@ -232,6 +238,7 @@ export class ProfileVault {
   }
 
   async encodeAttachment(path: string, bytes: Uint8Array) {
+    if (this.busy) throw new Error("Vault migration in progress");
     const context = this.context(path);
     if (!this.configured) return this.legacy.encryptString(Buffer.from(bytes).toString("base64"));
     const key = this.key;
@@ -308,10 +315,12 @@ export class ProfileVault {
   }
 
   write(path: string, value: string) {
+    if (this.busy) throw new Error("Vault migration in progress");
     atomicWrite(path, this.encode(path, value));
   }
 
   writeAsync(path: string, value: string, options: { flush?: boolean } = {}): Promise<void> {
+    if (this.busy) return Promise.reject(new Error("Vault migration in progress"));
     const flush = options.flush ?? false;
     return new Promise((resolve, reject) => {
       const existing = this.pendingWrites.get(path);
@@ -322,14 +331,14 @@ export class ProfileVault {
         return;
       }
       this.pendingWrites.set(path, { value, flush, waiters: [{ resolve, reject }] });
-      if (!this.activeWrites.has(path)) {
-        void this.drainWrites(path);
+      if (!this.writeDrains.has(path)) {
+        const drain = this.drainWrites(path).finally(() => { this.writeDrains.delete(path); });
+        this.writeDrains.set(path, drain);
       }
     });
   }
 
   private async drainWrites(path: string) {
-    this.activeWrites.add(path);
     try {
       while (this.pendingWrites.has(path)) {
         const job = this.pendingWrites.get(path)!;
@@ -343,7 +352,7 @@ export class ProfileVault {
         }
       }
     } finally {
-      this.activeWrites.delete(path);
+      this.writeDrains.delete(path);
     }
   }
 }

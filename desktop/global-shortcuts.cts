@@ -73,13 +73,15 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
     current.setMenu(null);
     current.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     current.webContents.on("will-navigate", (event) => event.preventDefault());
+    current.webContents.on("will-attach-webview", (event) => event.preventDefault());
     current.once("ready-to-show", () => { current.show(); current.focus(); });
     current.on("closed", () => { if (popup === current) closePopup(); });
     void current.loadURL(page);
   };
 
   const validatePopup = (event: IpcMainInvokeEvent) => {
-    if (!popup || event.sender !== popup.webContents || event.senderFrame?.url !== page || isLocked()) {
+    if (!popup || event.sender !== popup.webContents || event.senderFrame?.parent !== null ||
+        event.senderFrame?.url !== page || isLocked()) {
       throw new Error("Invalid platform request");
     }
   };
@@ -127,8 +129,9 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
     return sent;
   });
 
-  if (!allowed) return;
+  if (!allowed) return { closePopup };
   if (process.env.KOALA_LAB_PROFILE) app.on("koala:test-shortcut" as never, ((name: "focus-mention" | "reply-mention") => command(name)) as never);
   window.on("closed", closePopup);
   app.on("will-quit", () => globalShortcut.unregisterAll());
+  return { closePopup };
 }

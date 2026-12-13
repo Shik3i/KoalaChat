@@ -15,7 +15,7 @@ Windows-x64-Releases entstehen lokal auf dem Windows-x64-Rechner des Maintainers
    npm run release -- --publish
    ```
    Setzt zusätzlich das annotierte Tag `vX.Y.Z`, pusht es (der Hook prüft erneut) und legt mit `gh` ein Vorab-Release mit Installer, ZIP, den SHA-256-Dateien, Manifest und öffentlichem Update-Schlüssel an.
-4. macOS-Artefakte ergänzen: [macOS build](../.github/workflows/macos.yml) für `vX.Y.Z` starten (oder aus `main` nach Tag-Push), Artefakte laden (`KoalaChat-darwin-arm64.zip`, `.sha256`, `whisper-cli-darwin-arm64.tar.gz`) und mit `gh release upload vX.Y.Z ...` anhängen.
+4. macOS-Artefakte ergänzen: [macOS build](../.github/workflows/macos.yml) für `vX.Y.Z` starten (oder aus `main` nach Tag-Push), Artefakte laden (`KoalaChat-darwin-arm64.zip`, `.sha256`, sowie `whisper-cli-darwin-arm64.tar.gz` aus [Whisper macOS](../.github/workflows/whisper-macos.yml) bei Bedarf) und mit `gh release upload vX.Y.Z ...` anhängen.
 
 Der Update-Schlüssel wird aus `KOALA_UPDATE_KEY_FILE` gelesen, Standard `.local/release-keys/update-private.pem`, und nie ausgegeben.
 

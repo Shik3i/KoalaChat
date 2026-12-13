@@ -1,6 +1,6 @@
 # Laufzeit und Labor
 
-Abgleich der stabilen Versionen am 6. Dezember 2026 (v0.6.0). Der lokale Build verwendet Node.js `24.22.3` LTS mit npm `11.19.1` und `@types/node@24.19.5`. Node 26 ist eine eigene LTS-Linie. Dieses Labor pinnt Node 24 für einen reproduzierbaren Build und dieselbe Version im Pre-Push-Hook. [Node.js 24.22.3](https://nodejs.org/en/blog/release/v24.22.3)
+Abgleich der stabilen Versionen (Stand 13. Dezember 2026, v0.7.2). Der lokale Build verwendet Node.js `24.22.3` LTS mit npm `11.19.1` und `@types/node@24.19.5`. Node 26 ist eine eigene LTS-Linie. Dieses Labor pinnt Node 24 für einen reproduzierbaren Build und dieselbe Version im Pre-Push-Hook. [Node.js 24.22.3](https://nodejs.org/en/blog/release/v24.22.3)
 
 | Paket | Gepinnt | Entscheidung |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Abgleich der stabilen Versionen am 6. Dezember 2026 (v0.6.0). Der lokale Build v
 
 ## Synapse-Image
 
-Der neueste stabile Upstream-Release und der lokale Laborstand waren beide `ghcr.io/element-hq/synapse:v1.166.0`. `docker buildx imagetools inspect ghcr.io/element-hq/synapse:v1.166.0` und `docker image inspect ghcr.io/element-hq/synapse:v1.166.0` bestätigen den OCI-Index `sha256:2cdc84f1de4687af89e4b7b1fe7b5f93e0ee7913243b63f79b05319cb6a8f525`. Die Paketprüfung lief auf `linux/amd64`, Manifest `sha256:a307142714681c1e136c100273019f7e9cbf51068e243674b955f2718b3e1b26`. [Synapse 1.166.0](https://github.com/element-hq/synapse/releases/tag/v1.166.0)
+Der lokale Laborstand in `compose.yaml` ist `ghcr.io/element-hq/synapse:v1.167.0`. Die historische Debian-Paketprüfung unten bezieht sich auf `v1.166.0` (OCI-Index `sha256:2cdc84f1de4687af89e4b7b1fe7b5f93e0ee7913243b63f79b05319cb6a8f525`, `linux/amd64` `sha256:a307142714681c1e136c100273019f7e9cbf51068e243674b955f2718b3e1b26`). [Synapse 1.166.0](https://github.com/element-hq/synapse/releases/tag/v1.166.0)
 
 | Debian-Binärpaket | Installiert | Korrigierte Debian-Trixie-Version |
 | --- | --- | --- |

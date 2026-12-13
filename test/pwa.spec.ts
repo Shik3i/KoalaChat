@@ -53,7 +53,7 @@ test("the web build registers its service worker, opens offline and keeps chat d
       for (const name of names) for (const key of await (await caches.open(name)).keys()) urls.push(new URL(key.url).pathname);
       return { names, urls };
     });
-    expect(cached.names).toEqual(["koalachat-shell-v1"]);
+    expect(cached.names).toEqual(["koalachat-shell-v2"]);
     expect(cached.urls).toContain("/");
     expect(cached.urls.some((url) => url.startsWith("/assets/"))).toBe(true);
     expect(cached.urls.filter((url) => !/^\/(?:$|assets\/|brand\/|icons\/|fonts\/|koala\/|manifest\.webmanifest$)/u.test(url))).toEqual([]);

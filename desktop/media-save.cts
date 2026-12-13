@@ -65,9 +65,20 @@ export async function saveDecrypted(body: ReadableStream<Uint8Array>, file: Encr
     await handle.close();
     if (!complete) await unlink(partial).catch(() => {});
   }
-  await unlink(target).catch(() => {});
-  await rename(partial, target);
-  return received;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(partial, target);
+      return received;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 25 * (1 << attempt)));
+        continue;
+      }
+      await unlink(partial).catch(() => {});
+      throw error;
+    }
+  }
 }
 
 /** An AbortSignal that fires when `touch` was not called for `ms` milliseconds. */

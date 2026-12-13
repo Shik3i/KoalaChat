@@ -530,6 +530,7 @@ export class MatrixCallManager {
     if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     if (!roomId) return;
     if (!resolvedRoom?.currentState.getStateEvents(EventType.RoomEncryption, "")) return;
+    if (!event.isEncrypted()) return;
     if (event.getTs() < this.startedAt - callTtlMs) return;
     const content = (event.getContent() ?? {}) as Record<string, unknown>;
     const callId = typeof content.call_id === "string" ? content.call_id : "";

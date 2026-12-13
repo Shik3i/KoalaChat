@@ -154,9 +154,9 @@ export class SearchIndex {
 
   removeRoom(roomId: string, accountId?: string) {
     let removed = false;
-    for (const [key, doc] of this.docs) {
+    for (const [key, doc] of Array.from(this.docs)) {
       if (doc.roomId === roomId && (!accountId || doc.accountId === accountId)) {
-        this.docs.delete(key);
+        this.deleteDoc(key);
         removed = true;
       }
     }
@@ -165,9 +165,9 @@ export class SearchIndex {
 
   removeAccount(accountId: string) {
     let removed = false;
-    for (const [key, doc] of this.docs) {
+    for (const [key, doc] of Array.from(this.docs)) {
       if (doc.accountId !== accountId) continue;
-      this.docs.delete(key);
+      this.deleteDoc(key);
       removed = true;
     }
     if (removed) this.scheduleSave();

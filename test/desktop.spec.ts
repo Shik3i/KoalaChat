@@ -477,7 +477,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await expect(alice.page.locator("html")).toHaveAttribute("data-text", "large");
     const attemptsBeforeRetry = transactions.length;
     await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
-    await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+    await expect(alice.page.locator("#draft")).toHaveValue("");
+    await expect(alice.page.locator("#send-status")).toHaveText("");
     expect(transactions.length).toBeGreaterThan(attemptsBeforeRetry);
     expect(new Set(transactions).size).toBe(1);
     suppressOwnEcho = false;
@@ -503,7 +504,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await expect(alice.page.locator("#draft")).toHaveValue(original);
     await expect(alice.page.getByLabel("Begleittext zur Textdatei (optional)")).toHaveValue(caption);
     await alice.page.getByRole("button", { name: "Erneut versuchen" }).click();
-    await expect(alice.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+    await expect(alice.page.locator("#draft")).toHaveValue("");
+    await expect(alice.page.locator("#send-status")).toHaveText("");
     expect(uploadInspected).toBe(true);
     const attachment = bob.page.getByRole("button", { name: "Öffnen: Nachricht.txt" });
     await expect(attachment).toHaveCount(1);
@@ -608,7 +610,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       const send = async (page: Page, text: string) => {
         await page.locator("#draft").fill(text);
         await page.getByRole("button", { name: "Senden", exact: true }).click();
-        await expect(page.locator("#send-status")).toHaveText("Vom Server angenommen");
+        await expect(page.locator("#draft")).toHaveValue("");
+        await expect(page.locator("#send-status")).toHaveText("");
       };
       await join(bob.page);
       const beforeJoin = "Nur nach Bobs Beitritt";
@@ -743,7 +746,8 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await bob.page.getByRole("button", { name: "Senden", exact: true }).click();
       await expect(bob.page.locator("#send-status")).toContainText("Fehlgeschlagen");
       await bob.page.getByRole("button", { name: "Erneut versuchen" }).click();
-      await expect(bob.page.locator("#send-status")).toHaveText("Vom Server angenommen");
+      await expect(bob.page.locator("#draft")).toHaveValue("");
+      await expect(bob.page.locator("#send-status")).toHaveText("");
       await expect(alice.page.locator("#timeline article").filter({ hasText: retriedText })).toHaveCount(1);
       expect(inSessionSends).toHaveLength(2);
       expect(new Set(inSessionSends).size).toBe(1);

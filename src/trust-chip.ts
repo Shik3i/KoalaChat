@@ -275,13 +275,13 @@ export function createTrustChip(deps: TrustChipDeps) {
   document.querySelector<HTMLDialogElement>("#device-verification")?.addEventListener("close", () => {
     verifying = false;
     render();
-  });
+  }, { signal: deps.signal });
   popover.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();
       close();
     }
-  });
+  }, { signal: deps.signal });
   document.addEventListener("pointerdown", (event) => {
     if (!popover.hidden && event.target instanceof Node && !popover.contains(event.target) && !chip.contains(event.target)) close();
   }, { signal: deps.signal });
