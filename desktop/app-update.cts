@@ -27,11 +27,15 @@ type Options = {
   keys: TrustedUpdateKeys;
   directory: string;
   canInstall: boolean;
+  manifestName?: string;
   fetch?: typeof fetch;
   onState?(state: UpdateState): void;
 };
 
-const manifestName = "latest-manifest.json";
+const defaultManifestName = "latest-manifest.json";
+export function manifestAssetName(platform = process.platform, arch = process.arch): string {
+  return platform === "win32" && arch === "x64" ? defaultManifestName : `latest-manifest-${platform}-${arch}.json`;
+}
 const headers = { "user-agent": "KoalaChat-Updater" };
 const archiveLimit = 1024 * 1024 * 1024;
 const requestTimeout = 20_000;
@@ -79,14 +83,17 @@ export function createAppUpdater(options: Options) {
   };
 
   async function find() {
+    const preferredManifest = options.manifestName ?? manifestAssetName();
     const releases = await (await get(releaseFeed, AbortSignal.timeout(requestTimeout), "application/vnd.github+json")).json() as unknown;
     if (!Array.isArray(releases)) throw new Error("Invalid release list");
     let newest: { version: string; manifest: string } | undefined;
     for (const release of releases as Array<Record<string, unknown>>) {
       const version = /^v(\d{1,6}\.\d{1,6}\.\d{1,6})$/u.exec(String(release?.tag_name))?.[1];
       if (!version || release.draft === true || !Array.isArray(release.assets)) continue;
-      const manifest = (release.assets as Array<Record<string, unknown>>)
-        .find((asset) => asset?.name === manifestName)?.browser_download_url;
+      const assets = release.assets as Array<Record<string, unknown>>;
+      const findAsset = (name: string) => assets.find((asset) => asset?.name === name)?.browser_download_url;
+      // When self-install is unavailable, fall back to the default manifest so the user can still open the release page.
+      const manifest = findAsset(preferredManifest) ?? (!options.canInstall && preferredManifest !== defaultManifestName ? findAsset(defaultManifestName) : undefined);
       if (typeof manifest !== "string" || !manifest.startsWith(releaseDownloads)) continue;
       if (!newest || compareSemver(version, newest.version) > 0) newest = { version, manifest };
     }

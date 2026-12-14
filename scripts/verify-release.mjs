@@ -12,16 +12,22 @@ import { basename, dirname, join, resolve } from "node:path";
 const root = process.cwd();
 const require = createRequire(import.meta.url);
 const updater = require(resolve(root, "dist-main/updater.cjs"));
+const { manifestAssetName } = require(resolve(root, "dist-main/app-update.cjs"));
 // The archive holds exactly one named folder, so the Windows Explorer can open and extract it.
 const archiveRoot = `KoalaChat-${process.platform}-${process.arch}/`;
-const requiredMembers = [
+const requiredMembers = (process.platform === "darwin" ? [
+  "KoalaChat.app/Contents/MacOS/KoalaChat",
+  "KoalaChat.app/Contents/Resources/app/dist-main/main.cjs",
+  "KoalaChat.app/Contents/Resources/app/extensions/catalog.json",
+  "KoalaChat.app/Contents/Resources/app/update-public.pem",
+] : [
   "KoalaChat.exe",
   "Uninstall-KoalaChat.exe",
   "resources/app/dist-main/main.cjs",
   "resources/app/dist-main/whisper-sandbox.exe",
   "resources/app/extensions/catalog.json",
   "resources/app/update-public.pem",
-].map((member) => archiveRoot + member);
+]).map((member) => archiveRoot + member);
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -83,8 +89,8 @@ async function selfTest() {
   if (!releaseDir) throw new Error("Package output did not name the release directory");
   const isolated = dirname(releaseDir);
   try {
-    const archive = join(isolated, basename(releaseDir) + (process.platform === "win32" ? ".zip" : ".tar.gz"));
-    const manifestJson = readFileSync(join(isolated, "latest-manifest.json"), "utf8");
+    const archive = join(isolated, basename(releaseDir) + (process.platform === "win32" || process.platform === "darwin" ? ".zip" : ".tar.gz"));
+    const manifestJson = readFileSync(join(isolated, manifestAssetName()), "utf8");
     const manifest = await verifyRelease({ archive, manifestJson, publicKeys: [pem(current)] });
     console.log(`  verified ${basename(archive)} ${manifest.version}, key ${manifest.keyId}, expires ${manifest.expiresAt}`);
 

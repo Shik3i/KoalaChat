@@ -81,11 +81,16 @@ test("Update manifests verify Ed25519 signatures, HTTPS, versions, and archive c
 
 const appUpdate = nodeRequire("./dist-main/app-update.cjs") as {
   releaseDownloads: string;
+  manifestAssetName(platform?: string, arch?: string): string;
   createAppUpdater(options: Record<string, unknown>): {
     check(): Promise<{ phase: string; version?: string; failed?: string }>;
     download(): Promise<string>;
     state(): { phase: string; failed?: string };
   };
+};
+const macUpdate = nodeRequire("./dist-main/mac-update.cjs") as {
+  macAppBundlePath(execPath: string, platform?: string): string | undefined;
+  canInstallMacUpdate(execPath: string, platform?: string): boolean;
 };
 
 test("The app updater takes only a newer, signed release and an archive that matches it", async () => {
@@ -122,6 +127,35 @@ test("The app updater takes only a newer, signed release and an archive that mat
     // Signed by someone else, or pointing outside the release downloads.
     expect((await updater({ manifest: signedManifest({ url }).json }).check()).failed).toBe("check");
     expect((await updater({ manifest: signedManifest({}, key).json }).check()).failed).toBe("check");
+
+    // Platform-specific manifest selection (e.g. macOS Apple Silicon).
+    expect(appUpdate.manifestAssetName("win32", "x64")).toBe("latest-manifest.json");
+    expect(appUpdate.manifestAssetName("darwin", "arm64")).toBe("latest-manifest-darwin-arm64.json");
+    const macUrl = appUpdate.releaseDownloads + "v1.2.0/KoalaChat-darwin-arm64.zip";
+    const macManifestUrl = appUpdate.releaseDownloads + "v1.2.0/latest-manifest-darwin-arm64.json";
+    const macRelease = signedManifest({ url: macUrl }, key);
+    const mixedReleases = [
+      { tag_name: "v1.2.0", prerelease: true, assets: [
+        { name: "latest-manifest.json", browser_download_url: manifestUrl },
+        { name: "latest-manifest-darwin-arm64.json", browser_download_url: macManifestUrl },
+      ] },
+    ];
+    const macUpdater = appUpdate.createAppUpdater({
+      current: "1.1.0", directory, canInstall: true, manifestName: "latest-manifest-darwin-arm64.json",
+      keys: updaterKeys(macRelease.publicPem),
+      fetch: async (target: string) => new Response(target.startsWith("https://api.github.com/") ? JSON.stringify(mixedReleases)
+        : target === macManifestUrl ? macRelease.json : new Uint8Array(macRelease.archive)),
+    });
+    expect(await macUpdater.check()).toMatchObject({ phase: "available", version: "1.2.0" });
+    expect(await readFile(await macUpdater.download())).toEqual(macRelease.archive);
+
+    // Self-installable macOS bundle detection rejects non-darwin, non-bundles and AppTranslocation.
+    expect(macUpdate.macAppBundlePath("/Applications/KoalaChat.app/Contents/MacOS/KoalaChat", "darwin")).toBe("/Applications/KoalaChat.app");
+    expect(macUpdate.macAppBundlePath("/Applications/KoalaChat.app/Contents/MacOS/KoalaChat", "win32")).toBeUndefined();
+    expect(macUpdate.macAppBundlePath("/usr/local/bin/electron", "darwin")).toBeUndefined();
+    expect(macUpdate.canInstallMacUpdate(
+      "/private/var/folders/xx/yy/T/AppTranslocation/1234/d/KoalaChat.app/Contents/MacOS/KoalaChat", "darwin",
+    )).toBe(false);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

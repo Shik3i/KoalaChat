@@ -35,6 +35,7 @@ if (!skipBuild) {
 const require = createRequire(import.meta.url);
 const { createAppIconIco, createAppIconIcns } = require(resolve(root, "dist-main/icon.cjs"));
 const { canonicalManifest, maxManifestLifetimeMs, updateKeyId } = require(resolve(root, "dist-main/updater.cjs"));
+const { manifestAssetName } = require(resolve(root, "dist-main/app-update.cjs"));
 
 const electronDist = resolve(root, "node_modules/electron/dist");
 // A fresh `npm ci` leaves the binary out until Electron is first used.
@@ -146,7 +147,7 @@ for await (const chunk of createReadStream(archive)) {
 const sha256 = sha256Hash.digest("hex");
 const sha512 = sha512Hash.digest("hex");
 writeFileSync(archive + ".sha256", `${sha256}  ${archiveName}\n`, "utf8");
-const manifestPath = join(dirname(releaseDir), "latest-manifest.json");
+const manifestPath = join(dirname(releaseDir), manifestAssetName());
 if (updatePrivateKey && updateUrl) {
   const lifetimeDays = Number(process.env.KOALA_UPDATE_TTL_DAYS ?? 90);
   if (!Number.isInteger(lifetimeDays) || lifetimeDays < 1 || lifetimeDays * 86_400_000 > maxManifestLifetimeMs) {
