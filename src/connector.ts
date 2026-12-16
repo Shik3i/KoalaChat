@@ -68,6 +68,8 @@ export type Message = {
   edited?: boolean;
   canRemove?: boolean;
   readBy?: string[];
+  /** Own message that another member has read, also when their read marker sits on a later message. */
+  read?: boolean;
   reactions?: ReactionSummary[];
   poll?: PollInfo;
   checklist?: ChecklistSummary;

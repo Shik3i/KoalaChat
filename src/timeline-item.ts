@@ -467,7 +467,8 @@ export function createMessageArticle(
   // Time and send state live in the bubble, bottom right. Visible on the newest message or on hover.
   const foot = document.createElement("span");
   foot.className = "message-foot";
-  const read = Boolean(message.readBy?.length);
+  // The tick shows on every read message; the reader avatars stay under the newest one each member read.
+  const read = Boolean(message.read || message.readBy?.length);
   const tracked = mine && !message.missingKeys && connector.ready;
   if (tracked) {
     const sentLabel = document.createElement("span");

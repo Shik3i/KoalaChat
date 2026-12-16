@@ -927,12 +927,16 @@ export class MatrixConnector implements ChatProvider {
           timelineReactions.set(target, list);
         }
         const readers = new Map<string, string[]>();
+        let readThroughTs = -Infinity;
         for (const { userId } of room.currentState.getMembersExcept([this.account])) {
           const receipt = room.getReadReceiptForUserId(userId, true, ReceiptType.Read);
           if (!receipt || (receipt.data.thread_id && receipt.data.thread_id !== "main")) continue;
           const list = readers.get(receipt.eventId) ?? [];
           list.push(userId);
           readers.set(receipt.eventId, list);
+          // A receipt covers every earlier event, so own messages up to the newest receipt count as read.
+          const readTs = room.findEventById(receipt.eventId)?.getTs() ?? receipt.data.ts;
+          if (readTs > readThroughTs) readThroughTs = readTs;
         }
         const threadCounts = new Map<string, number>();
         const pollRelations = new Map<string, RawPollRelationEvent[]>();
@@ -1032,6 +1036,7 @@ export class MatrixConnector implements ChatProvider {
           const canEdit = evType === EventType.RoomMessage && content.msgtype === MsgType.Text && this.canEdit(event);
           const canRemove = evType === EventType.RoomMessage ? this.canRemove(event) : false;
           const readBy = sender === this.account ? readers.get(id)?.sort() : undefined;
+          const read = sender === this.account && !event.status && (Boolean(readBy?.length) || event.getTs() <= readThroughTs) ? true : undefined;
           const threadCount = threadCounts.get(id) || undefined;
           const poll = evType === pollStartType
             ? aggregatePoll(content as Record<string, unknown>, sender, pollRelations.get(id) ?? [], this.account, canModPolls)
@@ -1076,7 +1081,7 @@ export class MatrixConnector implements ChatProvider {
             })) : undefined;
           const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, event.isEncrypted(), missingKeys, failure, canReply, canEdit, canRemove,
-            Boolean(replacement), readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
+            Boolean(replacement), readBy?.join("\u0000"), read, reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
           const previous = this.messageSnapshots.get(event);
           if (previous && inputs.every((value, index) => value === previous.inputs[index])) return previous.message;
           const model = (content as Record<string, unknown>)["im.koalachat.model"];
@@ -1093,7 +1098,7 @@ export class MatrixConnector implements ChatProvider {
               failure === DecryptionFailureCode.UNKNOWN_SENDER_DEVICE ? "unknown-sender" :
               failure === DecryptionFailureCode.SENDER_IDENTITY_PREVIOUSLY_VERIFIED ? "identity" : undefined,
             replyTo, threadRootId: threadRoot && threadRoot !== id ? threadRoot : event.threadRootId || undefined, threadCount, canReply, canEdit, canRemove,
-            edited: Boolean(replacement), readBy, reactions, poll, checklist, geoUri, expiresAt,
+            edited: Boolean(replacement), readBy, ...(read ? { read } : {}), reactions, poll, checklist, geoUri, expiresAt,
             ...(notify === false ? { notify } : {}), ...(highlight ? { highlight } : {}),
           };
           const confirm = evType === EventType.RoomMessage ? parseConfirmRequest(content) : undefined;
