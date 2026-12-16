@@ -182,7 +182,11 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
 
     // The placement controls in the settings reach the main process and its config file.
     const toastConfigFile = join(profile, "notification-toasts.json");
-    const storedToastConfig = async () => JSON.parse(await readFile(toastConfigFile, "utf8")) as Record<string, unknown>;
+    // A concurrent write must not fail the poll; the main process replaces the file atomically.
+    const storedToastConfig = async () => {
+      try { return JSON.parse(await readFile(toastConfigFile, "utf8")) as Record<string, unknown>; }
+      catch { return {} as Record<string, unknown>; }
+    };
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
     await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
     await expect.poll(() => page.locator("#pref-toast-display option").count()).toBeGreaterThanOrEqual(4);

@@ -1375,7 +1375,11 @@ async function open() {
       if (next.corner !== toastConfig.corner || next.display !== toastConfig.display || next.durationMs !== toastConfig.durationMs) {
         toastConfig = next;
         toastPopup?.setConfig(next);
-        void writeFile(toastConfigFile, JSON.stringify(next), { mode: 0o600 }).catch(() => {});
+        // Atomic rename: a reader (or a crash) never sees a half-written file.
+        const partial = toastConfigFile + ".part";
+        void writeFile(partial, JSON.stringify(next), { mode: 0o600 })
+          .then(() => rename(partial, toastConfigFile))
+          .catch(() => {});
       }
     }
     if (typeof obj.locale === "string" && obj.locale.length <= 32) {
