@@ -7,6 +7,8 @@ let currentRoomId = "";
 
 window.koalaToast?.onData((payload) => {
   currentRoomId = typeof payload?.roomId === "string" ? payload.roomId : "";
+  // An update announcement has no chat behind it; the main process opens the update section.
+  toastEl?.setAttribute("data-kind", payload?.kind === "update" ? "update" : "message");
   if (titleEl) titleEl.textContent = typeof payload?.title === "string" ? payload.title : "KoalaChat";
   if (bodyEl) bodyEl.textContent = typeof payload?.body === "string" ? payload.body : "";
 });

@@ -1113,7 +1113,19 @@
     "settingsInvalid": "Das ist keine gültige Einstellungsdatei.",
     "settingsExportFilename": "KoalaChat-Einstellungen.json",
     "settingsImportBtn": "Einstellungen laden",
-    "settingsExportBtn": "Einstellungen sichern"
+    "settingsExportBtn": "Einstellungen sichern",
+    "notificationPlacement": "Platzierung der Benachrichtigungen",
+    "notificationPlacementHint": "Ecke und Monitor der Einblendungen. Sie erscheinen auch dann, wenn KoalaChat im Hintergrund läuft oder im Tray liegt.",
+    "toastCorner": "Ecke",
+    "toastCornerTopLeft": "oben links",
+    "toastCornerTopRight": "oben rechts",
+    "toastCornerBottomLeft": "unten links",
+    "toastCornerBottomRight": "unten rechts",
+    "toastDisplay": "Monitor",
+    "toastDisplayPrimary": "Hauptmonitor",
+    "toastDisplayCursor": "Monitor mit dem Mauszeiger",
+    "toastDisplayWindow": "Monitor des Fensters",
+    "toastSeconds": "Anzeigedauer in Sekunden"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -1593,7 +1605,10 @@
     "attachmentExceeds25Mib": "Der Anhang überschreitet 25 MiB.",
     "macScreenPermission": "Zum Teilen des Bildschirms braucht KoalaChat die Freigabe unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme. Danach die App neu starten.",
     "attachmentTooLargeForServer": "Der Anhang ist größer, als der Server erlaubt.",
-    "attachmentIntegrity": "Der Anhang wurde verändert oder ist unvollständig. Die Datei wurde nicht gespeichert."
+    "attachmentIntegrity": "Der Anhang wurde verändert oder ist unvollständig. Die Datei wurde nicht gespeichert.",
+    "updateToastTitle": "KoalaChat-Update",
+    "updateToastBody": "Version {version} ist verfügbar. Klicken öffnet die Installation.",
+    "updateToastBodyManual": "Version {version} ist verfügbar. Klicken öffnet den Download."
   },
   "onboarding": {
     "title": "Willkommen bei KoalaChat",
@@ -1875,7 +1890,7 @@
     "lineHeight": "Zeilenhöhe im Verlauf",
     "codeFontSize": "Textgröße in Code-Blöcken",
     "uiZoom": "Zoom der Oberfläche",
-    "uiZoomHint": "Vergrößert das ganze Fenster; wirkt beim Loslassen.",
+    "uiZoomHint": "Vergrößert das ganze Fenster. Auch mit Strg und Mausrad im Chat; Strg und 0 setzt auf 100 % zurück.",
     "zeroFollows": "Ganz links folgt der Wert dem Design.",
     "auto": "Auto",
     "notationTitle": "Datum, Uhrzeit und Eingabe",
@@ -1965,7 +1980,7 @@
     "failed": "Konnte nicht gesendet werden."
   },
   "update": {
-    "foundToast": "Update auf Version {version} gefunden. Du findest es unten links und in den Einstellungen.",
+    "foundToast": "Update auf Version {version} gefunden. Es steht oben im Chat, in der Seitenleiste und in den Einstellungen.",
     "title": "Updates",
     "auto": "Automatisch nach Updates suchen",
     "autoHint": "Fragt kurz nach dem Start und alle sechs Stunden die Releases auf GitHub ab. Installiert wird erst auf Klick.",
@@ -1981,7 +1996,10 @@
     "restart": "Neu starten für {version}",
     "view": "Version {version} ansehen",
     "retry": "Update erneut versuchen",
-    "manualHint": "Auf diesem System werden neue Versionen über GitHub Releases heruntergeladen."
+    "manualHint": "Auf diesem System werden neue Versionen über GitHub Releases heruntergeladen.",
+    "dismiss": "Ausblenden",
+    "bannerAvailable": "KoalaChat {version} ist verfügbar.",
+    "bannerReady": "Update auf {version} ist geladen und bereit."
   },
   "pdf": {
     "aria": "PDF-Dokument",

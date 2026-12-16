@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,7 @@ test("Room rules override global notifications and temporary mute expires", () =
   expect(roomNotificationMode("all", { mode: "mentions", mutedUntil: 100 }, 100)).toBe("mentions");
 });
 
-test("Close-to-tray hides window instead of terminating and notification open-room switches active chat", async () => {
+test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", async () => {
   const user = "@tray:koalachat.test";
   const roomA = "!roomA:koalachat.test";
   const roomB = "!roomB:koalachat.test";
@@ -104,6 +104,101 @@ test("Close-to-tray hides window instead of terminating and notification open-ro
     await page.getByLabel("Passwort").fill("secret");
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+
+    // Toasts land in the chosen corner of the chosen monitor, also while the window is not focused.
+    const toastState = () => desktop.evaluate(async ({ BrowserWindow, screen }) => {
+      const { workArea } = screen.getPrimaryDisplay();
+      const found: { x: number; y: number; width: number; height: number; title: string; body: string; kind: string }[] = [];
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.webContents.getURL().endsWith("/toast.html")) continue;
+        const [title, body, kind] = await win.webContents.executeJavaScript(
+          "[(document.getElementById('toast-title') || {}).textContent, (document.getElementById('toast-body') || {}).textContent," +
+          " (document.getElementById('toast') || { dataset: {} }).dataset.kind]",
+        ) as [string, string, string];
+        const { x, y, width, height } = win.getBounds();
+        found.push({ x, y, width, height, title, body, kind });
+      }
+      return { workArea, found };
+    });
+    await page.evaluate(() => window.koalaPlatform.configureDesktop?.({
+      toast: { corner: "top-left", display: "primary", durationMs: 20_000 },
+    }));
+    await page.evaluate(() => window.koalaPlatform.notify?.("Raum Alpha", "Eine neue Nachricht"));
+    await expect.poll(async () => (await toastState()).found.length).toBe(1);
+    const first = await toastState();
+    expect(first.found[0]).toMatchObject({
+      x: first.workArea.x + 16,
+      y: first.workArea.y + 16,
+      width: 360,
+      height: 92,
+      title: "Raum Alpha",
+      body: "Eine neue Nachricht",
+      kind: "message",
+    });
+
+    // A new corner moves the whole stack; the next toast stacks below the first one.
+    await page.evaluate(() => window.koalaPlatform.configureDesktop?.({ toast: { corner: "bottom-right" } }));
+    await page.evaluate(() => window.koalaPlatform.notify?.("Raum Beta", "Zweite Nachricht"));
+    await expect.poll(async () => (await toastState()).found.length).toBe(2);
+    const stacked = await toastState();
+    const right = stacked.workArea.x + stacked.workArea.width - 376;
+    const bottom = stacked.workArea.y + stacked.workArea.height - 108;
+    expect(stacked.found.map((toast) => [toast.x, toast.y]).sort((a, b) => a[1]! - b[1]!)).toEqual([
+      [right, bottom - 100],
+      [right, bottom],
+    ]);
+
+    // A found release is announced the same way, marked as an update instead of a chat message.
+    await page.evaluate(() => window.koalaPlatform.announceUpdate?.("9.9.9", true));
+    await expect.poll(async () => (await toastState()).found.filter((toast) => toast.kind === "update").length).toBe(1);
+
+    // Clicking that toast lands in the update section of the settings.
+    await desktop.evaluate(async ({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.isDestroyed() || !win.webContents.getURL().endsWith("/toast.html")) continue;
+        let kind = "";
+        try {
+          kind = await win.webContents.executeJavaScript("(document.getElementById('toast') || { dataset: {} }).dataset.kind || ''");
+        } catch { continue; }
+        if (kind !== "update") continue;
+        // The main process closes the toast while answering, so the invoke itself may not resolve.
+        await win.webContents.executeJavaScript("window.koalaToast.open('')").catch(() => {});
+        return;
+      }
+    });
+    await expect(page.locator("#settings[open]")).toBeVisible();
+    await page.locator("#settings-close").click();
+
+    // Ctrl + wheel zooms the window in whole steps; Ctrl + 0 returns to 100 %.
+    const zoomFactor = () => desktop.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((win) => !win.webContents.getURL().endsWith("/toast.html"));
+      return main?.webContents.getZoomFactor() ?? 0;
+    });
+    expect(await zoomFactor()).toBeCloseTo(1, 2);
+    await page.locator("#app").dispatchEvent("wheel", { deltaY: -100, ctrlKey: true });
+    await expect.poll(zoomFactor).toBeCloseTo(1.05, 2);
+    await page.keyboard.press("Control+0");
+    await expect.poll(zoomFactor).toBeCloseTo(1, 2);
+
+    // The placement controls in the settings reach the main process and its config file.
+    const toastConfigFile = join(profile, "notification-toasts.json");
+    const storedToastConfig = async () => JSON.parse(await readFile(toastConfigFile, "utf8")) as Record<string, unknown>;
+    await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await page.getByRole("button", { name: "Benachrichtigungen", exact: true }).click();
+    await expect.poll(() => page.locator("#pref-toast-display option").count()).toBeGreaterThanOrEqual(4);
+    await page.selectOption("#pref-toast-corner", "top-right");
+    await page.selectOption("#pref-toast-display", "cursor");
+    await page.fill("#pref-toast-seconds", "12");
+    await expect.poll(storedToastConfig).toMatchObject({ corner: "top-right", display: "cursor", durationMs: 12_000 });
+    await page.locator("#settings-close").click();
+
+    // The toast windows are theirs alone; the tray part below counts on exactly one window.
+    await desktop.evaluate(({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.webContents.getURL().endsWith("/toast.html")) win.destroy();
+      }
+    });
+    await expect.poll(() => desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
 
     await page.locator(`#rooms [data-room-id="${roomA}"]`).click();
     await expect(page.locator("#room-title")).toHaveText("Raum Alpha");

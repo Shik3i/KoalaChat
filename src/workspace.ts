@@ -157,6 +157,14 @@ export function renderWorkspaceTemplate(): string {
       <span data-i18n="sidebar.sessionExpired">${t("sidebar.sessionExpired")}</span>
       <button type="button" data-i18n="sidebar.relogin">${t("sidebar.relogin")}</button>
     </div>
+    <div id="update-banner" class="update-banner" role="status" hidden>
+      <span class="update-banner-dot" aria-hidden="true"></span>
+      <span id="update-banner-text" class="update-banner-text"></span>
+      <button id="update-banner-action" type="button"></button>
+      <button id="update-banner-dismiss" class="update-banner-close" type="button"
+        data-i18n-aria-label="update.dismiss" aria-label="${t("update.dismiss")}">${icon("close")}</button>
+    </div>
+    <div id="zoom-hud" class="zoom-hud" role="status" aria-live="polite" hidden></div>
     <div id="trust-slot" class="trust-slot">
       <div id="trust-wrap" class="trust-wrap">
         <button id="trust-chip" class="trust-chip" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="trust-popover" hidden></button>

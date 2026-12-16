@@ -14,6 +14,8 @@ export type OwnBubble = "accent" | "neutral";
 export type MetaPlacement = "in" | "out";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
+/** Corner of the monitor where a desktop notification appears. */
+export type ToastCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
 export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
 export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
@@ -60,6 +62,13 @@ export type Preferences = {
   allowUnverifiedDevices: boolean;
   desktopNotifications: NotificationMode;
   notificationPreview: boolean;
+  /** Desktop notifications: which corner of which monitor, and how long they stay. */
+  toastCorner: ToastCorner;
+  /** "primary", "cursor", "window" or the id of one monitor as text. */
+  toastDisplay: string;
+  toastSeconds: number;
+  /** Version whose update banner the owner put away; a newer release shows up again. */
+  dismissedUpdate: string;
   autoLoadImages: boolean;
   compressImages: boolean;
   sendTyping: boolean;
@@ -150,6 +159,10 @@ export const defaultPreferences: Preferences = {
   allowUnverifiedDevices: false,
   desktopNotifications: "all",
   notificationPreview: true,
+  toastCorner: "bottom-right",
+  toastDisplay: "primary",
+  toastSeconds: 6,
+  dismissedUpdate: "",
   autoLoadImages: true,
   compressImages: false,
   sendTyping: true,
@@ -206,6 +219,7 @@ const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
 const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat", "irc"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
+const toastCornerChoices: readonly ToastCorner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
 const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh"]);
 const fontFamilies = new Set<FontFamilyChoice>(["default", "system", "rounded", "humanist", "serif", "verdana", "mono"]);
 const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "consolas", "courier", "fira", "jetbrains"]);
@@ -291,6 +305,13 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.desktopNotifications as NotificationMode : defaultPreferences.desktopNotifications,
     notificationPreview: typeof input.notificationPreview === "boolean"
       ? input.notificationPreview : defaultPreferences.notificationPreview,
+    toastCorner: oneOf(input.toastCorner, toastCornerChoices, defaultPreferences.toastCorner),
+    toastDisplay: typeof input.toastDisplay === "string" && /^(?:primary|cursor|window|\d{1,20})$/u.test(input.toastDisplay)
+      ? input.toastDisplay : defaultPreferences.toastDisplay,
+    toastSeconds: typeof input.toastSeconds === "number" && Number.isFinite(input.toastSeconds)
+      ? Math.min(30, Math.max(3, Math.round(input.toastSeconds))) : defaultPreferences.toastSeconds,
+    dismissedUpdate: typeof input.dismissedUpdate === "string" && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/u.test(input.dismissedUpdate)
+      ? input.dismissedUpdate : "",
     autoLoadImages: typeof input.autoLoadImages === "boolean"
       ? input.autoLoadImages : defaultPreferences.autoLoadImages,
     compressImages: typeof input.compressImages === "boolean"
@@ -333,7 +354,7 @@ export function parsePreferences(value: unknown): Preferences {
     messageFontSize: sized(input.messageFontSize, 12, 22),
     lineHeight: sized(input.lineHeight, 120, 200),
     codeFontSize: sized(input.codeFontSize, 11, 20),
-    uiZoom: sized(input.uiZoom, 70, 160, 100),
+    uiZoom: sized(input.uiZoom, 70, 200, 100),
     timeFormat: oneOf(input.timeFormat, ["system", "24h", "12h"], "system"),
     dateFormat: oneOf(input.dateFormat, ["system", "dmy", "mdy", "iso"], "system"),
     spellcheck: input.spellcheck !== false,
@@ -379,6 +400,16 @@ function contrastInk(hex: string): string {
 }
 
 let appliedZoom: number | undefined;
+let appliedToast: string | undefined;
+
+/** What the main process needs for the desktop toasts; also used by the settings live preview. */
+export function toastSettings(prefs: Pick<Preferences, "toastCorner" | "toastDisplay" | "toastSeconds">) {
+  return {
+    corner: prefs.toastCorner,
+    display: prefs.toastDisplay,
+    durationMs: Math.min(30_000, Math.max(3_000, Math.round(prefs.toastSeconds * 1000))),
+  };
+}
 
 export function applyPreferences(prefs: Preferences) {
   rtcOverride.serviceUrl = prefs.rtcServiceUrl;
@@ -417,6 +448,13 @@ export function applyPreferences(prefs: Preferences) {
   if (prefs.uiZoom !== appliedZoom) {
     appliedZoom = prefs.uiZoom;
     window.koalaPlatform?.setZoom?.(prefs.uiZoom);
+  }
+  // A new corner or monitor takes effect right away, including the settings preview.
+  const toast = toastSettings(prefs);
+  const toastKey = `${toast.corner}|${toast.display}|${toast.durationMs}`;
+  if (toastKey !== appliedToast) {
+    appliedToast = toastKey;
+    void window.koalaPlatform?.configureDesktop?.({ toast }).catch(() => {});
   }
   const draft = document.getElementById("draft");
   if (draft) draft.spellcheck = prefs.spellcheck;

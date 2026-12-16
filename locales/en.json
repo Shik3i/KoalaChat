@@ -1113,7 +1113,19 @@
     "settingsInvalid": "This is not a valid settings file.",
     "settingsExportFilename": "KoalaChat-settings.json",
     "settingsImportBtn": "Load settings",
-    "settingsExportBtn": "Save settings"
+    "settingsExportBtn": "Save settings",
+    "notificationPlacement": "Where notifications appear",
+    "notificationPlacementHint": "Corner and monitor of the pop-ups. They show up while KoalaChat runs in the background or sits in the tray.",
+    "toastCorner": "Corner",
+    "toastCornerTopLeft": "top left",
+    "toastCornerTopRight": "top right",
+    "toastCornerBottomLeft": "bottom left",
+    "toastCornerBottomRight": "bottom right",
+    "toastDisplay": "Monitor",
+    "toastDisplayPrimary": "Primary monitor",
+    "toastDisplayCursor": "Monitor with the mouse pointer",
+    "toastDisplayWindow": "Monitor of the window",
+    "toastSeconds": "Seconds on screen"
   },
   "devices": {
     "identityTitle": "Device identity",
@@ -1593,7 +1605,10 @@
     "attachmentExceeds25Mib": "Attachment exceeds 25 MiB.",
     "macScreenPermission": "To share your screen, allow KoalaChat under System Settings → Privacy & Security → Screen Recording, then restart the app.",
     "attachmentTooLargeForServer": "The attachment is larger than the server allows.",
-    "attachmentIntegrity": "The attachment was changed or is incomplete. The file was not saved."
+    "attachmentIntegrity": "The attachment was changed or is incomplete. The file was not saved.",
+    "updateToastTitle": "KoalaChat update",
+    "updateToastBody": "Version {version} is available. Click to install.",
+    "updateToastBodyManual": "Version {version} is available. Click to open the download."
   },
   "onboarding": {
     "title": "Welcome to KoalaChat",
@@ -1875,7 +1890,7 @@
     "lineHeight": "Timeline line height",
     "codeFontSize": "Code block text size",
     "uiZoom": "Interface zoom",
-    "uiZoomHint": "Scales the whole window; applies on release.",
+    "uiZoomHint": "Scales the whole window. Also with Ctrl and the mouse wheel in the chat; Ctrl and 0 resets to 100 %.",
     "zeroFollows": "Far left follows the design.",
     "auto": "Auto",
     "notationTitle": "Date, time and input",
@@ -1965,7 +1980,7 @@
     "failed": "Could not be sent."
   },
   "update": {
-    "foundToast": "Update to version {version} found. It is at the bottom left and in the settings.",
+    "foundToast": "Update to version {version} found. It is at the top of the chat, in the sidebar and in the settings.",
     "title": "Updates",
     "auto": "Check for updates automatically",
     "autoHint": "Asks GitHub for releases shortly after the start and every six hours. Nothing is installed without a click.",
@@ -1981,7 +1996,10 @@
     "restart": "Restart for {version}",
     "view": "View version {version}",
     "retry": "Retry update",
-    "manualHint": "On this system, new versions are downloaded from GitHub Releases."
+    "manualHint": "On this system, new versions are downloaded from GitHub Releases.",
+    "dismiss": "Dismiss",
+    "bannerAvailable": "KoalaChat {version} is available.",
+    "bannerReady": "The update to {version} is downloaded and ready."
   },
   "pdf": {
     "aria": "PDF document",

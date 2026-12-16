@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer, webFrame } from "electron";
 let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
 let openRoomHandler: ((roomId: string) => void) | undefined;
+let openUpdateHandler: (() => void) | undefined;
 let llmStreamHandler: ((event: unknown) => void) | undefined;
 let windowMoveHandler: ((x: number, y: number) => void) | undefined;
 let downloadProgress: ((id: "whisper" | "ocr", received: number, total: number) => void) | undefined;
@@ -14,6 +15,7 @@ ipcRenderer.on("drafts:close-cancelled", () => cancelClose?.());
 ipcRenderer.on("notification:open-room", (_event, roomId: unknown) => {
   if (typeof roomId === "string") openRoomHandler?.(roomId);
 });
+ipcRenderer.on("notification:open-update", () => openUpdateHandler?.());
 ipcRenderer.on("window:moved", (_event, x: unknown, y: unknown) => {
   if (typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)) windowMoveHandler?.(x, y);
 });
@@ -45,7 +47,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   onQuickReply: (handler: (reply: unknown) => Promise<boolean>) => { replySubmitHandler = handler; },
   openQuickReply: (context: unknown) => ipcRenderer.invoke("global:reply-context", context),
   setZoom: (percent: number) => {
-    if (Number.isFinite(percent)) webFrame.setZoomFactor(Math.min(160, Math.max(70, percent)) / 100);
+    if (Number.isFinite(percent)) webFrame.setZoomFactor(Math.min(200, Math.max(70, percent)) / 100);
   },
   whisperStatus: () => ipcRenderer.invoke("extensions:status"),
   installWhisper: () => ipcRenderer.invoke("extensions:install"),
@@ -104,11 +106,14 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
     file: { key: string; iv: string; sha256: string }, limit: number) =>
     ipcRenderer.invoke("session:save-media", url, userId, deviceId, name, file, limit),
   notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
+  announceUpdate: (version: string, canInstall?: boolean) => ipcRenderer.invoke("platform:announce-update", version, canInstall),
+  displays: () => ipcRenderer.invoke("platform:displays"),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },
+  onOpenUpdate: (handler: () => void) => { openUpdateHandler = typeof handler === "function" ? handler : undefined; },
   onWindowMove: (handler: ((x: number, y: number) => void) | undefined) => {
     windowMoveHandler = typeof handler === "function" ? handler : undefined;
   },
-  configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }) =>
+  configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string; toast?: unknown }) =>
     ipcRenderer.invoke("platform:configure-desktop", config),
   launchAtLogin: () => ipcRenderer.invoke("platform:launch-at-login"),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),

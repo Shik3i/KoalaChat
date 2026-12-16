@@ -365,6 +365,26 @@ export function renderSettingsTemplate(): string {
               <label class="setting-field"><span data-i18n="settings.quietStart">${t("settings.quietStart")}</span><input id="pref-quiet-start" type="time" value="22:00"></label>
               <label class="setting-field"><span data-i18n="settings.quietEnd">${t("settings.quietEnd")}</span><input id="pref-quiet-end" type="time" value="07:00"></label>
             </div>
+            <fieldset id="notification-placement">
+              <legend data-i18n="settings.notificationPlacement">${t("settings.notificationPlacement")}</legend>
+              <p class="setting-hint" data-i18n="settings.notificationPlacementHint">${t("settings.notificationPlacementHint")}</p>
+              <div class="custom-appearance-grid">
+                <label class="setting-field"><span data-i18n="settings.toastCorner">${t("settings.toastCorner")}</span>
+                  <select id="pref-toast-corner">
+                    <option value="bottom-right" data-i18n="settings.toastCornerBottomRight">${t("settings.toastCornerBottomRight")}</option>
+                    <option value="top-right" data-i18n="settings.toastCornerTopRight">${t("settings.toastCornerTopRight")}</option>
+                    <option value="bottom-left" data-i18n="settings.toastCornerBottomLeft">${t("settings.toastCornerBottomLeft")}</option>
+                    <option value="top-left" data-i18n="settings.toastCornerTopLeft">${t("settings.toastCornerTopLeft")}</option>
+                  </select>
+                </label>
+                <label class="setting-field"><span data-i18n="settings.toastDisplay">${t("settings.toastDisplay")}</span>
+                  <select id="pref-toast-display"></select>
+                </label>
+                <label class="setting-field"><span data-i18n="settings.toastSeconds">${t("settings.toastSeconds")}</span>
+                  <input id="pref-toast-seconds" type="number" min="3" max="30" step="1" inputmode="numeric">
+                </label>
+              </div>
+            </fieldset>
           </div>
         </div>
         <section id="account-notifications" hidden>
@@ -797,6 +817,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const quietHoursEnabled = $<HTMLInputElement>("#pref-quiet-hours");
   const quietHoursStart = $<HTMLInputElement>("#pref-quiet-start");
   const quietHoursEnd = $<HTMLInputElement>("#pref-quiet-end");
+  const toastCorner = $<HTMLSelectElement>("#pref-toast-corner");
+  const toastDisplay = $<HTMLSelectElement>("#pref-toast-display");
+  const toastSeconds = $<HTMLInputElement>("#pref-toast-seconds");
+  // The web build has no desktop toasts to place.
+  if (!platform.configureDesktop) $<HTMLElement>("#notification-placement").hidden = true;
   const closeToTray = $<HTMLInputElement>("#pref-close-tray");
   const launchAtLogin = $<HTMLInputElement>("#pref-launch-at-login");
   const startMinimized = $<HTMLInputElement>("#pref-start-minimized");
@@ -1128,6 +1153,34 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }));
   }
 
+  /** The monitor list comes from the main process; the three presets work everywhere. */
+  let toastDisplays: { id: string; label: string; primary: boolean }[] = [];
+  function fillToastDisplays(selected: string) {
+    const options: HTMLOptionElement[] = [];
+    const add = (value: string, label: string) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      options.push(option);
+    };
+    add("primary", t("settings.toastDisplayPrimary"));
+    add("cursor", t("settings.toastDisplayCursor"));
+    add("window", t("settings.toastDisplayWindow"));
+    for (const display of toastDisplays) {
+      add(display.id, display.primary ? `${display.label} · ${t("settings.toastDisplayPrimary")}` : display.label);
+    }
+    toastDisplay.replaceChildren(...options);
+    toastDisplay.value = options.some((option) => option.value === selected) ? selected : "primary";
+  }
+  function refreshToastDisplays() {
+    const request = platform.displays?.();
+    if (!request) { fillToastDisplays(toastDisplay.value || prefDraft.toastDisplay); return; }
+    void request.then((list) => {
+      toastDisplays = list;
+      fillToastDisplays(prefDraft.toastDisplay || toastDisplay.value);
+    }).catch(() => fillToastDisplays(prefDraft.toastDisplay));
+  }
+
   function preview(value: Appearance, prefs = prefDraft) {
     remember();
     draft = value;
@@ -1178,6 +1231,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     quietHoursEnabled.checked = prefs.quietHoursEnabled;
     quietHoursStart.value = prefs.quietHoursStart;
     quietHoursEnd.value = prefs.quietHoursEnd;
+    toastCorner.value = prefs.toastCorner;
+    toastSeconds.value = String(prefs.toastSeconds);
+    fillToastDisplays(prefs.toastDisplay);
     closeToTray.checked = prefs.closeToTray;
     launchAtLogin.checked = prefs.launchAtLogin;
     startMinimized.checked = prefs.startMinimized;
@@ -1261,6 +1317,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       quietHoursEnabled: quietHoursEnabled.checked,
       quietHoursStart: quietHoursStart.value,
       quietHoursEnd: quietHoursEnd.value,
+      toastCorner: toastCorner.value,
+      toastDisplay: toastDisplay.value || "primary",
+      toastSeconds: Number(toastSeconds.value) || prefDraft.toastSeconds,
+      dismissedUpdate: prefDraft.dismissedUpdate,
       closeToTray: closeToTray.checked,
       launchAtLogin: launchAtLogin.checked,
       startMinimized: startMinimized.checked,
@@ -1292,6 +1352,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     showPage("appearance");
     dialog.showModal();
     $("#settings-pages").scrollTop = 0;
+    refreshToastDisplays();
     // The system's own switch (Task Manager, macOS settings) decides, not the stored choice.
     const shown = launchAtLogin.checked;
     void platform.launchAtLogin?.().then((actual) => {
@@ -1341,7 +1402,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       readOnOpen, messageTtl,
       chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
-      quietHoursEnd, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
+      quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => preview(draft, readPrefs());
   }
@@ -1355,6 +1416,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     };
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
+  toastSeconds.oninput = () => preview(draft, readPrefs());
   callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
   bubbleRadius.oninput = () => preview(draft, readPrefs());
   saveLockPinBtn.onclick = async () => {

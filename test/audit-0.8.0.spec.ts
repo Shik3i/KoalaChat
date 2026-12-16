@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { createAppUpdater } from "../desktop/app-update.cts";
 import { trustedUpdateKeys } from "../desktop/updater.cts";
 import { BotRuns, defaultBot } from "../src/bots";
 import type { Conversation } from "../src/connector";
@@ -8,8 +7,22 @@ import { NotificationTracker } from "../src/notifications";
 import { defaultPreferences } from "../src/preferences";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+// The updater is main-process code; the compiled module is what the app ships, and its own
+// "./updater.cjs" import only resolves there (the source file next to it is TypeScript).
+const nodeRequire = createRequire(resolve("package.json"));
+const { createAppUpdater } = nodeRequire("./dist-main/app-update.cjs") as {
+  createAppUpdater(options: {
+    current: string;
+    keys: Record<string, string>;
+    directory: string;
+    canInstall: boolean;
+    fetch?: () => Promise<Response>;
+  }): { check(): Promise<{ phase: string; failed?: string }> };
+};
 
 test("NotificationTracker notifies for other rooms even when window is focused", () => {
   const previousDoc = (globalThis as { document?: unknown }).document;

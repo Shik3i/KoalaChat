@@ -33,7 +33,8 @@ import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { splitLongMessage } from "./message-split";
-import type { Platform } from "./platform";
+import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
+import type { Platform, UpdateState } from "./platform";
 import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
@@ -71,7 +72,7 @@ import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
 import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
-import { onUpdateFound, startUpdates } from "./updates";
+import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./updates";
 import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
@@ -309,6 +310,119 @@ function status(message: string, kind?: ToastKind) {
   if (!failed) return;
   recordProblem("ui", "error", [isCatalogText(message) ? message : "Error message with variable text"]);
   playEventSound("error");
+}
+
+let zoomGestureBound = false;
+
+/**
+ * Ctrl/Cmd + mouse wheel (and Ctrl +/-/0) changes the window zoom in small steps. The value is
+ * stored like the zoom slider in the appearance page, so it survives a restart.
+ */
+function bindZoomGesture() {
+  if (zoomGestureBound || !platform.setZoom) return;
+  zoomGestureBound = true;
+  let carry = 0;
+  let hudTimer: number | undefined;
+  let saveTimer: number | undefined;
+  const current = () => normalizeZoom(state.preferences?.uiZoom ?? zoomDefault);
+  const showHud = (percent: number) => {
+    const hud = document.getElementById("zoom-hud");
+    if (!hud) return;
+    hud.textContent = `${percent} %`;
+    hud.hidden = false;
+    if (hudTimer !== undefined) clearTimeout(hudTimer);
+    hudTimer = window.setTimeout(() => {
+      hudTimer = undefined;
+      // The workspace markup is rebuilt per session; the element may be gone by then.
+      const current = document.getElementById("zoom-hud");
+      if (current) current.hidden = true;
+    }, 900);
+  };
+  const apply = (percent: number) => {
+    const next = normalizeZoom(percent);
+    showHud(next);
+    if (next === current()) return;
+    platform.setZoom?.(next);
+    state.preferences = { ...(state.preferences ?? defaultPreferences), uiZoom: next };
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      saveTimer = undefined;
+      void persist().catch(() => status(t("composer.viewSaveFailed"), "error"));
+    }, 700);
+  };
+  document.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    if (event.altKey || event.shiftKey) return;
+    // The attachment viewer zooms the picture with the same gesture.
+    if (event.target instanceof Element && event.target.closest("#attachment-image, #attachment-pdf")) return;
+    event.preventDefault();
+    const result = wheelZoom(current(), event.deltaY, carry);
+    carry = result.carry;
+    apply(result.zoom);
+  }, { passive: false, capture: true });
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+    if (event.key === "0") { event.preventDefault(); apply(zoomDefault); return; }
+    if (event.key === "+" || event.key === "=") { event.preventDefault(); apply(stepZoom(current(), 1)); return; }
+    if (event.key === "-" || event.key === "_") { event.preventDefault(); apply(stepZoom(current(), -1)); }
+  }, true);
+}
+
+let updateBannerRefs: { banner: HTMLElement; text: HTMLElement; action: HTMLButtonElement; dismiss: HTMLButtonElement; version: string } | undefined;
+let lastUpdateState: UpdateState | undefined;
+let updateWatcherInstalled = false;
+
+/** A found release gets a bar that stays until it is installed or put away; it also names the version. */
+function renderUpdateBanner(current: UpdateState) {
+  lastUpdateState = current;
+  const refs = updateBannerRefs;
+  if (!refs) return;
+  const { banner, text, action, dismiss } = refs;
+  const version = current.version ?? "";
+  refs.version = version;
+  const available = current.phase === "available" && Boolean(version) &&
+    (state.preferences?.dismissedUpdate ?? "") !== version;
+  const visible = available || ((current.phase === "downloading" || current.phase === "ready") && Boolean(version));
+  banner.hidden = !visible;
+  if (!visible) return;
+  if (current.phase === "downloading") {
+    text.textContent = t("update.downloading", { percent: current.percent ?? 0 });
+    action.hidden = true;
+  } else if (current.phase === "ready") {
+    text.textContent = t("update.bannerReady", { version });
+    action.hidden = false;
+    action.textContent = t("update.restart", { version });
+    action.disabled = false;
+  } else {
+    text.textContent = t("update.bannerAvailable", { version });
+    action.hidden = false;
+    action.textContent = current.canInstall ? t("update.install", { version }) : t("update.view", { version });
+    action.disabled = false;
+  }
+  dismiss.hidden = current.phase !== "available";
+}
+
+function bindUpdateBanner() {
+  const banner = document.getElementById("update-banner");
+  const text = document.getElementById("update-banner-text");
+  const action = document.querySelector<HTMLButtonElement>("#update-banner-action");
+  const dismiss = document.querySelector<HTMLButtonElement>("#update-banner-dismiss");
+  if (!banner || !text || !action || !dismiss) return;
+  updateBannerRefs = { banner, text, action, dismiss, version: "" };
+  action.onclick = () => void installUpdateNow();
+  dismiss.onclick = () => {
+    const version = updateBannerRefs?.version;
+    if (!version) return;
+    // Hide right away: the update state itself does not change when a version is put away.
+    banner.hidden = true;
+    updatePreferences({ dismissedUpdate: version });
+  };
+  // A rebuilt workspace brings new elements; only the watcher itself has to be registered once.
+  if (!updateWatcherInstalled) {
+    updateWatcherInstalled = true;
+    watchUpdates(renderUpdateBanner);
+  }
+  if (lastUpdateState) renderUpdateBanner(lastUpdateState);
 }
 
 /** Set once a session is open; builds the full report for copying and file export. */
@@ -620,6 +734,10 @@ async function open(session: Session) {
   platform.onOpenRoom?.((roomId) => {
     if (roomList.some((room) => room.id === roomId)) void select(roomId);
   });
+  platform.onOpenUpdate?.(() => {
+    openSettingsAt("security");
+    document.getElementById("update-settings")?.scrollIntoView({ block: "start" });
+  });
   view = state.view && Object.hasOwn(viewNames, state.view) ? state.view : "recent";
   let expired = false;
   let renderFrame: number | undefined;
@@ -662,7 +780,13 @@ async function open(session: Session) {
   disposeKoala(app.querySelector<HTMLElement>(".koala-splash .koala"));
   app.classList.add("has-sidebar");
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate() + renderStatisticsTemplate();
-  onUpdateFound((version) => status(t("update.foundToast", { version }), "info"));
+  bindZoomGesture();
+  bindUpdateBanner();
+  onUpdateFound(({ version, canInstall }) => {
+    status(t("update.foundToast", { version }), "info");
+    // The toast shows up on the corner the owner picked, even when the window is hidden.
+    void platform.announceUpdate?.(version, canInstall).catch(() => {});
+  });
   startUpdates(platform, () => document.querySelector<HTMLButtonElement>("#update-pill"), () => state.preferences?.autoUpdateCheck ?? true);
   loginKoala?.dispose();
   loginKoala = undefined;
@@ -5041,13 +5165,17 @@ function updateNotifications(fresh: boolean) {
     },
     (sender, roomId) => (state.roomNotificationRules?.[roomId]?.messageSound || state.contactSounds?.[sender]?.messageSound || undefined),
     selected?.id,
-    (note) => showInAppNotification({
-      title: note.title,
-      body: note.body,
-      roomId: note.roomId,
-      mentioned: note.mentioned,
-      onOpen: () => void select(note.roomId).catch(() => status(t("sidebar.roomSelectFailed"), "error")),
-    }),
+    (note) => {
+      // A hidden window shows nothing: the desktop toast covers that case. Cards only while the chat is in view.
+      if (!document.hasFocus()) return;
+      showInAppNotification({
+        title: note.title,
+        body: note.body,
+        roomId: note.roomId,
+        mentioned: note.mentioned,
+        onOpen: () => void select(note.roomId).catch(() => status(t("sidebar.roomSelectFailed"), "error")),
+      });
+    },
   );
 }
 

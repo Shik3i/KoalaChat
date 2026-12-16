@@ -13,7 +13,7 @@ export function showInAppNotification(options: InAppNotificationOptions): void {
   const container = document.getElementById("in-app-notifications");
   if (!container) return;
   while (container.childElementCount >= maxVisible) {
-    container.firstElementChild?.remove();
+    container.lastElementChild?.remove();
   }
   const card = document.createElement("div");
   card.className = "in-app-toast" + (options.mentioned ? " is-mention" : "");
@@ -55,7 +55,8 @@ export function showInAppNotification(options: InAppNotificationOptions): void {
   };
 
   card.append(openBtn, closeBtn);
-  container.append(card);
+  // The newest card sits at the top edge; older ones move down.
+  container.prepend(card);
   schedule();
 }
 

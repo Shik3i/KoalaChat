@@ -34,6 +34,7 @@ import { setupAppUpdate } from "./app-update-host.cjs";
 import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
 import { setupToastWindow } from "./toast-window.cjs";
+import { parseToastConfig } from "./toast-placement.cjs";
 import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
 import { isLabHomeserver } from "./net-guard.cjs";
@@ -145,6 +146,13 @@ async function open() {
   const ocrVersions = new Map([[release.catalog.extensions[1].version, ocr]]);
   const windowStateFile = join(app.getPath("userData"), "window-state.json");
   const initialBounds = loadWindowBounds(windowStateFile);
+  // Kept next to the window state so the toasts already sit right when the first message arrives.
+  const toastConfigFile = join(userData, "notification-toasts.json");
+  const readToastConfig = () => {
+    try { return parseToastConfig(JSON.parse(readFileSync(toastConfigFile, "utf8"))); }
+    catch { return parseToastConfig(undefined); }
+  };
+  let toastConfig = readToastConfig();
   const appIcon = nativeImage.createFromPath(join(assets, "brand", "icon.png"));
   let closeToTray = !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1";
   app.on("before-quit", () => { quitting = true; });
@@ -180,6 +188,9 @@ async function open() {
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
+      // A hidden window must keep syncing: otherwise messages and their toasts only turn up when
+      // the window is focused again.
+      backgroundThrottling: false,
     },
   });
   window.on("focus", () => { if (!window.isDestroyed()) window.flashFrame(false); });
@@ -1306,9 +1317,29 @@ async function open() {
     if (!window.isDestroyed() && (!window.isFocused() || !window.isVisible() || window.isMinimized())) {
       window.flashFrame(true);
     }
-    if (!testBackground) {
-      toastPopup.show(title, body, typeof roomId === "string" ? roomId : undefined);
-    }
+    toastPopup.show({ title, body, roomId: typeof roomId === "string" ? roomId : undefined, kind: "message" });
+  });
+  /** A found release is announced like a message, so it no longer depends on somebody looking at the app. */
+  ipcMain.handle("platform:announce-update", (event, version: unknown, canInstall: unknown) => {
+    validateSender(event);
+    if (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1") return;
+    if (typeof version !== "string" || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/u.test(version)) return;
+    toastPopup.show({
+      title: mt("desktop.updateToastTitle"),
+      body: mt(canInstall === false ? "desktop.updateToastBodyManual" : "desktop.updateToastBody", { version }),
+      kind: "update",
+    });
+  });
+  ipcMain.handle("platform:displays", (event) => {
+    validateSender(event);
+    const primary = screen.getPrimaryDisplay().id;
+    return screen.getAllDisplays().map((display) => ({
+      id: String(display.id),
+      label: display.label || `${display.size.width} × ${display.size.height}`,
+      primary: display.id === primary,
+      width: display.size.width,
+      height: display.size.height,
+    }));
   });
   let unreadBadgeCount = 0;
   let badgeIconCache: Electron.NativeImage | null = null;
@@ -1338,7 +1369,15 @@ async function open() {
   ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
     validateSender(event);
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
-    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown; locale?: unknown };
+    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown; locale?: unknown; toast?: unknown };
+    if (obj.toast && typeof obj.toast === "object" && !Array.isArray(obj.toast)) {
+      const next = parseToastConfig({ ...toastConfig, ...obj.toast as Record<string, unknown> });
+      if (next.corner !== toastConfig.corner || next.display !== toastConfig.display || next.durationMs !== toastConfig.durationMs) {
+        toastConfig = next;
+        toastPopup?.setConfig(next);
+        void writeFile(toastConfigFile, JSON.stringify(next), { mode: 0o600 }).catch(() => {});
+      }
+    }
     if (typeof obj.locale === "string" && obj.locale.length <= 32) {
       const previous = getMainLocale();
       if (setMainLocale(obj.locale) !== previous) {
@@ -1368,7 +1407,7 @@ async function open() {
     updateBadgeOverlay();
   });
   const toastPopup = setupToastWindow({
-    window, restoreWindow, origin, preload: join(__dirname, "toast-preload.cjs"),
+    window, restoreWindow, origin, preload: join(__dirname, "toast-preload.cjs"), config: toastConfig,
   });
   closeToast = toastPopup.close;
   closePopup = setupGlobalShortcuts({

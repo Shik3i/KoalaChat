@@ -24,6 +24,19 @@ html, body {
   cursor: pointer;
 }
 .toast:hover { border-color: #6b9eff; }
+/* Update announcements carry an accent stripe so they read differently from a chat message. */
+.toast[data-kind="update"] { border-color: #6b9eff; }
+.toast[data-kind="update"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #6b9eff;
+}
+.toast[data-kind="update"] { position: relative; }
 .toast-icon { flex: none; border-radius: 8px; }
 .toast-text {
   flex: 1;

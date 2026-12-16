@@ -1405,7 +1405,7 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .unread-divider { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-1); color: var(--accent-text, var(--accent)); font-size: .72rem; font-weight: 600; letter-spacing: .02em; }
 .unread-divider::before, .unread-divider::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
 .unread-divider span { padding: .08rem .5rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.in-app-notifications { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 340px; pointer-events: none; }
+.in-app-notifications { position: fixed; right: 16px; top: 72px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 340px; pointer-events: none; }
 .in-app-toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 28px rgba(0, 0, 0, .35); }
 .in-app-toast.is-mention { border-color: var(--accent); }
 .in-app-toast-body { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
@@ -2219,6 +2219,31 @@ article.keyword-match {
 #open-settings { position: relative; }
 #open-settings[data-update]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--panel); }
 #update-pill[hidden] { display: none; }
+/* A found release stays in view until it is installed or put away: the pill alone was too quiet. */
+.update-banner {
+  flex: none; display: flex; align-items: center; gap: var(--space-3);
+  margin: var(--space-2) auto var(--space-1); width: min(46rem, calc(100% - 2 * var(--space-3)));
+  padding: .45rem .6rem .45rem .8rem; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: var(--radius-md); background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--ink); font-size: .84rem; line-height: 1.35;
+}
+.update-banner[hidden] { display: none; }
+.update-banner-dot { flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.update-banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#update-banner-action { flex: none; padding: .3rem .7rem; font-size: .78rem; font-weight: 600; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); border-radius: var(--radius-pill); }
+#update-banner-action:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+#update-banner-action[hidden] { display: none; }
+.update-banner-close { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.update-banner-close svg { width: .85rem; height: .85rem; }
+.update-banner-close:hover { color: var(--ink); }
+/* Short-lived readout for Ctrl + wheel; it sits in the middle so the eyes stay on the text. */
+.zoom-hud {
+  position: fixed; z-index: 70; left: 50%; top: 50%; translate: -50% -50%;
+  padding: .45rem .95rem; border-radius: var(--radius-pill); border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel) 92%, transparent); box-shadow: var(--shadow-toast);
+  color: var(--ink); font-size: 1.15rem; font-weight: 600; letter-spacing: .02em; pointer-events: none;
+}
+.zoom-hud[hidden] { display: none; }
 .footer-actions { flex: none; display: flex; gap: 2px; }
 
 /* ---------------------------------------------------------------------------------------------

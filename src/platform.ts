@@ -120,10 +120,17 @@ export interface Platform {
     deviceId?: string): Promise<string | null>;
   removeExtraSession?(userId: string): Promise<void>;
   notify?(title: string, body: string, roomId?: string): Promise<void>;
+  /** Desktop: a toast for a found release; a click opens the update section. */
+  announceUpdate?(version: string, canInstall?: boolean): Promise<void>;
+  /** Monitors as the system reports them, for the notification placement. */
+  displays?(): Promise<{ id: string; label: string; primary: boolean; width: number; height: number }[]>;
   onOpenRoom?(handler: (roomId: string) => void): void;
+  onOpenUpdate?(handler: () => void): void;
   /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
-  configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string }): Promise<void>;
+  configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string;
+    /** Corner, monitor and lifetime of the desktop toasts. */
+    toast?: { corner?: string; display?: string; durationMs?: number } }): Promise<void>;
   /** Whether the operating system starts the app at login; null where this does not apply. */
   launchAtLogin?(): Promise<boolean | null>;
   setBadge?(count: number): Promise<void>;

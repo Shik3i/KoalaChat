@@ -11,10 +11,10 @@ let state: UpdateState | undefined;
 let started = false;
 
 /** Called once for every version that turns up, so it can be announced where people look. */
-let onFound: ((version: string) => void) | undefined;
+let onFound: ((found: { version: string; canInstall: boolean }) => void) | undefined;
 let announced = "";
 
-export function onUpdateFound(listener: (version: string) => void) { onFound = listener; }
+export function onUpdateFound(listener: (found: { version: string; canInstall: boolean }) => void) { onFound = listener; }
 
 function publish(next: UpdateState) {
   state = next;
@@ -23,9 +23,14 @@ function publish(next: UpdateState) {
   document.getElementById("update-pill")?.toggleAttribute("data-update", open);
   if (next.phase === "available" && next.version && announced !== next.version) {
     announced = next.version;
-    onFound?.(next.version);
+    onFound?.({ version: next.version, canInstall: next.canInstall });
   }
   for (const listener of listeners) listener(next);
+}
+
+/** Every change of the update state, including the one the window starts with. */
+export function watchUpdates(listener: (state: UpdateState) => void) {
+  watch(listener);
 }
 
 function watch(listener: (state: UpdateState) => void) {
@@ -60,6 +65,9 @@ async function install() {
   }
   await platform?.installUpdate?.().catch(() => {});
 }
+
+/** The same action the pill and the settings offer, for the banner in the chat head. */
+export function installUpdateNow() { return install(); }
 
 function renderAction(button: HTMLButtonElement, current: UpdateState) {
   const text = action(current);
