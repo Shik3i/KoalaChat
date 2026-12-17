@@ -32,6 +32,7 @@ const paths = {
   micOff: '<path d="M15 9.5V5a3 3 0 0 0-5.7-1.3M9 9v1a3 3 0 0 0 4.7 2.5M5 10a7 7 0 0 0 11.3 5.5M19 10a7 7 0 0 1-.6 2.8M12 17v4m-4 0h8M3 3l18 18"/>',
   videoOff: '<path d="M10.5 6H14a2 2 0 0 1 2 2v3.5l6-3.5v9.5M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2M3 3l18 18"/>',
   screen: '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-2.5-10.5L12 8l2.5 2.5M12 8v5"/>',
+  captions: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6m6-3.6a2.2 2.2 0 1 0 0 3.6"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -287,10 +288,15 @@ export function renderWorkspaceTemplate(): string {
           <figcaption class="call-tile-name" data-i18n="calls.you">${t("calls.you")}</figcaption>
         </figure>
       </div>
+      <section id="call-captions" class="call-captions" data-i18n-aria-label="calls.captionsAria" aria-label="${t("calls.captionsAria")}" hidden>
+        <p id="call-captions-hint" class="call-captions-hint" data-i18n="calls.captionsHint">${t("calls.captionsHint")}</p>
+        <div id="call-captions-lines" class="call-captions-lines" role="log" aria-live="polite"></div>
+      </section>
       <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
         <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
         <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
         <button id="call-toggle-screen" type="button" class="call-round" hidden>${icon("screen")}<span class="sr-only">${t("calls.screenShare")}</span></button>
+        <button id="call-toggle-captions" type="button" class="call-round" aria-pressed="false" hidden>${icon("captions")}<span class="sr-only">${t("calls.captionsOn")}</span></button>
         <details id="call-device-menu" class="call-device-menu" hidden>
           <summary class="call-round" data-i18n-aria-label="calls.devicesAria" data-i18n-title="calls.devicesAria" aria-label="${t("calls.devicesAria")}" title="${t("calls.devicesAria")}">${icon("more")}</summary>
           <div class="call-device-popover">

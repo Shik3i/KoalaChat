@@ -3,7 +3,7 @@ import { EndGlide, scrollIntoNearest } from "./scroll";
 import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
-import { AttachmentAccessError, InvalidRelation, TooLarge, attachmentLimit, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
+import { AttachmentAccessError, InvalidRelation, TooLarge, attachmentLimit, type ActiveCallState, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { matchingMentions } from "./mentions";
 import { format, htmlToPlainText, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
@@ -32,6 +32,7 @@ import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
+import { LiveCaptions, type CaptionLine } from "./call-captions";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
 import type { Platform, UpdateState } from "./platform";
@@ -184,6 +185,7 @@ let appLocked = false;
 let privateProfileEnabled = false;
 let whisperEnabled = false;
 let resetWhisperWorkbench: (() => void) | undefined;
+let callCaptions: { callId: string; captions: LiveCaptions } | undefined;
 let transcriptionGeneration = 0;
 let failedPinAttempts = 0;
 let pinLockoutUntil = 0;
@@ -1733,6 +1735,13 @@ async function open(session: Session) {
   };
   element("call-toggle-cam").onclick = () => {
     void registry.activeCallConnector()?.toggleCallVideo();
+  };
+  element("call-toggle-captions").onclick = () => {
+    const call = registry.activeCallConnector()?.activeCall();
+    if (!call) return;
+    if (callCaptions?.callId === call.callId) stopCallCaptions(true);
+    else startCallCaptions(call.callId);
+    render();
   };
   element("call-toggle-screen").onclick = () => {
     void registry.activeCallConnector()?.toggleScreenShare()
@@ -4248,6 +4257,7 @@ function renderCallPanel(fresh: boolean) {
   if (call && callOwner) void warmUpWebRtc();
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
+    stopCallCaptions();
     element("call-koala").hidden = true;
     stopRinging();
     stopAmplifier();
@@ -4396,6 +4406,7 @@ function renderCallPanel(fresh: boolean) {
     if (remoteAudio.paused) void remoteAudio.play().catch(() => {});
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
+  updateCallCaptions(call, inCall && call.phase === "connected", streams);
   // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
   const remoteHasVideo = !call.group && hasLiveVideo(directRemote);
   const localHasVideo = inCall && Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
@@ -4423,6 +4434,65 @@ function renderCallPanel(fresh: boolean) {
       deviceMenu.hidden = !devices.length;
     }).catch(() => {});
   }
+}
+
+function captionsAvailable() {
+  return whisperEnabled && Boolean(platform.transcribeWhisper) && Boolean(globalThis.AudioContext) && !appLocked;
+}
+
+function startCallCaptions(callId: string) {
+  stopCallCaptions(true);
+  if (!captionsAvailable()) return;
+  const generation = transcriptionGeneration;
+  const captions = new LiveCaptions(
+    (wav) => platform.transcribeWhisper!(wav, "auto"),
+    (line) => {
+      if (callCaptions?.captions === captions && generation === transcriptionGeneration) showCaptionLine(line);
+    },
+  );
+  callCaptions = { callId, captions };
+}
+
+/** Ends live captions. Lines stay readable until the call panel closes, unless asked to clear them. */
+function stopCallCaptions(clear = true) {
+  callCaptions?.captions.stop();
+  callCaptions = undefined;
+  if (clear) element("call-captions-lines").replaceChildren();
+}
+
+function updateCallCaptions(call: ActiveCallState, connected: boolean,
+  streams: { local?: MediaStream; remote?: MediaStream; group: unknown[] }) {
+  const button = element("call-toggle-captions");
+  const available = captionsAvailable();
+  if (callCaptions && (callCaptions.callId !== call.callId || !available || !connected)) stopCallCaptions(!connected || !available);
+  const on = callCaptions?.callId === call.callId;
+  setCallToggle("call-toggle-captions", !available || !connected, false, on ? t("calls.captionsOff") : t("calls.captionsOn"));
+  button.setAttribute("aria-pressed", String(on));
+  const box = element("call-captions");
+  box.hidden = !on && !element("call-captions-lines").childElementCount;
+  element("call-captions-hint").hidden = !on || Boolean(element("call-captions-lines").childElementCount);
+  if (!on) return;
+  // Only the microphone counts as "you"; a shared screen carries no voice of its own.
+  const microphone = streams.local?.getAudioTracks().length ? streams.local : undefined;
+  callCaptions!.captions.attach("self", microphone);
+  callCaptions!.captions.attach("remote", streams.remote);
+  box.dataset.speakerName = call.group ? t("calls.captionsOthers") : call.peerName || t("calls.captionsOthers");
+}
+
+function showCaptionLine(line: CaptionLine) {
+  const box = element("call-captions");
+  const lines = element("call-captions-lines");
+  const row = document.createElement("p");
+  row.className = "call-caption";
+  row.dataset.speaker = line.speaker;
+  const who = document.createElement("strong");
+  who.textContent = line.speaker === "self" ? t("calls.you") : box.dataset.speakerName || t("calls.captionsOthers");
+  row.append(who, " ", line.text);
+  lines.append(row);
+  while (lines.childElementCount > 8) lines.firstElementChild!.remove();
+  element("call-captions-hint").hidden = true;
+  box.hidden = false;
+  lines.scrollTop = lines.scrollHeight;
 }
 
 /** Round call button: icon plus a visually hidden label that is also its tooltip. */
@@ -6184,6 +6254,7 @@ async function sweepExpiredMessages() {
 
 function clearTranscription() {
   transcriptionGeneration++;
+  stopCallCaptions();
   resetWhisperWorkbench?.();
   for (const transcript of document.querySelectorAll<HTMLElement>(".voice-transcript")) {
     transcript.textContent = "";
