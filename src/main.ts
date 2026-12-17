@@ -4457,7 +4457,7 @@ function startCallCaptions(callId: string) {
 function stopCallCaptions(clear = true) {
   callCaptions?.captions.stop();
   callCaptions = undefined;
-  if (clear) element("call-captions-lines").replaceChildren();
+  if (clear) element("call-captions-lines")?.replaceChildren();
 }
 
 function updateCallCaptions(call: ActiveCallState, connected: boolean,
