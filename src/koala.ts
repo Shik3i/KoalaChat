@@ -5,11 +5,12 @@
  * Markup stays `span.koala[data-koala]` (decorative, aria-hidden); a canvas inside does the drawing.
  */
 import type { ActiveCallState } from "./connector";
-import { prefersReducedMotion } from "./motion";
-import { KoalaAnimator, type Reaction } from "./koala/animator";
+import type { KoalaActivity } from "../desktop/pet-contract.cjs";
+import { KoalaAnimator } from "./koala/animator";
 import { clipInfo, prefetch } from "./koala/atlas";
 import { KoalaSprite, type Crop, type SpriteOptions } from "./koala/sprite";
 import { KoalaWalker, type WalkerOptions } from "./koala/walker";
+import { PetActor } from "./koala/pet-actor";
 
 export type KoalaState = "idle" | "sleep" | "happy" | "yes" | "no" | "speaking" | "calling" | "ringing" | "talking" | "ended";
 
@@ -143,55 +144,19 @@ export function hasLiveVideo(stream: MediaStream | null | undefined): boolean {
 }
 
 export type KoalaPet = {
-  /** Pet switched on in Settings → Appearance; CSS hides it via `data-koala-pet` on the root. */
-  setEnabled(enabled: boolean): void;
-  /** One-shot reaction: happy jump (default), nod (yes) or head shake (no). */
-  react(reaction?: Reaction): void;
-  /** Feed the total unread count; the pet jumps when it grows. */
-  noticeUnread(total: number): void;
-  /** Agent speech: speech loop plus thought bubble while `on`. */
-  speak(on: boolean): void;
+  set(activity: KoalaActivity, revision?: number): void;
   dispose(): void;
 };
 
-/**
- * Binds the pet button: idles with scattered interludes, dozes off after the manifest's idle time,
- * wakes on activity, jumps for joy when clicked or when new messages arrive, and talks while an
- * agent (the AI assistant) is streaming an answer.
- */
-export function bindKoalaPet(button: HTMLButtonElement): KoalaPet {
-  const sprite = button.querySelector<HTMLElement>(".koala") ?? button.appendChild(createKoala("idle"));
-  const actor = upgradeKoala(sprite);
-  prefetch(["idle-blink", "idle-ear-twitch", "happy", "yes", "no", "agent-speak", "sleep", "wake"]);
-  let enabled = true;
-  let lastUnread = -1;
-  let clicks = 0;
-
-  const play = (reaction: Reaction = "happy") => {
-    if (!enabled || prefersReducedMotion()) return;
-    actor.react(reaction);
-  };
-  const activity = () => actor.nudge();
-  const events = ["pointerdown", "keydown", "wheel"] as const;
-  for (const name of events) window.addEventListener(name, activity, { passive: true });
-  // Clicks take turns: a happy hop, a nod, a head shake.
-  const click = () => play((["happy", "yes", "no"] as const)[clicks++ % 3]);
+export function bindKoalaPet(button: HTMLButtonElement, click: () => void): KoalaPet {
+  const sprite = button.querySelector<HTMLElement>(".koala")!;
+  sprite.classList.add("koala-live", "koala-pet-stage");
+  const actor = new PetActor(sprite);
+  actor.set("idle");
   button.addEventListener("click", click);
-
   return {
-    setEnabled(next) {
-      enabled = next;
-    },
-    react: play,
-    noticeUnread(total) {
-      if (lastUnread >= 0 && total > lastUnread) play();
-      lastUnread = total;
-    },
-    speak(on) {
-      setKoalaState(sprite, on ? "speaking" : "idle");
-    },
+    set: (activity, revision) => actor.set(activity, revision),
     dispose() {
-      for (const name of events) window.removeEventListener(name, activity);
       button.removeEventListener("click", click);
       actor.dispose();
     },

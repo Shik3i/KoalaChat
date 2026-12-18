@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
+import type { DesktopPetSettings, KoalaActivity } from "./pet-contract.cjs";
 
 let flushDrafts: (() => Promise<boolean>) | undefined;
 let cancelClose: (() => void) | undefined;
@@ -6,6 +7,10 @@ let openRoomHandler: ((roomId: string) => void) | undefined;
 let openUpdateHandler: (() => void) | undefined;
 let llmStreamHandler: ((event: unknown) => void) | undefined;
 let windowMoveHandler: ((x: number, y: number) => void) | undefined;
+let petEnabledHandler: ((enabled: boolean) => void) | undefined;
+ipcRenderer.on("pet:enabled", (_event, enabled: unknown) => {
+  if (typeof enabled === "boolean") petEnabledHandler?.(enabled);
+});
 let downloadProgress: ((id: "whisper" | "ocr", received: number, total: number) => void) | undefined;
 ipcRenderer.on("drafts:close-request", (_event, id: number) => {
   void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
@@ -132,6 +137,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   },
   configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string; toast?: unknown }) =>
     ipcRenderer.invoke("platform:configure-desktop", config),
+  configureDesktopPet: (settings: DesktopPetSettings) => ipcRenderer.invoke("platform:configure-desktop-pet", settings),
+  setKoalaActivity: (activity: KoalaActivity, locked: boolean) => ipcRenderer.invoke("platform:koala-activity", activity, locked),
+  onDesktopPetEnabled: (handler: ((enabled: boolean) => void) | undefined) => { petEnabledHandler = handler; },
   launchAtLogin: () => ipcRenderer.invoke("platform:launch-at-login"),
   setBadge: (count: number) => ipcRenderer.invoke("platform:badge", count),
   loginFlows: (server: string) => ipcRenderer.invoke("session:login-flows", server),

@@ -90,6 +90,7 @@
   line-height: 0;
 }
 .koala-pet:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.koala-pet-stage { width: 184px; height: 220px; }
 :root:not([data-koala-pet="false"]) .chat-empty .empty-icon,
 :root[data-koala-pet="false"] .koala-pet { display: none; }
 

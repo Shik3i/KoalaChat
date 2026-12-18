@@ -25,6 +25,8 @@ import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, createKoala, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
+import { KoalaActivityController } from "./koala/activity";
+import { KoalaCallActivity } from "./koala/call-activity";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -37,7 +39,7 @@ import { bindTranscriptList } from "./call-transcript-settings";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
 import type { Platform, UpdateState } from "./platform";
-import { applyPreferences, defaultPreferences, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
+import { applyPreferences, defaultPreferences, desktopPetSettings, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { RecentGifStore } from "./recent-gifs";
@@ -482,6 +484,10 @@ function scheduleDraftWrite() {
 }
 
 let koalaPet: KoalaPet | undefined;
+let koalaActivity: KoalaActivityController | undefined;
+let koalaCall: KoalaCallActivity | undefined;
+let petAiBusy = false;
+let petBotBusy = false;
 let loginKoala: { dispose(): void } | undefined;
 let callDeviceMenuBound = false;
 
@@ -795,7 +801,37 @@ async function open(session: Session) {
   loginKoala?.dispose();
   loginKoala = undefined;
   koalaPet?.dispose();
-  koalaPet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"));
+  const pet = bindKoalaPet(element<HTMLButtonElement>("koala-pet"), () => koalaActivity?.react("happy"));
+  koalaPet = pet;
+  petAiBusy = petBotBusy = false;
+  const activity = new KoalaActivityController((next, revision, locked) => {
+    pet.set(next, revision);
+    void platform.setKoalaActivity?.(next, locked).catch(() => {});
+  });
+  koalaActivity = activity;
+  const callActivity = new KoalaCallActivity((call) => activity.set({ call }));
+  koalaCall = callActivity;
+  activity.set({ locked: appLocked });
+  activity.nudge();
+  void platform.configureDesktopPet?.(desktopPetSettings(state.preferences ?? defaultPreferences)).catch(() => {});
+  for (const event of ["pointerdown", "keydown", "wheel"] as const) {
+    window.addEventListener(event, () => activity.nudge(), { signal: sessionSignal, passive: true });
+  }
+  platform.onDesktopPetEnabled?.((desktopPet) => {
+    updatePreferences({ desktopPet });
+    const control = element<HTMLInputElement>("pref-desktop-pet");
+    control.checked = desktopPet;
+    control.dispatchEvent(new Event("koala:desktop-pet"));
+  });
+  sessionSignal.addEventListener("abort", () => {
+    activity.dispose();
+    callActivity.stop();
+    pet.dispose();
+    if (koalaPet === pet) koalaPet = undefined;
+    if (koalaActivity === activity) koalaActivity = undefined;
+    if (koalaCall === callActivity) koalaCall = undefined;
+    platform.onDesktopPetEnabled?.(undefined);
+  }, { once: true });
   // Ready before the first call, so its phone clips are loaded when it rings.
   upgradeKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
   app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
@@ -834,7 +870,11 @@ async function open(session: Session) {
       }
     },
     status,
-    onStreaming: (active) => koalaPet?.speak(active),
+    onStreaming: (active) => {
+      if (sessionSignal.aborted) return;
+      petAiBusy = active;
+      activity.set({ thinking: petAiBusy || petBotBusy });
+    },
   });
   await llmUi.load("llm-" + deviceKey);
   llmProfilesLoaded = true;
@@ -974,6 +1014,7 @@ async function open(session: Session) {
       await openImageEditor({ ...item, onSave: saveEdited, onError: status });
     },
     (sent) => {
+      if (!sessionSignal.aborted) activity.react("happy");
       if (sent.mime === "image/gif") void recentGifs.record(sent.bytes, sent.name);
     });
   element("account").textContent = connector.account;
@@ -1093,6 +1134,12 @@ async function open(session: Session) {
         throw error;
       }
       savePreLoginLanguageSetting(prefs.language);
+      if (prefs.desktopPet !== previousPrefs?.desktopPet || prefs.desktopPetSize !== previousPrefs.desktopPetSize ||
+          prefs.desktopPetAlwaysOnTop !== previousPrefs.desktopPetAlwaysOnTop || prefs.desktopPetLevel !== previousPrefs.desktopPetLevel ||
+          prefs.reduceMotion !== previousPrefs.reduceMotion) {
+        // A tray toggle can update the preference while the settings write is in flight.
+        void platform.configureDesktopPet?.(desktopPetSettings(state.preferences ?? prefs)).catch(() => {});
+      }
       if (prefs.defaultMessageTtl !== previousPrefs?.defaultMessageTtl) {
         element<HTMLSelectElement>("ephemeral-ttl").value = String(prefs.defaultMessageTtl);
       }
@@ -1866,6 +1913,7 @@ async function open(session: Session) {
       } else {
         const payload = threadReplyTo ? `> ${excerpt(threadReplyTo)}\n\n${text}` : text;
         await owner.sendThreadReply(room, rootId, payload, true);
+        koalaActivity?.react("happy");
         clearThreadRelation();
       }
       input.value = "";
@@ -1933,7 +1981,8 @@ async function open(session: Session) {
       render();
     }
   }
-  element("draft").oninput = edit;
+  element("draft").oninput = () => { koalaActivity?.input(); edit(); };
+  element("draft").addEventListener("blur", () => koalaActivity?.clearTyping(), { signal: sessionSignal });
   element("markdown").onchange = edit;
   element<HTMLInputElement>("file-caption").oninput = () => {
     const current = draft();
@@ -2109,6 +2158,7 @@ async function open(session: Session) {
       });
     if (check.ok) {
       appLocked = false;
+      koalaActivity?.set({ locked: false });
       failedPinAttempts = 0;
       pinLockouts = 0;
       pinLockoutUntil = 0;
@@ -2778,6 +2828,8 @@ function lockApp() {
     openDialog.close();
   }
   appLocked = true;
+  koalaActivity?.set({ locked: true });
+  koalaCall?.stop();
   setWorkspaceInert(true);
   const overlay = element("app-lock-overlay");
   const form = element("app-lock-form");
@@ -2922,6 +2974,7 @@ function renderSidebar() {
   const aiPane = element("ai-threads-pane");
   aiPane.hidden = !aiView;
   if (aiView) {
+    koalaActivity?.set({ remoteTyping: false });
     element("folder-filter").hidden = true;
     element("space-filter").hidden = true;
     element("rooms").hidden = true;
@@ -4123,6 +4176,8 @@ function render() {
     element("unencrypted-room-warning").hidden = true;
     assistantPanel?.hide();
     renderCallPanel(fresh);
+    updateNotifications(fresh);
+    updateBotRuns(fresh);
     llmUi.renderWorkspace();
     return;
   }
@@ -4153,6 +4208,7 @@ function render() {
   element("toggle-scratchpad").hidden = !selected || selected.invited || Boolean(selected.unencrypted);
   if (selected) setAvatar(element("room-avatar"), selected.name, selected.id, selected.avatarUrl, (u) => loadAvatar(u, selected?.accountId));
   const typing = selected?.typingNames ?? [];
+  koalaActivity?.set({ remoteTyping: typing.length > 0 });
   const typingNode = element("typing-indicator");
   typingNode.hidden = !typing.length;
   if (typing.length) {
@@ -4224,8 +4280,6 @@ function render() {
   }
   renderPinnedBar();
   renderCallPanel(fresh);
-  koalaPet?.setEnabled(state.preferences?.koalaPet !== false);
-  koalaPet?.noticeUnread(roomList.reduce((sum, room) => sum + (room.unread || 0), 0));
   renderOutboxBar();
   syncMultiSelectBar();
   if (fresh) void flushOutbox();
@@ -4412,6 +4466,11 @@ function renderCallPanel(fresh: boolean) {
   const callOwner = registry.activeCallConnector();
   const call = callOwner?.activeCall();
   callTranscripts?.update(call, callOwner);
+  if (appLocked || call?.phase !== "connected") {
+    koalaCall?.stop();
+    koalaActivity?.set({ call: call?.phase === "ringing" ? (call.direction === "incoming" ? "ringing" : "calling")
+      : call?.phase === "connecting" ? "calling" : undefined });
+  }
   callTracker.update(call, (id) => roomList.find((r) => r.id === id)?.name || id);
   const canStartCall = Boolean(fresh && selected && !selected.invited && !selected.unencrypted && !call);
   const roomHasGroupCall = Boolean(selected && registry.connectorForRoom(selected.id, selected.accountId).groupCallAvailable(selected.id));
@@ -4555,6 +4614,10 @@ function renderCallPanel(fresh: boolean) {
   element("call-toggle-screen").setAttribute("aria-pressed", String(call.screenSharing));
   updateCallDuration(call.phase === "connected" ? call.callId : undefined);
   const streams = callOwner.callStreams();
+  if (call.phase === "connected" && !appLocked) {
+    koalaCall?.set(call.mutedAudio ? [] : streams.local?.getAudioTracks() ?? [],
+      [...(streams.remote?.getAudioTracks() ?? []), ...streams.group.flatMap(({ stream }) => stream.getAudioTracks())]);
+  }
   const remoteVid = element<HTMLVideoElement>("call-remote-video");
   const localVid = element<HTMLVideoElement>("call-local-video");
   const screenVid = element<HTMLVideoElement>("call-screen-video");
@@ -5139,6 +5202,8 @@ function updateBotRuns(fresh: boolean) {
   botRunTimer = undefined;
   const bots = state.bots ?? {};
   const finished = fresh ? botRuns.update(roomList, (room) => room.accountId ?? registry.connectorForRoom(room.id).account, bots) : [];
+  petBotBusy = fresh && botRuns.anyRunning;
+  koalaActivity?.set({ thinking: petAiBusy || petBotBusy });
   const bot = selectedBot();
   element("bot-stop").hidden = !(fresh && bot?.stopCommand && selected?.canSend && botRuns.running(selected));
   for (const run of finished) if (bots[run.bot]?.notifyDone) notifyRunDone(run);
@@ -5431,6 +5496,7 @@ function updateNotifications(fresh: boolean) {
       });
     },
     (room, sender) => resolveToastAvatar(room, sender),
+    () => koalaActivity?.react("alert"),
   );
 }
 
@@ -5465,6 +5531,7 @@ let liveWave: Waveform | undefined;
 let reviewPlayer: VoicePlayer | undefined;
 
 function resetVoiceRecorder() {
+  koalaActivity?.set({ recording: false });
   if (voiceTimerId !== undefined) {
     clearInterval(voiceTimerId);
     voiceTimerId = undefined;
@@ -5491,6 +5558,7 @@ function syncVoiceRecorderUi() {
   const stopBtn = element<HTMLButtonElement>("voice-stop");
   const sendBtn = element<HTMLButtonElement>("voice-send");
   const mode = voiceRecorder.status;
+  koalaActivity?.set({ recording: mode === "recording" });
   bar.hidden = mode === "idle";
   element("composer").classList.toggle("voice-mode", mode !== "idle");
   if (mode === "idle") return;
@@ -5866,6 +5934,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
         current.text = "";
         delete current.fileCaption;
         await persist();
+        koalaActivity?.react("happy");
         if (state.selected === room) {
           allowFile = false;
           loadComposer(current);
@@ -5897,6 +5966,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
   try {
     await persist();
     await owner.send(operation, persist);
+    if (!operation.editOf) koalaActivity?.react("happy");
     const before = { ...current };
     if (operation.editOf) delete current.editing;
     else {
@@ -6398,6 +6468,7 @@ async function flushOutbox() {
       if (!owner?.ready) continue;
       try {
         await owner.send(item.operation, persist);
+        if (!item.operation.editOf) koalaActivity?.react("happy");
         state.outbox = (state.outbox ?? []).filter((i) => i.operation.id !== item.operation.id);
         await persist();
       } catch {

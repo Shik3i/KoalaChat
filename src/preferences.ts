@@ -1,5 +1,6 @@
 import { rtcOverride } from "./rtc-override";
 import { defaultHeadSections, headSections, retentionChoices, type HeadSections } from "./call-transcript-doc";
+import type { DesktopPetSettings, PetLevel, PetSize } from "../desktop/pet-contract.cjs";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
 import { paletteIds, type PaletteId } from "./designs";
@@ -123,6 +124,10 @@ export type Preferences = {
   composerExpanded: boolean;
   /** Pixel koala companion in the empty chat view. */
   koalaPet: boolean;
+  desktopPet: boolean;
+  desktopPetSize: PetSize;
+  desktopPetAlwaysOnTop: boolean;
+  desktopPetLevel: PetLevel;
   keywordHighlights: string;
   lockPinHash: string;
   autoLockMinutes: number;
@@ -227,6 +232,10 @@ export const defaultPreferences: Preferences = {
   newRoomMode: "inherit",
   composerExpanded: false,
   koalaPet: true,
+  desktopPet: false,
+  desktopPetSize: "medium",
+  desktopPetAlwaysOnTop: true,
+  desktopPetLevel: "floating",
   keywordHighlights: "",
   lockPinHash: "",
   autoLockMinutes: 0,
@@ -406,6 +415,10 @@ export function parsePreferences(value: unknown): Preferences {
     newRoomMode: oneOf(input.newRoomMode, ["inherit", "all", "mentions", "off"], "inherit"),
     composerExpanded: input.composerExpanded === true,
     koalaPet: typeof input.koalaPet === "boolean" ? input.koalaPet : defaultPreferences.koalaPet,
+    desktopPet: typeof input.desktopPet === "boolean" ? input.desktopPet : defaultPreferences.desktopPet,
+    desktopPetSize: oneOf(input.desktopPetSize, ["small", "medium", "large"], defaultPreferences.desktopPetSize),
+    desktopPetAlwaysOnTop: typeof input.desktopPetAlwaysOnTop === "boolean" ? input.desktopPetAlwaysOnTop : defaultPreferences.desktopPetAlwaysOnTop,
+    desktopPetLevel: oneOf(input.desktopPetLevel, ["floating", "screen-saver"], defaultPreferences.desktopPetLevel),
     keywordHighlights: typeof input.keywordHighlights === "string" ? input.keywordHighlights.slice(0, 500) : "",
     lockPinHash: typeof input.lockPinHash === "string" && (/^[0-9a-f]{64}$/iu.test(input.lockPinHash) ||
       /^pbkdf2\$\d{5,7}\$[A-Za-z0-9+/=]{16,64}\$[0-9a-f]{64}$/u.test(input.lockPinHash))
@@ -457,6 +470,13 @@ export function toastSettings(prefs: Pick<Preferences, "toastCorner" | "toastDis
     corner: prefs.toastCorner,
     display: prefs.toastDisplay,
     durationMs: Math.min(30_000, Math.max(3_000, Math.round(prefs.toastSeconds * 1000))),
+  };
+}
+
+export function desktopPetSettings(prefs: Preferences): DesktopPetSettings {
+  return {
+    enabled: prefs.desktopPet, size: prefs.desktopPetSize,
+    alwaysOnTop: prefs.desktopPetAlwaysOnTop, level: prefs.desktopPetLevel, reduceMotion: prefs.reduceMotion,
   };
 }
 

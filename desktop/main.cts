@@ -35,6 +35,7 @@ import { setupAppUpdate } from "./app-update-host.cjs";
 import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
 import { setupToastWindow } from "./toast-window.cjs";
+import { setupPetWindow } from "./pet-window.cjs";
 import { parseToastConfig } from "./toast-placement.cjs";
 import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
@@ -231,9 +232,12 @@ async function open() {
     if (window.isMinimized()) window.restore();
     window.focus();
   };
+  let petWindow: ReturnType<typeof setupPetWindow> | undefined;
   const updateTrayMenu = () => {
     tray?.setContextMenu(Menu.buildFromTemplate([
       { label: mt("desktop.trayOpen"), click: restoreWindow },
+      { label: mt("settings.desktopPet"), type: "checkbox", checked: petWindow?.enabled() ?? false,
+        enabled: petWindow?.available() ?? false, click: () => { if (!protectedVault.locked) petWindow?.toggle(); } },
       { type: "separator" },
       { label: mt("desktop.trayQuit"), click: () => { quitting = true; app.quit(); } },
     ]));
@@ -730,6 +734,7 @@ async function open() {
     sessionReadError = undefined;
   }
   function lockProtectedProfile() {
+    petWindow?.suspend();
     if (!protectedVault.configured) return;
     clearSessionMemory();
     protectedVault.lock();
@@ -1554,6 +1559,7 @@ async function open() {
       const previous = getMainLocale();
       if (setMainLocale(obj.locale) !== previous) {
         updateTrayMenu();
+        petWindow?.refresh();
         if (unreadBadgeCount > 0) updateBadgeOverlay(true);
       }
     }
@@ -1582,6 +1588,10 @@ async function open() {
     window, restoreWindow, origin, preload: join(__dirname, "toast-preload.cjs"), config: toastConfig,
   });
   closeToast = toastPopup.close;
+  petWindow = setupPetWindow({
+    owner: window, origin, preload: join(__dirname, "pet-preload.cjs"), positionFile: join(userData, "desktop-pet-position.json"),
+    restoreWindow, updateTray: updateTrayMenu, validateSender,
+  });
   closePopup = setupGlobalShortcuts({
     window, restoreWindow, validateSender, isLocked: () => protectedVault.locked, origin,
     preload: join(__dirname, "quick-preload.cjs"),
@@ -1835,6 +1845,7 @@ async function open() {
     }
   });
   function forgetSession() {
+    petWindow?.reset();
     if (loggingIn) throw new Error("A Matrix login is in progress");
     unlinkIfPresent(sessionFile);
     unlinkIfPresent(sessionFile + ".tmp");

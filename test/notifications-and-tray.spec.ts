@@ -32,6 +32,7 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
   const roomA = "!roomA:koalachat.test";
   const roomB = "!roomB:koalachat.test";
   let syncCount = 0;
+  let sendPetMessage = false;
 
   const cors = {
     "access-control-allow-origin": "*",
@@ -80,7 +81,15 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
           },
         });
       }
-      const timer = setTimeout(() => reply({ next_batch: "b" + (++syncCount) }), 600);
+      const timer = setTimeout(() => {
+        const next_batch = "b" + (++syncCount);
+        if (!sendPetMessage) return reply({ next_batch });
+        sendPetMessage = false;
+        reply({ next_batch, rooms: { join: { [roomA]: { timeline: { events: [{
+          type: "m.room.message", event_id: "$pet-alert", sender: "@remote:koalachat.test", origin_server_ts: Date.now(),
+          content: { msgtype: "m.text", body: "Hallo Koala" },
+        }] } } } } });
+      }, 600);
       response.on("close", () => clearTimeout(timer));
       return;
     }
@@ -195,6 +204,43 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     await page.fill("#pref-toast-seconds", "12");
     await expect.poll(storedToastConfig).toMatchObject({ corner: "top-right", display: "cursor", durationMs: 12_000 });
     await page.locator("#settings-close").click();
+
+    // The opt-in, size and stacking choice come from the persisted workspace preferences.
+    await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await page.locator("#pref-desktop-pet").check();
+    await page.selectOption("#pref-desktop-pet-size", "small");
+    await page.selectOption("#pref-desktop-pet-level", "screen-saver");
+    await page.locator("#pref-desktop-pet-on-top").uncheck();
+    await page.locator("#settings-close").click();
+    const overlay = () => desktop.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL().endsWith("/pet.html"));
+      return win && { width: win.getBounds().width, top: win.isAlwaysOnTop() };
+    });
+    await expect.poll(async () => {
+      const state = await overlay();
+      return state?.top === false && Math.abs(state.width - 132) <= 1;
+    }).toBe(true);
+    await page.reload();
+    await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await expect(page.locator("#pref-desktop-pet")).toBeChecked();
+    await expect(page.locator("#pref-desktop-pet-size")).toHaveValue("small");
+    await expect(page.locator("#pref-desktop-pet-level")).toHaveValue("screen-saver");
+    await expect(page.locator("#pref-desktop-pet-on-top")).not.toBeChecked();
+    await page.locator("#settings-close").click();
+    await page.locator(`#rooms [data-room-id="${roomA}"]`).click();
+    const petPage = desktop.windows().find((candidate) => candidate.url().endsWith("/pet.html"))!;
+    const petStage = petPage.locator("#pet");
+    await page.locator("#draft").fill("Testentwurf");
+    await expect(petStage).toHaveAttribute("data-activity", "typing");
+    await expect(petStage).toHaveAttribute("data-activity", /^(?:idle|sleep)$/u);
+    await page.locator("#draft").fill("");
+    sendPetMessage = true;
+    await expect(petStage).toHaveAttribute("data-activity", "alert");
+    await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await page.locator("#pref-desktop-pet").uncheck();
+    await page.locator("#settings-close").click();
+    await expect.poll(overlay).toBeUndefined();
 
     // The toast windows are theirs alone; the tray part below counts on exactly one window.
     await desktop.evaluate(({ BrowserWindow }) => {

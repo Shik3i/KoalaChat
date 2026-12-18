@@ -1,0 +1,11 @@
+{
+  "yoyo": { "duration": 6200, "travel": false },
+  "phone": { "duration": 6400, "travel": false },
+  "skate": { "duration": 6700, "travel": true },
+  "tea": { "duration": 6500, "travel": false },
+  "explore": { "duration": 8300, "travel": true },
+  "book": { "duration": 6900, "travel": false },
+  "plane": { "duration": 6500, "travel": false },
+  "garden": { "duration": 7300, "travel": false },
+  "stretch": { "duration": 5300, "travel": false }
+}

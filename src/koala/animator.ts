@@ -63,6 +63,13 @@ const DIZZY_TIME = 1.6;
 /** User inactivity before the koala dozes off (manifest: sleep trigger hint). */
 const SLEEP_AFTER = clipInfo("sleep").trigger?.min ?? 300;
 
+const motionListeners = new Set<() => void>();
+if (typeof window !== "undefined") {
+  const notify = () => { for (const listener of motionListeners) listener(); };
+  window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", notify);
+  new MutationObserver(notify).observe(document.documentElement, { attributes: true, attributeFilter: ["data-reduce-motion"] });
+}
+
 export type AnimatorOptions = {
   /** Idle interludes and dozing off after the manifest's idle time. */
   interludes?: boolean;
@@ -88,11 +95,16 @@ export class KoalaAnimator implements Tickable {
   private dizzySince = 0;
   private landDizzy = true;
   private visible = true;
+  private directedAct = false;
+  private readonly motionChange = () => this.wake();
   /** Called after each clip change. */
   onClip?: (clip: ClipName) => void;
+  onStep?: (seconds: number) => void;
+  onMotionReduced?: () => void;
 
   constructor(readonly sprite: KoalaSprite, private readonly options: AnimatorOptions = {}) {
     sprite.play("idle");
+    motionListeners.add(this.motionChange);
     if (!options.driven) {
       sprite.watchVisibility((visible) => {
         this.visible = visible;
@@ -126,7 +138,7 @@ export class KoalaAnimator implements Tickable {
     this.reaction = undefined;
     this.idleTime = 0;
     this.activeAt = this.clock;
-    this.enter("idle");
+    this.enter("idle", { snap: true });
     this.render();
   }
 
@@ -134,6 +146,19 @@ export class KoalaAnimator implements Tickable {
   react(name: Reaction) {
     this.reaction = { name, until: this.clock + REACTION_LIFETIME };
     this.nudge();
+  }
+
+  clearReaction() {
+    this.reaction = undefined;
+  }
+
+  idleGesture(clip: "idle-blink" | "idle-ear-twitch" | "look-around") {
+    if (this.goal() === "idle" && !prefersReducedMotion()) this.play(clip);
+  }
+
+  setDirectedAct(active: boolean) {
+    this.directedAct = active;
+    if (active && INTERLUDES.includes(this.current)) this.rest();
   }
 
   /** User activity: postpones dozing off and wakes a sleeping koala. */
@@ -147,9 +172,16 @@ export class KoalaAnimator implements Tickable {
   wake() {
     if (prefersReducedMotion()) {
       setAwake(this, false);
+      this.onMotionReduced?.();
       const still = this.stillFor(this.goal());
-      if (this.sprite.clip !== still || this.sprite.time !== 0) this.sprite.play(still);
-      this.sprite.draw();
+      const info = clipInfo(still);
+      const time = timeOf(still, info.loopRange?.[0] ?? (still === "happy" || still === "yes" || still === "no"
+        ? Math.floor(info.frames / 3) : 0));
+      if (this.sprite.clip !== still || this.sprite.time !== time) {
+        this.sprite.play(still, { time, snap: true });
+        this.onClip?.(still);
+      }
+      this.sprite.invalidate();
       return;
     }
     if (this.options.driven) return;
@@ -227,6 +259,7 @@ export class KoalaAnimator implements Tickable {
 
   /** Advances the state machine and the sprite; used directly by drivers such as the walker. */
   step(dt: number) {
+    if (prefersReducedMotion()) return;
     this.clock += dt;
     const clip = this.sprite.clip;
     const time = this.sprite.time;
@@ -241,8 +274,8 @@ export class KoalaAnimator implements Tickable {
       this.activeAt = this.clock;
       this.idleTime = 0;
     }
-    if (prefersReducedMotion()) return;
     this.decide(goal, dt, loopEnded ? loopSeconds : 0);
+    this.onStep?.(dt);
   }
 
   private get drowsy(): boolean {
@@ -333,7 +366,8 @@ export class KoalaAnimator implements Tickable {
         if (s.finished) this.rest();
         return;
       case "agent-speak":
-        if (goal !== "agent-speak") this.leaveLoop("idle", 1);
+        if (goal === "call-in" || goal === "call-out" || goal === "cover") this.enterGoal(goal);
+        else if (goal !== "agent-speak") this.leaveLoop("idle", EXIT_WAIT);
         return;
       case "sleep":
         if (goal === "sleep") return;
@@ -368,7 +402,10 @@ export class KoalaAnimator implements Tickable {
         return;
       case "idle":
         this.idleTime += dt;
-        if (goal === "idle") return this.interlude(completedLoop);
+        if (goal === "idle") {
+          if (!this.directedAct) this.interlude(completedLoop);
+          return;
+        }
         if (goal === "sleep" && this.dozeFirst()) return;
         // Wanted things cut in at once; only falling asleep waits for a matching breath.
         if (goal === "sleep" && !this.atExit()) return;
@@ -547,11 +584,13 @@ export class KoalaAnimator implements Tickable {
     if (goal === "talking") return "talking";
     if (goal === "call-out") return "call-out";
     if (goal === "call-in") return "call-in";
-    if (goal === "sleep") return "wake";
+    if (goal === "sleep") return "sleep";
+    if (goal === "agent-speak" || goal === "walk" || REACTIONS.has(goal as ClipName)) return goal as ClipName;
     return "idle";
   }
 
   dispose() {
+    motionListeners.delete(this.motionChange);
     setAwake(this, false);
     this.sprite.dispose();
   }
