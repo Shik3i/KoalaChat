@@ -79,6 +79,7 @@ export class NotificationTracker {
     selectedRoomId?: string,
     onInApp?: (note: { title: string; body: string; roomId: string; sender: string; mentioned: boolean }) => void,
     resolveAvatar?: (room: Conversation, sender: string) => Promise<string | undefined>,
+    onFreshIncoming?: () => void,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
@@ -113,6 +114,8 @@ export class NotificationTracker {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
+        if (!locked && !room.invited && !accounts.has(message.sender) &&
+            Math.abs(now.getTime() - message.timestamp) < 30_000) onFreshIncoming?.();
         const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);
         if (locked || focusedOnRoom || room.invited || room.pushMuted || accounts.has(message.sender) ||
             message.missingKeys) continue;

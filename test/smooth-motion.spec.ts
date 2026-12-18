@@ -15,14 +15,15 @@ const record = (page: Page, text: string) => page.evaluate((wanted) => new Promi
   const timeline = document.querySelector<HTMLElement>("#timeline")!;
   const samples: Sample[] = [];
   const deadline = performance.now() + 15_000;
-  let frames = 0;
-  const step = () => {
+  let firstFrame: number | undefined;
+  const step = (now: number) => {
     const article = [...timeline.querySelectorAll("article")].find((node) => node.textContent?.includes(wanted));
     if (article) {
+      firstFrame ??= now;
       samples.push({ gap: timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight, opacity: Number(getComputedStyle(article).opacity) });
-      frames++;
     }
-    if (frames > 60) done(samples);
+    // On high-refresh displays, 61 frames can finish before the glide has settled.
+    if (samples.length > 60 && firstFrame !== undefined && now - firstFrame >= 500) done(samples);
     else if (performance.now() > deadline) fail(new Error("message did not arrive"));
     else requestAnimationFrame(step);
   };

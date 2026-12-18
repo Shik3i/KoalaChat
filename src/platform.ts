@@ -1,4 +1,5 @@
 import type { Session } from "./matrix";
+import type { DesktopPetSettings, KoalaActivity } from "../desktop/pet-contract.cjs";
 
 export type PublicLlmProfile = {
   id: string;
@@ -131,6 +132,9 @@ export interface Platform {
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string;
     /** Corner, monitor and lifetime of the desktop toasts. */
     toast?: { corner?: string; display?: string; durationMs?: number } }): Promise<void>;
+  configureDesktopPet?(settings: DesktopPetSettings): Promise<void>;
+  setKoalaActivity?(activity: KoalaActivity, locked: boolean): Promise<void>;
+  onDesktopPetEnabled?(handler: ((enabled: boolean) => void) | undefined): void;
   /** Whether the operating system starts the app at login; null where this does not apply. */
   launchAtLogin?(): Promise<boolean | null>;
   setBadge?(count: number): Promise<void>;

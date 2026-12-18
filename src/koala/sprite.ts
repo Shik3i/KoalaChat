@@ -1,17 +1,16 @@
 /**
  * Canvas view of the koala, drawn from the shared atlas like a 2D engine draws a sprite:
  *
- * - the hand-drawn cells are shown at a whole number (at least one) of device pixels per sprite
- *   pixel with smoothing off and `image-rendering: pixelated`: every pixel keeps its palette colour
- *   and stays crisp on any display scale;
- * - clips play forwards or backwards and switch with a hard cut, as pixel art does: no blending,
- *   so no in-between colours, ghosting or shimmer; the animator times the cuts to matching frames;
+ * - the canvas preserves the original pixel grid with smoothing off and `image-rendering: pixelated`.
+ *   Views normally use whole device pixels, and compact pets fit an explicitly selected window size;
+ * - authored clip seams play as pixel-exact cuts. Pet views can ease between unrelated poses;
  * - while a clip's sheet is still loading, the previous clip keeps playing instead of freezing;
  * - one shared requestAnimationFrame ticker drives every view; a view redraws only when its frame
  *   changed, sleeps while offscreen (IntersectionObserver) or while the document is hidden,
  *   and the ticker stops when nothing is awake.
  */
-import { CELL, clipDuration, frameAt, onAtlasChange, sheet, clipInfo, type ClipName } from "./atlas";
+import { CELL, clipDuration, frameAt, onAtlasChange, sheet, clipInfo, seamless, type ClipName } from "./atlas";
+import { prefersReducedMotion } from "../motion";
 
 export type Tickable = { tick(dt: number, now: number): void };
 
@@ -67,10 +66,23 @@ export type SpriteOptions = {
   maxScale?: number;
   /** Shown part of the cell; default the whole cell. Keep it symmetric around x = CELL / 2. */
   crop?: Crop;
+  fitDown?: boolean;
+  easePoses?: boolean;
 };
 
-export type PlayOptions = { time?: number; rate?: number; facing?: number };
+export type PlayOptions = { time?: number; rate?: number; facing?: number; snap?: boolean };
 type Layer = { clip: ClipName; time: number; rate: number; facing: number };
+type Decoration = (ctx: CanvasRenderingContext2D, elapsed: number, reduced: boolean) => void;
+export type SpriteStage = {
+  x?: number;
+  y?: number;
+  tilt?: number;
+  stretch?: number;
+  back?(ctx: CanvasRenderingContext2D): void;
+  front?(ctx: CanvasRenderingContext2D): void;
+};
+type StageDirector = (elapsed: number) => SpriteStage;
+const easeSeconds = 0.12;
 
 const sprites = new Set<KoalaSprite>();
 if (typeof window !== "undefined") {
@@ -87,6 +99,18 @@ export class KoalaSprite {
   private current: Layer = { clip: "idle", time: 0, rate: 1, facing: 1 };
   /** Shown while the current clip's sheet loads. */
   private fallback: Layer | undefined;
+  private outgoing: Layer | undefined;
+  private easeTime = 0;
+  private decoration?: Decoration;
+  private decorationTime = 0;
+  private fadingDecoration?: { paint: Decoration; time: number };
+  private interactivePixels?: Uint8ClampedArray<ArrayBufferLike>;
+  private hitCanvas?: HTMLCanvasElement;
+  private bodyPoseKey = "";
+  private stage?: StageDirector;
+  private stageSeconds = 0;
+  private displayedStage?: SpriteStage;
+  onBodyFrame?: () => void;
   private drawn = "";
   private resize?: ResizeObserver;
   private readonly releaseAtlas: () => void;
@@ -128,12 +152,54 @@ export class KoalaSprite {
     return rate < 0 ? time <= 0 : time >= clipDuration(clip);
   }
 
-  /** Switches clip (a cut); reversed clips start at their end. */
+  /** Reversed clips start at their end. */
   play(clip: ClipName, options: PlayOptions = {}) {
     const rate = options.rate ?? 1;
-    if (!sheet(clip)) this.fallback = sheet(this.current.clip) ? { ...this.current } : this.fallback;
+    const previous = sheet(this.current.clip) ? this.current : this.fallback;
+    const ease = this.options.easePoses && !options.snap && !prefersReducedMotion();
+    this.outgoing = ease && previous && !seamless(previous.clip, clip) ? { ...previous } : undefined;
+    this.easeTime = 0;
+    if (!sheet(clip)) this.fallback = previous;
     else this.fallback = undefined;
     this.current = { clip, rate, facing: options.facing ?? 1, time: options.time ?? (rate < 0 ? clipDuration(clip) - 1e-4 : 0) };
+  }
+
+  decorate(decoration?: Decoration) {
+    this.fadingDecoration = this.decoration && !prefersReducedMotion()
+      ? { paint: this.decoration, time: this.decorationTime } : undefined;
+    this.decoration = decoration;
+    this.decorationTime = 0;
+    this.invalidate();
+  }
+
+  direct(stage?: StageDirector) {
+    this.stage = stage;
+    this.stageSeconds = 0;
+    this.interactivePixels = undefined;
+    this.invalidate();
+  }
+
+  /** Hit test the atlas body, excluding the transparent padding and animated accents. */
+  hits(clientX: number, clientY: number): boolean {
+    const box = this.canvas.getBoundingClientRect();
+    const x = Math.floor((clientX - box.left) * this.canvas.width / box.width);
+    const y = Math.floor((clientY - box.top) * this.canvas.height / box.height);
+    if (x < 0 || y < 0 || x >= this.canvas.width || y >= this.canvas.height || !box.width || !box.height) return false;
+    if (!this.interactivePixels) {
+      // Draw just the pose to a separate buffer so a floating accent never intercepts a click.
+      const current = sheet(this.current.clip) ? this.current : this.fallback;
+      const image = current && sheet(current.clip);
+      if (!current || !image) return false;
+      const hit = this.hitCanvas ??= document.createElement("canvas");
+      if (hit.width !== this.canvas.width) hit.width = this.canvas.width;
+      if (hit.height !== this.canvas.height) hit.height = this.canvas.height;
+      const ctx = hit.getContext("2d", { willReadFrequently: true })!;
+      ctx.resetTransform();
+      ctx.clearRect(0, 0, hit.width, hit.height);
+      this.blit(ctx, image, current, frameAt(current.clip, current.time), this.displayedStage);
+      this.interactivePixels = ctx.getImageData(0, 0, hit.width, hit.height).data;
+    }
+    return this.interactivePixels[(y * this.canvas.width + x) * 4 + 3]! > 40;
   }
 
   /** Jumps within the current clip (e.g. to phase a loop or to resume a reversed clip). */
@@ -155,6 +221,13 @@ export class KoalaSprite {
       this.fallback.time += dt * this.fallback.rate;
       if (!clipInfo(this.fallback.clip).loop) this.fallback.time = Math.min(clipDuration(this.fallback.clip), Math.max(0, this.fallback.time));
     }
+    if (!this.fallback && this.outgoing) {
+      this.easeTime += dt;
+      if (this.easeTime >= easeSeconds) this.outgoing = undefined;
+    }
+    this.decorationTime += dt;
+    if (this.stage) this.stageSeconds += dt;
+    if (this.decorationTime >= easeSeconds) this.fadingDecoration = undefined;
   }
 
   invalidate() {
@@ -172,17 +245,63 @@ export class KoalaSprite {
       cur = this.fallback;
     } else this.fallback = undefined;
     const frame = frameAt(cur.clip, cur.time);
-    const key = `${cur.clip}|${frame}|${cur.facing}|${this.canvas.width}`;
+    const reduced = Boolean(this.stage || this.decoration || this.fadingDecoration || this.outgoing) && prefersReducedMotion();
+    const stageFrame = this.stage && !reduced ? Math.floor(this.stageSeconds * 60) : undefined;
+    const stage = stageFrame === undefined ? undefined : this.stage?.(stageFrame / 60);
+    this.displayedStage = stage;
+    const poseKey = `${cur.clip}|${frame}|${cur.facing}|${this.canvas.width}|${stage?.x ?? 0}|${stage?.y ?? 0}|${stage?.tilt ?? 0}|${stage?.stretch ?? 1}`;
+    const newPose = poseKey !== this.bodyPoseKey;
+    if (newPose) {
+      this.bodyPoseKey = poseKey;
+      this.interactivePixels = undefined;
+    }
+    const outgoing = !reduced && cur === this.current && this.outgoing;
+    const effectFrame = (this.decoration || this.fadingDecoration) && !reduced ? Math.floor(this.decorationTime * 30) : 0;
+    const key = `${poseKey}|${reduced}|${effectFrame}|${stageFrame ?? ""}|${outgoing ? this.easeTime : ""}`;
     if (key === this.drawn) return;
     this.drawn = key;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.imageSmoothingEnabled = false;
-    this.blit(ctx, image, cur, frame);
+    if (outgoing && !stage) {
+      const old = sheet(outgoing.clip);
+      if (old) {
+        const t = Math.min(1, this.easeTime / easeSeconds);
+        const progress = t * t * (3 - 2 * t);
+        ctx.globalAlpha = 1 - progress;
+        this.blit(ctx, old, outgoing, frameAt(outgoing.clip, outgoing.time));
+        // Weighted premultiplied pixels keep the opacity of matching body pixels stable.
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = progress;
+      }
+    }
+    if (stage?.back) this.paintStage(ctx, stage.back);
+    this.blit(ctx, image, cur, frame, stage);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    if (stage?.front) this.paintStage(ctx, stage.front);
+    if (this.decoration || this.fadingDecoration) {
+      ctx.setTransform(1, 0, 0, 1, -this.crop[0], -this.crop[1]);
+      if (this.fadingDecoration && !reduced) {
+        ctx.globalAlpha = Math.max(0, 1 - this.decorationTime / easeSeconds);
+        this.fadingDecoration.paint(ctx, this.fadingDecoration.time, false);
+      }
+      ctx.globalAlpha = 1;
+      this.decoration?.(ctx, effectFrame / 30, reduced);
+      ctx.globalAlpha = 1;
+    }
+    if (newPose) this.onBodyFrame?.();
   }
 
-  private blit(ctx: CanvasRenderingContext2D, image: ImageBitmap, layer: Layer, frame: number) {
+  private paintStage(ctx: CanvasRenderingContext2D, paint: (ctx: CanvasRenderingContext2D) => void) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, -this.crop[0], -this.crop[1]);
+    paint(ctx);
+    ctx.restore();
+  }
+
+  private blit(ctx: CanvasRenderingContext2D, image: ImageBitmap, layer: Layer, frame: number, stage?: SpriteStage) {
     const [cx, cy, cw] = this.crop;
     const info = clipInfo(layer.clip);
     const [bx, by, bw, bh] = info.box;
@@ -190,10 +309,16 @@ export class KoalaSprite {
     const sy = Math.floor(frame / info.columns) * bh;
     // Mirror around the cell's centre line (the crop is symmetric).
     ctx.setTransform(layer.facing, 0, 0, 1, layer.facing < 0 ? cw : 0, 0);
+    if (stage) {
+      ctx.translate(cw / 2 + (stage.x ?? 0) * layer.facing, 232 - cy + (stage.y ?? 0));
+      ctx.rotate((stage.tilt ?? 0) * layer.facing);
+      ctx.scale(1, stage.stretch ?? 1);
+      ctx.translate(-cw / 2, cy - 232);
+    }
     ctx.drawImage(image, sx, sy, bw, bh, bx - cx, by - cy, bw, bh);
   }
 
-  /** Whole device pixels per sprite pixel (at least one): the art is never resampled. */
+  /** Whole device pixels per sprite pixel by default, with opt-in scaling for compact pets. */
   applyScale() {
     const dpr = window.devicePixelRatio || 1;
     const [, , cw, ch] = this.crop;
@@ -202,7 +327,8 @@ export class KoalaSprite {
       const box = this.host.getBoundingClientRect();
       if (!box.width || !box.height) return;
       const room = Math.min((box.width * dpr) / cw, (box.height * dpr) / ch);
-      res = Math.max(1, Math.min(Math.floor(room), Math.round((this.options.maxScale ?? 2) * dpr)));
+      res = this.options.fitDown ? Math.min(room, (this.options.maxScale ?? 2) * dpr)
+        : Math.max(1, Math.min(Math.floor(room), Math.round((this.options.maxScale ?? 2) * dpr)));
     } else res = Math.max(1, Math.round((this.options.scale ?? 1) * dpr));
     if (this.canvas.width !== cw || this.canvas.height !== ch) {
       this.canvas.width = cw;

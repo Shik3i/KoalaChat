@@ -21,6 +21,7 @@ export default defineConfig({
   plugins: [pdfResources()],
   build: {
     rollupOptions: {
+      input: { app: "index.html", pet: "pet.html" },
       output: {
         manualChunks(id) {
           if (id.includes("node_modules/matrix-js-sdk") || id.includes("node_modules\\matrix-js-sdk")) {

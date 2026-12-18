@@ -243,7 +243,6 @@ export function renderSettingsTemplate(): string {
             <input id="pref-bubble-radius" type="range" min="0" max="22" step="1" value="0">
           </label>
           <label class="setting-checkbox"><input id="pref-reduce-motion" type="checkbox"> <span data-i18n="settings.reduceMotion">${t("settings.reduceMotion")}</span></label>
-          <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox"> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
           <div class="accent-picker-row">
             <label class="setting-field"><span data-i18n="settings.bgColor">${t("settings.bgColor")}</span><input id="pref-custom-bg" type="color" value="#14151e"></label>
             <label class="setting-field"><span data-i18n="settings.ownBubbleColor">${t("settings.ownBubbleColor")}</span><input id="pref-custom-own-bubble" type="color" value="#2c284a"></label>
@@ -255,6 +254,27 @@ export function renderSettingsTemplate(): string {
           <textarea id="pref-custom-css-vars" rows="2" placeholder="--koala-custom: 1"></textarea>
         </label>
         </details>
+        <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
+        <div class="settings-card">
+          <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox"> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
+          <div id="desktop-pet-settings">
+            <label class="setting-checkbox"><input id="pref-desktop-pet" type="checkbox"> <span data-i18n="settings.desktopPet">${t("settings.desktopPet")}</span></label>
+            <label class="setting-field"><span data-i18n="settings.desktopPetSize">${t("settings.desktopPetSize")}</span>
+              <select id="pref-desktop-pet-size">
+                <option value="small" data-i18n="settings.desktopPetSmall">${t("settings.desktopPetSmall")}</option>
+                <option value="medium" data-i18n="settings.desktopPetMedium">${t("settings.desktopPetMedium")}</option>
+                <option value="large" data-i18n="settings.desktopPetLarge">${t("settings.desktopPetLarge")}</option>
+              </select>
+            </label>
+            <label class="setting-checkbox"><input id="pref-desktop-pet-on-top" type="checkbox"> <span data-i18n="settings.desktopPetAlwaysOnTop">${t("settings.desktopPetAlwaysOnTop")}</span></label>
+            <label class="setting-field"><span data-i18n="settings.desktopPetLevel">${t("settings.desktopPetLevel")}</span>
+              <select id="pref-desktop-pet-level">
+                <option value="floating" data-i18n="settings.desktopPetFloating">${t("settings.desktopPetFloating")}</option>
+                <option value="screen-saver" data-i18n="settings.desktopPetAboveFullscreen">${t("settings.desktopPetAboveFullscreen")}</option>
+              </select>
+            </label>
+          </div>
+        </div>
         <button id="appearance-reset" class="settings-reset" type="button" data-i18n="settings.resetDefault">${t("settings.resetDefault")}</button>
       </section>
       <section id="settings-behavior" class="settings-content" data-i18n-aria-label="settings.pages.behavior" aria-label="${t("settings.pages.behavior")}" hidden>
@@ -805,6 +825,12 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const bubbleRadius = $<HTMLInputElement>("#pref-bubble-radius");
   const reduceMotion = $<HTMLInputElement>("#pref-reduce-motion");
   const koalaPet = $<HTMLInputElement>("#pref-koala-pet");
+  const desktopPet = $<HTMLInputElement>("#pref-desktop-pet");
+  const desktopPetSize = $<HTMLSelectElement>("#pref-desktop-pet-size");
+  const desktopPetAlwaysOnTop = $<HTMLInputElement>("#pref-desktop-pet-on-top");
+  const desktopPetLevel = $<HTMLSelectElement>("#pref-desktop-pet-level");
+  $<HTMLElement>("#desktop-pet-settings").hidden = !platform.configureDesktopPet;
+  desktopPet.addEventListener("koala:desktop-pet", () => { prefDraft = { ...prefDraft, desktopPet: desktopPet.checked }; });
   const fontFamily = $<HTMLSelectElement>("#pref-font-family");
   const codeFont = $<HTMLSelectElement>("#pref-code-font");
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
@@ -1218,6 +1244,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     bubbleRadius.value = String(prefs.bubbleRadius);
     reduceMotion.checked = prefs.reduceMotion;
     koalaPet.checked = prefs.koalaPet;
+    desktopPet.checked = prefs.desktopPet;
+    desktopPetSize.value = prefs.desktopPetSize;
+    desktopPetAlwaysOnTop.checked = prefs.desktopPetAlwaysOnTop;
+    desktopPetLevel.value = prefs.desktopPetLevel;
+    desktopPetLevel.disabled = !prefs.desktopPetAlwaysOnTop;
     fontFamily.value = prefs.fontFamily;
     codeFont.value = prefs.codeFont;
     customCssVars.value = prefs.customCssVars;
@@ -1304,6 +1335,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       bubbleRadius: Number(bubbleRadius.value),
       reduceMotion: reduceMotion.checked,
       koalaPet: koalaPet.checked,
+      desktopPet: desktopPet.checked,
+      desktopPetSize: desktopPetSize.value as Preferences["desktopPetSize"],
+      desktopPetAlwaysOnTop: desktopPetAlwaysOnTop.checked,
+      desktopPetLevel: desktopPetLevel.value as Preferences["desktopPetLevel"],
       fontFamily: fontFamily.value,
       codeFont: codeFont.value,
       customCssVars: customCssVars.value,
@@ -1403,6 +1438,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
       readOnOpen, messageTtl,
       chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
+      desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
