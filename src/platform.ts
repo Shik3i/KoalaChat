@@ -105,6 +105,12 @@ export interface Platform {
   cancelSpooledTranscription?(): Promise<void>;
   /** Without `seq` the whole session leaves the spool. */
   dropTranscriptSpool?(session: string, seq?: number): Promise<void>;
+  /** F-46 M3: keeps the audio of a transcribed section (only when the owner switched audio retention on). */
+  keepTranscriptAudio?(session: string, seq: number, file: string): Promise<void>;
+  listTranscriptAudio?(files: string[]): Promise<Record<string, { sections: number; bytes: number; oldest: number }>>;
+  dropTranscriptAudio?(file: string): Promise<void>;
+  /** Deletes kept audio older than `days`; 0 deletes all of it. Resolves how many sections went. */
+  sweepTranscriptAudio?(days: number): Promise<number>;
   ocrStatus?(): Promise<{ installed: boolean; enabled: boolean; size: number; version: string }>;
   installOcr?(): Promise<void>;
   enableOcr?(enabled: boolean): Promise<void>;

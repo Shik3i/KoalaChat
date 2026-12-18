@@ -2,8 +2,9 @@
  * F-46: settings section "Transcripts": defaults, retention, template sections, storage folder and the list of
  * transcripts (open, keep, rename, summarise, trash) with the trash and its grace period.
  */
-import { durationMinutes, headSections, parseFrontMatter, parseTranscript, retentionPlan, retentionChoices, isOwnTranscript,
-  trashGraceDays, updateFrontMatter } from "./call-transcript-doc";
+import { audioRetentionChoices, durationMinutes, headSections, parseFrontMatter, parseTranscript, retentionPlan, retentionChoices,
+  isOwnTranscript, trashGraceDays, updateFrontMatter } from "./call-transcript-doc";
+import { renameSpeakers, shareText, speakersOf } from "./call-transcript-manage";
 import { formatDateTime, t, tDynamic } from "./i18n";
 import type { Platform, PublicLlmProfile } from "./platform";
 import type { Preferences } from "./preferences";
@@ -14,6 +15,8 @@ import { withTranscriptFile } from "./call-transcription";
 export function renderTranscriptSettings(): string {
   const retention = retentionChoices.map((days) =>
     `<option value="${days}" data-i18n="transcripts.retention${days}">${tDynamic(`transcripts.retention${days}`)}</option>`).join("");
+  const audio = audioRetentionChoices.map((days) =>
+    `<option value="${days}" data-i18n="transcripts.audio${days}">${tDynamic(`transcripts.audio${days}`)}</option>`).join("");
   const sections = headSections.map((section) =>
     `<label class="setting-checkbox"><input id="pref-transcript-section-${section}" type="checkbox"> <span data-i18n="transcripts.template.${section}">${tDynamic(`transcripts.template.${section}`)}</span></label>`).join("");
   return `
@@ -32,6 +35,9 @@ export function renderTranscriptSettings(): string {
               </select></label>
             <label class="setting-field"><span data-i18n="transcripts.retention">${t("transcripts.retention")}</span>
               <select id="pref-transcript-retention">${retention}</select></label>
+            <label class="setting-field"><span data-i18n="transcripts.audio">${t("transcripts.audio")}</span>
+              <select id="pref-transcript-audio">${audio}</select>
+              <span class="setting-hint" data-i18n="transcripts.audioHint">${t("transcripts.audioHint")}</span></label>
             <label class="setting-field"><span data-i18n="transcripts.summaryProfile">${t("transcripts.summaryProfile")}</span>
               <select id="pref-transcript-summary-profile"><option value="" data-i18n="transcripts.summaryNone">${t("transcripts.summaryNone")}</option></select></label>
             <p id="transcript-summary-mode" class="setting-hint" role="status"></p>
@@ -85,6 +91,10 @@ export type TranscriptListDeps = {
   failedSections?(): Map<string, number>;
   /** Tries failed and left-over sections again. */
   retryFailed?(): Promise<void>;
+  /** M3: posts the head of a transcript as a message in its call's chat; only after the owner saw the preview. */
+  share?(roomId: string, text: string): Promise<void>;
+  /** M3: the file changed (speakers, title) or left (trash, delete): the search follows. */
+  indexChanged?(file?: string): void;
 };
 
 /** Short description of where the summary is written, shown under the profile choice. */
@@ -177,6 +187,89 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
     });
   }
 
+  /** Inline editor for speaker names; renaming changes names only, never times or wording. */
+  async function editSpeakers(name: string, item: HTMLElement) {
+    const parsed = parseTranscript(await platform.readTranscript!(name));
+    if (!parsed) return;
+    const form = document.createElement("form");
+    form.className = "transcript-speakers";
+    const inputs = speakersOf(parsed).map((speaker) => {
+      const label = document.createElement("label");
+      label.className = "setting-field";
+      const span = document.createElement("span");
+      span.textContent = speaker;
+      const input = document.createElement("input");
+      input.maxLength = 80;
+      input.value = speaker;
+      input.dataset.speaker = speaker;
+      input.setAttribute("aria-label", t("transcripts.speakerRename", { name: speaker }));
+      label.append(span, input);
+      return { label, input };
+    });
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.textContent = t("transcripts.speakersSave");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = t("transcripts.cancel");
+    cancel.onclick = () => form.remove();
+    form.append(...inputs.map(({ label }) => label), save, cancel);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const names = Object.fromEntries(inputs.map(({ input }) => [input.dataset.speaker!, input.value]));
+      void action(save, async () => {
+        await withTranscriptFile(name, async () => {
+          const next = renameSpeakers(await platform.readTranscript!(name), names);
+          if (next) await platform.writeTranscript!(name, next, false);
+        });
+        deps.indexChanged?.(name);
+      });
+    };
+    item.querySelector(".transcript-speakers")?.remove();
+    item.append(form);
+    inputs[0]?.input.focus();
+  }
+
+  /** Shows exactly what would be posted; nothing is sent without the owner's click on "Post". */
+  async function share(name: string) {
+    const parsed = parseTranscript(await platform.readTranscript!(name));
+    const text = parsed && shareText(parsed);
+    if (!parsed || !text || !deps.share) throw new Error(t("transcripts.shareNoSummary"));
+    const dialog = document.createElement("dialog");
+    dialog.className = "confirm-dialog transcript-share";
+    const title = document.createElement("h2");
+    title.textContent = t("transcripts.shareTitle", { room: parsed.meta.room });
+    const hint = document.createElement("p");
+    hint.className = "setting-hint";
+    hint.textContent = t("transcripts.shareHint");
+    const preview = document.createElement("pre");
+    preview.id = "transcript-share-preview";
+    preview.textContent = text;
+    const actions = document.createElement("div");
+    actions.className = "settings-actions";
+    const post = document.createElement("button");
+    post.type = "button";
+    post.textContent = t("transcripts.sharePost");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = t("transcripts.cancel");
+    actions.append(cancel, post);
+    dialog.append(title, hint, preview, actions);
+    document.body.append(dialog);
+    const choice = await new Promise<boolean>((resolve) => {
+      post.onclick = () => resolve(true);
+      cancel.onclick = () => resolve(false);
+      dialog.oncancel = () => resolve(false);
+      dialog.showModal();
+    });
+    dialog.close();
+    dialog.remove();
+    if (choice) {
+      await deps.share(parsed.meta.roomId, text);
+      el("transcript-list-status").textContent = t("transcripts.shareDone", { room: parsed.meta.room });
+    }
+  }
+
   async function refresh() {
     const run = ++generation;
     fillProfiles();
@@ -204,6 +297,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       recording: file.front.status === "recording" || file.front.status === "incomplete" })), [],
       deps.preferences().transcriptRetentionDays, now);
     const failed = deps.failedSections?.() ?? new Map<string, number>();
+    const audio = await platform.listTranscriptAudio?.(files.map((file) => file.name)).catch(() => ({})) ?? {};
+    if (run !== generation) return;
+    deps.indexChanged?.();
     el("transcript-list-status").textContent = files.length ? "" : t("transcripts.listEmpty");
     el("transcript-list").replaceChildren(...files.map((file) => {
       const item = document.createElement("li");
@@ -222,6 +318,8 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       }
       if (typeof file.front.summary_by === "string") parts.push(t("transcripts.summarizedBy", { name: file.front.summary_by }));
       if (file.front.keep === true) parts.push(t("transcripts.keptLabel"));
+      const kept = (audio as Record<string, { sections: number }>)[file.name];
+      if (kept?.sections) parts.push(t("transcripts.audioKept", { count: kept.sections }));
       else if (plan.expiringSoon.includes(file.name)) parts.push(t("transcripts.expiresToday"));
       meta.textContent = parts.join(" · ");
       info.append(title, meta);
@@ -238,6 +336,20 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       }
       if ((file.front.status === "incomplete" || failed.get(file.name)) && deps.retryFailed) {
         actions.append(button(t("transcripts.retryFailed"), () => deps.retryFailed!()));
+      }
+      if (deps.share && typeof file.front.summary_by === "string" && file.front.status !== "recording") {
+        actions.append(button(t("transcripts.share"), () => share(file.name), { reload: false }));
+      }
+      const speakers = button(t("transcripts.speakers"), () => editSpeakers(file.name, item), { reload: false });
+      // While a call still writes into the file, names wait until it is done.
+      speakers.disabled = file.front.status === "recording";
+      actions.append(speakers);
+      if (kept?.sections && platform.dropTranscriptAudio) {
+        actions.append(button(t("transcripts.audioDrop"), async () => {
+          if (await confirmAction(t("transcripts.audioDropConfirm"), { danger: true, confirmLabel: t("transcripts.audioDrop") })) {
+            await platform.dropTranscriptAudio!(file.name);
+          }
+        }, { danger: true }));
       }
       actions.append(
         button(t("transcripts.rename"), () => rename(file.name, title), { reload: false }),
@@ -296,6 +408,8 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
         button(t("transcripts.deleteNow"), async () => {
           if (await confirmAction(t("transcripts.deleteConfirm"), { danger: true, confirmLabel: t("transcripts.deleteNow") })) {
             await platform.purgeTranscript!(file.name);
+            // Kept audio goes with its transcript.
+            await platform.dropTranscriptAudio?.(file.name).catch(() => {});
           }
         }, { danger: true }),
       );

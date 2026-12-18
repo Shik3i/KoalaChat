@@ -387,6 +387,8 @@ export type RetentionFile = { name: string; start: number; keep: boolean; record
 export type TrashFile = { name: string; trashedAt: number };
 export const retentionChoices = [7, 30, 90, 365, 0] as const;
 export const trashGraceDays = 7;
+/** M3: how long section audio may be kept; 0 = not at all (default). More than 7 days needs an explicit confirmation. */
+export const audioRetentionChoices = [0, 7, 30, 90, 365] as const;
 
 /**
  * Which files go to the trash and which leave it for good. `days` 0 keeps everything.

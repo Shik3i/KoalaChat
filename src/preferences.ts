@@ -1,5 +1,5 @@
 import { rtcOverride } from "./rtc-override";
-import { defaultHeadSections, headSections, retentionChoices, type HeadSections } from "./call-transcript-doc";
+import { defaultHeadSections, headSections, retentionChoices, audioRetentionChoices, type HeadSections } from "./call-transcript-doc";
 import type { DesktopPetSettings, PetLevel, PetSize } from "../desktop/pet-contract.cjs";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
@@ -143,6 +143,8 @@ export type Preferences = {
   transcriptLanguage: "de" | "en" | "auto";
   /** Days before a transcript goes to the trash; 0 keeps them. */
   transcriptRetentionDays: number;
+  /** F-46 M3: days to keep the audio of transcribed sections; 0 (default) keeps none. Over 7 only by explicit choice. */
+  transcriptAudioDays: number;
   /** AI profile that writes the head; empty writes none. */
   transcriptSummaryProfile: string;
   /** Sections of the head, in the fixed order of the template. */
@@ -246,6 +248,7 @@ export const defaultPreferences: Preferences = {
   transcriptAuto: false,
   transcriptLanguage: "de",
   transcriptRetentionDays: 30,
+  transcriptAudioDays: 0,
   transcriptSummaryProfile: "",
   transcriptSections: { ...defaultHeadSections },
 };
@@ -433,6 +436,8 @@ export function parsePreferences(value: unknown): Preferences {
     transcriptLanguage: oneOf(input.transcriptLanguage, ["de", "en", "auto"], "de"),
     transcriptRetentionDays: typeof input.transcriptRetentionDays === "number" &&
       (retentionChoices as readonly number[]).includes(input.transcriptRetentionDays) ? input.transcriptRetentionDays : 30,
+    transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&
+      (audioRetentionChoices as readonly number[]).includes(input.transcriptAudioDays) ? input.transcriptAudioDays : 0,
     transcriptSummaryProfile: typeof input.transcriptSummaryProfile === "string" ? input.transcriptSummaryProfile.slice(0, 200) : "",
     transcriptSections: Object.fromEntries(headSections.map((section) => {
       const saved = (input.transcriptSections as Record<string, unknown> | undefined)?.[section];

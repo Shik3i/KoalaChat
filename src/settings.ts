@@ -1,5 +1,6 @@
 import { renderTranscriptSettings } from "./call-transcript-settings";
 import { headSections } from "./call-transcript-doc";
+import { confirmAction } from "./confirm-dialog";
 import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
@@ -818,6 +819,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const transcriptAuto = $<HTMLInputElement>("#pref-transcript-auto");
   const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
   const transcriptRetention = $<HTMLSelectElement>("#pref-transcript-retention");
+  const transcriptAudio = $<HTMLSelectElement>("#pref-transcript-audio");
   const transcriptProfile = $<HTMLSelectElement>("#pref-transcript-summary-profile");
   const transcriptSectionBoxes = headSections.map((section) => [section, $<HTMLInputElement>(`#pref-transcript-section-${section}`)] as const);
   const refreshCallDevicesButton = $<HTMLButtonElement>("#refresh-call-devices");
@@ -1241,6 +1243,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptLanguage.value = prefs.transcriptLanguage;
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
+    transcriptAudio.value = String(prefs.transcriptAudioDays);
+    transcriptAudio.dataset.confirmed = transcriptAudio.value;
     if (prefs.transcriptSummaryProfile && ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
       transcriptProfile.append(new Option(prefs.transcriptSummaryProfile, prefs.transcriptSummaryProfile));
     }
@@ -1340,6 +1344,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       transcriptAuto: transcriptAuto.checked,
       transcriptLanguage: transcriptLanguage.value,
       transcriptRetentionDays: Number(transcriptRetention.value),
+      transcriptAudioDays: Number(transcriptAudio.value),
       transcriptSummaryProfile: transcriptProfile.value,
       transcriptSections: Object.fromEntries(transcriptSectionBoxes.map(([section, box]) => [section, box.checked])),
       shortcuts: prefDraft.shortcuts,
@@ -1472,6 +1477,17 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => preview(draft, readPrefs());
   }
+  // F-46 M3: audio is kept longer than seven days only after an explicit confirmation.
+  transcriptAudio.onchange = async () => {
+    const days = Number(transcriptAudio.value);
+    if (days > 7 && days > Number(transcriptAudio.dataset.confirmed ?? 0) &&
+        !await confirmAction(t("transcripts.audioConfirm", { days }), { confirmLabel: t("transcripts.audioConfirmYes") })) {
+      transcriptAudio.value = transcriptAudio.dataset.confirmed ?? "0";
+      return;
+    }
+    transcriptAudio.dataset.confirmed = transcriptAudio.value;
+    preview(draft, readPrefs());
+  };
   for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-notification-profile]")) {
     button.onclick = () => {
       const profile = notificationProfiles[button.dataset.notificationProfile as keyof typeof notificationProfiles];

@@ -352,6 +352,41 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.locator("#confirm-dialog").getByRole("button", { name: "Diesem Profil zuordnen" }).click();
     await expect(page.locator("#transcript-list > li")).toHaveCount(1);
     await expect(page.locator("#transcript-unassigned-box")).toBeHidden();
+    // M3: a summarized transcript: correct a speaker name, then share the head in the call's chat after the preview.
+    const summarizedText = renderTranscript({ meta: { ...transcriptMeta, id: "2026-12-18-1800-caller", profile: transcriptProfile,
+      summaryBy: "qwen2.5-7b (lokal)", title: "Studio-Absprache", start: Date.now() - 1_800_000 },
+    entries: [{ at: Date.now() - 1_790_000, speaker: "SPEAKER_1", text: "Rohsatz bleibt privat" }],
+    headText: "> [!summary] Zusammenfassung\n> Termin für das Studio steht." });
+    await page.evaluate((text) =>
+      (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
+        .koalaPlatform.writeTranscript("2026-12-18-1800-caller.md", text, true), summarizedText);
+    await page.locator("#transcript-refresh").click();
+    const summarizedItem = page.locator("#transcript-list > li", { hasText: "Studio-Absprache" });
+    await summarizedItem.getByRole("button", { name: "Sprecher" }).click();
+    await summarizedItem.getByRole("textbox", { name: "Neuer Name für SPEAKER_1" }).fill("Caller");
+    await summarizedItem.getByRole("button", { name: "Namen speichern" }).click();
+    await expect.poll(async () => readFile(join(profile, "Anrufe", "2026-12-18-1800-caller.md"), "utf8")).toContain("**Caller:** Rohsatz bleibt privat");
+    const sendsBeforeShare = encryptedSends.length;
+    await page.locator("#transcript-list > li", { hasText: "Studio-Absprache" }).getByRole("button", { name: "In den Chat teilen" }).click();
+    const preview = page.locator("#transcript-share-preview");
+    await expect(preview).toContainText("Termin für das Studio steht.");
+    await expect(preview).not.toContainText("Rohsatz");
+    // Cancel sends nothing; "Post" sends exactly once.
+    await page.locator("dialog.transcript-share").getByRole("button", { name: "Abbrechen" }).click();
+    await expect(preview).toHaveCount(0);
+    expect(encryptedSends.length).toBe(sendsBeforeShare);
+    await page.locator("#transcript-list > li", { hasText: "Studio-Absprache" }).getByRole("button", { name: "In den Chat teilen" }).click();
+    await page.locator("dialog.transcript-share").getByRole("button", { name: "Posten" }).click();
+    await expect(page.locator("#transcript-list-status")).toContainText("gepostet");
+    await expect.poll(() => encryptedSends.length).toBe(sendsBeforeShare + 1);
+    expect(encryptedSends.at(-1)!.type).toBe("m.room.encrypted");
+    // Keeping audio longer than seven days needs a confirmation; cancelled, the choice stays off.
+    await page.locator("#pref-transcript-audio").selectOption("30");
+    await page.locator("#confirm-dialog").getByRole("button", { name: "Abbrechen" }).click();
+    await expect(page.locator("#pref-transcript-audio")).toHaveValue("0");
+    await page.locator("#pref-transcript-audio").selectOption("7");
+    await expect(page.locator("#confirm-dialog")).toBeHidden();
+    await page.locator("#pref-transcript-audio").selectOption("0");
     expect(await readFile(join(profile, "Anrufe", "Notiz.md"), "utf8")).toBe("# Eigene Notiz\n");
     await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();

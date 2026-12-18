@@ -31,6 +31,8 @@ export type SearchFilters = {
 export type SearchMatch = IndexedDoc & { snippet: string };
 
 const maxDocs = 4_000;
+/** F-46: search documents of call transcripts carry event ids `transcript:<file>#<part>`. */
+const transcriptPrefix = "transcript:";
 const maxBytes = 3 * 1024 * 1024;
 const encoder = new TextEncoder();
 
@@ -126,7 +128,8 @@ export class SearchIndex {
           if (bucket) {
             for (const key of Array.from(bucket)) {
               const doc = this.docs.get(key);
-              if (doc && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId)) {
+              // Call transcripts share the room id but are not timeline events; only their own indexer removes them.
+              if (doc && doc.timestamp >= windowFloor && !activeIds.has(doc.eventId) && !doc.eventId.startsWith(transcriptPrefix)) {
                 this.deleteDoc(key);
                 changed = true;
               }
@@ -181,6 +184,41 @@ export class SearchIndex {
       removed = true;
     }
     if (removed) { this.revision++; this.scheduleSave(); }
+  }
+
+  /** F-46: replaces all search documents of one call transcript of this profile. */
+  setTranscript(file: string, docs: IndexedDoc[]) {
+    this.removeTranscript(file, false);
+    for (const doc of docs) {
+      if (!doc.eventId.startsWith(`${transcriptPrefix}${file}#`)) continue;
+      this.setDoc(this.docKey(doc.roomId, doc.eventId, doc.accountId), doc);
+    }
+    this.enforceBudget();
+    this.revision++;
+    this.scheduleSave();
+  }
+
+  /** F-46: removes a transcript (trash, delete, gone from the folder). */
+  removeTranscript(file: string, save = true) {
+    const prefix = `${transcriptPrefix}${file}#`;
+    let removed = false;
+    for (const [key, doc] of Array.from(this.docs)) {
+      if (!doc.eventId.startsWith(prefix)) continue;
+      this.deleteDoc(key);
+      removed = true;
+    }
+    if (removed && save) { this.revision++; this.scheduleSave(); }
+  }
+
+  /** F-46: transcript files that have documents in this index. */
+  transcriptFiles(): string[] {
+    const files = new Set<string>();
+    for (const doc of this.docs.values()) {
+      if (!doc.eventId.startsWith(transcriptPrefix)) continue;
+      const hash = doc.eventId.lastIndexOf("#");
+      if (hash > transcriptPrefix.length) files.add(doc.eventId.slice(transcriptPrefix.length, hash));
+    }
+    return [...files];
   }
 
   query(rawTerm: string, filters: SearchFilters = {}, limit = 80): SearchMatch[] {
