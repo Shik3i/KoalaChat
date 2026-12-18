@@ -13,6 +13,7 @@ import { summarizeTranscript, type ChatMessage } from "./call-transcript-summary
 import { isLocalEndpoint } from "./llm";
 import { CallTranscriber, TranscriptSession, transcriptionSupported, withTranscriptFile, type CallAudioSources } from "./call-transcription";
 import { t } from "./i18n";
+import { LiveChipEngine, type LiveChip, type LiveChipOptions, type LiveLine } from "./call-live-chips";
 
 type Running = {
   callId: string;
@@ -37,6 +38,12 @@ export type CallTranscriptUiDeps = {
   /** A transcript file is complete; the summary may follow. */
   saved(file: string): void;
   changed(): void;
+  /** M4: local models for the live suggestions (none when only online profiles exist). Asked per call. */
+  chipModels?(): Pick<LiveChipOptions, "embed" | "decide">;
+  /** M4: what a chip does; called only from the owner's click. */
+  chipAction?(chip: LiveChip, call: { roomId: string; callId: string }, window: LiveLine[]): Promise<void>;
+  /** M4: the transcript runs (sign on the call koala) or a local model thinks (pet state). */
+  petState?(state: { transcribing: boolean; thinking: boolean }): void;
 };
 
 export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
@@ -58,6 +65,12 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   let profile = "";
   let whisperSupported = true;
   const sections = (): HeadSections => deps.preferences().transcriptSections;
+  /** M4: suggestions of the running call, newest first; they live only in this window. */
+  let chips: LiveChip[] = [];
+  let chipEngine: LiveChipEngine | undefined;
+  let chipWindow: LiveLine[] = [];
+  let chipAbort: AbortController | undefined;
+  let thinking = 0;
   const changed = () => { deps.changed(); render(); };
   const keepAudio = () => deps.preferences().transcriptAudioDays > 0;
 
@@ -144,6 +157,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error));
       running = { callId: call.callId, roomId: call.roomId, session, transcriber, owner };
       starting = undefined;
+      listen(session, call);
       await transcriber.sync(sources(stillIn(call.callId, owner)!, owner));
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -161,6 +175,80 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     }
   }
 
+  /** M4: feeds new lines of the running call into the cascade; chips appear, nothing else happens. */
+  function listen(session: TranscriptSession, call: ActiveCallState) {
+    if (!deps.preferences().transcriptChips) return;
+    if (!chipEngine || chipEngine !== engineFor.get(call.callId)) {
+      chipAbort?.abort();
+      chipAbort = new AbortController();
+      const models = deps.chipModels?.() ?? {};
+      const signal = chipAbort.signal;
+      chipEngine = new LiveChipEngine({
+        embed: models.embed,
+        decide: models.decide && (async (kind, window) => {
+          thinking++;
+          pet();
+          try { return await models.decide!(kind, window, signal); }
+          finally { thinking--; pet(); }
+        }),
+      });
+      engineFor.set(call.callId, chipEngine);
+      chips = [];
+      chipWindow = [];
+    }
+    const engine = chipEngine;
+    session.onLines = (lines) => {
+      if (running?.session !== session) return;
+      const live = lines.map((line) => ({ ...line, own: line.speaker === t("transcripts.me") }));
+      chipWindow = [...chipWindow, ...live].filter((line) => line.at >= live[live.length - 1].at - 120_000);
+      void engine.push(live, chipAbort?.signal).then((found) => {
+        if (!found.length || running?.session !== session) return;
+        chips = [...found, ...chips].slice(0, 6);
+        renderChips();
+      }, () => {});
+    };
+  }
+  const engineFor = new Map<string, LiveChipEngine>();
+
+  function pet() {
+    deps.petState?.({ transcribing: Boolean(running && !running.transcriber.paused), thinking: thinking > 0 });
+  }
+
+  function renderChips() {
+    const box = el("call-live-chips");
+    if (!box) return;
+    const call = lastCall;
+    const visible = running && call && running.callId === call.callId ? chips : [];
+    box.hidden = !visible.length;
+    box.replaceChildren(...visible.map((chip) => {
+      const item = document.createElement("span");
+      item.className = "call-live-chip";
+      item.dataset.kind = chip.kind;
+      item.dataset.confidence = chip.confidence;
+      const act = document.createElement("button");
+      act.type = "button";
+      const label = t(`chips.${chip.kind}`) + (chip.when ? ` · ${chip.when.label}` : "");
+      act.textContent = chip.confidence === "maybe" ? t("chips.maybe", { label }) : label;
+      // The words that led to it are shown as text, never run.
+      act.title = `${chip.speaker}: ${chip.excerpt}`;
+      act.onclick = () => {
+        if (!running || !deps.chipAction) return;
+        act.disabled = true;
+        void deps.chipAction(chip, { roomId: running.roomId, callId: running.callId }, chipWindow)
+          .then(() => { chips = chips.filter((item) => item.id !== chip.id); }, (error) => deps.status(String(error instanceof Error ? error.message : error), "error"))
+          .finally(renderChips);
+      };
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.className = "call-live-chip-dismiss";
+      dismiss.textContent = "×";
+      dismiss.setAttribute("aria-label", t("chips.dismiss"));
+      dismiss.onclick = () => { chips = chips.filter((item) => item.id !== chip.id); renderChips(); };
+      item.append(act, dismiss);
+      return item;
+    }));
+  }
+
   /** The spool could not keep a section: stop listening at once, say so, and offer to try again. */
   function fail(session: TranscriptSession, error: string) {
     if (running?.session !== session) return;
@@ -175,6 +263,8 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     const current = running;
     if (!current) return;
     running = undefined;
+    current.session.onLines = undefined;
+    chips = [];
     render();
     try {
       if (options.now) current.transcriber.stopNow();
@@ -249,6 +339,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     const fileOfCall = call ? callFiles.get(call.callId) : undefined;
     el("call-transcript-language-row").hidden = own || opening || Boolean(fileOfCall);
     el<HTMLSelectElement>("call-transcript-language").disabled = own || opening || Boolean(fileOfCall);
+    const sign = el("call-koala-sign");
+    if (sign) sign.hidden = !own;
+    renderChips();
+    pet();
     const chosen = deps.summaryProfile?.();
     el("call-transcript-hint").textContent = supported() && folder ? [t("transcripts.hintLocal", { folder }),
       chosen ? t(isLocalEndpoint(chosen.baseUrl) ? "transcripts.hintSummaryLocal" : "transcripts.hintOnline", { name: chosen.name }) : "",
@@ -311,6 +405,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         // That call is over: a later call, even in the same room and minute, gets a file of its own.
         callFiles.delete(previous.callId);
         failures.delete(previous.callId);
+        engineFor.delete(previous.callId);
+        chipAbort?.abort();
+        chipEngine = undefined;
+        chips = [];
       }
       if (starting && (!call || !owner || call.callId !== starting.callId || call.phase === "ended" || starting.owner !== owner)) {
         starting = undefined;
@@ -333,6 +431,11 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     /** Lock, logout or profile switch: stop hearing at once; leftovers wait in the spool for the next start. */
     shutdown() {
       generation++;
+      chipAbort?.abort();
+      chipEngine = undefined;
+      engineFor.clear();
+      chips = [];
+      chipWindow = [];
       starting = undefined;
       try { void stop({ announce: false, now: true }); } catch { /* never block the lock screen */ }
       for (const session of finishing.values()) session.close();

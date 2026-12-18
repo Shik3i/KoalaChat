@@ -145,6 +145,8 @@ export type Preferences = {
   transcriptRetentionDays: number;
   /** F-46 M3: days to keep the audio of transcribed sections; 0 (default) keeps none. Over 7 only by explicit choice. */
   transcriptAudioDays: number;
+  /** F-46 M4: live suggestions (chips) while a transcript runs; they never act without a click. */
+  transcriptChips: boolean;
   /** AI profile that writes the head; empty writes none. */
   transcriptSummaryProfile: string;
   /** Sections of the head, in the fixed order of the template. */
@@ -249,6 +251,7 @@ export const defaultPreferences: Preferences = {
   transcriptLanguage: "de",
   transcriptRetentionDays: 30,
   transcriptAudioDays: 0,
+  transcriptChips: true,
   transcriptSummaryProfile: "",
   transcriptSections: { ...defaultHeadSections },
 };
@@ -438,6 +441,7 @@ export function parsePreferences(value: unknown): Preferences {
       (retentionChoices as readonly number[]).includes(input.transcriptRetentionDays) ? input.transcriptRetentionDays : 30,
     transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&
       (audioRetentionChoices as readonly number[]).includes(input.transcriptAudioDays) ? input.transcriptAudioDays : 0,
+    transcriptChips: input.transcriptChips !== false,
     transcriptSummaryProfile: typeof input.transcriptSummaryProfile === "string" ? input.transcriptSummaryProfile.slice(0, 200) : "",
     transcriptSections: Object.fromEntries(headSections.map((section) => {
       const saved = (input.transcriptSections as Record<string, unknown> | undefined)?.[section];
