@@ -2300,6 +2300,11 @@
     "trashLeft": "deleted in {days} days",
     "restore": "Restore",
     "deleteNow": "Delete for good",
-    "deleteConfirm": "Delete this transcript for good? This cannot be undone."
+    "deleteConfirm": "Delete this transcript for good? This cannot be undone.",
+    "summaryFailed": "The file is not a KoalaChat transcript.",
+    "summaryDone": "Head written: {file}",
+    "summaryError": "Summary failed: {error}",
+    "hintOnline": "Summary afterwards online via {name}: the transcript leaves the device for it.",
+    "hintSummaryLocal": "Summary afterwards locally via {name}."
   }
 }

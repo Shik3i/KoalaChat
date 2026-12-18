@@ -32,7 +32,7 @@ import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
-import { createCallTranscriptUi, type CallTranscriptUi } from "./call-transcript-ui";
+import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
 import { bindTranscriptList } from "./call-transcript-settings";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
@@ -182,6 +182,7 @@ let threadReplyTo: Message | undefined;
 let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
 let llmUi: LlmController;
 let callTranscripts: CallTranscriptUi | undefined;
+let transcriptSummarizer: ReturnType<typeof createTranscriptSummarizer> | undefined;
 let commandPalette: { open: () => void };
 let appLocked = false;
 let privateProfileEnabled = false;
@@ -1245,6 +1246,17 @@ async function open(session: Session) {
     await searchIndex.flush();
   });
   callTranscripts?.shutdown();
+  transcriptSummarizer?.abortAll();
+  const summaryProfile = () => llmUi.profiles().find((profile) =>
+    profile.id === (state.preferences ?? defaultPreferences).transcriptSummaryProfile && profile.model);
+  const summarizer = transcriptSummarizer = createTranscriptSummarizer({
+    platform,
+    preferences: () => state.preferences ?? defaultPreferences,
+    profiles: () => llmUi.profiles(),
+    complete: (profileId, messages, overrides, signal) => llmUi.complete(profileId, messages, overrides, signal),
+    status,
+    changed: () => void transcriptList.refresh().catch(() => {}),
+  });
   const transcriptUi = callTranscripts = createCallTranscriptUi({
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
@@ -1253,7 +1265,12 @@ async function open(session: Session) {
     memberName: (roomId, userId) => callMemberName(userId,
       roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
     status,
-    saved: () => void transcriptList.refresh().catch(() => {}),
+    summaryProfile,
+    saved: (file) => {
+      void transcriptList.refresh().catch(() => {});
+      // Not blocking: the raw text is already saved; the head follows when a profile is chosen.
+      if (summaryProfile()) void summarizer.summarize(file);
+    },
     changed: () => {},
   });
   transcriptUi.bind(sessionSignal);
@@ -1261,7 +1278,8 @@ async function open(session: Session) {
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
     profiles: () => llmUi.profiles(),
-    summarizing: () => false,
+    summarize: (file) => summarizer.summarize(file),
+    summarizing: (file) => summarizer.summarizing(file),
     folderChanged: (folder) => transcriptUi.folderChanged(folder),
     sweep: () => transcriptUi.sweep(),
   }, sessionSignal);
@@ -6432,6 +6450,7 @@ function clearTranscription() {
 async function forgetSession() {
   endSessionScope();
   callTranscripts?.shutdown();
+  transcriptSummarizer?.abortAll();
   clearTranscription();
   resetVoiceRecorder();
   stopAllVoicePlayback();

@@ -2300,6 +2300,11 @@
     "trashLeft": "wird in {days} Tagen gelöscht",
     "restore": "Wiederherstellen",
     "deleteNow": "Endgültig löschen",
-    "deleteConfirm": "Diese Mitschrift endgültig löschen? Das lässt sich nicht rückgängig machen."
+    "deleteConfirm": "Diese Mitschrift endgültig löschen? Das lässt sich nicht rückgängig machen.",
+    "summaryFailed": "Die Datei ist keine KoalaChat-Mitschrift.",
+    "summaryDone": "Kopf geschrieben: {file}",
+    "summaryError": "Zusammenfassung fehlgeschlagen: {error}",
+    "hintOnline": "Zusammenfassung danach online über {name}: das Transkript verlässt dafür das Gerät.",
+    "hintSummaryLocal": "Zusammenfassung danach lokal über {name}."
   }
 }

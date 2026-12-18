@@ -4,9 +4,11 @@
  */
 import type { ActiveCallState } from "./connector";
 import type { MatrixConnector } from "./matrix";
-import type { Platform } from "./platform";
+import type { Platform, PublicLlmProfile } from "./platform";
 import type { Preferences } from "./preferences";
-import { parseFrontMatter, isOwnTranscript, retentionPlan, type HeadSections } from "./call-transcript-doc";
+import { parseFrontMatter, isOwnTranscript, parseTranscript, renderTranscript, retentionPlan, type HeadSections } from "./call-transcript-doc";
+import { summarizeTranscript, type ChatMessage } from "./call-transcript-summary";
+import { isLocalEndpoint } from "./llm";
 import { CallTranscriber, TranscriptSession, transcriptionSupported, type CallAudioSources } from "./call-transcription";
 import { t } from "./i18n";
 
@@ -25,6 +27,8 @@ export type CallTranscriptUiDeps = {
   roomName(roomId: string): string;
   memberName(roomId: string, userId: string): string;
   status(message: string, kind?: "error"): void;
+  /** Profile chosen for the head, to say in the panel whether the text leaves the device afterwards. */
+  summaryProfile?(): PublicLlmProfile | undefined;
   /** A transcript file is complete; the summary may follow. */
   saved(file: string): void;
   changed(): void;
@@ -162,7 +166,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     el("call-transcript-mark").hidden = !own || Boolean(running?.transcriber.paused);
     el("call-transcript-language-row").hidden = own;
     el<HTMLSelectElement>("call-transcript-language").disabled = own;
-    el("call-transcript-hint").textContent = supported() && folder ? t("transcripts.hintLocal", { folder }) : "";
+    const profile = deps.summaryProfile?.();
+    el("call-transcript-hint").textContent = supported() && folder ? [t("transcripts.hintLocal", { folder }),
+      profile ? t(isLocalEndpoint(profile.baseUrl) ? "transcripts.hintSummaryLocal" : "transcripts.hintOnline", { name: profile.name }) : "",
+    ].filter(Boolean).join(" ") : "";
   }
 
   function bind(signal: AbortSignal) {
@@ -261,3 +268,56 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
 }
 
 export type CallTranscriptUi = ReturnType<typeof createCallTranscriptUi>;
+
+/**
+ * F-46 M2: writes or rewrites the head of one transcript with the chosen AI profile. Not blocking: the raw text is
+ * already in the file, and the head can be written again later, also with another profile (it replaces the old head).
+ */
+export function createTranscriptSummarizer(deps: {
+  platform: Platform;
+  preferences(): Preferences;
+  profiles(): PublicLlmProfile[];
+  complete(profileId: string, messages: ChatMessage[], overrides: { maxTokens: number; temperature: number }, signal?: AbortSignal): Promise<string>;
+  status(message: string, kind?: "error"): void;
+  changed(): void;
+}) {
+  const running = new Map<string, AbortController>();
+  return {
+    summarizing: (file: string) => running.has(file),
+    abortAll() {
+      for (const controller of running.values()) controller.abort();
+      running.clear();
+    },
+    async summarize(file: string) {
+      const { platform } = deps;
+      const profile = deps.profiles().find((item) => item.id === deps.preferences().transcriptSummaryProfile);
+      if (!profile?.model || !platform.readTranscript || !platform.writeTranscript || running.has(file)) return;
+      const controller = new AbortController();
+      running.set(file, controller);
+      deps.changed();
+      try {
+        const parsed = parseTranscript(await platform.readTranscript(file));
+        if (!parsed) throw new Error(t("transcripts.summaryFailed"));
+        const head = await summarizeTranscript(parsed.entries, parsed.meta.language,
+          (messages, options) => deps.complete(profile.id, messages, options, controller.signal), controller.signal);
+        // The file may have grown or been renamed meanwhile: merge into what is there now.
+        const current = parseTranscript(await platform.readTranscript(file));
+        if (!current) throw new Error(t("transcripts.summaryFailed"));
+        const meta = {
+          ...current.meta,
+          title: current.meta.title || head.title || undefined,
+          summaryBy: `${profile.model} (${t(isLocalEndpoint(profile.baseUrl) ? "transcripts.local" : "transcripts.online")})`,
+        };
+        await platform.writeTranscript(file, renderTranscript({ meta, entries: current.entries, head }, deps.preferences().transcriptSections), false);
+        deps.status(t("transcripts.summaryDone", { file }));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          deps.status(t("transcripts.summaryError", { error: error instanceof Error ? error.message : String(error) }), "error");
+        }
+      } finally {
+        running.delete(file);
+        deps.changed();
+      }
+    },
+  };
+}
