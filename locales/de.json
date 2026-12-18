@@ -2202,5 +2202,26 @@
     "queue": "Danach noch {count} offen",
     "failed": "Die Antwort konnte nicht gesendet werden. Bitte erneut versuchen.",
     "plaintextLocked": "Dieser Raum ist unverschlüsselt und im Lesemodus. Antworte im Chat, nachdem du Klartext freigegeben hast."
+  },
+  "transcripts": {
+    "headingDefault": "Anruf: {room}",
+    "minutes": "{minutes} min",
+    "none": "–",
+    "sectionSummary": "Zusammenfassung",
+    "sectionTopics": "Themen",
+    "sectionDecisions": "Entscheidungen",
+    "sectionTodos": "Aufgaben",
+    "todoTask": "Aufgabe",
+    "todoWho": "Wer",
+    "todoDue": "Bis",
+    "sectionQuestions": "Offene Fragen",
+    "sectionQuotes": "Kernzitate",
+    "sectionCleaned": "Bereinigter Text",
+    "sectionRaw": "Transkript (Rohtext, ungekürzt)",
+    "markerLine": "Markierung: hier wichtig",
+    "noSpeechYet": "Noch kein Text erkannt.",
+    "storagePlaintext": "Klartext auf diesem Gerät",
+    "noSummaryTitle": "Noch keine Zusammenfassung",
+    "noSummaryText": "In KoalaChat unter Einstellungen → Mitschriften „Zusammenfassen“ wählen. Der Rohtext unten bleibt unverändert."
   }
 }

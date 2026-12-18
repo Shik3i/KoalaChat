@@ -2202,5 +2202,26 @@
     "queue": "{count} more waiting",
     "failed": "The answer could not be sent. Please try again.",
     "plaintextLocked": "This room is unencrypted and read-only. Answer in the chat after allowing plaintext."
+  },
+  "transcripts": {
+    "headingDefault": "Call: {room}",
+    "minutes": "{minutes} min",
+    "none": "–",
+    "sectionSummary": "Summary",
+    "sectionTopics": "Topics",
+    "sectionDecisions": "Decisions",
+    "sectionTodos": "Tasks",
+    "todoTask": "Task",
+    "todoWho": "Who",
+    "todoDue": "Due",
+    "sectionQuestions": "Open questions",
+    "sectionQuotes": "Key quotes",
+    "sectionCleaned": "Cleaned text",
+    "sectionRaw": "Transcript (raw, unabridged)",
+    "markerLine": "Marker: important",
+    "noSpeechYet": "No speech recognised yet.",
+    "storagePlaintext": "Plain text on this device",
+    "noSummaryTitle": "No summary yet",
+    "noSummaryText": "Choose “Summarise” in KoalaChat under Settings → Transcripts. The raw text below stays unchanged."
   }
 }
