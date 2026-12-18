@@ -1,4 +1,5 @@
 import { rtcOverride } from "./rtc-override";
+import { defaultHeadSections, headSections, retentionChoices, type HeadSections } from "./call-transcript-doc";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
 import { paletteIds, type PaletteId } from "./designs";
@@ -131,6 +132,16 @@ export type Preferences = {
   extensions: Record<string, boolean>;
   /** Message notifications per account; a missing account follows `desktopNotifications`. */
   accountNotifications: Record<string, NotificationMode>;
+  /** F-46: start the transcript by itself once a call is connected. */
+  transcriptAuto: boolean;
+  /** Language Whisper is told for the whole call; `auto` jumps between languages on short sections. */
+  transcriptLanguage: "de" | "en" | "auto";
+  /** Days before a transcript goes to the trash; 0 keeps them. */
+  transcriptRetentionDays: number;
+  /** AI profile that writes the head; empty writes none. */
+  transcriptSummaryProfile: string;
+  /** Sections of the head, in the fixed order of the template. */
+  transcriptSections: HeadSections;
 };
 
 export const defaultPreferences: Preferences = {
@@ -223,6 +234,11 @@ export const defaultPreferences: Preferences = {
   slashSnippets: [],
   extensions: {},
   accountNotifications: {},
+  transcriptAuto: false,
+  transcriptLanguage: "de",
+  transcriptRetentionDays: 30,
+  transcriptSummaryProfile: "",
+  transcriptSections: { ...defaultHeadSections },
 };
 
 export const sidebarMinPx = 230;
@@ -400,6 +416,15 @@ export function parsePreferences(value: unknown): Preferences {
     slashSnippets: parseSlashSnippets(input.slashSnippets),
     extensions: parseExtensionSwitches(input.extensions),
     accountNotifications: parseAccountNotifications(input.accountNotifications),
+    transcriptAuto: input.transcriptAuto === true,
+    transcriptLanguage: oneOf(input.transcriptLanguage, ["de", "en", "auto"], "de"),
+    transcriptRetentionDays: typeof input.transcriptRetentionDays === "number" &&
+      (retentionChoices as readonly number[]).includes(input.transcriptRetentionDays) ? input.transcriptRetentionDays : 30,
+    transcriptSummaryProfile: typeof input.transcriptSummaryProfile === "string" ? input.transcriptSummaryProfile.slice(0, 200) : "",
+    transcriptSections: Object.fromEntries(headSections.map((section) => {
+      const saved = (input.transcriptSections as Record<string, unknown> | undefined)?.[section];
+      return [section, typeof saved === "boolean" ? saved : defaultHeadSections[section]];
+    })) as HeadSections,
   };
 }
 

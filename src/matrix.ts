@@ -2138,6 +2138,9 @@ export class MatrixConnector implements ChatProvider {
 
   callServer() { return this.calls.callServer(); }
   activeCall(): ActiveCallState | undefined { return this.calls.activeCall(); }
+  announceCallTranscription(roomId: string, callId: string, active: boolean, body: string): Promise<void> {
+    return this.calls.announceTranscription(roomId, callId, active, body);
+  }
   startCall(roomId: string, kind: "audio" | "video"): Promise<void> { return this.calls.startCall(roomId, kind); }
   acceptCall(): Promise<void> { return this.calls.acceptCall(); }
   rejectCall(): Promise<void> { return this.calls.rejectCall(); }

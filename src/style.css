@@ -1310,6 +1310,26 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   font-size: .82rem;
 }
 .call-device-popover label > span { color: var(--muted); }
+/* F-46: call transcript. The badge is the visible sign for everyone in the call, own or announced by a peer. */
+.call-transcript-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .05rem .45rem;
+  border-radius: 999px;
+  background: light-dark(#fde8e6, #4a1f1c);
+  color: light-dark(#a3261c, #ffb4ab);
+  font-size: .72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.call-transcript-badge::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.call-transcript-badge[data-paused="true"]::before { opacity: .4; }
+.call-transcript-menu[data-active="true"] > summary { color: light-dark(#a3261c, #ffb4ab); }
+.call-transcript-popover { display: grid; gap: var(--space-2); }
+.call-transcript-popover label { display: grid; gap: .2rem; }
+.call-transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.call-transcript-popover p:empty { display: none; }
 #call-camera-preview { display: block; max-width: 100%; max-height: 11rem; border-radius: var(--radius-md); }
 #call-microphone-level { width: 100%; }
 article.selected { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
@@ -3290,3 +3310,13 @@ article.keyword-match {
   border-start-end-radius: 0;
 }
 :root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) .message-meta :is(strong, .bot-badge, .bot-run) { display: none; }
+
+/* F-46: transcript list in the settings. */
+.transcript-list { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.transcript-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.transcript-list > li > div:first-child { display: grid; gap: .1rem; min-width: 0; }
+.transcript-list > li strong input { width: min(22rem, 100%); }
+.transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-1, .25rem); }
+.transcript-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.transcript-trash { margin-top: var(--space-3); }

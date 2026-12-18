@@ -219,6 +219,8 @@ export type ActiveCallState = {
   group?: boolean;
   /** MatrixRTC call: the camera can be switched on in an audio call. */
   rtc?: boolean;
+  /** F-46: other participants who announced that they transcribe this call. */
+  transcribedBy?: string[];
   error?: string;
 };
 
@@ -307,6 +309,8 @@ export interface Connector {
   toggleScreenShare?(): Promise<boolean>;
   listAudioInputs?(): Promise<AudioDeviceInfo[]>;
   selectAudioInput?(deviceId: string): Promise<void>;
+  /** F-46: posts the notice that this device starts or stops transcribing the running call. */
+  announceCallTranscription?(roomId: string, callId: string, active: boolean, body: string): Promise<void>;
   callStreams?(): {
     local?: MediaStream;
     localScreen?: MediaStream;

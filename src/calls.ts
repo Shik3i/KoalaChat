@@ -8,6 +8,8 @@ import { webRtcReady } from "./webrtc-warmup";
 
 const callTtlMs = 60_000;
 const screenEventType = "im.koalachat.call.screen";
+/** F-46: field of an `m.notice` that tells KoalaChat peers a participant transcribes the call; other clients show the notice. */
+export const transcriptionField = "im.koalachat.call.transcription";
 
 type CandidateInit = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 
@@ -36,6 +38,8 @@ export class MatrixCallManager {
   private readonly endedIncoming = new Map<string, number>();
   private readonly earlyCandidates = new Map<string, CandidateInit[]>();
   private readonly handledEvents = new Set<string>();
+  /** Latest transcription notice per room and sender. */
+  private readonly transcribers = new Map<string, Map<string, { active: boolean; ts: number; callId: string }>>();
   private readonly startedAt = Date.now();
   private readonly group: GroupCallManager;
   private readonly rtc: RtcCallManager;
@@ -53,8 +57,37 @@ export class MatrixCallManager {
   }
 
   activeCall(): ActiveCallState | undefined {
-    return this.rtc.activeCall() ?? this.group.activeCall() ??
+    const call = this.rtc.activeCall() ?? this.group.activeCall() ??
       (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
+    if (!call || call.phase === "ended") return call;
+    const notices = this.transcribers.get(call.roomId);
+    const transcribedBy = notices ? [...notices].filter(([sender, notice]) => notice.active &&
+      notice.ts > Date.now() - 12 * 3600_000 &&
+      (notice.callId === call.callId || call.participants.includes(sender))).map(([sender]) => sender) : [];
+    return transcribedBy.length ? { ...call, transcribedBy } : call;
+  }
+
+  /** F-46: tells the room that this device transcribes the running call (or stopped doing so). */
+  async announceTranscription(roomId: string, callId: string, active: boolean, body: string): Promise<void> {
+    await this.sendCallEvent(roomId, EventType.RoomMessage, {
+      msgtype: "m.notice", body,
+      [transcriptionField]: { version: 1, call_id: callId, active },
+    });
+  }
+
+  private noteTranscription(event: MatrixEvent, roomId: string) {
+    const content = event.getContent() as Record<string, unknown> | undefined;
+    const marker = content?.[transcriptionField] as { call_id?: unknown; active?: unknown } | undefined;
+    if (!marker || typeof marker !== "object" || typeof marker.call_id !== "string" || !marker.call_id) return;
+    const sender = event.getSender();
+    if (!sender || sender === this.account || !event.isEncrypted() || event.isDecryptionFailure()) return;
+    const room = this.transcribers.get(roomId) ?? new Map();
+    const previous = room.get(sender);
+    if (previous && previous.ts > event.getTs()) return;
+    room.set(sender, { active: marker.active === true, ts: event.getTs(), callId: marker.call_id.slice(0, 255) });
+    this.transcribers.set(roomId, room);
+    if (this.transcribers.size > 64) this.transcribers.delete(this.transcribers.keys().next().value!);
+    this.onUpdate();
   }
 
   streams(): {
@@ -535,6 +568,10 @@ export class MatrixCallManager {
     const resolvedRoom = room ?? (roomId ? this.client.getRoom(roomId) : undefined);
     if (resolvedRoom) this.group.handle(event, resolvedRoom, Boolean(this.state && this.state.phase !== "ended"));
     if (resolvedRoom) this.rtc.handle(event, resolvedRoom, Boolean((this.state && this.state.phase !== "ended") || this.group.activeCall()));
+    if (type === EventType.RoomMessage && roomId && resolvedRoom?.currentState.getStateEvents(EventType.RoomEncryption, "")) {
+      this.noteTranscription(event, roomId);
+      return;
+    }
     if (!evId || (!type.startsWith("m.call.") && type !== screenEventType)) return;
     if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     if (!roomId) return;
