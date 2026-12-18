@@ -111,3 +111,15 @@ test("A session left in the spool is finished on the next start", async () => {
   expect(platform.audio.size).toBe(0);
   expect(await TranscriptSession.resume(platform, id, "not json")).toBeUndefined();
 });
+
+test("A section flushed at hang-up is still written although finish comes first", async () => {
+  const platform = fakePlatform();
+  const session = await TranscriptSession.start(platform, { room: "Justus", roomId: "!r:x", language: "de", participants: [], start });
+  const slowPut = platform.spoolTranscriptAudio;
+  platform.spoolTranscriptAudio = async (...args) => { await new Promise((resolve) => setTimeout(resolve, 30)); return slowPut(...args); };
+  const adding = session.addSection("Justus", start + 1_000, wav);
+  session.finish(start + 2_000);
+  await adding;
+  await session.done;
+  expect(parseTranscript(platform.files.get(session.file)!)!.entries.map((entry) => "speaker" in entry && entry.speaker)).toEqual(["Justus", "Justus"]);
+});

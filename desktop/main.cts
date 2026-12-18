@@ -512,6 +512,8 @@ async function open() {
     return join(vault, active.keys.state + "-transcripts-folder");
   }
   function defaultTranscriptFolder() {
+    // Lab and test profiles never write into the real documents folder.
+    if (process.env.KOALA_LAB_PROFILE) return join(userData, "Anrufe");
     return join(app.getPath("documents"), "KoalaChat", "Anrufe");
   }
   function transcriptFolder() {

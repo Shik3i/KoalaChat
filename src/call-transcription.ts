@@ -32,6 +32,7 @@ export class TranscriptSession {
   private headText = "";
   private working?: Promise<void>;
   private finished = false;
+  private adding = 0;
   private closed = false;
   private writeChain: Promise<unknown> = Promise.resolve();
   private readonly doneWaiters: { resolve(file: string): void; reject(error: Error): void } = { resolve() {}, reject() {} };
@@ -105,12 +106,18 @@ export class TranscriptSession {
   async addSection(speaker: string, at: number, wav: Uint8Array) {
     if (this.closed || this.finished) return;
     const seq = this.spool.nextSeq++;
-    await this.platform.spoolTranscriptAudio(this.session, seq, wav);
-    this.spool.chunks.push({ seq, at, speaker });
-    this.addParticipant(speaker);
-    await this.saveSpool();
-    this.changed();
-    this.kick();
+    // Sections flushed at hang-up are still on their way to the spool when `finish` comes; the end waits for them.
+    this.adding++;
+    try {
+      await this.platform.spoolTranscriptAudio(this.session, seq, wav);
+      this.spool.chunks.push({ seq, at, speaker });
+      this.addParticipant(speaker);
+      await this.saveSpool();
+    } finally {
+      this.adding--;
+      this.changed();
+      this.kick();
+    }
   }
 
   mark(at = Date.now()) {
@@ -176,7 +183,7 @@ export class TranscriptSession {
       await this.platform.dropTranscriptSpool(this.session, chunk.seq).catch(() => {});
       this.changed();
     }
-    if (!this.closed && this.finished && !this.spool.chunks.length) {
+    if (!this.closed && this.finished && !this.spool.chunks.length && !this.adding) {
       this.spool.meta.recording = false;
       await this.writeFile();
       await this.platform.dropTranscriptSpool(this.session).catch(() => {});

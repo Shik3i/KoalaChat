@@ -1,10 +1,11 @@
 import { _electron, expect, test } from "@playwright/test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { supportedAudioType } from "../src/connector";
 import { checkMatrixSend } from "../src/matrix-wire";
+import { renderTranscript } from "../src/call-transcript-doc";
 import { formatAudioDuration } from "../src/voice-recorder";
 import { formatVoiceTime, fromMatrixWaveform, normalizePeaks, toMatrixWaveform } from "../src/voice-ui";
 
@@ -299,10 +300,49 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#call-microphone-level")).toBeVisible();
     await page.locator("#test-call-microphone").click();
     await expect(page.locator("#call-microphone-level")).toBeHidden();
+    // F-46: transcripts live on the calls page; lab profiles keep the folder inside the profile.
+    await expect(page.locator("#settings-transcripts")).toBeVisible();
+    await expect(page.locator("#transcript-folder")).toHaveText(join(profile, "Anrufe"));
+    await expect(page.locator("#transcript-list-status")).toHaveText("Noch keine Mitschriften.");
+    await expect(page.locator("#pref-transcript-retention")).toHaveValue("30");
+    const transcriptText = renderTranscript({ meta: {
+      id: "2026-12-18-1700-caller", room: "E2EE Studio", roomId: encRoom, start: Date.now() - 3_600_000, end: Date.now() - 3_000_000,
+      participants: ["Ich", "Caller"], language: "de", transcribedBy: "whisper base-q5_1", recording: false, keep: false,
+    }, entries: [{ at: Date.now() - 3_590_000, speaker: "Caller", text: "Hallo" }] });
+    const savedName = await page.evaluate((text) =>
+      (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
+        .koalaPlatform.writeTranscript("2026-12-18-1700-caller.md", text, true), transcriptText);
+    // A note that KoalaChat did not write is never overwritten through the bridge.
+    await writeFile(join(profile, "Anrufe", "Notiz.md"), "# Eigene Notiz\n");
+    await expect(page.evaluate((text) =>
+      (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
+        .koalaPlatform.writeTranscript("Notiz.md", text, false), transcriptText)).rejects.toThrow();
+    await page.locator("#transcript-refresh").click();
+    const transcriptItem = page.locator("#transcript-list > li");
+    await expect(transcriptItem).toHaveCount(1);
+    await expect(transcriptItem).toContainText("Anruf: E2EE Studio");
+    await transcriptItem.getByRole("button", { name: "Behalten", exact: true }).click();
+    await expect(transcriptItem).toContainText("behalten");
+    expect(await readFile(join(profile, "Anrufe", savedName), "utf8")).toContain("keep: true");
+    await transcriptItem.getByRole("button", { name: "Umbenennen" }).click();
+    await transcriptItem.getByRole("textbox").fill("Studio-Termin");
+    await transcriptItem.getByRole("textbox").press("Enter");
+    await expect(transcriptItem).toContainText("Studio-Termin");
+    await transcriptItem.getByRole("button", { name: "Papierkorb" }).click();
+    await expect(page.locator("#transcript-list > li")).toHaveCount(0);
+    await expect(page.locator("#transcript-trash-title")).toHaveText("Papierkorb (1)");
+    expect(await readFile(join(profile, "Anrufe", "Notiz.md"), "utf8")).toBe("# Eigene Notiz\n");
     await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();
     await page.locator("#start-audio-call").click();
     await expect(page.locator("#call-panel")).toBeVisible();
+    // Without the Whisper extension the transcript switch stays visible but off, with the reason.
+    await expect(page.locator("#call-transcript-menu")).toBeVisible();
+    await expect(page.locator("#call-transcript-badge")).toBeHidden();
+    await page.locator("#call-transcript-menu > summary").click();
+    await expect(page.locator("#call-transcript-state")).toContainText("Mitschrift braucht");
+    await expect(page.locator("#call-transcript-toggle")).toBeDisabled();
+    await page.locator("#call-transcript-menu > summary").click();
     await expect(page.locator("html")).toHaveAttribute("data-test-call-microphone", "test-mic");
     await expect(page.locator("#call-remote-audio")).toHaveAttribute("data-test-call-speaker", "test-speaker");
     await expect(page.locator("#call-status-label")).toContainText("Klingelt");
