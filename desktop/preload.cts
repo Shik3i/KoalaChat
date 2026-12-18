@@ -105,7 +105,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   saveMedia: (url: string, userId: string, deviceId: string, name: string,
     file: { key: string; iv: string; sha256: string }, limit: number) =>
     ipcRenderer.invoke("session:save-media", url, userId, deviceId, name, file, limit),
-  notify: (title: string, body: string, roomId?: string) => ipcRenderer.invoke("platform:notify", title, body, roomId),
+  notify: (title: string, body: string, roomId?: string, options?: { avatar?: string; initials?: string }) =>
+    ipcRenderer.invoke("platform:notify", title, body, roomId, options),
   announceUpdate: (version: string, canInstall?: boolean) => ipcRenderer.invoke("platform:announce-update", version, canInstall),
   displays: () => ipcRenderer.invoke("platform:displays"),
   onOpenRoom: (handler: (roomId: string) => void) => { openRoomHandler = handler; },

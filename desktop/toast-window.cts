@@ -16,6 +16,8 @@ export type ToastPayload = {
   roomId?: string;
   /** "update" opens the update section instead of a chat. */
   kind?: "message" | "update";
+  avatar?: string;
+  initials?: string;
 };
 
 const toastWidth = 360;

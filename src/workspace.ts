@@ -32,6 +32,11 @@ const paths = {
   micOff: '<path d="M15 9.5V5a3 3 0 0 0-5.7-1.3M9 9v1a3 3 0 0 0 4.7 2.5M5 10a7 7 0 0 0 11.3 5.5M19 10a7 7 0 0 1-.6 2.8M12 17v4m-4 0h8M3 3l18 18"/>',
   videoOff: '<path d="M10.5 6H14a2 2 0 0 1 2 2v3.5l6-3.5v9.5M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2M3 3l18 18"/>',
   screen: '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-2.5-10.5L12 8l2.5 2.5M12 8v5"/>',
+  chevronUp: '<path d="m6 15 6-6 6 6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  pip: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="7" rx="1"/>',
+  maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -271,9 +276,20 @@ export function renderWorkspaceTemplate(): string {
         <strong id="call-status-label" aria-live="polite"></strong>
         <span id="call-duration" class="call-duration" hidden></span>
         <span id="call-participants" class="call-count"></span>
+        <div class="call-header-actions">
+          <button id="call-jump-room" type="button" class="call-head-btn call-jump-btn" data-i18n="calls.jumpToRoom" hidden>${t("calls.jumpToRoom")}</button>
+          <button id="call-toggle-collapse" type="button" class="call-head-btn" data-i18n-aria-label="calls.collapse" data-i18n-title="calls.collapse" aria-label="${t("calls.collapse")}" title="${t("calls.collapse")}">${icon("chevronUp")}${icon("chevronDown")}</button>
+          <button id="call-toggle-float" type="button" class="call-head-btn" data-i18n-aria-label="calls.float" data-i18n-title="calls.float" aria-label="${t("calls.float")}" title="${t("calls.float")}">${icon("pip")}</button>
+          <button id="call-toggle-expand" type="button" class="call-head-btn" data-i18n-aria-label="calls.largeView" data-i18n-title="calls.largeView" aria-label="${t("calls.largeView")}" title="${t("calls.largeView")}">${icon("maximize")}</button>
+          <button id="call-toggle-fullscreen" type="button" class="call-head-btn" data-i18n-aria-label="calls.fullscreen" data-i18n-title="calls.fullscreen" aria-label="${t("calls.fullscreen")}" title="${t("calls.fullscreen")}">${icon("fullscreen")}</button>
+        </div>
       </header>
       <audio id="call-remote-audio" autoplay></audio>
       <div class="call-stage">
+        <figure id="call-screen-tile" class="call-tile call-tile-screen" hidden>
+          <video id="call-screen-video" autoplay muted playsinline></video>
+          <figcaption id="call-screen-label" class="call-tile-name"></figcaption>
+        </figure>
         <div id="call-group-participants" class="call-group-participants" hidden></div>
         <div id="call-videos" class="call-videos" hidden>
           <figure class="call-tile call-tile-main">

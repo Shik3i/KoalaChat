@@ -119,7 +119,7 @@ export interface Platform {
   openAccountPage?(userId: string, action: "org.matrix.session_end" | "org.matrix.sessions_list" | "org.matrix.profile",
     deviceId?: string): Promise<string | null>;
   removeExtraSession?(userId: string): Promise<void>;
-  notify?(title: string, body: string, roomId?: string): Promise<void>;
+  notify?(title: string, body: string, roomId?: string, options?: { avatar?: string; initials?: string }): Promise<void>;
   /** Desktop: a toast for a found release; a click opens the update section. */
   announceUpdate?(version: string, canInstall?: boolean): Promise<void>;
   /** Monitors as the system reports them, for the notification placement. */

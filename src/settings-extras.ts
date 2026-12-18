@@ -45,6 +45,13 @@ const groups = {
     { key: "codeFontSize", kind: "range", min: 10, max: 20, step: 1, unit: "px", label: "extras.codeFontSize", hint: "extras.zeroFollows" },
     { key: "uiZoom", kind: "range", min: 70, max: 200, step: 5, unit: " %", label: "extras.uiZoom", hint: "extras.uiZoomHint" },
   ],
+  chatDisplay: [
+    { key: "showAllTimestamps", kind: "checkbox", label: "extras.showAllTimestamps", hint: "extras.showAllTimestampsHint" },
+    { key: "messageSpacing", kind: "select", options: ["compact", "normal", "relaxed"], option: "extras.spacing", label: "extras.messageSpacing" },
+    { key: "bubbleWidth", kind: "range", min: 55, max: 95, step: 5, unit: " %", label: "extras.bubbleWidth", hint: "extras.zeroFollows" },
+    { key: "showReadAvatars", kind: "checkbox", label: "extras.showReadAvatars", hint: "extras.showReadAvatarsHint" },
+    { key: "showTypingIndicator", kind: "checkbox", label: "extras.showTypingIndicator", hint: "extras.showTypingIndicatorHint" },
+  ],
   notation: [
     { key: "timeFormat", kind: "select", options: ["system", "24h", "12h"], option: "extras.time", label: "extras.timeFormat" },
     { key: "dateFormat", kind: "select", options: ["system", "dmy", "mdy", "iso"], option: "extras.date", label: "extras.dateFormat" },

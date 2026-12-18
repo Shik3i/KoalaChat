@@ -1738,6 +1738,29 @@ async function open(session: Session) {
     void registry.activeCallConnector()?.toggleScreenShare()
       .catch((error) => status(error instanceof Error ? error.message : t("calls.screenShareFailed"), "error"));
   };
+  element("call-jump-room").onclick = () => {
+    const call = registry.activeCallConnector()?.activeCall();
+    const room = call ? roomList.find((r) => r.id === call.roomId) : undefined;
+    if (room) void select(room.id, room.accountId).catch(() => {});
+  };
+  element("call-toggle-collapse").onclick = () => {
+    callViewMode = callViewMode === "compact" ? "docked" : "compact";
+    renderCallPanel(lastCallFresh);
+  };
+  element("call-toggle-float").onclick = () => {
+    callViewMode = callViewMode === "floating" ? "docked" : "floating";
+    renderCallPanel(lastCallFresh);
+  };
+  element("call-toggle-expand").onclick = () => {
+    callViewMode = callViewMode === "expanded" ? "docked" : "expanded";
+    renderCallPanel(lastCallFresh);
+  };
+  element("call-toggle-fullscreen").onclick = () => {
+    const panel = element("call-panel");
+    if (document.fullscreenElement === panel) void document.exitFullscreen().catch(() => {});
+    else void panel.requestFullscreen?.().catch(() => {});
+  };
+  bindCallPanelInteractions();
   if (!callDeviceMenuBound) {
     callDeviceMenuBound = true;
     document.addEventListener("pointerdown", (event) => {
@@ -3645,6 +3668,27 @@ function loadAvatar(mxcUrl: string, accountId?: string): Promise<string | undefi
     () => owner.fetchAvatar?.(mxcUrl) ?? Promise.resolve(undefined));
 }
 
+async function resolveToastAvatar(room: Conversation | undefined, sender?: string): Promise<string | undefined> {
+  const mxcUrl = (sender ? room?.members?.find((m) => m.userId === sender)?.avatarUrl : undefined) || room?.avatarUrl;
+  if (!mxcUrl) return undefined;
+  const objectUrl = await loadAvatar(mxcUrl, room?.accountId).catch(() => undefined);
+  if (!objectUrl) return undefined;
+  const blob = await fetch(objectUrl).then((r) => r.blob()).catch(() => undefined);
+  if (!blob || blob.size > 90_000) return undefined;
+  return await new Promise<string | undefined>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function toastInitials(name: string): string {
+  const words = name.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
+  const letters = words.length > 1 ? words.map((w) => Array.from(w)[0]).slice(0, 2) : Array.from(words[0] ?? "").slice(0, 2);
+  return letters.join("").toUpperCase() || "?";
+}
+
 function updateJumpBottom() {
   const button = element("jump-bottom");
   const scroller = element("timeline");
@@ -4224,7 +4268,97 @@ const callTracker = createCallTracker((entry) => {
   void persist().catch(() => {});
 });
 
+type CallViewMode = "docked" | "compact" | "floating" | "expanded";
+let callViewMode: CallViewMode = "docked";
+let lastCallViewId = "";
+let lastCallFresh = false;
+let callInteractionsBound = false;
+
+function clampCallFloat(panel: HTMLElement, x: number, y: number): { x: number; y: number } {
+  const rect = panel.getBoundingClientRect();
+  const maxW = Math.max(8, window.innerWidth - (rect.width || 320) - 8);
+  const maxH = Math.max(8, window.innerHeight - (rect.height || 220) - 8);
+  return { x: Math.min(Math.max(8, Math.round(x)), maxW), y: Math.min(Math.max(8, Math.round(y)), maxH) };
+}
+
+function applyCallFloatPosition(panel: HTMLElement) {
+  if (panel.dataset.view !== "floating") {
+    panel.style.left = "";
+    panel.style.top = "";
+    return;
+  }
+  const prefs = state.preferences;
+  if (!prefs || prefs.callFloatX < 0 || prefs.callFloatY < 0) {
+    panel.style.left = "";
+    panel.style.top = "";
+    return;
+  }
+  const { x, y } = clampCallFloat(panel, prefs.callFloatX, prefs.callFloatY);
+  panel.style.left = `${x}px`;
+  panel.style.top = `${y}px`;
+}
+
+function bindCallPanelInteractions() {
+  if (callInteractionsBound) return;
+  callInteractionsBound = true;
+  const panel = element("call-panel");
+  const header = panel.querySelector<HTMLElement>(".call-header");
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+  header?.addEventListener("pointerdown", (event) => {
+    if (panel.dataset.view !== "floating") return;
+    if ((event.target as Element).closest("button")) return;
+    const rect = panel.getBoundingClientRect();
+    dragging = true;
+    offsetX = event.clientX - rect.left;
+    offsetY = event.clientY - rect.top;
+    header.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  header?.addEventListener("pointermove", (event) => {
+    if (!dragging || panel.dataset.view !== "floating") return;
+    const { x, y } = clampCallFloat(panel, event.clientX - offsetX, event.clientY - offsetY);
+    panel.style.left = `${x}px`;
+    panel.style.top = `${y}px`;
+  });
+  const endDrag = (event: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    if (header?.hasPointerCapture(event.pointerId)) header.releasePointerCapture(event.pointerId);
+    const rect = panel.getBoundingClientRect();
+    const { x, y } = clampCallFloat(panel, rect.left, rect.top);
+    if (state.preferences) {
+      state.preferences.callFloatX = x;
+      state.preferences.callFloatY = y;
+      void persist().catch(() => {});
+    }
+  };
+  header?.addEventListener("pointerup", endDrag);
+  header?.addEventListener("pointercancel", endDrag);
+  window.addEventListener("resize", () => {
+    if (!panel.hidden && panel.dataset.view === "floating") applyCallFloatPosition(panel);
+  });
+  document.addEventListener("fullscreenchange", () => {
+    const active = document.fullscreenElement === panel;
+    const btn = document.getElementById("call-toggle-fullscreen");
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(active));
+      const label = active ? t("calls.exitFullscreen") : t("calls.fullscreen");
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && callViewMode === "expanded" && document.fullscreenElement !== panel) {
+      callViewMode = "docked";
+      renderCallPanel(lastCallFresh);
+    }
+  });
+}
+
 function renderCallPanel(fresh: boolean) {
+  lastCallFresh = fresh;
   const callOwner = registry.activeCallConnector();
   const call = callOwner?.activeCall();
   callTracker.update(call, (id) => roomList.find((r) => r.id === id)?.name || id);
@@ -4248,6 +4382,14 @@ function renderCallPanel(fresh: boolean) {
   if (call && callOwner) void warmUpWebRtc();
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
+    lastCallViewId = "";
+    callViewMode = "docked";
+    panel.dataset.view = "docked";
+    panel.dataset.otherRoom = "false";
+    panel.dataset.screen = "false";
+    panel.style.left = "";
+    panel.style.top = "";
+    if (document.fullscreenElement === panel) void document.exitFullscreen().catch(() => {});
     element("call-koala").hidden = true;
     stopRinging();
     stopAmplifier();
@@ -4257,12 +4399,19 @@ function renderCallPanel(fresh: boolean) {
     element<HTMLDetailsElement>("call-device-menu").open = false;
     const remoteVid = element<HTMLVideoElement>("call-remote-video");
     const localVid = element<HTMLVideoElement>("call-local-video");
+    const screenVid = element<HTMLVideoElement>("call-screen-video");
     remoteAudio.srcObject = null;
     remoteVid.srcObject = null;
     localVid.srcObject = null;
+    screenVid.srcObject = null;
+    element("call-screen-tile").hidden = true;
     for (const tile of participants.querySelectorAll<HTMLElement>(".koala")) disposeKoala(tile);
     participants.replaceChildren();
     return;
+  }
+  if (lastCallViewId !== call.callId) {
+    lastCallViewId = call.callId;
+    callViewMode = "docked";
   }
   const roomName = roomList.find((r) => r.id === call.roomId)?.name || call.roomId;
   const phaseLabel = call.phase === "ringing"
@@ -4285,8 +4434,14 @@ function renderCallPanel(fresh: boolean) {
     const style = callPreferences.callStyle;
     ringAllowed = !silenced && callPreferences.callRing && !rule?.silent && (style === "sound" || style === "preview");
     if (!silenced && !document.hasFocus() && style !== "off" && style !== "badge") {
-      void platform.notify?.(style === "preview" && callPreferences.notificationPreview ? roomName : t("common.appName"),
-        t("extras.incomingCall"), call.roomId);
+      const callRoom = roomList.find((r) => r.id === call.roomId);
+      const title = style === "preview" && callPreferences.notificationPreview ? roomName : t("common.appName");
+      const initials = toastInitials(roomName);
+      void Promise.race([
+        style === "preview" && callPreferences.notificationPreview
+          ? resolveToastAvatar(callRoom) : Promise.resolve(undefined),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
+      ]).then((avatar) => void platform.notify?.(title, t("extras.incomingCall"), call.roomId, { avatar, initials }));
     }
   }
   // The ring repeats while it rings, for incoming calls and as a ringback tone for outgoing ones.
@@ -4310,8 +4465,35 @@ function renderCallPanel(fresh: boolean) {
   }
   const ended = call.phase === "ended";
   const inCall = !incomingRinging && !ended;
+  const inCallRoom = Boolean(selected && call.roomId === selected.id);
+  const otherRoom = !inCallRoom && !incomingRinging && !ended;
+  const effectiveView: CallViewMode = incomingRinging ? "docked"
+    : otherRoom ? (callViewMode === "floating" ? "floating" : "compact")
+    : callViewMode;
   panel.dataset.phase = incomingRinging ? "incoming" : call.phase;
   panel.dataset.layout = call.group ? "group" : "direct";
+  panel.dataset.view = effectiveView;
+  panel.dataset.otherRoom = String(otherRoom);
+  element("call-jump-room").hidden = !otherRoom;
+  const collapseBtn = element("call-toggle-collapse");
+  const floatBtn = element("call-toggle-float");
+  const expandBtn = element("call-toggle-expand");
+  const fullscreenBtn = element("call-toggle-fullscreen");
+  collapseBtn.hidden = incomingRinging || ended || otherRoom;
+  floatBtn.hidden = incomingRinging || ended;
+  expandBtn.hidden = incomingRinging || ended || otherRoom;
+  fullscreenBtn.hidden = incomingRinging || ended || otherRoom || effectiveView === "compact";
+  const collapsed = effectiveView === "compact";
+  collapseBtn.setAttribute("aria-pressed", String(collapsed));
+  collapseBtn.title = collapsed ? t("calls.expandPanel") : t("calls.collapse");
+  collapseBtn.setAttribute("aria-label", collapseBtn.title);
+  floatBtn.setAttribute("aria-pressed", String(effectiveView === "floating"));
+  floatBtn.title = effectiveView === "floating" ? t("calls.dock") : t("calls.float");
+  floatBtn.setAttribute("aria-label", floatBtn.title);
+  expandBtn.setAttribute("aria-pressed", String(effectiveView === "expanded"));
+  expandBtn.title = effectiveView === "expanded" ? t("calls.compactView") : t("calls.largeView");
+  expandBtn.setAttribute("aria-label", expandBtn.title);
+  applyCallFloatPosition(panel);
   element("call-accept").hidden = !incomingRinging;
   element("call-reject").hidden = !incomingRinging;
   element("call-hangup").hidden = !inCall;
@@ -4324,9 +4506,24 @@ function renderCallPanel(fresh: boolean) {
   const streams = callOwner.callStreams();
   const remoteVid = element<HTMLVideoElement>("call-remote-video");
   const localVid = element<HTMLVideoElement>("call-local-video");
+  const screenVid = element<HTMLVideoElement>("call-screen-video");
+  const screenTile = element("call-screen-tile");
   const directRemote = call.group ? null : streams.remote ?? null;
-  if (remoteVid.srcObject !== directRemote) remoteVid.srcObject = directRemote;
-  const participantsById = new Map(streams.group.map((entry) => [entry.id, entry]));
+  const remoteDirectIsScreen = Boolean(!call.group && call.remoteScreenSharing && hasLiveVideo(directRemote));
+  const groupScreen = streams.group?.find((entry) => hasLiveVideo(entry.screenStream));
+  const activeScreenStream = [
+    streams.remoteScreen,
+    groupScreen?.screenStream,
+    remoteDirectIsScreen ? directRemote : undefined,
+    streams.localScreen,
+  ].find((stream) => hasLiveVideo(stream));
+  const remoteCamStream = remoteDirectIsScreen ? null : directRemote;
+  if (remoteVid.srcObject !== remoteCamStream) remoteVid.srcObject = remoteCamStream;
+  if (screenVid.srcObject !== (activeScreenStream ?? null)) screenVid.srcObject = activeScreenStream ?? null;
+  screenTile.hidden = !activeScreenStream;
+  panel.dataset.screen = activeScreenStream ? "true" : "false";
+  element("call-screen-label").textContent = activeScreenStream ? t("calls.screenShareLabel") : "";
+  const participantsById = new Map((streams.group ?? []).map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) {
       disposeKoala(tile.querySelector<HTMLElement>(".koala"));
@@ -4334,7 +4531,7 @@ function renderCallPanel(fresh: boolean) {
     }
   }
   const callRoom = roomList.find((r) => r.id === call.roomId);
-  for (const { id, userId, stream } of streams.group) {
+  for (const { id, userId, stream } of streams.group ?? []) {
     let tile = Array.from(participants.children).find((child) =>
       (child as HTMLElement).dataset.participant === id) as HTMLElement | undefined;
     if (!tile) {
@@ -4397,9 +4594,9 @@ function renderCallPanel(fresh: boolean) {
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
   // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
-  const remoteHasVideo = !call.group && hasLiveVideo(directRemote);
+  const remoteHasVideo = !call.group && hasLiveVideo(remoteCamStream);
   const localHasVideo = inCall && Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
-  const showMainTile = !call.group || participants.childElementCount === 0;
+  const showMainTile = (!call.group && !remoteDirectIsScreen) || (call.group && participants.childElementCount === 0 && !activeScreenStream);
   remoteVid.hidden = !remoteHasVideo;
   element("call-self-tile").hidden = !localHasVideo;
   const callKoala = element("call-koala");
@@ -4733,6 +4930,11 @@ function renderThreadPanel() {
   const atBottom = switched || threadGlide?.active || list.scrollHeight - list.scrollTop - list.clientHeight < 60;
   const scrollBefore = list.scrollTop;
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const lastBySender = new Map<string, string>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (!e.missingKeys && !lastBySender.has(e.sender)) lastBySender.set(e.sender, e.id);
+  }
   const nodes: HTMLElement[] = [];
   let previous: Message | undefined;
   for (let i = 0; i < entries.length; i++) {
@@ -4754,6 +4956,7 @@ function renderThreadPanel() {
       threadArticles.set(entry.id, cached);
     }
     cached.node.classList.toggle("group-end", groupEnd);
+    cached.node.classList.toggle("last-by-sender", lastBySender.get(entry.sender) === entry.id);
     nodes.push(cached.node);
     previous = entry;
   }
@@ -5176,6 +5379,7 @@ function updateNotifications(fresh: boolean) {
         onOpen: () => void select(note.roomId).catch(() => status(t("sidebar.roomSelectFailed"), "error")),
       });
     },
+    (room, sender) => resolveToastAvatar(room, sender),
   );
 }
 

@@ -12,6 +12,7 @@ export type LongMessageMode = "ask" | "split" | "file";
 export type ChatStyle = "bubbles" | "bubbles-left" | "flat" | "irc";
 export type OwnBubble = "accent" | "neutral";
 export type MetaPlacement = "in" | "out";
+export type MessageSpacing = "compact" | "normal" | "relaxed";
 export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
 /** Corner of the monitor where a desktop notification appears. */
@@ -30,6 +31,8 @@ export type Preferences = {
   callNoiseSuppression: boolean;
   callEchoCancellation: boolean;
   callAutomaticGain: boolean;
+  callFloatX: number;
+  callFloatY: number;
   shortcuts: Shortcuts;
   globalShortcuts: GlobalShortcuts;
   /** Desktop: look for a newer release shortly after the start and every few hours. */
@@ -102,6 +105,11 @@ export type Preferences = {
   uiZoom: number;
   timeFormat: TimeFormat;
   dateFormat: DateFormat;
+  showAllTimestamps: boolean;
+  messageSpacing: MessageSpacing;
+  bubbleWidth: number;
+  showReadAvatars: boolean;
+  showTypingIndicator: boolean;
   spellcheck: boolean;
   sounds: SoundSettings;
   messageStyle: NotifyStyle;
@@ -135,6 +143,8 @@ export const defaultPreferences: Preferences = {
   callNoiseSuppression: true,
   callEchoCancellation: true,
   callAutomaticGain: true,
+  callFloatX: -1,
+  callFloatY: -1,
   shortcuts: defaultShortcuts,
   globalShortcuts: { ...defaultGlobalShortcuts },
   autoUpdateCheck: true,
@@ -192,6 +202,11 @@ export const defaultPreferences: Preferences = {
   uiZoom: 100,
   timeFormat: "system",
   dateFormat: "system",
+  showAllTimestamps: false,
+  messageSpacing: "normal",
+  bubbleWidth: 0,
+  showReadAvatars: true,
+  showTypingIndicator: true,
   spellcheck: true,
   sounds: defaultSounds,
   messageStyle: "preview",
@@ -271,6 +286,10 @@ export function parsePreferences(value: unknown): Preferences {
     callNoiseSuppression: input.callNoiseSuppression !== false,
     callEchoCancellation: input.callEchoCancellation !== false,
     callAutomaticGain: input.callAutomaticGain !== false,
+    callFloatX: typeof input.callFloatX === "number" && Number.isFinite(input.callFloatX) && input.callFloatX >= -1 && input.callFloatX <= 10_000
+      ? Math.round(input.callFloatX) : -1,
+    callFloatY: typeof input.callFloatY === "number" && Number.isFinite(input.callFloatY) && input.callFloatY >= -1 && input.callFloatY <= 10_000
+      ? Math.round(input.callFloatY) : -1,
     shortcuts: parseShortcuts(input.shortcuts),
     globalShortcuts: parseGlobalShortcuts(input.globalShortcuts),
     autoUpdateCheck: typeof input.autoUpdateCheck === "boolean" ? input.autoUpdateCheck : defaultPreferences.autoUpdateCheck,
@@ -357,6 +376,11 @@ export function parsePreferences(value: unknown): Preferences {
     uiZoom: sized(input.uiZoom, 70, 200, 100),
     timeFormat: oneOf(input.timeFormat, ["system", "24h", "12h"], "system"),
     dateFormat: oneOf(input.dateFormat, ["system", "dmy", "mdy", "iso"], "system"),
+    showAllTimestamps: input.showAllTimestamps === true,
+    messageSpacing: oneOf(input.messageSpacing, ["compact", "normal", "relaxed"], "normal"),
+    bubbleWidth: sized(input.bubbleWidth, 55, 95),
+    showReadAvatars: input.showReadAvatars !== false,
+    showTypingIndicator: input.showTypingIndicator !== false,
     spellcheck: input.spellcheck !== false,
     sounds: parseSounds(input.sounds),
     messageStyle: oneOf(input.messageStyle, notifyStyles, "preview"),
@@ -462,6 +486,12 @@ export function applyPreferences(prefs: Preferences) {
   root.dataset.composer = prefs.composerExpanded ? "expanded" : "compact";
   document.getElementById("composer-expand")?.setAttribute("aria-expanded", String(prefs.composerExpanded));
   root.dataset.meta = prefs.metaPlacement;
+  root.dataset.timestamps = prefs.showAllTimestamps ? "all" : "last";
+  root.dataset.msgSpacing = prefs.messageSpacing;
+  if (prefs.bubbleWidth) root.style.setProperty("--bubble-max-width", `${prefs.bubbleWidth}%`);
+  else root.style.removeProperty("--bubble-max-width");
+  root.dataset.readAvatars = String(prefs.showReadAvatars);
+  root.dataset.typingIndicator = String(prefs.showTypingIndicator);
   if (prefs.customAccent) {
     root.style.setProperty("--accent", prefs.customAccent);
     root.style.setProperty("--accent-ink", contrastInk(prefs.customAccent));

@@ -1310,14 +1310,23 @@ async function open() {
       release();
     }
   });
-  ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown) => {
+  ipcMain.handle("platform:notify", (event, title: unknown, body: unknown, roomId: unknown, options: unknown) => {
     validateSender(event);
     if ((process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_TRAY !== "1") ||
         typeof title !== "string" || typeof body !== "string") return;
     if (!window.isDestroyed() && (!window.isFocused() || !window.isVisible() || window.isMinimized())) {
       window.flashFrame(true);
     }
-    toastPopup.show({ title, body, roomId: typeof roomId === "string" ? roomId : undefined, kind: "message" });
+    const opts = options && typeof options === "object" && !Array.isArray(options)
+      ? options as { avatar?: unknown; initials?: unknown } : undefined;
+    const avatar = typeof opts?.avatar === "string" && opts.avatar.length <= 131_072 &&
+      /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/u.test(opts.avatar)
+      ? opts.avatar : undefined;
+    const initials = typeof opts?.initials === "string"
+      ? opts.initials.trim().slice(0, 4) || undefined : undefined;
+    toastPopup.show({
+      title, body, roomId: typeof roomId === "string" ? roomId : undefined, kind: "message", avatar, initials,
+    });
   });
   /** A found release is announced like a message, so it no longer depends on somebody looking at the app. */
   ipcMain.handle("platform:announce-update", (event, version: unknown, canInstall: unknown) => {

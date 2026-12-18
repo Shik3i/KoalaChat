@@ -7,6 +7,7 @@ import { parseAppearance, type Appearance } from "./settings";
  */
 const deviceOnly = [
   "lockPinHash", "autoLockMinutes", "launchAtLogin", "startMinimized", "callAudioInput", "callAudioOutput", "callCamera",
+  "callFloatX", "callFloatY",
   "rtcServiceUrl", "allowUnverifiedDevices", "accountNotifications", "readDefaultsVersion", "extensions",
 ] as const satisfies ReadonlyArray<keyof Preferences>;
 

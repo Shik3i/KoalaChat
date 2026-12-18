@@ -3,7 +3,7 @@ import type { Message } from "./connector";
 import { formatLongDay, getLocale, t } from "./i18n";
 
 type Anchor = { id: string; offset: number } | "end";
-type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; unread: boolean; ready: boolean; dayKey: string; grouped: boolean; groupEnd: boolean };
+type Row = { node: HTMLElement; message: Message; quoted?: Message; marked: boolean; unread: boolean; ready: boolean; dayKey: string; grouped: boolean; groupEnd: boolean; lastBySender: boolean };
 
 const virtualThreshold = 80;
 const estimatedHeight = 112;
@@ -40,6 +40,7 @@ export class VirtualTimeline {
   private heights = new Map<string, number>();
   private offsets = [0];
   private indices = new Map<string, number>();
+  private lastBySender = new Map<string, string>();
   private messages = emptyMessages;
   private room?: string;
   private readPosition?: string;
@@ -132,6 +133,11 @@ export class VirtualTimeline {
     this.ready = ready;
     if (!sameRoom || !sameItems) {
       this.indices = new Map(items.map((message, index) => [message.id, index]));
+      this.lastBySender = new Map();
+      for (let i = items.length - 1; i >= 0; i--) {
+        const msg = items[i];
+        if (!msg.missingKeys && !this.lastBySender.has(msg.sender)) this.lastBySender.set(msg.sender, msg.id);
+      }
       for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
       this.measureOffsets();
     }
@@ -313,6 +319,7 @@ export class VirtualTimeline {
         next.sender === message.sender && next.timestamp >= message.timestamp &&
         next.timestamp - message.timestamp < 180_000);
       const groupEnd = !nextGrouped;
+      const lastBySender = this.lastBySender.get(message.sender) === message.id;
       const quotedIndex = message.replyTo ? this.indices.get(message.replyTo) : undefined;
       const quoted = quotedIndex === undefined ? undefined : this.messages[quotedIndex];
       const marked = message.id === this.readPosition;
@@ -344,6 +351,10 @@ export class VirtualTimeline {
         if (row.groupEnd !== groupEnd) {
           row.node.querySelector<HTMLElement>(":scope > article")?.classList.toggle("group-end", groupEnd);
           row.groupEnd = groupEnd;
+        }
+        if (row.lastBySender !== lastBySender) {
+          row.node.querySelector<HTMLElement>(":scope > article")?.classList.toggle("last-by-sender", lastBySender);
+          row.lastBySender = lastBySender;
         }
         if (row.marked !== marked) {
           const marker = row.node.querySelector<HTMLElement>(":scope > .read-position");
@@ -397,6 +408,7 @@ export class VirtualTimeline {
         }
         const article = this.renderMessage(this.room!, message, quoted, grouped);
         article.classList.toggle("group-end", groupEnd);
+        article.classList.toggle("last-by-sender", lastBySender);
         const arrived = this.arrivals.get(message.id);
         const entering = arrived === undefined ? arrivalMs : performance.now() - arrived;
         if (entering < arrivalMs) {
@@ -423,7 +435,7 @@ export class VirtualTimeline {
             replacement.focus({ preventScroll: true });
           }
         }
-        row = { node, message, quoted, marked, unread, ready: this.ready, dayKey: nextDayKey, grouped, groupEnd };
+        row = { node, message, quoted, marked, unread, ready: this.ready, dayKey: nextDayKey, grouped, groupEnd, lastBySender };
         this.nodes.set(message.id, row);
         this.observer.observe(node);
         insertBefore = node.nextElementSibling;

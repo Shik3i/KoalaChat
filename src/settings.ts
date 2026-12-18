@@ -280,6 +280,8 @@ export function renderSettingsTemplate(): string {
         </div>
         <h3 data-i18n="previews.title">${t("previews.title")}</h3>
         <div class="settings-card">${renderFields("previews")}</div>
+        <h3 data-i18n="extras.chatDisplayTitle">${t("extras.chatDisplayTitle")}</h3>
+        <div class="settings-card">${renderFields("chatDisplay")}</div>
         <h3 data-i18n="extras.notationTitle">${t("extras.notationTitle")}</h3>
         <div class="settings-card">${renderFields("notation")}</div>
         <h3 data-i18n="extras.storageTitle">${t("extras.storageTitle")}</h3>

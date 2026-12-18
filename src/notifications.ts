@@ -78,6 +78,7 @@ export class NotificationTracker {
     soundFor?: (sender: string, roomId: string, mentioned: boolean) => SoundId | undefined,
     selectedRoomId?: string,
     onInApp?: (note: { title: string; body: string; roomId: string; sender: string; mentioned: boolean }) => void,
+    resolveAvatar?: (room: Conversation, sender: string) => Promise<string | undefined>,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
@@ -137,7 +138,17 @@ export class NotificationTracker {
           }
         }
         onInApp?.({ title: room.name, body: preview, roomId: room.id, sender: message.sender, mentioned });
-        void platform.notify?.(room.name, preview, room.id);
+        const words = room.name.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
+        const letters = words.length > 1 ? words.map((w) => Array.from(w)[0]).slice(0, 2) : Array.from(words[0] ?? "").slice(0, 2);
+        const initials = letters.join("").toUpperCase() || "?";
+        if (resolveAvatar && platform.notify) {
+          void Promise.race([
+            resolveAvatar(room, message.sender).catch(() => undefined),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
+          ]).then((avatar) => void platform.notify?.(room.name, preview, room.id, { avatar, initials }));
+        } else {
+          void platform.notify?.(room.name, preview, room.id, { initials });
+        }
       }
     }
   }

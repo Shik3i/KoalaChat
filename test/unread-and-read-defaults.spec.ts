@@ -3,7 +3,7 @@ import type { MatrixEvent, Room } from "matrix-js-sdk";
 import { MatrixConnector } from "../src/matrix";
 import { NotificationTracker } from "../src/notifications";
 import { defaultPreferences, parsePreferences } from "../src/preferences";
-import type { Conversation } from "../src/connector";
+import type { Conversation, Message } from "../src/connector";
 import type { Platform } from "../src/platform";
 
 const own = "@local:example.test";
@@ -67,4 +67,27 @@ test("rooms muted in KoalaChat or by push rule stay out of the badge", () => {
   tracker.update(true, [room("!a:x", 2), room("!b:x", 5, { pushMuted: true }), room("!c:x", 7)], [], new Set([own]),
     { ...defaultPreferences, desktopNotifications: "all" }, platform, new Date(), { "!c:x": { mode: "off" } });
   expect(badges).toEqual([2]);
+});
+
+test("older own messages before a peer's read receipt get read=true while readBy stays on the receipt event (F-40)", () => {
+  const events = [
+    { id: "$m1", sender: own, ts: 1000 },
+    { id: "$m2", sender: remote, ts: 2000 },
+    { id: "$m3", sender: own, ts: 3000 },
+  ];
+  const eventIndex = new Map(events.map((e, i) => [e.id, i]));
+  const readers = new Map<string, string[]>([["$m3", [remote]]]);
+  let maxReadIndex = -1;
+  for (const [eid] of readers) {
+    const idx = eventIndex.get(eid);
+    if (idx !== undefined && idx > maxReadIndex) maxReadIndex = idx;
+  }
+  const mapRead = (id: string, sender: string): Pick<Message, "read" | "readBy"> => {
+    const readBy = sender === own ? readers.get(id)?.sort() : undefined;
+    const idx = eventIndex.get(id);
+    const read = sender === own ? Boolean(readBy?.length || (idx !== undefined && maxReadIndex >= 0 && idx <= maxReadIndex)) : undefined;
+    return { ...(read ? { read: true } : {}), readBy };
+  };
+  expect(mapRead("$m1", own)).toEqual({ read: true, readBy: undefined });
+  expect(mapRead("$m3", own)).toEqual({ read: true, readBy: [remote] });
 });

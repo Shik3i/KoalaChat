@@ -67,6 +67,7 @@ export type Message = {
   canEdit?: boolean;
   edited?: boolean;
   canRemove?: boolean;
+  read?: boolean;
   readBy?: string[];
   reactions?: ReactionSummary[];
   poll?: PollInfo;
@@ -213,6 +214,7 @@ export type ActiveCallState = {
   mutedAudio: boolean;
   mutedVideo: boolean;
   screenSharing: boolean;
+  remoteScreenSharing?: boolean;
   participants: string[];
   group?: boolean;
   /** MatrixRTC call: the camera can be switched on in an audio call. */
@@ -305,7 +307,13 @@ export interface Connector {
   toggleScreenShare?(): Promise<boolean>;
   listAudioInputs?(): Promise<AudioDeviceInfo[]>;
   selectAudioInput?(deviceId: string): Promise<void>;
-  callStreams?(): { local?: MediaStream; remote?: MediaStream };
+  callStreams?(): {
+    local?: MediaStream;
+    localScreen?: MediaStream;
+    remote?: MediaStream;
+    remoteScreen?: MediaStream;
+    group?: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
+  };
   loadEventContext?(roomId: string, eventId: string): Promise<boolean>;
   startPoll?(roomId: string, question: string, options: string[]): Promise<void>;
   votePoll?(roomId: string, pollEventId: string, optionId: string): Promise<void>;

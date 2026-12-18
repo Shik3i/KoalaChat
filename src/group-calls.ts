@@ -69,10 +69,12 @@ export class GroupCallManager {
   streams() {
     const session = this.session;
     return {
-      local: session?.screen ?? session?.local,
+      local: session?.local,
+      localScreen: session?.screen,
       remote: session?.audio,
+      remoteScreen: undefined as MediaStream | undefined,
       group: Array.from(session?.peers.values() ?? [], ({ participant, stream }) => ({
-        id: participant.memberId, userId: participant.userId, stream,
+        id: participant.memberId, userId: participant.userId, stream, screenStream: undefined as MediaStream | undefined,
       })),
     };
   }

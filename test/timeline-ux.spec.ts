@@ -192,11 +192,37 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
     await page.locator("#unlock-plaintext").click();
     await answerConfirm(page, true);
 
-    // 0. Group-end timestamp visibility on last message of each sender group
+    // 0. Timestamp visibility on last message per sender (F-39) and setting toggle
     await expect(article).not.toHaveClass(/\bgroup-end\b/);
+    await expect(article).not.toHaveClass(/\blast-by-sender\b/);
+    await expect(article.locator(".message-foot > time")).toHaveCSS("opacity", "0");
     const peerLast = page.locator('#timeline article[data-event-id="$msg-ux-2"]');
     await expect(peerLast).toHaveClass(/\bgroup-end\b/);
-    await expect(peerLast.locator(".message-foot")).toHaveCSS("opacity", "1");
+    await expect(peerLast).toHaveClass(/\blast-by-sender\b/);
+    await expect(peerLast.locator(".message-foot > time")).toHaveCSS("opacity", "1");
+
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="behavior"]').click();
+    await page.locator("#pref-x-showAllTimestamps").check();
+    await page.locator("#settings-close").click();
+    await expect(article.locator(".message-foot > time")).toHaveCSS("opacity", "1");
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="behavior"]').click();
+    await page.locator("#pref-x-showAllTimestamps").uncheck();
+    await page.locator("#pref-x-messageSpacing").selectOption("compact");
+    await page.locator("#pref-x-showReadAvatars").uncheck();
+    await page.locator("#pref-x-showTypingIndicator").uncheck();
+    await page.locator("#settings-close").click();
+    await expect(article.locator(".message-foot > time")).toHaveCSS("opacity", "0");
+    await expect(page.locator("html")).toHaveAttribute("data-msg-spacing", "compact");
+    await expect(page.locator("html")).toHaveAttribute("data-read-avatars", "false");
+    await expect(page.locator("html")).toHaveAttribute("data-typing-indicator", "false");
+    await page.locator("#open-settings").click();
+    await page.locator('[data-settings-page="behavior"]').click();
+    await page.locator("#pref-x-messageSpacing").selectOption("normal");
+    await page.locator("#pref-x-showReadAvatars").check();
+    await page.locator("#pref-x-showTypingIndicator").check();
+    await page.locator("#settings-close").click();
 
     // 1. Reaction picker + chip + untoggle
     await article.getByRole("button", { name: "Reagieren", exact: true }).click();

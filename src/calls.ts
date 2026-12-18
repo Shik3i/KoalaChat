@@ -7,6 +7,7 @@ import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
 
 const callTtlMs = 60_000;
+const screenEventType = "im.koalachat.call.screen";
 
 type CandidateInit = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 
@@ -56,11 +57,17 @@ export class MatrixCallManager {
       (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
   }
 
-  streams() {
+  streams(): {
+    local?: MediaStream;
+    localScreen?: MediaStream;
+    remote?: MediaStream;
+    remoteScreen?: MediaStream;
+    group: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
+  } {
     if (this.rtc.activeCall()) return this.rtc.streams();
     return this.group.activeCall()
       ? this.group.streams()
-      : { local: this.screenStream ?? this.localStream, remote: this.remoteStream, group: [] };
+      : { local: this.localStream, localScreen: this.screenStream, remote: this.remoteStream, remoteScreen: undefined, group: [] };
   }
 
   callServer() { return this.rtc.callServer(); }
@@ -442,6 +449,7 @@ export class MatrixCallManager {
         call.screenSharing = false;
         this.onUpdate();
         await sender.replaceTrack(this.cameraTrack ?? null);
+        void this.sendCallEvent(call.roomId, screenEventType, { call_id: call.callId, sharing: false }).catch(() => {});
         return false;
       }
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
@@ -462,6 +470,7 @@ export class MatrixCallManager {
       call.screenSharing = true;
       display = undefined;
       this.onUpdate();
+      void this.sendCallEvent(call.roomId, screenEventType, { call_id: call.callId, sharing: true }).catch(() => {});
       return true;
     } finally {
       if (display && this.screenStream === display) this.screenStream = undefined;
@@ -526,7 +535,7 @@ export class MatrixCallManager {
     const resolvedRoom = room ?? (roomId ? this.client.getRoom(roomId) : undefined);
     if (resolvedRoom) this.group.handle(event, resolvedRoom, Boolean(this.state && this.state.phase !== "ended"));
     if (resolvedRoom) this.rtc.handle(event, resolvedRoom, Boolean((this.state && this.state.phase !== "ended") || this.group.activeCall()));
-    if (!evId || !type.startsWith("m.call.")) return;
+    if (!evId || (!type.startsWith("m.call.") && type !== screenEventType)) return;
     if (this.handledEvents.has(evId) || event.isDecryptionFailure() || event.getSender() === this.account) return;
     if (!roomId) return;
     if (!resolvedRoom?.currentState.getStateEvents(EventType.RoomEncryption, "")) return;
@@ -607,6 +616,9 @@ export class MatrixCallManager {
       }
     } else if (type === "m.call.reject" || type === "m.call.hangup") {
       this.cleanup();
+    } else if (type === screenEventType) {
+      this.state.remoteScreenSharing = content.sharing === true;
+      this.onUpdate();
     }
   }
 

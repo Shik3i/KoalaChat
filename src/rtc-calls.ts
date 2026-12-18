@@ -43,7 +43,7 @@ type RtcSession = {
   keys: MatrixKeyProvider;
   local: MediaStream;
   screen?: MediaStream;
-  remote: Map<string, { userId: string; stream: MediaStream }>;
+  remote: Map<string, { userId: string; stream: MediaStream; screenStream?: MediaStream }>;
   audio: MediaStream;
   phase: ActiveCallState["phase"];
   sawRemote: boolean;
@@ -154,18 +154,29 @@ export class RtcCallManager {
       mutedAudio: !mic || mic.isMuted,
       mutedVideo: !camera || camera.isMuted,
       screenSharing: Boolean(session.screen),
+      remoteScreenSharing: Array.from(session.remote.values()).some((item) =>
+        Boolean(item.screenStream?.getVideoTracks().some((t) => t.readyState === "live"))),
       error: session.error,
     };
   }
 
   streams() {
     const session = this.session;
-    if (!session) return { local: undefined, remote: undefined, group: [] as { id: string; userId: string; stream: MediaStream }[] };
-    const remote = Array.from(session.remote, ([id, item]) => ({ id, userId: item.userId, stream: item.stream }));
+    if (!session) {
+      return {
+        local: undefined, localScreen: undefined, remote: undefined, remoteScreen: undefined,
+        group: [] as { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[],
+      };
+    }
+    const remote = Array.from(session.remote, ([id, item]) => ({
+      id, userId: item.userId, stream: item.stream, screenStream: item.screenStream,
+    }));
     return {
-      local: session.screen ?? session.local,
+      local: session.local,
+      localScreen: session.screen,
       // 1:1 calls show the other side directly, group calls as tiles with one shared audio stream.
       remote: session.direct ? remote[0]?.stream ?? session.audio : session.audio,
+      remoteScreen: session.direct ? remote[0]?.screenStream : undefined,
       group: session.direct ? [] : remote,
     };
   }
@@ -319,17 +330,28 @@ export class RtcCallManager {
       }
       return item;
     };
-    livekit.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant) => {
+    livekit.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication, participant) => {
       if (this.session !== session) return;
       const media = track.mediaStreamTrack;
-      entry(participant).stream.addTrack(media);
-      if (media.kind === "audio") session.audio.addTrack(media);
+      const target = entry(participant);
+      if (publication.source === Track.Source.ScreenShare) {
+        if (!target.screenStream) target.screenStream = new MediaStream();
+        target.screenStream.addTrack(media);
+      } else {
+        target.stream.addTrack(media);
+        if (media.kind === "audio") session.audio.addTrack(media);
+      }
       this.update();
     });
-    livekit.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, _publication, participant) => {
+    livekit.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, publication, participant) => {
       const media = track.mediaStreamTrack;
-      session.remote.get(participant.identity)?.stream.removeTrack(media);
-      session.audio.removeTrack(media);
+      const target = session.remote.get(participant.identity);
+      if (publication.source === Track.Source.ScreenShare) {
+        target?.screenStream?.removeTrack(media);
+      } else {
+        target?.stream.removeTrack(media);
+        session.audio.removeTrack(media);
+      }
       this.update();
     });
     // Participants already in the call do not raise ParticipantConnected.

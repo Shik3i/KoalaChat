@@ -7,7 +7,10 @@
   </head>
   <body>
     <div id="toast" class="toast" role="button" tabindex="0">
-      <img class="toast-icon" src="/brand/icon.png" alt="" width="36" height="36">
+      <span id="toast-avatar" class="toast-avatar" aria-hidden="true">
+        <img id="toast-icon" class="toast-icon" src="/brand/icon.png" alt="" width="36" height="36">
+        <span id="toast-initials" class="toast-initials" hidden></span>
+      </span>
       <div class="toast-text">
         <strong id="toast-title"></strong>
         <span id="toast-body"></span>
