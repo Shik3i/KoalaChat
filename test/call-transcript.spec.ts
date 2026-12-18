@@ -5,7 +5,10 @@ import {
   defaultHeadSections, headMarker, isOwnTranscript, parseFrontMatter, parseTranscript, renderTranscript, retentionPlan,
   transcriptId, transcriptMarker, updateFrontMatter, type TranscriptMeta,
 } from "../src/call-transcript-doc";
-import { ownTranscriptHead, spoolEntries, validTranscriptName } from "../desktop/call-transcripts.cts";
+import { CallTranscriptStore, ownTranscriptHead, spoolEntries, validTranscriptName } from "../desktop/call-transcripts.cts";
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const tone = (ms: number, level = 0.3) => Float32Array.from({ length: ms * 16 }, (_, i) => Math.sin(i / 3) * level);
 const quiet = (ms: number) => new Float32Array(ms * 16);
@@ -212,4 +215,42 @@ test("File names and spool entries stay inside their folders", () => {
   const entries = spoolEntries([`p1-${session}.json`, `p1-${session}-2.wav`, `p1-${session}-10.wav`, `p2-${session}-1.wav`,
     `p1-${session}-1.wav.tmp`, "p1-x.json"], "p1");
   expect([...entries]).toEqual([[session, { meta: true, seqs: [2, 10] }]]);
+});
+
+test("Transcript store writes only own files, collision-free, and trashes into .papierkorb", async () => {
+  const root = await mkdtemp(join(tmpdir(), "koala-transcripts-"));
+  const folder = join(root, "Anrufe");
+  const store = new CallTranscriptStore(() => folder);
+  try {
+    expect(await store.list()).toEqual({ files: [], trash: [] });
+    const text = renderTranscript({ meta: meta(), entries: [] });
+    const first = await store.write("2026-12-18-1700-justus.md", text, true);
+    const second = await store.write("2026-12-18-1700-justus.md", text, true);
+    expect([first, second]).toEqual(["2026-12-18-1700-justus.md", "2026-12-18-1700-justus-2.md"]);
+    await store.write(first, text.replace("keep: false", "keep: true"), false);
+    expect(await store.read(first)).toContain("keep: true");
+    // Someone else's note in the same vault is neither listed, read, overwritten nor trashed.
+    await writeFile(join(folder, "Notiz.md"), "---\ntitle: Notiz\n---\nPrivat\n");
+    await expect(store.write("Notiz.md", text, false)).rejects.toThrow();
+    await expect(store.read("Notiz.md")).rejects.toThrow();
+    await expect(store.trash("Notiz.md")).rejects.toThrow();
+    await expect(store.write("x.md", "# no front matter", true)).rejects.toThrow();
+    await expect(store.read("../Anrufe/" + first)).rejects.toThrow();
+    await symlink(join(folder, first), join(folder, "link.md")).catch(() => {});
+    expect((await store.list()).files.map((file) => file.name).sort()).toEqual([first, second].sort());
+    await store.trash(second);
+    let listing = await store.list();
+    expect(listing.files.map((file) => file.name)).toEqual([first]);
+    expect(listing.trash.map((file) => file.name)).toEqual([second]);
+    expect(Math.abs(listing.trash[0].trashedAt - Date.now())).toBeLessThan(60_000);
+    expect(await store.restore(second)).toBe(second);
+    await store.trash(second);
+    await store.purge(second);
+    listing = await store.list();
+    expect(listing.trash).toEqual([]);
+    expect((await readdir(folder)).sort()).toEqual([".papierkorb", first, "Notiz.md", "link.md"].sort());
+    expect(await readFile(join(folder, "Notiz.md"), "utf8")).toContain("Privat");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

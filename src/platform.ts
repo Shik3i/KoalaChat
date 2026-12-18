@@ -63,6 +63,12 @@ export type QuickReplyContext = Omit<QuickReply, "text"> & {
   title: string; excerpt: string; placeholder: string; send: string; close: string; failed: string;
 };
 
+/** F-46: files of transcribed calls, as the desktop folder lists them (front matter in `head`). */
+export type TranscriptListing = {
+  files: { name: string; size: number; modified: number; head: string }[];
+  trash: { name: string; trashedAt: number; head: string }[];
+};
+
 export interface Platform {
   whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
   installWhisper?(): Promise<void>;
@@ -70,6 +76,27 @@ export interface Platform {
   transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt"): Promise<string>;
   cancelWhisper?(): Promise<void>;
   uninstallWhisper?(): Promise<void>;
+  /** F-46 call transcripts: Markdown files in a folder of the owner's choice. */
+  transcriptsStatus?(): Promise<{ folder: string; custom: boolean }>;
+  /** Opens a folder picker; `reset` goes back to the default folder. Resolves the folder in use. */
+  chooseTranscriptFolder?(reset?: boolean): Promise<string>;
+  listTranscripts?(): Promise<TranscriptListing>;
+  readTranscript?(name: string): Promise<string>;
+  /** `create` picks a free name (`-2`, `-3` …) and resolves it; otherwise only an own transcript is replaced. */
+  writeTranscript?(name: string, text: string, create: boolean): Promise<string>;
+  trashTranscript?(name: string): Promise<void>;
+  restoreTranscript?(name: string): Promise<string>;
+  purgeTranscript?(name: string): Promise<void>;
+  /** Opens one transcript in the system's Markdown app, or the folder without a name. */
+  openTranscript?(name?: string): Promise<void>;
+  /** Speech sections wait encrypted in the profile until Whisper has turned them into text. */
+  spoolTranscriptAudio?(session: string, seq: number, wav: Uint8Array): Promise<void>;
+  spoolTranscriptMeta?(session: string, meta: string): Promise<void>;
+  listTranscriptSpool?(): Promise<{ session: string; meta: string | null; seqs: number[] }[]>;
+  transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en"): Promise<string>;
+  cancelSpooledTranscription?(): Promise<void>;
+  /** Without `seq` the whole session leaves the spool. */
+  dropTranscriptSpool?(session: string, seq?: number): Promise<void>;
   ocrStatus?(): Promise<{ installed: boolean; enabled: boolean; size: number; version: string }>;
   installOcr?(): Promise<void>;
   enableOcr?(enabled: boolean): Promise<void>;
