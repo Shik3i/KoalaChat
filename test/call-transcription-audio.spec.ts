@@ -332,7 +332,10 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
     expect(steps.again.files).toHaveLength(1);
     expect(steps.again.languageLocked).toBe(true);
     expect(steps.second.files).toHaveLength(2);
-    expect(steps.second.files[1]).toMatch(/-2\.md$/u);
+    // A file of its own: "-2" in the same minute, a new time stamp when the minute turned in between.
+    const [first, second] = steps.second.files as string[];
+    expect(second).not.toBe(first);
+    if (second.slice(0, 15) === first.slice(0, 15)) expect(second).toMatch(/-2\.md$/u);
     expect(steps.second.active).toBe(true);
     expect(steps.spoolFailed).toEqual({ active: false, stopNotice: true, error: "true" });
     expect(steps.hangUp).toEqual({ active: false, files: 2, stop: true });
