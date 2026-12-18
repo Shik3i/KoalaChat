@@ -1318,7 +1318,7 @@ async function open(session: Session) {
       // Not blocking: the raw text is already saved; the head follows when a profile is chosen.
       if (summaryProfile()) void summarizer.summarize(file);
     },
-    changed: () => {},
+    changed: () => void transcriptList.refresh().catch(() => {}),
   });
   transcriptUi.bind(sessionSignal);
   const transcriptList = bindTranscriptList({
@@ -1329,6 +1329,8 @@ async function open(session: Session) {
     summarizing: (file) => summarizer.summarizing(file),
     folderChanged: (folder) => transcriptUi.folderChanged(folder),
     sweep: () => transcriptUi.sweep(),
+    failedSections: () => transcriptUi.failedSections(),
+    retryFailed: () => transcriptUi.resumeLeftovers(),
   }, sessionSignal);
   setTranscriptSettingsShown(() => void transcriptList.refresh().catch(() => {}));
   // F-46: retention at the start and every six hours while the app runs.

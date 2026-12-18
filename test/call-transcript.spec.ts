@@ -5,8 +5,11 @@ import {
   defaultHeadSections, headMarker, isOwnTranscript, parseFrontMatter, parseTranscript, renderTranscript, retentionPlan,
   transcriptId, transcriptMarker, updateFrontMatter, type TranscriptMeta,
 } from "../src/call-transcript-doc";
-import { CallTranscriptStore, ownTranscriptHead, spoolEntries, validTranscriptName } from "../desktop/call-transcripts.cts";
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  CallTranscriptStore, headProfile, ownTranscriptHead, spoolEntries, transcriptProfileTag, validTranscriptName,
+} from "../desktop/call-transcripts.cts";
+import { transcribersOf, noteTranscriptionNotice, type TranscriptionNotice } from "../src/call-transcription-notice";
+import { mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -212,18 +215,22 @@ test("File names and spool entries stay inside their folders", () => {
   for (const good of ["2026-12-18-1700-justus.md", "2026-12-18-1700-justus-2.md", "Anruf mit Jüstus.md"]) expect(validTranscriptName(good)).toBe(true);
   for (const bad of ["../x.md", "x.txt", ".hidden.md", "a/b.md", "a\\b.md", "..md", "", 5]) expect(validTranscriptName(bad)).toBe(false);
   const session = "0b7e3f2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
-  const entries = spoolEntries([`p1-${session}.json`, `p1-${session}-2.wav`, `p1-${session}-10.wav`, `p2-${session}-1.wav`,
-    `p1-${session}-1.wav.tmp`, "p1-x.json"], "p1");
-  expect([...entries]).toEqual([[session, { meta: true, seqs: [2, 10] }]]);
+  const entries = spoolEntries([`p1-${session}.json`, `p1-${session}-2.wav`, `p1-${session}-2.info`, `p1-${session}-10.wav`,
+    `p1-${session}-10.info`, `p1-${session}-11.info`, `p1-${session}-3.wav`, `p2-${session}-1.wav`, `p1-${session}-1.wav.tmp`, "p1-x.json"], "p1");
+  // A section counts only with audio and info; the rest waits until its session is dropped.
+  expect([...entries]).toEqual([[session, { meta: true, seqs: [2, 10], orphans: [3, 11] }]]);
 });
+
+const tagA = transcriptProfileTag("state-a");
+const tagB = transcriptProfileTag("state-b");
 
 test("Transcript store writes only own files, collision-free, and trashes into .papierkorb", async () => {
   const root = await mkdtemp(join(tmpdir(), "koala-transcripts-"));
   const folder = join(root, "Anrufe");
-  const store = new CallTranscriptStore(() => folder);
+  const store = new CallTranscriptStore(() => folder, () => tagA);
   try {
-    expect(await store.list()).toEqual({ files: [], trash: [] });
-    const text = renderTranscript({ meta: meta(), entries: [] });
+    expect(await store.list()).toEqual({ files: [], trash: [], unassigned: [] });
+    const text = renderTranscript({ meta: meta({ profile: tagA }), entries: [] });
     const first = await store.write("2026-12-18-1700-justus.md", text, true);
     const second = await store.write("2026-12-18-1700-justus.md", text, true);
     expect([first, second]).toEqual(["2026-12-18-1700-justus.md", "2026-12-18-1700-justus-2.md"]);
@@ -235,6 +242,8 @@ test("Transcript store writes only own files, collision-free, and trashes into .
     await expect(store.read("Notiz.md")).rejects.toThrow();
     await expect(store.trash("Notiz.md")).rejects.toThrow();
     await expect(store.write("x.md", "# no front matter", true)).rejects.toThrow();
+    // A transcript without this profile's tag is refused as well.
+    await expect(store.write("x.md", renderTranscript({ meta: meta(), entries: [] }), true)).rejects.toThrow();
     await expect(store.read("../Anrufe/" + first)).rejects.toThrow();
     await symlink(join(folder, first), join(folder, "link.md")).catch(() => {});
     expect((await store.list()).files.map((file) => file.name).sort()).toEqual([first, second].sort());
@@ -253,4 +262,118 @@ test("Transcript store writes only own files, collision-free, and trashes into .
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Two profiles share one folder and each sees, keeps, trashes and deletes only its own files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "koala-transcripts-"));
+  const folder = join(root, "Anrufe");
+  const a = new CallTranscriptStore(() => folder, () => tagA);
+  const b = new CallTranscriptStore(() => folder, () => tagB);
+  const day = 86_400_000;
+  const now = Date.now();
+  try {
+    expect(tagA).toMatch(/^[0-9a-f]{16}$/u);
+    expect(tagA).not.toBe(tagB);
+    // Same room, same minute: the same file name for both profiles; the second gets `-2`.
+    const old = now - 40 * day;
+    const fileA = await a.write("2026-12-18-1700-justus.md", renderTranscript({ meta: meta({ start: old, profile: tagA }), entries: [] }), true);
+    const fileB = await b.write("2026-12-18-1700-justus.md", renderTranscript({ meta: meta({ start: old, profile: tagB }), entries: [] }), true);
+    expect([fileA, fileB]).toEqual(["2026-12-18-1700-justus.md", "2026-12-18-1700-justus-2.md"]);
+    expect(headProfile(await a.read(fileA))).toBe(tagA);
+    // No access across profiles: read, write, trash, open.
+    await expect(a.read(fileB)).rejects.toThrow();
+    await expect(b.write(fileA, renderTranscript({ meta: meta({ profile: tagB }), entries: [] }), false)).rejects.toThrow();
+    await expect(b.trash(fileA)).rejects.toThrow();
+    await expect(b.pathFor(fileA)).rejects.toThrow();
+    // A file written before tags belongs to nobody: listed as unassigned, never in a profile's own files.
+    const legacy = renderTranscript({ meta: meta({ id: "2026-11-01-0900-alt", start: now - 60 * day }), entries: [] });
+    await writeFile(join(folder, "2026-11-01-0900-alt.md"), legacy);
+    let listA = await a.list();
+    let listB = await b.list();
+    expect(listA.files.map((file) => file.name)).toEqual([fileA]);
+    expect(listB.files.map((file) => file.name)).toEqual([fileB]);
+    expect(listA.unassigned.map((file) => file.name)).toEqual(["2026-11-01-0900-alt.md"]);
+    await expect(a.trash("2026-11-01-0900-alt.md")).rejects.toThrow();
+    // Different retention per profile: A keeps 30 days, B keeps everything. Each plan sees only its own files.
+    const plan = (listing: typeof listA, days: number) => retentionPlan(listing.files.map((file) => ({
+      name: file.name, start: Date.parse(String(parseFrontMatter(file.head)!.start)), keep: false, recording: false,
+    })), listing.trash, days, now);
+    expect(plan(listA, 30).toTrash).toEqual([fileA]);
+    expect(plan(listB, 0).toTrash).toEqual([]);
+    await a.trash(fileA);
+    // Both trash the same name: the trash keeps them apart and each sees only its entry.
+    await b.trash(fileB);
+    await a.write("2026-12-18-1700-justus.md", renderTranscript({ meta: meta({ profile: tagA }), entries: [] }), true);
+    await a.trash("2026-12-18-1700-justus.md");
+    listA = await a.list();
+    listB = await b.list();
+    expect(listA.trash.map((file) => file.name).sort()).toEqual(["2026-12-18-1700-justus-3.md", "2026-12-18-1700-justus.md"]);
+    expect(listB.trash.map((file) => file.name)).toEqual(["2026-12-18-1700-justus-2.md"]);
+    // An old trash entry of B: A's purge leaves it alone, B's own grace period decides.
+    const trashB = join(folder, ".papierkorb", "2026-12-18-1700-justus-2.md");
+    await utimes(trashB, new Date(now - 9 * day), new Date(now - 9 * day));
+    await expect(a.purge("2026-12-18-1700-justus-2.md")).rejects.toThrow();
+    expect((await stat(trashB)).isFile()).toBe(true);
+    expect(retentionPlan([], (await b.list()).trash, 0, now).toPurge).toEqual(["2026-12-18-1700-justus-2.md"]);
+    await expect(a.restore("2026-12-18-1700-justus-2.md")).rejects.toThrow();
+    await b.purge("2026-12-18-1700-justus-2.md");
+    expect((await b.list()).trash).toEqual([]);
+    expect(await a.restore("2026-12-18-1700-justus.md")).toBe("2026-12-18-1700-justus.md");
+    // Claiming on request gives the old file to one profile; the other cannot claim it any more.
+    await a.claim("2026-11-01-0900-alt.md", false);
+    await expect(b.claim("2026-11-01-0900-alt.md", false)).rejects.toThrow();
+    listA = await a.list();
+    expect(listA.files.map((file) => file.name).sort()).toEqual(["2026-11-01-0900-alt.md", "2026-12-18-1700-justus.md"]);
+    expect(listA.unassigned).toEqual([]);
+    expect((await b.list()).unassigned).toEqual([]);
+    expect(parseTranscript(await a.read("2026-11-01-0900-alt.md"))!.meta.profile).toBe(tagA);
+    // A broken or doubled tag is nobody's, and nobody may claim it.
+    expect(headProfile("---\ncall: x\nprofile: \"zz\"\ngenerator: koalachat\n---\n")).toBe("");
+    expect(headProfile(`---\ncall: x\nprofile: "${tagA}"\nprofile: "${tagB}"\ngenerator: koalachat\n---\n`)).toBe("");
+    expect(headProfile(`---\ncall: x\nprofile: ${tagA}\ngenerator: koalachat\n---\n`)).toBe(tagA);
+    expect(headProfile("---\ntitle: x\n---\n")).toBeUndefined();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Spooled sections are recorded in the file so a resume never writes them twice", () => {
+  const session = "0b7e3f2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+  const other = "1b7e3f2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+  const text = renderTranscript({ meta: meta({ profile: tagA }), entries: [{ at: meta().start + 1_000, speaker: "Ich", text: "Hallo" }],
+    applied: { [session]: [0, 1, 2, 5, 7, 8], [other]: [0] } });
+  expect(text).toContain(`<!-- koalachat:segments ${session}:0-2,5,7-8;${other}:0 -->`);
+  const parsed = parseTranscript(text)!;
+  expect(parsed.applied).toEqual({ [session]: [0, 1, 2, 5, 7, 8], [other]: [0] });
+  expect(parsed.entries).toHaveLength(1);
+  expect(renderTranscript({ ...parsed })).toBe(text);
+  expect(parseTranscript(renderTranscript({ meta: meta(), entries: [] }))!.applied).toEqual({});
+  expect(renderTranscript({ meta: meta({ recording: false, incomplete: true }), entries: [] })).toContain("status: incomplete");
+});
+
+test("A transcription notice lights the badge only in the call it names", () => {
+  const room = new Map<string, TranscriptionNotice>();
+  const now = Date.now();
+  const call = { callId: "c-2", participants: ["@me:x"], rtc: false };
+  // An old start of the previous call does not count for the next one.
+  expect(noteTranscriptionNotice(room, "@j:x", { active: true, ts: now - 60_000, callId: "c-1" })).toBe(true);
+  expect(transcribersOf(call, room)).toEqual([]);
+  expect(noteTranscriptionNotice(room, "@j:x", { active: true, ts: now, callId: "c-2" })).toBe(true);
+  expect(transcribersOf(call, room)).toEqual(["@j:x"]);
+  // Doubled delivery changes nothing; a late, older stop does not switch it off.
+  expect(noteTranscriptionNotice(room, "@j:x", { active: true, ts: now, callId: "c-2" })).toBe(false);
+  expect(noteTranscriptionNotice(room, "@j:x", { active: false, ts: now - 1, callId: "c-2" })).toBe(false);
+  expect(transcribersOf(call, room)).toEqual(["@j:x"]);
+  expect(noteTranscriptionNotice(room, "@j:x", { active: false, ts: now + 1, callId: "c-2" })).toBe(true);
+  expect(transcribersOf(call, room)).toEqual([]);
+  // MatrixRTC keeps one call id per room: a start from before the sender joined this call is from an earlier one.
+  const rtc = { callId: "rtc:!r", rtc: true, participants: ["@me:x", "@j:x"], joinedAt: { "@j:x": now } };
+  const rtcRoom = new Map<string, TranscriptionNotice>([["@j:x", { active: true, ts: now - 3_600_000, callId: "rtc:!r" }]]);
+  expect(transcribersOf(rtc, rtcRoom)).toEqual([]);
+  rtcRoom.set("@j:x", { active: true, ts: now + 5_000, callId: "rtc:!r" });
+  expect(transcribersOf(rtc, rtcRoom)).toEqual(["@j:x"]);
+  // Someone who already transcribed when this device joined still shows: the notice is newer than their own join.
+  expect(transcribersOf({ ...rtc, joinedAt: { "@j:x": now - 600_000 } }, rtcRoom)).toEqual(["@j:x"]);
+  // Not in the call (left): no badge.
+  expect(transcribersOf({ ...rtc, participants: ["@me:x"] }, rtcRoom)).toEqual([]);
 });

@@ -68,7 +68,12 @@ export type QuickReplyContext = Omit<QuickReply, "text"> & {
 export type TranscriptListing = {
   files: { name: string; size: number; modified: number; head: string }[];
   trash: { name: string; trashedAt: number; head: string }[];
+  /** KoalaChat files without a profile tag (written before the tag existed); nobody's until claimed. */
+  unassigned: { name: string; trashed: boolean; modified: number; head: string }[];
 };
+
+/** F-46: one section waiting in the spool; `info` holds speaker and time, written before the audio. */
+export type TranscriptSpoolEntry = { session: string; meta: string | null; chunks: { seq: number; info: string }[]; audio: number[] };
 
 export interface Platform {
   whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
@@ -78,7 +83,7 @@ export interface Platform {
   cancelWhisper?(): Promise<void>;
   uninstallWhisper?(): Promise<void>;
   /** F-46 call transcripts: Markdown files in a folder of the owner's choice. */
-  transcriptsStatus?(): Promise<{ folder: string; custom: boolean }>;
+  transcriptsStatus?(): Promise<{ folder: string; custom: boolean; profile: string }>;
   /** Opens a folder picker; `reset` goes back to the default folder. Resolves the folder in use. */
   chooseTranscriptFolder?(reset?: boolean): Promise<string>;
   listTranscripts?(): Promise<TranscriptListing>;
@@ -88,12 +93,14 @@ export interface Platform {
   trashTranscript?(name: string): Promise<void>;
   restoreTranscript?(name: string): Promise<string>;
   purgeTranscript?(name: string): Promise<void>;
+  /** Gives a file without profile tag to the open profile; only on the owner's request or with spool proof. */
+  claimTranscript?(name: string, trashed: boolean): Promise<void>;
   /** Opens one transcript in the system's Markdown app, or the folder without a name. */
   openTranscript?(name?: string): Promise<void>;
   /** Speech sections wait encrypted in the profile until Whisper has turned them into text. */
-  spoolTranscriptAudio?(session: string, seq: number, wav: Uint8Array): Promise<void>;
+  spoolTranscriptAudio?(session: string, seq: number, wav: Uint8Array, info: string): Promise<void>;
   spoolTranscriptMeta?(session: string, meta: string): Promise<void>;
-  listTranscriptSpool?(): Promise<{ session: string; meta: string | null; seqs: number[] }[]>;
+  listTranscriptSpool?(): Promise<TranscriptSpoolEntry[]>;
   transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en"): Promise<string>;
   cancelSpooledTranscription?(): Promise<void>;
   /** Without `seq` the whole session leaves the spool. */

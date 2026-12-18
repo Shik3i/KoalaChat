@@ -9,6 +9,7 @@ import type { Platform, PublicLlmProfile } from "./platform";
 import type { Preferences } from "./preferences";
 import { isLocalEndpoint } from "./llm";
 import { confirmAction } from "./confirm-dialog";
+import { withTranscriptFile } from "./call-transcription";
 
 export function renderTranscriptSettings(): string {
   const retention = retentionChoices.map((days) =>
@@ -62,6 +63,11 @@ export function renderTranscriptSettings(): string {
             <p class="setting-hint" data-i18n="transcripts.trashHint">${t("transcripts.trashHint", { days: trashGraceDays })}</p>
             <ul id="transcript-trash" class="transcript-list"></ul>
           </details>
+          <details id="transcript-unassigned-box" class="transcript-trash" hidden>
+            <summary id="transcript-unassigned-title"></summary>
+            <p class="setting-hint" data-i18n="transcripts.unassignedHint">${t("transcripts.unassignedHint")}</p>
+            <ul id="transcript-unassigned" class="transcript-list"></ul>
+          </details>
         </div>
       </section>`;
 }
@@ -75,6 +81,10 @@ export type TranscriptListDeps = {
   summarizing(file: string): boolean;
   folderChanged(folder: string): void;
   sweep(): Promise<unknown>;
+  /** Sections whose transcription failed, per file; their audio waits in the spool. */
+  failedSections?(): Map<string, number>;
+  /** Tries failed and left-over sections again. */
+  retryFailed?(): Promise<void>;
 };
 
 /** Short description of where the summary is written, shown under the profile choice. */
@@ -144,9 +154,11 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       if (done) return;
       done = true;
       if (apply) {
-        const text = await platform.readTranscript!(name);
         const title = input.value.replace(/\s+/gu, " ").trim().slice(0, 200);
-        if (parseTranscript(text)) await platform.writeTranscript!(name, updateFrontMatter(text, { title: title || undefined }), false);
+        await withTranscriptFile(name, async () => {
+          const text = await platform.readTranscript!(name);
+          if (parseTranscript(text)) await platform.writeTranscript!(name, updateFrontMatter(text, { title: title || undefined }), false);
+        });
       }
       await refresh();
     };
@@ -159,8 +171,10 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
   }
 
   async function setKeep(name: string, keep: boolean) {
-    const text = await platform.readTranscript!(name);
-    await platform.writeTranscript!(name, updateFrontMatter(text, { keep }), false);
+    await withTranscriptFile(name, async () => {
+      const text = await platform.readTranscript!(name);
+      await platform.writeTranscript!(name, updateFrontMatter(text, { keep }), false);
+    });
   }
 
   async function refresh() {
@@ -187,7 +201,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       return [{ ...file, front: front!, start: Number.isFinite(start) ? start : file.modified, end: Number.isFinite(end) ? end : undefined }];
     }).sort((a, b) => b.start - a.start);
     const plan = retentionPlan(files.map((file) => ({ name: file.name, start: file.start, keep: file.front.keep === true,
-      recording: file.front.status === "recording" })), [], deps.preferences().transcriptRetentionDays, now);
+      recording: file.front.status === "recording" || file.front.status === "incomplete" })), [],
+      deps.preferences().transcriptRetentionDays, now);
+    const failed = deps.failedSections?.() ?? new Map<string, number>();
     el("transcript-list-status").textContent = files.length ? "" : t("transcripts.listEmpty");
     el("transcript-list").replaceChildren(...files.map((file) => {
       const item = document.createElement("li");
@@ -201,6 +217,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       const parts = [formatDateTime(file.start, { dateStyle: "medium", timeStyle: "short" })];
       if (minutes) parts.push(t("transcripts.minutes", { minutes }));
       if (file.front.status === "recording") parts.push(t("transcripts.recordingLabel"));
+      if (file.front.status === "incomplete" || failed.get(file.name)) {
+        parts.push(t("transcripts.incompleteLabel", { count: failed.get(file.name) ?? 0 }));
+      }
       if (typeof file.front.summary_by === "string") parts.push(t("transcripts.summarizedBy", { name: file.front.summary_by }));
       if (file.front.keep === true) parts.push(t("transcripts.keptLabel"));
       else if (plan.expiringSoon.includes(file.name)) parts.push(t("transcripts.expiresToday"));
@@ -217,12 +236,42 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
         if (!deps.preferences().transcriptSummaryProfile) summarize.title = t("transcripts.summaryNeedsProfile");
         actions.append(summarize);
       }
+      if ((file.front.status === "incomplete" || failed.get(file.name)) && deps.retryFailed) {
+        actions.append(button(t("transcripts.retryFailed"), () => deps.retryFailed!()));
+      }
       actions.append(
         button(t("transcripts.rename"), () => rename(file.name, title), { reload: false }),
         button(t(file.front.keep === true ? "transcripts.unkeep" : "transcripts.keep"), () => setKeep(file.name, file.front.keep !== true),
           { title: t("transcripts.keepHint") }),
-        button(t("transcripts.trash"), () => platform.trashTranscript!(file.name), { danger: true }),
       );
+      // A running transcript still writes into its file; it can go to the trash once the call is over.
+      const trashButton = button(t("transcripts.trash"), () => platform.trashTranscript!(file.name), { danger: true });
+      trashButton.disabled = file.front.status === "recording";
+      actions.append(trashButton);
+      item.append(info, actions);
+      return item;
+    }));
+    const unassigned = [...listing.unassigned ?? []].sort((a, b) => b.modified - a.modified);
+    el("transcript-unassigned-box").hidden = !unassigned.length || !platform.claimTranscript;
+    el("transcript-unassigned-title").textContent = t("transcripts.unassignedTitle", { count: unassigned.length });
+    el("transcript-unassigned").replaceChildren(...unassigned.map((file) => {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      const front = parseFrontMatter(file.head);
+      title.textContent = (typeof front?.title === "string" && front.title) || file.name;
+      const meta = document.createElement("span");
+      meta.className = "setting-hint";
+      meta.textContent = [typeof front?.room === "string" ? front.room : "", file.trashed ? t("transcripts.inTrash") : ""]
+        .filter(Boolean).join(" · ");
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "transcript-actions";
+      actions.append(button(t("transcripts.claim"), async () => {
+        if (await confirmAction(t("transcripts.claimConfirm", { name: file.name }), { confirmLabel: t("transcripts.claim") })) {
+          await platform.claimTranscript!(file.name, file.trashed);
+        }
+      }));
       item.append(info, actions);
       return item;
     }));

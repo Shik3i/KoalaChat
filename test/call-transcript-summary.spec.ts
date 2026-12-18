@@ -77,7 +77,10 @@ test("Summarizer rewrites only the head of the file, keeps a given title and nam
   const { defaultPreferences } = await import("../src/preferences");
   const meta = { id: "f", room: "Justus", roomId: "!r", start: at(0), end: at(20), participants: ["Ich", "Justus"],
     language: "de" as const, transcribedBy: "whisper base-q5_1", recording: false, keep: true };
-  const files = new Map([["f.md", renderTranscript({ meta, entries })]]);
+  const applied = { "0b7e3f2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b": [0, 1, 2] };
+  const files = new Map([["f.md", renderTranscript({ meta: { ...meta, profile: "0123456789abcdef" }, entries, applied })]]);
+  const raw = (text: string) => text.slice(text.indexOf("<!-- koalachat:transcript -->"));
+  const before = raw(files.get("f.md")!);
   const messages: string[] = [];
   const summarizer = createTranscriptSummarizer({
     platform: {
@@ -97,6 +100,10 @@ test("Summarizer rewrites only the head of the file, keeps a given title and nam
   expect(parsed.headText).toContain("> [!summary]");
   expect(parsed.headText).toContain("> Kurz.");
   expect(parsed.entries).toEqual(parseTranscript(renderTranscript({ meta, entries }))!.entries);
+  // Raw lines, markers and the record of spooled sections stay byte for byte; the profile tag stays.
+  expect(raw(files.get("f.md")!)).toBe(before);
+  expect(parsed.applied).toEqual(applied);
+  expect(parsed.meta.profile).toBe("0123456789abcdef");
   // A second run replaces the head and leaves a title the owner gave alone.
   files.set("f.md", files.get("f.md")!.replace('title: "Poe"', 'title: "Eigener Titel"'));
   await summarizer.summarize("f.md");

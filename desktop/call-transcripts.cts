@@ -2,10 +2,13 @@
  * F-46: plain Markdown files of transcribed calls in a folder the owner chose (default Documents/KoalaChat/Anrufe).
  * The renderer writes the content; this side only touches direct `.md` children of that folder and of its
  * `.papierkorb` trash, never follows links and never overwrites or trashes a file that KoalaChat did not write.
+ * Several profiles may share one folder: every file carries the `profile` tag of the profile that wrote it, and a
+ * profile only lists, writes, trashes, restores and deletes its own files. Files without a tag (written before the
+ * tag existed) belong to nobody until a profile claims them on an explicit request or with proof from its spool.
  */
 import { lstat, mkdir, open, readdir, rename, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export const trashFolderName = ".papierkorb";
 const maxTranscriptBytes = 8 * 1024 * 1024;
@@ -15,7 +18,14 @@ const namePattern = /^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,150}\.md$/u;
 export type TranscriptListing = {
   files: { name: string; size: number; modified: number; head: string }[];
   trash: { name: string; trashedAt: number; head: string }[];
+  /** KoalaChat files without a profile tag; automatic retention leaves them alone. */
+  unassigned: { name: string; trashed: boolean; modified: number; head: string }[];
 };
+
+/** Tag of one profile in the front matter. Derived from the profile key, so the file does not name the account. */
+export function transcriptProfileTag(stateKey: string): string {
+  return createHash("sha256").update("koalachat-transcripts\0" + stateKey).digest("hex").slice(0, 16);
+}
 
 export function validTranscriptName(name: unknown): name is string {
   return typeof name === "string" && namePattern.test(name) && !name.includes("..");
@@ -25,6 +35,17 @@ export function validTranscriptName(name: unknown): name is string {
 export function ownTranscriptHead(head: string): boolean {
   const front = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(head);
   return Boolean(front && /^generator:\s*koalachat\s*$/mu.test(front[1]) && /^call:\s*\S/mu.test(front[1]));
+}
+
+/** The profile tag of a KoalaChat file: a tag, `null` for a file without one, `undefined` for any other file. */
+export function headProfile(head: string): string | null | undefined {
+  if (!ownTranscriptHead(head)) return undefined;
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(head)![1];
+  const lines = [...front.matchAll(/^profile:\s*(.*)$/gmu)];
+  if (!lines.length) return null;
+  const tag = /^["']?([0-9a-f]{16})["']?\s*$/u.exec(lines[0][1]);
+  // A broken or doubled tag is nobody's: neither this profile nor automatic retention may touch the file.
+  return lines.length === 1 && tag ? tag[1] : "";
 }
 
 async function readHead(path: string): Promise<string> {
@@ -49,7 +70,7 @@ async function regularFile(path: string) {
 }
 
 export class CallTranscriptStore {
-  constructor(private readonly folder: () => string) {}
+  constructor(private readonly folder: () => string, private readonly profile: () => string) {}
 
   private async root(create: boolean) {
     const root = this.folder();
@@ -59,36 +80,75 @@ export class CallTranscriptStore {
     return info ? root : undefined;
   }
 
+  /** A file of this profile, or `undefined` when there is none; any other file at that name is refused. */
   private async ownFile(path: string) {
     const info = await regularFile(path);
     if (!info) return undefined;
-    if (info.size > maxTranscriptBytes || !ownTranscriptHead(await readHead(path))) throw new Error("Not a KoalaChat transcript");
+    if (info.size > maxTranscriptBytes || headProfile(await readHead(path)) !== this.profile()) {
+      throw new Error("Not a transcript of this profile");
+    }
     return info;
+  }
+
+  private async trashDir(root: string) {
+    const trashDir = join(root, trashFolderName);
+    const info = await lstat(trashDir).catch(() => undefined);
+    return info?.isDirectory() && !info.isSymbolicLink() ? trashDir : undefined;
   }
 
   async list(): Promise<TranscriptListing> {
     const root = await this.root(false);
-    if (!root) return { files: [], trash: [] };
-    const scan = async (directory: string) => {
+    const listing: TranscriptListing = { files: [], trash: [], unassigned: [] };
+    if (!root) return listing;
+    const profile = this.profile();
+    const scan = async (directory: string, trashed: boolean) => {
       const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-      const found: { name: string; size: number; modified: number; head: string }[] = [];
       for (const entry of entries) {
         if (!entry.isFile() || !validTranscriptName(entry.name)) continue;
         const path = join(directory, entry.name);
         const info = await regularFile(path);
         if (!info || info.size > maxTranscriptBytes) continue;
         const head = await readHead(path).catch(() => "");
-        if (ownTranscriptHead(head)) found.push({ name: entry.name, size: info.size, modified: info.mtimeMs, head });
+        const owner = headProfile(head);
+        if (owner === null) listing.unassigned.push({ name: entry.name, trashed, modified: info.mtimeMs, head });
+        else if (owner !== profile) continue;
+        else if (trashed) listing.trash.push({ name: entry.name, trashedAt: info.mtimeMs, head });
+        else listing.files.push({ name: entry.name, size: info.size, modified: info.mtimeMs, head });
       }
-      return found;
     };
-    const files = await scan(root);
-    const trashDir = join(root, trashFolderName);
-    const trashInfo = await lstat(trashDir).catch(() => undefined);
-    const trash = trashInfo?.isDirectory() && !trashInfo.isSymbolicLink()
-      ? (await scan(trashDir)).map(({ name, modified, head }) => ({ name, trashedAt: modified, head }))
-      : [];
-    return { files, trash };
+    await scan(root, false);
+    const trashDir = await this.trashDir(root);
+    if (trashDir) await scan(trashDir, true);
+    return listing;
+  }
+
+  /**
+   * Gives a file without profile tag to this profile. Only on an explicit request of the owner or with proof
+   * (this profile's own spool names the file); never by automatic retention.
+   */
+  async claim(name: unknown, trashed: unknown): Promise<void> {
+    if (!validTranscriptName(name)) throw new Error("Invalid transcript name");
+    const root = await this.root(false);
+    const directory = root && (trashed === true ? await this.trashDir(root) : root);
+    const path = directory && join(directory, name);
+    const info = path && await regularFile(path);
+    if (!path || !info || info.size > maxTranscriptBytes) throw new Error("Transcript not found");
+    const handle = await open(path, "r");
+    let text: string;
+    try { text = await handle.readFile("utf8"); }
+    finally { await handle.close(); }
+    if (headProfile(text.slice(0, headBytes)) !== null) throw new Error("Not an unassigned transcript");
+    const claimed = text.replace(/^(---\r?\n[\s\S]*?)(\r?\n)(generator:)/u, `$1$2profile: "${this.profile()}"$2$3`);
+    if (headProfile(claimed.slice(0, headBytes)) !== this.profile()) throw new Error("Not an unassigned transcript");
+    const temp = join(directory, `.${name}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temp, claimed, { mode: 0o600, flag: "wx", flush: true });
+      await rename(temp, path);
+      // In the trash the time stamp counts the grace period; claiming must not restart it.
+      await utimes(path, info.atime, info.mtime);
+    } finally {
+      await unlink(temp).catch(() => {});
+    }
   }
 
   async read(name: unknown): Promise<string> {
@@ -106,7 +166,7 @@ export class CallTranscriptStore {
    */
   async write(name: unknown, text: unknown, create: boolean): Promise<string> {
     if (!validTranscriptName(name) || typeof text !== "string" || Buffer.byteLength(text) > maxTranscriptBytes ||
-        !ownTranscriptHead(text.slice(0, headBytes))) throw new Error("Invalid transcript");
+        headProfile(text.slice(0, headBytes)) !== this.profile()) throw new Error("Invalid transcript");
     const root = (await this.root(true))!;
     let target = name;
     if (create) {
@@ -183,19 +243,31 @@ export function validSpoolSeq(seq: unknown): seq is number {
   return typeof seq === "number" && Number.isInteger(seq) && seq >= 0 && seq < 1_000_000;
 }
 
-/** Parses spool file names `<profile>-<session>-<seq>.wav` and `<profile>-<session>.json` of one profile. */
+/**
+ * Parses spool file names of one profile: `<profile>-<session>.json` (the call), `<profile>-<session>-<seq>.info`
+ * (speaker and time of one section, written first) and `<profile>-<session>-<seq>.wav` (its audio, written last).
+ * A section counts only once both are there; an `.info` without audio is a write that never finished.
+ */
 export function spoolEntries(names: string[], profile: string) {
-  const sessions = new Map<string, { meta: boolean; seqs: number[] }>();
+  const sessions = new Map<string, { meta: boolean; seqs: number[]; orphans: number[] }>();
   const prefix = profile + "-";
+  const found = new Map<string, { wav: Set<number>; info: Set<number>; meta: boolean }>();
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
-    const match = /^([0-9a-f-]{36})(?:-(\d{1,6})\.wav|\.json)$/u.exec(name.slice(prefix.length));
+    const match = /^([0-9a-f-]{36})(?:-(\d{1,6})\.(wav|info)|\.json)$/u.exec(name.slice(prefix.length));
     if (!match || !sessionPattern.test(match[1])) continue;
-    const entry = sessions.get(match[1]) ?? { meta: false, seqs: [] };
+    const entry = found.get(match[1]) ?? { wav: new Set(), info: new Set(), meta: false };
     if (match[2] === undefined) entry.meta = true;
-    else entry.seqs.push(Number(match[2]));
-    sessions.set(match[1], entry);
+    else (match[3] === "wav" ? entry.wav : entry.info).add(Number(match[2]));
+    found.set(match[1], entry);
   }
-  for (const entry of sessions.values()) entry.seqs.sort((a, b) => a - b);
+  for (const [session, entry] of found) {
+    sessions.set(session, {
+      meta: entry.meta,
+      seqs: [...entry.wav].filter((seq) => entry.info.has(seq)).sort((a, b) => a - b),
+      // Audio without info (from before the info file existed) or info without audio; kept until the session is dropped.
+      orphans: [...new Set([...entry.wav, ...entry.info])].filter((seq) => !entry.wav.has(seq) || !entry.info.has(seq)).sort((a, b) => a - b),
+    });
+  }
   return sessions;
 }

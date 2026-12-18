@@ -8,6 +8,8 @@ import { formatDateTime, t } from "./i18n";
 export const transcriptGenerator = "koalachat";
 export const headMarker = "<!-- koalachat:head -->";
 export const transcriptMarker = "<!-- koalachat:transcript -->";
+/** Last line of a file: which spooled sections are already in it, so a resume never writes a line twice. */
+const segmentsPrefix = "<!-- koalachat:segments ";
 
 export type TranscriptLanguage = "auto" | "de" | "en";
 
@@ -26,8 +28,15 @@ export type TranscriptMeta = {
   summaryBy?: string;
   /** True while the call runs or sections are still waiting for Whisper. */
   recording: boolean;
+  /** Sections whose transcription failed; their audio waits in the spool for another try. */
+  incomplete?: boolean;
   keep: boolean;
+  /** Tag of the profile that owns the file; several profiles may share one folder. */
+  profile?: string;
 };
+
+/** Spooled sections already written into the file, per spool session: `{ "<uuid>": [0, 1, 2, 5] }`. */
+export type AppliedSegments = Record<string, number[]>;
 
 export type TranscriptLine = { at: number; speaker: string; text: string };
 export type TranscriptMarkerEntry = { at: number; marker: true };
@@ -122,8 +131,9 @@ function frontMatter(meta: TranscriptMeta, plaintextNote: string): string {
     `language: ${meta.language}`,
     `transcribed_by: ${yamlString(meta.transcribedBy)}`,
     ...(meta.summaryBy ? [`summary_by: ${yamlString(meta.summaryBy)}`] : []),
-    `status: ${meta.recording ? "recording" : "complete"}`,
+    `status: ${meta.recording ? "recording" : meta.incomplete ? "incomplete" : "complete"}`,
     `keep: ${meta.keep}`,
+    ...(meta.profile ? [`profile: ${yamlString(meta.profile)}`] : []),
     `storage: ${yamlString(plaintextNote)}`,
     `generator: ${transcriptGenerator}`,
     "tags: [anruf, mitschrift]",
@@ -202,14 +212,58 @@ function rawMarkdown(entries: TranscriptEntry[]): string[] {
   return out;
 }
 
+function ranges(values: number[]): string {
+  const sorted = [...new Set(values)].sort((a, b) => a - b);
+  const out: string[] = [];
+  for (let index = 0; index < sorted.length;) {
+    let end = index;
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1) end++;
+    out.push(end > index ? `${sorted[index]}-${sorted[end]}` : String(sorted[index]));
+    index = end + 1;
+  }
+  return out.join(",");
+}
+
+function renderSegments(applied: AppliedSegments | undefined): string[] {
+  const parts = Object.entries(applied ?? {}).filter(([, seqs]) => seqs.length).sort(([a], [b]) => a.localeCompare(b))
+    .map(([session, seqs]) => `${session}:${ranges(seqs)}`);
+  return parts.length ? ["", segmentsPrefix + parts.join(";") + " -->"] : [];
+}
+
+function parseSegments(text: string): AppliedSegments {
+  const applied: AppliedSegments = {};
+  const start = text.lastIndexOf(segmentsPrefix);
+  if (start < 0) return applied;
+  const end = text.indexOf("-->", start);
+  for (const part of text.slice(start + segmentsPrefix.length, end < 0 ? undefined : end).trim().split(";")) {
+    const match = /^([0-9a-f-]{36}):([\d,-]+)$/u.exec(part.trim());
+    if (!match) continue;
+    const seqs: number[] = [];
+    for (const range of match[2].split(",")) {
+      const [from, to] = range.split("-").map(Number);
+      if (!Number.isInteger(from)) continue;
+      const last = Number.isInteger(to) ? Math.min(to, from + 100_000) : from;
+      for (let seq = from; seq <= last; seq++) seqs.push(seq);
+    }
+    applied[match[1]] = seqs;
+  }
+  return applied;
+}
+
+/** True when the file already holds this spooled section. */
+export function segmentApplied(applied: AppliedSegments, session: string, seq: number): boolean {
+  return Boolean(applied[session]?.includes(seq));
+}
+
 /** The whole file. The same input always gives the same text. */
-export function renderTranscript(doc: { meta: TranscriptMeta; entries: TranscriptEntry[]; head?: TranscriptHead; headText?: string },
-  sections: HeadSections = defaultHeadSections): string {
+export function renderTranscript(doc: {
+  meta: TranscriptMeta; entries: TranscriptEntry[]; head?: TranscriptHead; headText?: string; applied?: AppliedSegments;
+}, sections: HeadSections = defaultHeadSections): string {
   const out = [frontMatter(doc.meta, t("transcripts.storagePlaintext")), "", headingLine(doc.meta), "", headMarker];
   if (doc.head) out.push("", headMarkdown(doc.head, sections).join("\n").replace(/\n{3,}/gu, "\n\n").trim(), "");
   else if (doc.headText?.trim()) out.push("", doc.headText.trim(), "");
   else out.push("", `> [!info] ${t("transcripts.noSummaryTitle")}`, `> ${t("transcripts.noSummaryText")}`, "");
-  out.push("---", "", transcriptMarker, `## ${t("transcripts.sectionRaw")}`, ...rawMarkdown(doc.entries));
+  out.push("---", "", transcriptMarker, `## ${t("transcripts.sectionRaw")}`, ...rawMarkdown(doc.entries), ...renderSegments(doc.applied));
   return out.join("\n") + "\n";
 }
 
@@ -280,7 +334,9 @@ function parseIso(value: unknown): number | undefined {
 }
 
 /** Reads a file written by `renderTranscript` back into its parts; the head stays as text. */
-export function parseTranscript(text: string): { meta: TranscriptMeta; entries: TranscriptEntry[]; headText: string } | undefined {
+export type ParsedTranscript = { meta: TranscriptMeta; entries: TranscriptEntry[]; headText: string; applied: AppliedSegments };
+
+export function parseTranscript(text: string): ParsedTranscript | undefined {
   const front = parseFrontMatter(text);
   if (!isOwnTranscript(front) || !front) return undefined;
   const start = parseIso(front.start);
@@ -298,7 +354,9 @@ export function parseTranscript(text: string): { meta: TranscriptMeta; entries: 
     transcribedBy: typeof front.transcribed_by === "string" ? front.transcribed_by : "",
     summaryBy: typeof front.summary_by === "string" && front.summary_by ? front.summary_by : undefined,
     recording: front.status === "recording",
+    incomplete: front.status === "incomplete" || undefined,
     keep: front.keep === true,
+    profile: typeof front.profile === "string" && /^[0-9a-f]{16}$/u.test(front.profile) ? front.profile : undefined,
   };
   const headStart = text.indexOf(headMarker);
   const rawStart = text.indexOf(transcriptMarker);
@@ -322,7 +380,7 @@ export function parseTranscript(text: string): { meta: TranscriptMeta; entries: 
       entries.push(match[4] === undefined ? { at, marker: true } : { at, speaker: match[4], text: unescapeInline(match[5]) });
     }
   }
-  return { meta, entries, headText };
+  return { meta, entries, headText, applied: parseSegments(text) };
 }
 
 export type RetentionFile = { name: string; start: number; keep: boolean; recording: boolean };

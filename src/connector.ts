@@ -221,6 +221,8 @@ export type ActiveCallState = {
   rtc?: boolean;
   /** F-46: other participants who announced that they transcribe this call. */
   transcribedBy?: string[];
+  /** MatrixRTC: when each remote user joined this call, to tell a notice of this call from one of an earlier call. */
+  joinedAt?: Record<string, number>;
   error?: string;
 };
 

@@ -14,7 +14,7 @@ import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
-import { CallTranscriptStore, spoolEntries, validSpoolSeq, validSpoolSession } from "./call-transcripts.cjs";
+import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession } from "./call-transcripts.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import {
@@ -524,20 +524,24 @@ async function open() {
     const chosen = readSecure(transcriptFolderPreference());
     return chosen && isAbsolute(chosen) ? chosen : defaultTranscriptFolder();
   }
-  const transcripts = new CallTranscriptStore(transcriptFolder);
+  function transcriptProfile() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return transcriptProfileTag(active.keys.state);
+  }
+  const transcripts = new CallTranscriptStore(transcriptFolder, transcriptProfile);
   const transcriptSpool = join(vault, "transcript-spool");
   mkdirSync(transcriptSpool, { recursive: true, mode: 0o700 });
-  function spoolPath(session: unknown, seq?: unknown) {
+  function spoolPath(session: unknown, seq?: unknown, kind: "wav" | "info" = "wav") {
     if (!active || vaultMigrating || !validSpoolSession(session) || (seq !== undefined && !validSpoolSeq(seq))) {
       throw new Error("Invalid transcript spool reference");
     }
     requireSecureStorage();
-    return join(transcriptSpool, `${active.keys.state}-${session}` + (seq === undefined ? ".json" : `-${seq}.wav`));
+    return join(transcriptSpool, `${active.keys.state}-${session}` + (seq === undefined ? ".json" : `-${seq}.${kind}`));
   }
   ipcMain.handle("transcripts:status", (event) => {
     validateSender(event);
     const chosen = readSecure(transcriptFolderPreference());
-    return { folder: transcriptFolder(), custom: Boolean(chosen && isAbsolute(chosen)) };
+    return { folder: transcriptFolder(), custom: Boolean(chosen && isAbsolute(chosen)), profile: transcriptProfile() };
   });
   ipcMain.handle("transcripts:choose-folder", async (event, reset: unknown) => {
     validateSender(event);
@@ -585,18 +589,28 @@ async function open() {
     transcriptFolderPreference();
     return transcripts.purge(name);
   });
+  ipcMain.handle("transcripts:claim", (event, name: unknown, trashed: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.claim(name, trashed);
+  });
   ipcMain.handle("transcripts:open", async (event, name: unknown) => {
     validateSender(event);
     transcriptFolderPreference();
     const error = await shell.openPath(await transcripts.pathFor(name ?? undefined));
     if (error) throw new Error(error);
   });
-  ipcMain.handle("transcripts:spool-put", async (event, session: unknown, seq: unknown, bytes: unknown) => {
+  ipcMain.handle("transcripts:spool-put", async (event, session: unknown, seq: unknown, bytes: unknown, info: unknown) => {
     validateSender(event);
     const path = spoolPath(session, seq);
+    const infoPath = spoolPath(session, seq, "info");
     if (!types.isUint8Array(bytes) || bytes.byteLength <= 44 || bytes.byteLength > 19_200_044) {
       throw new Error(mt("extensions.invalidAudio"));
     }
+    if (typeof info !== "string" || Buffer.byteLength(info) > 4096) throw new Error("Invalid transcript spool data");
+    // Speaker and time first, the audio last: a section exists once its audio is renamed into place, and then
+    // everything needed to transcribe it again is on the disk.
+    await protectedVault.writeAsync(infoPath, info, { flush: true });
     const data = await protectedVault.encodeAttachment(path, bytes);
     profileAbort.signal.throwIfAborted();
     const temp = path + "." + randomUUID() + ".tmp";
@@ -615,10 +629,22 @@ async function open() {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
     requireSecureStorage();
-    const sessions = spoolEntries(await readdir(transcriptSpool), active.keys.state);
-    const result: { session: string; meta: string | null; seqs: number[] }[] = [];
+    const names = await readdir(transcriptSpool);
+    const sessions = spoolEntries(names, active.keys.state);
+    const result: { session: string; meta: string | null; chunks: { seq: number; info: string }[]; audio: number[] }[] = [];
     for (const [session, entry] of sessions) {
-      result.push({ session, meta: entry.meta ? await protectedVault.readAsync(spoolPath(session)) : null, seqs: entry.seqs });
+      const chunks: { seq: number; info: string }[] = [];
+      for (const seq of entry.seqs) {
+        const info = await protectedVault.readAsync(spoolPath(session, seq, "info")).catch(() => null);
+        if (info) chunks.push({ seq, info });
+      }
+      // Sections written before info files existed only have audio; their speaker and time are in the meta.
+      const prefix = `${active.keys.state}-${session}-`;
+      const audio = names.flatMap((name) => {
+        const match = name.startsWith(prefix) ? /^(\d{1,6})\.wav$/u.exec(name.slice(prefix.length)) : null;
+        return match ? [Number(match[1])] : [];
+      });
+      result.push({ session, meta: entry.meta ? await protectedVault.readAsync(spoolPath(session)) : null, chunks, audio });
     }
     return result;
   });
@@ -649,14 +675,16 @@ async function open() {
   ipcMain.handle("transcripts:spool-drop", async (event, session: unknown, seq: unknown) => {
     validateSender(event);
     if (seq !== undefined && seq !== null) {
+      // Audio before info, so a crash in between leaves an info file, never audio without its speaker and time.
       unlinkIfPresent(spoolPath(session, seq));
+      unlinkIfPresent(spoolPath(session, seq, "info"));
       return;
     }
     const meta = spoolPath(session);
     const prefix = meta.slice(transcriptSpool.length + 1, -".json".length) + "-";
-    for (const name of await readdir(transcriptSpool)) {
-      if (name.startsWith(prefix) && /^\d{1,6}\.wav$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
-    }
+    const names = (await readdir(transcriptSpool)).filter((name) => name.startsWith(prefix));
+    for (const name of names) if (/^\d{1,6}\.wav$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
+    for (const name of names) if (/^\d{1,6}\.info$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
     unlinkIfPresent(meta);
   });
   function extraSessionsPath() {

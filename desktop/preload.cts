@@ -69,8 +69,10 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   trashTranscript: (name: string) => ipcRenderer.invoke("transcripts:trash", name),
   restoreTranscript: (name: string) => ipcRenderer.invoke("transcripts:restore", name),
   purgeTranscript: (name: string) => ipcRenderer.invoke("transcripts:purge", name),
+  claimTranscript: (name: string, trashed: boolean) => ipcRenderer.invoke("transcripts:claim", name, trashed === true),
   openTranscript: (name?: string) => ipcRenderer.invoke("transcripts:open", name),
-  spoolTranscriptAudio: (session: string, seq: number, wav: Uint8Array) => ipcRenderer.invoke("transcripts:spool-put", session, seq, wav),
+  spoolTranscriptAudio: (session: string, seq: number, wav: Uint8Array, info: string) =>
+    ipcRenderer.invoke("transcripts:spool-put", session, seq, wav, info),
   spoolTranscriptMeta: (session: string, meta: string) => ipcRenderer.invoke("transcripts:spool-meta", session, meta),
   listTranscriptSpool: () => ipcRenderer.invoke("transcripts:spool-list"),
   transcribeSpooled: (session: string, seq: number, language: string) =>

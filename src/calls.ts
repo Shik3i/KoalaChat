@@ -1,5 +1,6 @@
 import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { ActiveCallState, AudioDeviceInfo } from "./connector";
+import { noteTranscriptionNotice, transcribersOf, type TranscriptionNotice } from "./call-transcription-notice";
 import { t } from "./i18n";
 import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
@@ -39,7 +40,7 @@ export class MatrixCallManager {
   private readonly earlyCandidates = new Map<string, CandidateInit[]>();
   private readonly handledEvents = new Set<string>();
   /** Latest transcription notice per room and sender. */
-  private readonly transcribers = new Map<string, Map<string, { active: boolean; ts: number; callId: string }>>();
+  private readonly transcribers = new Map<string, Map<string, TranscriptionNotice>>();
   private readonly startedAt = Date.now();
   private readonly group: GroupCallManager;
   private readonly rtc: RtcCallManager;
@@ -60,10 +61,7 @@ export class MatrixCallManager {
     const call = this.rtc.activeCall() ?? this.group.activeCall() ??
       (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
     if (!call || call.phase === "ended") return call;
-    const notices = this.transcribers.get(call.roomId);
-    const transcribedBy = notices ? [...notices].filter(([sender, notice]) => notice.active &&
-      notice.ts > Date.now() - 12 * 3600_000 &&
-      (notice.callId === call.callId || call.participants.includes(sender))).map(([sender]) => sender) : [];
+    const transcribedBy = transcribersOf(call, this.transcribers.get(call.roomId));
     return transcribedBy.length ? { ...call, transcribedBy } : call;
   }
 
@@ -81,11 +79,9 @@ export class MatrixCallManager {
     if (!marker || typeof marker !== "object" || typeof marker.call_id !== "string" || !marker.call_id) return;
     const sender = event.getSender();
     if (!sender || sender === this.account || !event.isEncrypted() || event.isDecryptionFailure()) return;
-    const room = this.transcribers.get(roomId) ?? new Map();
-    const previous = room.get(sender);
-    if (previous && previous.ts > event.getTs()) return;
-    room.set(sender, { active: marker.active === true, ts: event.getTs(), callId: marker.call_id.slice(0, 255) });
+    const room = this.transcribers.get(roomId) ?? new Map<string, TranscriptionNotice>();
     this.transcribers.set(roomId, room);
+    if (!noteTranscriptionNotice(room, sender, { active: marker.active === true, ts: event.getTs(), callId: marker.call_id.slice(0, 255) })) return;
     if (this.transcribers.size > 64) this.transcribers.delete(this.transcribers.keys().next().value!);
     this.onUpdate();
   }

@@ -305,10 +305,21 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#transcript-folder")).toHaveText(join(profile, "Anrufe"));
     await expect(page.locator("#transcript-list-status")).toHaveText("Noch keine Mitschriften.");
     await expect(page.locator("#pref-transcript-retention")).toHaveValue("30");
-    const transcriptText = renderTranscript({ meta: {
+    // Every file carries the tag of its profile; the bridge refuses one without it.
+    const transcriptProfile = await page.evaluate(() =>
+      (window as unknown as { koalaPlatform: { transcriptsStatus(): Promise<{ profile: string }> } }).koalaPlatform.transcriptsStatus()
+        .then((state) => state.profile));
+    expect(transcriptProfile).toMatch(/^[0-9a-f]{16}$/u);
+    const transcriptMeta = {
       id: "2026-12-18-1700-caller", room: "E2EE Studio", roomId: encRoom, start: Date.now() - 3_600_000, end: Date.now() - 3_000_000,
-      participants: ["Ich", "Caller"], language: "de", transcribedBy: "whisper base-q5_1", recording: false, keep: false,
-    }, entries: [{ at: Date.now() - 3_590_000, speaker: "Caller", text: "Hallo" }] });
+      participants: ["Ich", "Caller"], language: "de" as const, transcribedBy: "whisper base-q5_1", recording: false, keep: false,
+    };
+    const untagged = renderTranscript({ meta: transcriptMeta, entries: [] });
+    await expect(page.evaluate((text) =>
+      (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
+        .koalaPlatform.writeTranscript("fremd.md", text, true), untagged)).rejects.toThrow();
+    const transcriptText = renderTranscript({ meta: { ...transcriptMeta, profile: transcriptProfile },
+      entries: [{ at: Date.now() - 3_590_000, speaker: "Caller", text: "Hallo" }] });
     const savedName = await page.evaluate((text) =>
       (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
         .koalaPlatform.writeTranscript("2026-12-18-1700-caller.md", text, true), transcriptText);
@@ -331,6 +342,16 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await transcriptItem.getByRole("button", { name: "Papierkorb" }).click();
     await expect(page.locator("#transcript-list > li")).toHaveCount(0);
     await expect(page.locator("#transcript-trash-title")).toHaveText("Papierkorb (1)");
+    // A file from before profile tags is nobody's: listed apart, and only assigned on request.
+    await writeFile(join(profile, "Anrufe", "2026-11-01-0900-alt.md"), renderTranscript({ meta: { ...transcriptMeta, id: "2026-11-01-0900-alt" }, entries: [] }));
+    await page.locator("#transcript-refresh").click();
+    await expect(page.locator("#transcript-unassigned-title")).toHaveText("Ohne Profilzuordnung (1)");
+    await expect(page.locator("#transcript-list > li")).toHaveCount(0);
+    await page.locator("#transcript-unassigned-title").click();
+    await page.locator("#transcript-unassigned > li").getByRole("button", { name: "Diesem Profil zuordnen" }).click();
+    await page.locator("#confirm-dialog").getByRole("button", { name: "Diesem Profil zuordnen" }).click();
+    await expect(page.locator("#transcript-list > li")).toHaveCount(1);
+    await expect(page.locator("#transcript-unassigned-box")).toBeHidden();
     expect(await readFile(join(profile, "Anrufe", "Notiz.md"), "utf8")).toBe("# Eigene Notiz\n");
     await page.locator("#settings-close").click();
     await expect(page.locator("#settings")).toBeHidden();
