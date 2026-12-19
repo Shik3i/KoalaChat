@@ -779,7 +779,14 @@ details[open] > .room-action-list {
   max-width: 100%;
 }
 :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { margin-left: auto; margin-right: 0; background: var(--own-bubble, color-mix(in srgb, var(--accent) 15%, var(--panel))); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
-:root[data-chat-style="bubbles-left"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { margin-left: 0; margin-right: auto; }
+:root[data-own-side="left"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { margin-left: 0; margin-right: auto; }
+/* Flat style with own messages on the right: the rows stay full width, their content moves to the right edge. */
+:root[data-chat-style="flat"][data-own-side="right"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { justify-content: flex-end; }
+:root[data-chat-style="flat"][data-own-side="right"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing > .message-meta { justify-content: flex-end; }
+:root[data-chat-style="flat"][data-own-side="right"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing > .message-foot { margin-left: 0; }
+:root[data-chat-style="flat"][data-own-side="right"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing > .message-body:has(+ .link-preview:not([hidden])) { text-align: right; }
+/* A link preview gets its own line under the text instead of sitting beside the link. */
+:root:not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article > .message-body:has(+ .link-preview:not([hidden])) { flex-basis: 100%; }
 :root[data-chat-style="flat"] :is(#timeline, #thread-messages, .chat-preview-timeline) article {
   width: 100%;
   max-width: var(--reading);
@@ -1949,7 +1956,8 @@ article.keyword-match {
 :is(#timeline, #thread-messages) article.outgoing .message-actions,
 :root[data-chat-style="flat"] :is(#timeline, #thread-messages) article .message-actions,
 :root[data-chat-style="irc"] :is(#timeline, #thread-messages) article .message-actions { left: auto; right: .55rem; }
-:root[data-chat-style="bubbles-left"] :is(#timeline, #thread-messages) article.outgoing .message-actions { right: auto; left: .55rem; }
+:root[data-own-side="left"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing .message-actions,
+:root[data-chat-style="flat"][data-own-side="right"] :is(#timeline, #thread-messages) article.outgoing .message-actions { right: auto; left: .55rem; }
 :is(#timeline, #thread-messages) article:hover .message-actions,
 :is(#timeline, #thread-messages) article:focus-within .message-actions { opacity: 1; transform: none; }
 .message-action { display: inline-flex; align-items: center; gap: var(--space-1); padding: .22rem .42rem; border-radius: var(--radius-sm); }
@@ -2473,7 +2481,7 @@ article.keyword-match {
 
 /* ---------------------------------------------------------------------------------------------
    Redesign 2026-12, task 3/5: bubbles, time and checks in the bubble, send states, read markers.
-   "Bubble styles" are bubbles and bubbles-left; flat and one-line (IRC) keep their own layout. */
+   "Bubble styles" are bubbles on either side; flat and one-line (IRC) keep their own layout. */
 :root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article {
   max-width: var(--bubble-max-width, min(88%, 520px));
   padding: calc(10px * var(--density)) 14px;
@@ -2570,7 +2578,8 @@ article.keyword-match {
   display: flex; align-items: center; justify-content: flex-end;
   transform-origin: right center; animation: receipt-grow var(--dur-slow) var(--ease-spring);
 }
-:root[data-chat-style="bubbles-left"] .read-receipt { right: auto; left: 0; }
+:root[data-own-side="left"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) .read-receipt { right: auto; left: 0; }
+:root[data-own-side="left"]:not([data-chat-style="irc"]) .pending-send { justify-content: flex-start; }
 .read-receipt .avatar {
   width: 18px; height: 18px; margin-left: -5px; box-shadow: 0 0 0 2px var(--page);
   font-size: 9px; font-weight: 600; line-height: 18px; overflow: hidden;
@@ -2807,6 +2816,9 @@ article.keyword-match {
 }
 :root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-foot {
   left: auto; right: 100%; margin: 0 8px 0 0; flex-direction: row-reverse;
+}
+:root[data-meta="out"][data-own-side="left"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-foot {
+  left: 100%; right: auto; margin: 0 0 0 8px; flex-direction: row;
 }
 :root { --muted-page: var(--muted); --accent-text-page: var(--accent-text); }
 :root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot,
