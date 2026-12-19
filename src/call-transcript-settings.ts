@@ -33,7 +33,7 @@ export function renderTranscriptSettings(): string {
             <label class="setting-field"><span data-i18n="transcripts.retention">${t("transcripts.retention")}</span>
               <select id="pref-transcript-retention">${retention}</select></label>
             <label class="setting-field"><span data-i18n="transcripts.summaryProfile">${t("transcripts.summaryProfile")}</span>
-              <select id="pref-transcript-summary-profile"><option value="" data-i18n="transcripts.summaryNone">${t("transcripts.summaryNone")}</option></select></label>
+              <select id="pref-transcript-summary-profile"><option value="" data-i18n="transcripts.summaryAuto">${t("transcripts.summaryAuto")}</option><option value="none" data-i18n="transcripts.summaryNone">${t("transcripts.summaryNone")}</option></select></label>
             <p id="transcript-summary-mode" class="setting-hint" role="status"></p>
           </div>
         </div>
@@ -76,6 +76,8 @@ export type TranscriptListDeps = {
   platform: Platform;
   preferences(): Preferences;
   profiles(): PublicLlmProfile[];
+  /** The profile that would write a head right now (also the automatic local choice). */
+  summaryProfile?(): PublicLlmProfile | undefined;
   /** Writes the head with the chosen profile; resolves when the file is rewritten. */
   summarize?(file: string): Promise<void>;
   summarizing(file: string): boolean;
@@ -102,19 +104,29 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
   const available = Boolean(platform.listTranscripts && platform.transcriptsStatus);
   let generation = 0;
 
+  /** Profiles with a model that can write a head; the automatic choice is the first local one. */
+  const usableProfiles = () => deps.profiles().filter((profile) => profile.model);
+  const localProfile = () => usableProfiles().find((profile) => isLocalEndpoint(profile.baseUrl));
+  /** The profile in force for the choice in the select: auto (`""`) picks the first local profile. */
+  const chosenProfile = (value: string) => value === "none" ? undefined
+    : value === "" ? deps.summaryProfile?.() ?? localProfile()
+    : deps.profiles().find((profile) => profile.id === value);
+
   const fillProfiles = () => {
     const select = el<HTMLSelectElement>("pref-transcript-summary-profile");
-    const chosen = deps.preferences().transcriptSummaryProfile;
-    const keep = select.value || chosen;
-    const options = [new Option(t("transcripts.summaryNone"), "")];
-    for (const profile of deps.profiles().filter((item) => item.model)) {
+    const keep = select.dataset.filled ? select.value : deps.preferences().transcriptSummaryProfile;
+    const options = [new Option(t("transcripts.summaryAuto"), ""), new Option(t("transcripts.summaryNone"), "none")];
+    for (const profile of usableProfiles()) {
       options.push(new Option(`${profile.name} · ${profile.model} · ${t(isLocalEndpoint(profile.baseUrl) ? "transcripts.local" : "transcripts.online")}`, profile.id));
     }
     // A profile that is gone stays visible as such, so the saved choice is not silently replaced.
-    if (keep && !options.some((option) => option.value === keep)) options.push(new Option(t("transcripts.profileMissing"), keep));
+    if (keep !== "" && keep !== "none" && !options.some((option) => option.value === keep)) {
+      options.push(new Option(t("transcripts.profileMissing"), keep));
+    }
     select.replaceChildren(...options);
     select.value = keep;
-    el("transcript-summary-mode").textContent = summaryModeText(deps.profiles().find((profile) => profile.id === select.value));
+    select.dataset.filled = "1";
+    el("transcript-summary-mode").textContent = summaryModeText(chosenProfile(select.value));
   };
   el<HTMLSelectElement>("pref-transcript-summary-profile").addEventListener("change", fillProfiles, { signal });
 
@@ -232,8 +244,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
         const busy = deps.summarizing(file.name);
         const summarize = button(t(busy ? "transcripts.summarizing" : file.front.summary_by ? "transcripts.resummarize" : "transcripts.summarize"),
           () => deps.summarize!(file.name));
-        summarize.disabled = busy || !deps.preferences().transcriptSummaryProfile;
-        if (!deps.preferences().transcriptSummaryProfile) summarize.title = t("transcripts.summaryNeedsProfile");
+        const ready = Boolean(chosenProfile(deps.preferences().transcriptSummaryProfile));
+        summarize.disabled = busy || !ready;
+        if (!ready) summarize.title = t("transcripts.summaryNeedsProfile");
         actions.append(summarize);
       }
       if ((file.front.status === "incomplete" || failed.get(file.name)) && deps.retryFailed) {

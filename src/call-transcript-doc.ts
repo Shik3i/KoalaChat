@@ -188,7 +188,7 @@ function headMarkdown(head: TranscriptHead, sections: HeadSections): string[] {
   }
   if (sections.cleaned && head.cleaned.length) {
     out.push(`> [!quote]- ${t("transcripts.sectionCleaned")}`);
-    for (const line of head.cleaned) out.push(`> ${clock(line.at)} **${speakerName(line.speaker)}:** ${inline(line.text)}`, ">");
+    for (const line of head.cleaned) out.push(`> ${clock(line.at)} **${inline(speakerName(line.speaker))}:** ${inline(line.text)}`, ">");
     out.pop();
     out.push("");
   }
@@ -206,7 +206,7 @@ function rawMarkdown(entries: TranscriptEntry[]): string[] {
     }
     out.push(isMarker(entry)
       ? `- ${clock(entry.at)} [!] ${t("transcripts.markerLine")}`
-      : `- ${clock(entry.at)} **${speakerName(entry.speaker)}:** ${inline(entry.text)}`);
+      : `- ${clock(entry.at)} **${inline(speakerName(entry.speaker))}:** ${inline(entry.text)}`);
   }
   if (!out.length) out.push("", `*${t("transcripts.noSpeechYet")}*`);
   return out;
@@ -377,7 +377,7 @@ export function parseTranscript(text: string): ParsedTranscript | undefined {
       // Lines are sorted; a smaller clock time means the call went past midnight.
       while (at < previous - 12 * 3600_000) { base += 86_400_000; at += 86_400_000; }
       previous = at;
-      entries.push(match[4] === undefined ? { at, marker: true } : { at, speaker: match[4], text: unescapeInline(match[5]) });
+      entries.push(match[4] === undefined ? { at, marker: true } : { at, speaker: unescapeInline(match[4]), text: unescapeInline(match[5]) });
     }
   }
   return { meta, entries, headText, applied: parseSegments(text) };

@@ -1241,7 +1241,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptLanguage.value = prefs.transcriptLanguage;
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
-    if (prefs.transcriptSummaryProfile && ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
+    if (prefs.transcriptSummaryProfile !== "none" && prefs.transcriptSummaryProfile &&
+        ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
       transcriptProfile.append(new Option(prefs.transcriptSummaryProfile, prefs.transcriptSummaryProfile));
     }
     transcriptProfile.value = prefs.transcriptSummaryProfile;

@@ -75,6 +75,8 @@ export class TranscriptSession {
   error = "";
   /** Delay before a failed section is tried again; tests make it short. */
   retryDelay = 1_500;
+  /** Called every time the queue settles (also again after "try again" brought a failed section home). */
+  onSettled?: (file: string) => void;
 
   private constructor(
     private readonly platform: SpoolPlatform,
@@ -317,8 +319,9 @@ export class TranscriptSession {
         await this.platform.dropTranscriptSpool(this.session).catch(() => {});
         this.closed = true;
       } else await this.saveSpool();
-      this.doneWaiters.resolve(this.spool.file);
       this.changed();
+      this.doneWaiters.resolve(this.spool.file);
+      try { this.onSettled?.(this.spool.file); } catch { /* the queue must never fail on a listener */ }
     }
   }
 
