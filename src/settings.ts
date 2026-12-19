@@ -1245,7 +1245,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
     transcriptAudio.value = String(prefs.transcriptAudioDays);
     transcriptAudio.dataset.confirmed = transcriptAudio.value;
-    if (prefs.transcriptSummaryProfile && ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
+    if (prefs.transcriptSummaryProfile !== "none" && prefs.transcriptSummaryProfile &&
+        ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
       transcriptProfile.append(new Option(prefs.transcriptSummaryProfile, prefs.transcriptSummaryProfile));
     }
     transcriptProfile.value = prefs.transcriptSummaryProfile;

@@ -146,6 +146,16 @@ test("Transcript file: front matter, raw section and a lossless round trip", () 
   expect(parseTranscript("# Some note\n")).toBeUndefined();
 });
 
+test("Transcript file: a speaker name never writes raw HTML into the transcript", () => {
+  const at = new Date(2026, 11, 18, 17, 0, 15).getTime();
+  const speaker = "<img src=x onerror=alert(1)>";
+  const text = renderTranscript({ meta: meta({ participants: [speaker] }), entries: [{ at, speaker, text: "Hallo" }] });
+  const body = text.slice(text.indexOf(transcriptMarker));
+  expect(body).not.toContain("**<img");
+  expect(body).toContain("**\\<img src=x onerror=alert(1)\\>:** Hallo");
+  expect(parseTranscript(text)!.entries).toEqual([{ at, speaker, text: "Hallo" }]);
+});
+
 test("Transcript file: calls over midnight, Obsidian block lists and front matter edits", () => {
   const start = new Date(2026, 11, 18, 23, 59, 0).getTime();
   const entries = [
