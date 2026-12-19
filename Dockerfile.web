@@ -10,7 +10,7 @@ COPY extensions/catalog.json ./extensions/catalog.json
 COPY extensions/ocr-runtime/ocr.mjs extensions/ocr-runtime/ocr.wasm ./extensions/ocr-runtime/
 RUN npx vite build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 COPY lab/web-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
