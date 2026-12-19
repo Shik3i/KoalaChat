@@ -227,7 +227,10 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
     cancel.type = "button";
     cancel.textContent = t("transcripts.cancel");
     cancel.onclick = () => form.remove();
-    form.append(...inputs.map(({ label }) => label), save, cancel);
+    const formActions = document.createElement("div");
+    formActions.className = "settings-actions";
+    formActions.append(save, cancel);
+    form.append(...inputs.map(({ label }) => label), formActions);
     form.onsubmit = (event) => {
       event.preventDefault();
       const names = Object.fromEntries(inputs.map(({ input }) => [input.dataset.speaker!, input.value]));

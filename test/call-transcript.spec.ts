@@ -255,7 +255,7 @@ test("Transcript store writes only own files, collision-free, and trashes into .
     // A transcript without this profile's tag is refused as well.
     await expect(store.write("x.md", renderTranscript({ meta: meta(), entries: [] }), true)).rejects.toThrow();
     await expect(store.read("../Anrufe/" + first)).rejects.toThrow();
-    await symlink(join(folder, first), join(folder, "link.md")).catch(() => {});
+    const linked = await symlink(join(folder, first), join(folder, "link.md")).then(() => true, () => false);
     expect((await store.list()).files.map((file) => file.name).sort()).toEqual([first, second].sort());
     await store.trash(second);
     let listing = await store.list();
@@ -267,7 +267,7 @@ test("Transcript store writes only own files, collision-free, and trashes into .
     await store.purge(second);
     listing = await store.list();
     expect(listing.trash).toEqual([]);
-    expect((await readdir(folder)).sort()).toEqual([".papierkorb", first, "Notiz.md", "link.md"].sort());
+    expect((await readdir(folder)).sort()).toEqual([".papierkorb", first, "Notiz.md", ...linked ? ["link.md"] : []].sort());
     expect(await readFile(join(folder, "Notiz.md"), "utf8")).toContain("Privat");
   } finally {
     await rm(root, { recursive: true, force: true });

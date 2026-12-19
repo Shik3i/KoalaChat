@@ -6,7 +6,7 @@ import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { parseSettingsFile, serializeSettings } from "./settings-file";
-import { availableLocales, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
+import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
 import { clearMediaCache, mediaCacheStats } from "./media-cache";
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
@@ -133,6 +133,57 @@ let transcriptSettingsShown: () => void = () => {};
 /** F-46: the transcript list reloads whenever the calls page opens. */
 export function setTranscriptSettingsShown(handler: () => void) { transcriptSettingsShown = handler; }
 
+const previewSendStateSvg = `<span class="send-state-icon" aria-hidden="true">`
+  + `<svg class="tick tick-1" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  + `<svg class="tick tick-2" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+  + `</span>`;
+
+const previewDay = 1766073600000;
+const previewTimes = [1766073660000, 1766073720000, 1766073780000, 1766073840000] as const;
+
+function renderChatPreview(): string {
+  return `
+        <div class="appearance-preview" data-i18n-aria-label="settings.previewAria" aria-label="${t("settings.previewAria")}">
+          <span class="list-label" data-i18n="settings.previewLabel">${t("settings.previewLabel")}</span>
+          <div class="chat-preview-timeline">
+            <div class="date-separator" data-preview-date="${previewDay}">${formatLongDay(previewDay)}</div>
+            <article class="sample-message">
+              <div class="message-meta"><strong data-i18n="settings.sampleSender">${t("settings.sampleSender")}</strong><time class="meta-time" data-preview-time="${previewTimes[0]}">${formatClock(previewTimes[0])}</time></div>
+              <div class="message-body" data-i18n="settings.sampleIncoming">${t("settings.sampleIncoming")}</div>
+              <span class="message-foot"><time data-preview-time="${previewTimes[0]}">${formatClock(previewTimes[0])}</time></span>
+            </article>
+            <article class="sample-message grouped group-end last-by-sender">
+              <div class="message-meta"><strong data-i18n="settings.sampleSender">${t("settings.sampleSender")}</strong><time class="meta-time" data-preview-time="${previewTimes[1]}">${formatClock(previewTimes[1])}</time></div>
+              <div class="message-body"><code>const koala = "eukalyptus"; // 0O 1lI</code></div>
+              <span class="message-foot"><time data-preview-time="${previewTimes[1]}">${formatClock(previewTimes[1])}</time></span>
+            </article>
+            <article class="sample-message outgoing">
+              <div class="message-meta"><strong data-i18n="settings.sampleSelf">${t("settings.sampleSelf")}</strong><time class="meta-time" data-preview-time="${previewTimes[2]}">${formatClock(previewTimes[2])}</time></div>
+              <div class="message-body" data-i18n="settings.sampleOutgoing">${t("settings.sampleOutgoing")}</div>
+              <span class="message-foot" data-state="read"><time data-preview-time="${previewTimes[2]}">${formatClock(previewTimes[2])}</time>${previewSendStateSvg}</span>
+              <div class="read-receipt" aria-hidden="true"><span class="avatar" data-color="1">A</span></div>
+            </article>
+            <article class="sample-message outgoing grouped group-end last-by-sender">
+              <div class="message-meta"><strong data-i18n="settings.sampleSelf">${t("settings.sampleSelf")}</strong><time class="meta-time" data-preview-time="${previewTimes[3]}">${formatClock(previewTimes[3])}</time></div>
+              <div class="message-body" data-i18n="settings.sampleOutgoingSent">${t("settings.sampleOutgoingSent")}</div>
+              <span class="message-foot" data-state="sent"><time data-preview-time="${previewTimes[3]}">${formatClock(previewTimes[3])}</time>${previewSendStateSvg}</span>
+            </article>
+            <div class="typing-indicator preview-typing"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span data-i18n="settings.sampleTyping">${t("settings.sampleTyping")}</span></div>
+          </div>
+        </div>`;
+}
+
+function refreshChatPreviews(dialog: ParentNode) {
+  for (const el of dialog.querySelectorAll<HTMLElement>("[data-preview-date]")) {
+    const ms = Number(el.dataset.previewDate);
+    if (Number.isFinite(ms)) el.textContent = formatLongDay(ms);
+  }
+  for (const el of dialog.querySelectorAll<HTMLElement>("[data-preview-time]")) {
+    const ms = Number(el.dataset.previewTime);
+    if (Number.isFinite(ms)) el.textContent = formatClock(ms);
+  }
+}
+
 export function renderSettingsTemplate(): string {
   return `
   <dialog id="settings" class="settings" aria-labelledby="settings-title">
@@ -157,12 +208,7 @@ export function renderSettingsTemplate(): string {
       </nav>
       <div id="settings-pages" class="settings-pages">
       <section id="settings-appearance" class="settings-content" data-i18n-aria-label="settings.pages.appearance" aria-label="${t("settings.pages.appearance")}">
-        <div class="appearance-preview" data-i18n-aria-label="settings.previewAria" aria-label="${t("settings.previewAria")}">
-          <span class="list-label" data-i18n="settings.previewLabel">${t("settings.previewLabel")}</span>
-          <div class="sample-message" data-i18n="settings.sampleIncoming">${t("settings.sampleIncoming")}</div>
-          <div class="sample-message outgoing" data-i18n="settings.sampleOutgoing">${t("settings.sampleOutgoing")}</div>
-          <div class="sample-message"><code>const koala = "eukalyptus"; // 0O 1lI</code></div>
-        </div>
+        ${renderChatPreview()}
         ${renderDesignPicker()}
         <h3 data-i18n="extras.typeTitle">${t("extras.typeTitle")}</h3>
         <div class="settings-card">
@@ -307,6 +353,7 @@ export function renderSettingsTemplate(): string {
         <h3 data-i18n="previews.title">${t("previews.title")}</h3>
         <div class="settings-card">${renderFields("previews")}</div>
         <h3 data-i18n="extras.chatDisplayTitle">${t("extras.chatDisplayTitle")}</h3>
+        ${renderChatPreview()}
         <div class="settings-card">${renderFields("chatDisplay")}</div>
         <h3 data-i18n="extras.notationTitle">${t("extras.notationTitle")}</h3>
         <div class="settings-card">${renderFields("notation")}</div>
@@ -898,6 +945,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       li.append(code, document.createTextNode(` · ${cmd.description}`));
       return li;
     }));
+    refreshChatPreviews(dialog);
   };
   clearMediaCacheBtn.onclick = () => {
     clearMediaCache();
@@ -1095,6 +1143,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     renderSnippets();
     renderExtraAccounts();
   });
+  document.addEventListener("koala:formats", () => {
+    if (!bindSignal.aborted && dialog.isConnected) refreshChatPreviews(dialog);
+  }, { signal: bindSignal });
 
   function renderSnippets() {
     extensionCards.render();

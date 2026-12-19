@@ -596,21 +596,24 @@ summary::-webkit-details-marker { display: none; }
 #sync::before { content: ""; display: inline-block; width: .45rem; height: .45rem; margin-right: .36rem; border-radius: 50%; background: var(--muted); vertical-align: .08em; }
 #sync[data-connected="true"]::before { background: light-dark(#187459, #85dfb5); }
 
-.conversation {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+.conversation,
+.appearance-preview {
   background-color: var(--custom-page, var(--page));
   background-image:
     linear-gradient(rgba(8, 9, 20, var(--wallpaper-dim, 0)), rgba(8, 9, 20, var(--wallpaper-dim, 0))),
     var(--chat-wallpaper-bg, none);
   background-size: auto, 28px 28px;
 }
-:root[data-wallpaper="aurora"] .conversation,
-:root[data-wallpaper="mesh"] .conversation,
-:root[data-wallpaper="warm"] .conversation { background-size: cover; }
+:root[data-wallpaper="aurora"] :is(.conversation, .appearance-preview),
+:root[data-wallpaper="mesh"] :is(.conversation, .appearance-preview),
+:root[data-wallpaper="warm"] :is(.conversation, .appearance-preview) { background-size: cover; }
+.conversation {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .account-switcher { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: .32rem; }
 .account-switcher button { padding: .14rem .42rem; font-size: .71rem; border-radius: var(--radius-pill); }
 .account-switcher button[aria-pressed="true"] {
@@ -752,7 +755,7 @@ details[open] > .room-action-list {
   font-weight: 600;
 }
 :is(#timeline, #thread-messages) article, #composer { width: min(100%, var(--reading)); margin-inline: auto; }
-:is(#timeline, #thread-messages) article {
+:is(#timeline, #thread-messages, .chat-preview-timeline) article {
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -766,18 +769,18 @@ details[open] > .room-action-list {
   border-radius: var(--round);
   background: var(--other-bubble, var(--panel));
 }
-:root:not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article > :not(.message-body):not(.message-foot):not(.message-actions):not(.read-receipt) {
+:root:not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article > :not(.message-body):not(.message-foot):not(.message-actions):not(.read-receipt) {
   flex: 1 0 100%;
   min-width: 0;
 }
-:root:not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article > .message-body {
+:root:not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article > .message-body {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
 }
-:is(#timeline, #thread-messages) article.outgoing { margin-left: auto; margin-right: 0; background: var(--own-bubble, color-mix(in srgb, var(--accent) 15%, var(--panel))); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
-:root[data-chat-style="bubbles-left"] :is(#timeline, #thread-messages) article.outgoing { margin-left: 0; margin-right: auto; }
-:root[data-chat-style="flat"] :is(#timeline, #thread-messages) article {
+:is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { margin-left: auto; margin-right: 0; background: var(--own-bubble, color-mix(in srgb, var(--accent) 15%, var(--panel))); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+:root[data-chat-style="bubbles-left"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing { margin-left: 0; margin-right: auto; }
+:root[data-chat-style="flat"] :is(#timeline, #thread-messages, .chat-preview-timeline) article {
   width: 100%;
   max-width: var(--reading);
   margin: 0 auto var(--msg-flat-gap);
@@ -786,19 +789,19 @@ details[open] > .room-action-list {
   background: transparent;
   padding: calc(.34rem * var(--density)) .65rem;
 }
-:root[data-chat-style="flat"] :is(#timeline, #thread-messages) article:hover,
-:root[data-chat-style="flat"] :is(#timeline, #thread-messages) article:focus-within {
+:root[data-chat-style="flat"] :is(#timeline, #thread-messages, .chat-preview-timeline) article:hover,
+:root[data-chat-style="flat"] :is(#timeline, #thread-messages, .chat-preview-timeline) article:focus-within {
   background: color-mix(in srgb, var(--surface) 72%, transparent);
 }
-:root[data-grouped="true"] :is(#timeline, #thread-messages) article:not(.group-end) {
+:root[data-grouped="true"] :is(#timeline, #thread-messages, .chat-preview-timeline) article:not(.group-end) {
   margin-bottom: var(--msg-group-gap);
 }
 :root[data-msg-spacing="compact"] { --msg-gap: 4px; --msg-group-gap: 1px; --msg-flat-gap: 1px; }
 :root[data-msg-spacing="relaxed"] { --msg-gap: 14px; --msg-group-gap: 5px; --msg-flat-gap: 6px; }
 :root[data-read-avatars="false"] .read-receipt { display: none; }
-:root[data-read-avatars="false"] :is(#timeline, #thread-messages) article:has(> .read-receipt) { margin-bottom: var(--msg-gap); }
-:root[data-typing-indicator="false"] #typing-indicator { display: none; }
-:root[data-grouped="true"] :is(#timeline, #thread-messages) article.grouped .message-meta strong { display: none; }
+:root[data-read-avatars="false"] :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .read-receipt) { margin-bottom: var(--msg-gap); }
+:root[data-typing-indicator="false"] :is(#typing-indicator, .preview-typing) { display: none; }
+:root[data-grouped="true"] :is(#timeline, #thread-messages, .chat-preview-timeline) article.grouped .message-meta strong { display: none; }
 
 .read-position {
   position: absolute;
@@ -1309,27 +1312,46 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   box-shadow: var(--shadow-popover);
   font-size: .82rem;
 }
+.call-device-menu[open] > .call-device-popover { animation: reveal-up var(--dur-fast) var(--ease-out); }
+.call-panel[data-view="floating"] .call-device-popover { left: auto; right: 0; translate: none; }
 .call-device-popover label > span { color: var(--muted); }
 /* F-46: call transcript. The badge is the visible sign for everyone in the call, own or announced by a peer. */
 .call-transcript-badge {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
-  padding: .05rem .45rem;
-  border-radius: 999px;
-  background: light-dark(#fde8e6, #4a1f1c);
-  color: light-dark(#a3261c, #ffb4ab);
+  padding: .08rem .5rem;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+  color: var(--danger);
   font-size: .72rem;
   font-weight: 600;
   white-space: nowrap;
+  animation: koala-pop var(--dur-med) var(--ease-spring);
 }
 .call-transcript-badge::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.call-transcript-badge:not([data-paused="true"])::before { animation: call-dot 1.4s var(--ease-out) infinite; }
 .call-transcript-badge[data-paused="true"]::before { opacity: .4; }
-.call-transcript-menu[data-active="true"] > summary { color: light-dark(#a3261c, #ffb4ab); }
+.call-transcript-menu[data-active="true"] > summary {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
+}
 .call-transcript-popover { display: grid; gap: var(--space-2); }
 .call-transcript-popover label { display: grid; gap: .2rem; }
 .call-transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .call-transcript-popover p:empty { display: none; }
+#call-transcript-toggle:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.call-transcript-menu[data-active="true"] #call-transcript-toggle:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
+}
+#call-transcript-state[data-error="true"] { color: var(--danger); }
 #call-camera-preview { display: block; max-width: 100%; max-height: 11rem; border-radius: var(--radius-md); }
 #call-microphone-level { width: 100%; }
 article.selected { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
@@ -1386,10 +1408,13 @@ input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
   input[type="range"]::-webkit-slider-runnable-track, input[type="range"]::-webkit-slider-thumb { appearance: auto; background: none; }
 }
 .settings-content h3 { margin: .5rem 0; }
-.appearance-preview { display: grid; gap: var(--space-1); padding: .5rem .65rem; margin-bottom: .65rem; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--page); }
+.appearance-preview { display: grid; gap: var(--space-2); padding: .65rem .85rem; margin-bottom: .65rem; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .appearance-preview .list-label { padding: 0; }
-.sample-message { width: fit-content; padding: calc(.35rem * var(--density)) .58rem; border-radius: var(--round); border: 1px solid var(--line); background: var(--panel); font-family: var(--message-font); }
-.sample-message.outgoing { justify-self: end; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.chat-preview-timeline { display: flex; flex-direction: column; min-width: 0; }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) .chat-preview-timeline { padding-inline: 4.8rem; }
+.chat-preview-timeline .date-separator { margin-top: .1rem; }
+.preview-typing { display: inline-flex; align-items: center; margin-top: .25rem; }
+.sample-message { font-family: var(--message-font); }
 #appearance-form, .custom-appearance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .48rem .65rem; margin-bottom: .65rem; }
 .preferences-form { display: grid; gap: var(--space-2); margin-bottom: .75rem; }
 .setting-checkbox { display: flex; align-items: center; gap: var(--space-2); font-size: .88rem; }
@@ -1583,7 +1608,7 @@ article.message-enter { animation: koala-msg-in var(--dur-med) var(--ease-out); 
 .typing-dots i:nth-child(3) { animation-delay: .36s; }
 
 /* IRC developer layout */
-:root[data-chat-style="irc"] :is(#timeline, #thread-messages) article {
+:root[data-chat-style="irc"] :is(#timeline, #thread-messages, .chat-preview-timeline) article {
   width: 100%;
   max-width: var(--reading);
   margin: 0 auto .1rem;
@@ -1597,7 +1622,7 @@ article.message-enter { animation: koala-msg-in var(--dur-med) var(--ease-out); 
   column-gap: .5rem;
   row-gap: .15rem;
 }
-:root[data-chat-style="irc"] :is(#timeline, #thread-messages) article:hover { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+:root[data-chat-style="irc"] :is(#timeline, #thread-messages, .chat-preview-timeline) article:hover { background: color-mix(in srgb, var(--surface) 65%, transparent); }
 :root[data-chat-style="irc"] .message-meta { margin: 0; gap: .38rem; font-family: var(--code-font); font-size: .76rem; }
 :root[data-chat-style="irc"] .message-body { flex: 1 1 20rem; }
 :root[data-chat-style="irc"] .message-actions { margin: 0; margin-left: auto; }
@@ -1927,7 +1952,7 @@ article.keyword-match {
 .confirm-dialog-text p { margin: 0; color: var(--muted); line-height: 1.45; white-space: pre-line; }
 .confirm-dialog-actions { grid-column: 1 / -1; display: flex; justify-content: end; gap: var(--space-2); margin-top: .85rem; }
 .confirm-request { width: min(32rem, 94vw); grid-template-columns: 1fr; border-top: 3px solid var(--accent); }
-.confirm-request .confirm-dialog-text p#confirm-request-text { color: var(--text); max-height: 40vh; overflow: auto; }
+.confirm-request .confirm-dialog-text p#confirm-request-text { color: var(--ink); max-height: 40vh; overflow: auto; }
 .confirm-request .confirm-request-room, .confirm-request .confirm-request-queue { font-size: .82rem; }
 .confirm-request .confirm-request-error { color: var(--danger); }
 .confirm-request .confirm-request-error:empty, .confirm-request .confirm-request-queue:empty { display: none; }
@@ -2420,13 +2445,13 @@ article.keyword-match {
 /* ---------------------------------------------------------------------------------------------
    Redesign 2026-12, task 3/5: bubbles, time and checks in the bubble, send states, read markers.
    "Bubble styles" are bubbles and bubbles-left; flat and one-line (IRC) keep their own layout. */
-:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article {
-  max-width: min(88%, 520px);
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article {
+  max-width: var(--bubble-max-width, min(88%, 520px));
   padding: calc(10px * var(--density)) 14px;
   border-color: var(--line);
   background: var(--other-bubble, var(--panel));
 }
-:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing,
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing,
 .pending-bubble {
   --ink: var(--bubble-own-ink);
   --muted: color-mix(in srgb, var(--bubble-own-ink) 72%, transparent);
@@ -2437,10 +2462,10 @@ article.keyword-match {
   background: var(--own-bubble, var(--bubble-own));
   color: var(--ink);
 }
-:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing .message-meta > strong { display: none; }
-:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing .message-meta:not(:has(> :not(strong):not(.meta-time))) { display: none; }
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-meta > strong { display: none; }
+:root:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-meta:not(:has(> :not(strong):not(.meta-time))) { display: none; }
 .message-body a { color: var(--accent-text, var(--accent)); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; overflow-wrap: anywhere; }
-:is(#timeline, #thread-messages) article.outgoing .message-body a { color: inherit; text-decoration: underline; }
+:is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-body a { color: inherit; text-decoration: underline; }
 /* Header time only in the one-line style; the foot carries it everywhere else. */
 :root:not([data-chat-style="irc"]) .message-meta .meta-time { display: none; }
 :root[data-chat-style="irc"] .message-foot { display: none !important; }
@@ -2451,7 +2476,7 @@ article.keyword-match {
 }
 .message-foot .foot-label { display: none; }
 /* Time and send state sit inline at the lower right inside the bubble (Telegram-style): short bubbles expand toward center free space without overlapping text. */
-:is(#timeline, #thread-messages) article .message-foot {
+:is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot {
   position: static;
   flex: 0 0 auto;
   margin-left: auto;
@@ -2461,21 +2486,21 @@ article.keyword-match {
   background: transparent;
   pointer-events: none;
 }
-:is(#timeline, #thread-messages) article .message-foot > time {
+:is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot > time {
   opacity: 0;
   transition: opacity var(--dur-med) var(--ease-out);
 }
-:is(#timeline, #thread-messages) article .message-foot:has(> .send-state-icon) { pointer-events: auto; }
-:root[data-chat-style="flat"] :is(#timeline, #thread-messages) article .message-foot { background: transparent; }
-:is(#timeline, #thread-messages) article:hover .message-foot, :is(#timeline, #thread-messages) article:focus-within .message-foot,
-:is(#timeline, #thread-messages) article.last-by-sender .message-foot,
+:is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot:has(> .send-state-icon) { pointer-events: auto; }
+:root[data-chat-style="flat"] :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot { background: transparent; }
+:is(#timeline, #thread-messages, .chat-preview-timeline) article:hover .message-foot, :is(#timeline, #thread-messages, .chat-preview-timeline) article:focus-within .message-foot,
+:is(#timeline, #thread-messages, .chat-preview-timeline) article.last-by-sender .message-foot,
 #timeline .timeline-row.newest > article .message-foot,
-:root[data-timestamps="all"] :is(#timeline, #thread-messages) article .message-foot { pointer-events: auto; }
-:is(#timeline, #thread-messages) article:hover .message-foot > time,
-:is(#timeline, #thread-messages) article:focus-within .message-foot > time,
-:is(#timeline, #thread-messages) article.last-by-sender .message-foot > time,
+:root[data-timestamps="all"] :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot { pointer-events: auto; }
+:is(#timeline, #thread-messages, .chat-preview-timeline) article:hover .message-foot > time,
+:is(#timeline, #thread-messages, .chat-preview-timeline) article:focus-within .message-foot > time,
+:is(#timeline, #thread-messages, .chat-preview-timeline) article.last-by-sender .message-foot > time,
 #timeline .timeline-row.newest > article .message-foot > time,
-:root[data-timestamps="all"] :is(#timeline, #thread-messages) article .message-foot > time { opacity: 1; }
+:root[data-timestamps="all"] :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot > time { opacity: 1; }
 .pending-send .message-foot { float: right; position: relative; top: 5px; margin-left: 10px; }
 
 /* Send state: one 21 x 16 box, three stacked 15 px symbols. */
@@ -2510,7 +2535,7 @@ article.keyword-match {
 @keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* Read marker: readers' avatars right-aligned under the newest own message they read. */
-:is(#timeline, #thread-messages) article:has(> .read-receipt) { margin-bottom: 28px; }
+:is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .read-receipt) { margin-bottom: 28px; }
 .read-receipt {
   position: absolute; right: 0; bottom: -23px;
   display: flex; align-items: center; justify-content: flex-end;
@@ -2743,21 +2768,21 @@ article.keyword-match {
   --bubble-own: color-mix(in srgb, var(--accent) 14%, var(--panel));
   --bubble-own-ink: var(--ink);
 }
-:root[data-own-bubble="neutral"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing,
+:root[data-own-bubble="neutral"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing,
 :root[data-own-bubble="neutral"] .pending-bubble { border-color: var(--line); }
 :root[data-own-bubble="neutral"] .message-foot[data-state="read"] .send-state-icon { color: var(--accent-text); }
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article { position: relative; overflow: visible; }
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article .message-foot {
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article { position: relative; overflow: visible; }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot {
   top: auto; bottom: 2px; right: auto; left: 100%; margin: 0 0 0 8px; padding: 0;
   border: 0; background: none; color: var(--muted);
 }
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article.outgoing .message-foot {
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article.outgoing .message-foot {
   left: auto; right: 100%; margin: 0 8px 0 0; flex-direction: row-reverse;
 }
 :root { --muted-page: var(--muted); --accent-text-page: var(--accent-text); }
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article .message-foot,
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article .message-foot .send-state-icon { color: var(--muted-page); }
-:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages) article .message-foot[data-state="read"] .send-state-icon { color: var(--accent-text-page); }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot,
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot .send-state-icon { color: var(--muted-page); }
+:root[data-meta="out"]:not([data-chat-style="flat"]):not([data-chat-style="irc"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article .message-foot[data-state="read"] .send-state-icon { color: var(--accent-text-page); }
 
 /* Settings → Security & devices: "This device" card with its trust state. */
 .this-device-card {
@@ -3311,26 +3336,77 @@ article.keyword-match {
 }
 :root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages) article.bot-message.grouped:not(.bot-status) .message-meta :is(strong, .bot-badge, .bot-run) { display: none; }
 
-/* F-46: transcript list in the settings. */
+/* F-46: transcript list, speaker editor and share preview in the settings. */
 .transcript-list { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
-.transcript-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
-  padding: var(--space-2) 0; border-top: 1px solid var(--line); }
-.transcript-list > li > div:first-child { display: grid; gap: .1rem; min-width: 0; }
+.transcript-list > li {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-2); border-top: 1px solid var(--line); border-radius: var(--radius-md);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.transcript-list > li:hover { background: color-mix(in srgb, var(--surface) 65%, transparent); }
+.transcript-list > li > div:first-child { display: grid; gap: .15rem; min-width: 0; flex: 1 1 14rem; }
 .transcript-list > li strong input { width: min(22rem, 100%); }
-.transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-1, .25rem); }
+.transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.transcript-actions button { padding: .24rem .55rem; font-size: .78rem; min-height: 1.75rem; }
 .transcript-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .transcript-trash { margin-top: var(--space-3); }
+.transcript-trash > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.transcript-trash[open] > .transcript-list { animation: reveal-down var(--dur-fast) var(--ease-out); }
+#transcript-folder { overflow-wrap: anywhere; }
+.transcript-speakers {
+  flex: 1 0 100%; display: grid; gap: var(--space-2); margin-top: var(--space-1); padding: var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface);
+  animation: reveal-down var(--dur-med) var(--ease-out);
+}
+.transcript-share { width: min(34rem, 94vw); grid-template-columns: 1fr; gap: var(--space-2); }
+.transcript-share h2 { margin: 0; font-size: 1.05rem; letter-spacing: -.01em; }
+#transcript-share-preview {
+  margin: 0; padding: var(--space-3); max-height: 45vh; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--surface); color: var(--ink); font-family: var(--font-ui); font-size: .88rem; line-height: 1.45;
+}
 
 /* F-46 M4: live chips under the call and the koala's "Mitschrift" sign. */
-.call-live-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.4rem 0.6rem; }
+.call-live-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
 .call-live-chips[hidden] { display: none; }
-.call-live-chip { display: inline-flex; align-items: center; border: 1px solid var(--border, #8884); border-radius: 999px; background: var(--surface, transparent); overflow: hidden; }
-.call-live-chip > button { border: 0; background: transparent; color: inherit; padding: 0.25rem 0.6rem; font: inherit; cursor: pointer; }
-.call-live-chip > button:focus-visible { outline: 2px solid var(--accent, #4a8); outline-offset: -2px; }
-.call-live-chip-dismiss { padding-inline: 0.45rem !important; opacity: 0.7; }
+.call-panel[data-view="compact"] .call-live-chips { flex: 1 0 100%; padding: 0; }
+.call-live-chip {
+  display: inline-flex; align-items: center; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--radius-pill);
+  background: var(--surface); color: var(--ink); font-size: .82rem;
+  animation: reveal-up var(--dur-med) var(--ease-spring);
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.call-live-chip[data-confidence="sure"] { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); }
+.call-live-chip:hover { background: var(--hover); border-color: var(--line-strong); transform: translateY(-1px); }
+.call-live-chip:active { transform: scale(.97); }
+.call-live-chip > button { border: 0; background: transparent; color: inherit; padding: .26rem .65rem; font: inherit; cursor: pointer; }
+.call-live-chip > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.call-live-chip-dismiss { padding-inline: .5rem !important; border-left: 1px solid var(--line) !important; color: var(--muted) !important; }
+.call-live-chip-dismiss:hover { color: var(--ink) !important; background: var(--hover) !important; }
 .call-live-chip[data-confidence="maybe"] { border-style: dashed; }
-.koala-sign { position: absolute; bottom: 0.4rem; left: 50%; transform: translateX(-50%); padding: 0.1rem 0.5rem; border-radius: 0.3rem; background: var(--surface, #fff); color: var(--text, #222); font-size: 0.75rem; box-shadow: 0 1px 3px #0003; }
+.koala-sign {
+  position: absolute; bottom: .4rem; left: 50%; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: .32rem;
+  padding: .14rem .6rem; border: 1px solid var(--line); border-radius: var(--radius-pill);
+  background: var(--popover); color: var(--ink); font-size: .75rem; font-weight: 500;
+  box-shadow: 0 2px 6px var(--shadow-color);
+  animation: koala-pop var(--dur-med) var(--ease-spring);
+}
+.koala-sign::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--danger); animation: call-dot 1.4s var(--ease-out) infinite; }
 .koala-sign[hidden] { display: none; }
 .call-koala[data-transcript="thinking"] .koala-sign { animation: koala-sign-think 1.2s ease-in-out infinite; }
 @keyframes koala-sign-think { 50% { opacity: 0.55; } }
-@media (prefers-reduced-motion: reduce) { .call-koala[data-transcript="thinking"] .koala-sign { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .call-koala[data-transcript="thinking"] .koala-sign,
+  .call-transcript-badge,
+  .call-transcript-badge::before,
+  .call-device-menu[open] > .call-device-popover,
+  .call-live-chip,
+  .koala-sign,
+  .koala-sign::before,
+  .transcript-speakers,
+  .transcript-trash[open] > .transcript-list { animation: none; }
+}
+:root[data-reduce-motion="true"] :is(.call-koala[data-transcript="thinking"] .koala-sign, .call-transcript-badge, .call-transcript-badge::before, .call-device-menu[open] > .call-device-popover, .call-live-chip, .koala-sign, .koala-sign::before, .transcript-speakers, .transcript-trash[open] > .transcript-list) { animation: none; }

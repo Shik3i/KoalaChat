@@ -834,8 +834,12 @@
     },
     "previewLabel": "Preview",
     "previewAria": "Live preview",
+    "sampleSender": "Anna",
+    "sampleSelf": "You",
     "sampleIncoming": "How does your chat look?",
     "sampleOutgoing": "Just like this.",
+    "sampleOutgoingSent": "Sounds good, let's check it right away.",
+    "sampleTyping": "Anna is typing…",
     "appearanceFields": {
       "mode": {
         "title": "Color scheme",
