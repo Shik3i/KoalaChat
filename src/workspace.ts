@@ -37,6 +37,7 @@ const paths = {
   pip: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="7" rx="1"/>',
   maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   fullscreen: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
@@ -279,12 +280,25 @@ export function renderWorkspaceTemplate(): string {
         <span id="call-transcript-badge" class="call-transcript-badge" role="status" hidden></span>
         <div class="call-header-actions">
           <button id="call-jump-room" type="button" class="call-head-btn call-jump-btn" data-i18n="calls.jumpToRoom" hidden>${t("calls.jumpToRoom")}</button>
+          <button id="call-toggle-stats" type="button" class="call-head-btn" aria-pressed="false" data-i18n-aria-label="callStats.show" data-i18n-title="callStats.show" aria-label="${t("callStats.show")}" title="${t("callStats.show")}" hidden>${icon("activity")}</button>
           <button id="call-toggle-collapse" type="button" class="call-head-btn" data-i18n-aria-label="calls.collapse" data-i18n-title="calls.collapse" aria-label="${t("calls.collapse")}" title="${t("calls.collapse")}">${icon("chevronUp")}${icon("chevronDown")}</button>
           <button id="call-toggle-float" type="button" class="call-head-btn" data-i18n-aria-label="calls.float" data-i18n-title="calls.float" aria-label="${t("calls.float")}" title="${t("calls.float")}">${icon("pip")}</button>
           <button id="call-toggle-expand" type="button" class="call-head-btn" data-i18n-aria-label="calls.largeView" data-i18n-title="calls.largeView" aria-label="${t("calls.largeView")}" title="${t("calls.largeView")}">${icon("maximize")}</button>
           <button id="call-toggle-fullscreen" type="button" class="call-head-btn" data-i18n-aria-label="calls.fullscreen" data-i18n-title="calls.fullscreen" aria-label="${t("calls.fullscreen")}" title="${t("calls.fullscreen")}">${icon("fullscreen")}</button>
         </div>
       </header>
+      <section id="call-stats" class="call-stats" data-i18n-aria-label="callStats.title" aria-label="${t("callStats.title")}" hidden>
+        <div class="call-stats-columns" aria-hidden="true">
+          <span data-i18n="callStats.colName">${t("callStats.colName")}</span><span data-i18n="callStats.colState">${t("callStats.colState")}</span><span data-i18n="callStats.ping">${t("callStats.ping")}</span><span data-i18n="callStats.loss">${t("callStats.loss")}</span><span data-i18n="callStats.colBitrate">${t("callStats.colBitrate")}</span>
+        </div>
+        <div id="call-stats-peers" class="call-stats-peers"></div>
+        <p id="call-stats-empty" class="setting-hint" data-i18n="callStats.waiting">${t("callStats.waiting")}</p>
+        <div class="call-stats-actions">
+          <label class="call-stats-option"><input id="call-stats-addresses" type="checkbox"> <span data-i18n="callStats.includeAddresses">${t("callStats.includeAddresses")}</span></label>
+          <button id="call-stats-copy" type="button" class="call-head-btn" data-i18n="callStats.copy">${t("callStats.copy")}</button>
+          <span id="call-stats-copied" class="call-stats-copied" role="status"></span>
+        </div>
+      </section>
       <audio id="call-remote-audio" autoplay></audio>
       <div class="call-stage">
         <figure id="call-screen-tile" class="call-tile call-tile-screen" hidden>

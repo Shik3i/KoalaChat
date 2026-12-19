@@ -85,6 +85,7 @@ import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
 import { bindCallScreenView, syncCallScreenView } from "./call-screen-view";
+import { bindCallStats, syncCallStats } from "./call-stats-panel";
 import { parseScreenShareMode } from "./screen-share";
 
 type DraftText = { text: string; markdown: boolean };
@@ -1952,6 +1953,18 @@ async function open(session: Session) {
   }
   bindCallScreenView({
     stop: () => element("call-toggle-screen").click(),
+  });
+  bindCallStats({
+    stats: () => registry.activeCallConnector()?.callStats?.(),
+    call: () => registry.activeCallConnector()?.activeCall(),
+    memberName: (roomId, userId) => callMemberName(userId,
+      roomList.find((r) => r.id === roomId)?.members?.find((entry) => entry.userId === userId)?.displayName),
+    copy: (text) => platform.copy(text),
+    appInfo: async () => {
+      const info = JSON.parse(await platform.exportDiagnostics?.() ?? "{}") as Record<string, unknown>;
+      const text = (value: unknown) => typeof value === "string" ? value : undefined;
+      return { version: text(info.appVersion), platform: text(info.platform), arch: text(info.arch), electron: text(info.electron) };
+    },
   });
   const screenMode = element<HTMLSelectElement>("call-screen-mode");
   const screenAudio = element<HTMLInputElement>("call-screen-audio");
@@ -4713,6 +4726,7 @@ function renderCallPanel(fresh: boolean) {
   const participants = element("call-group-participants");
   participants.hidden = !call?.group;
   panel.hidden = !call;
+  syncCallStats(callOwner ? call : undefined);
   if (call && callOwner) void warmUpWebRtc();
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";

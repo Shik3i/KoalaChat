@@ -2152,6 +2152,7 @@ export class MatrixConnector implements ChatProvider {
   configureCallDevices(preferences: import("./preferences").Preferences): void { this.calls.configureDevices(preferences); }
   selectAudioInput(deviceId: string): Promise<void> { return this.calls.selectAudioInput(deviceId); }
   callStreams() { return this.calls.streams(); }
+  callStats() { return this.calls.stats(); }
   groupCallAvailable(roomId: string): boolean { return this.calls.groupAvailable(roomId); }
   joinGroupCall(roomId: string, kind: "audio" | "video"): Promise<void> { return this.calls.joinGroup(roomId, kind); }
 

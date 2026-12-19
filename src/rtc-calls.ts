@@ -16,6 +16,7 @@ import { t } from "./i18n";
 import { rtcOverride, type CallServer } from "./rtc-override";
 import { webRtcReady } from "./webrtc-warmup";
 import { captureScreen } from "./screen-share";
+import { statEntries, type StatsSource } from "./call-stats";
 
 const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
@@ -170,6 +171,25 @@ export class RtcCallManager {
         Boolean(item.screenStream?.getVideoTracks().some((t) => t.readyState === "live"))),
       error: session.error,
     };
+  }
+
+  /** F-52: the own uplink to the call server, then one source per remote participant (their subscribed tracks). */
+  async stats(): Promise<StatsSource[]> {
+    const session = this.session;
+    if (!session) return [];
+    const { livekit } = session;
+    const state = String(livekit.state);
+    const reports = (tracks: Iterable<{ track?: { getRTCStatsReport(): Promise<RTCStatsReport | undefined> } }>) =>
+      Promise.all(Array.from(tracks, (publication) => publication.track?.getRTCStatsReport().catch(() => undefined)));
+    const uplink: StatsSource = {
+      id: "uplink", uplink: true, connectionState: state,
+      entries: statEntries(...await reports(livekit.localParticipant.trackPublications.values())),
+    };
+    const remote = await Promise.all(Array.from(livekit.remoteParticipants.values(), async (participant) => ({
+      id: participant.identity, userId: session.remote.get(participant.identity)?.userId, connectionState: state,
+      entries: statEntries(...await reports(participant.trackPublications.values())),
+    })));
+    return [uplink, ...remote];
   }
 
   streams() {
