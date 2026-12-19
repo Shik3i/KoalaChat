@@ -1,0 +1,327 @@
+/**
+ * F-46: settings section "Transcripts": defaults, retention, template sections, storage folder and the list of
+ * transcripts (open, keep, rename, summarise, trash) with the trash and its grace period.
+ */
+import { durationMinutes, headSections, parseFrontMatter, parseTranscript, retentionPlan, retentionChoices, isOwnTranscript,
+  trashGraceDays, updateFrontMatter } from "./call-transcript-doc";
+import { formatDateTime, t, tDynamic } from "./i18n";
+import type { Platform, PublicLlmProfile } from "./platform";
+import type { Preferences } from "./preferences";
+import { isLocalEndpoint } from "./llm";
+import { confirmAction } from "./confirm-dialog";
+import { withTranscriptFile } from "./call-transcription";
+
+export function renderTranscriptSettings(): string {
+  const retention = retentionChoices.map((days) =>
+    `<option value="${days}" data-i18n="transcripts.retention${days}">${tDynamic(`transcripts.retention${days}`)}</option>`).join("");
+  const sections = headSections.map((section) =>
+    `<label class="setting-checkbox"><input id="pref-transcript-section-${section}" type="checkbox"> <span data-i18n="transcripts.template.${section}">${tDynamic(`transcripts.template.${section}`)}</span></label>`).join("");
+  return `
+      <section id="settings-transcripts" class="settings-content" aria-labelledby="settings-transcripts-heading" hidden>
+        <h3 id="settings-transcripts-heading" class="settings-section-title" data-i18n="transcripts.settingsTitle">${t("transcripts.settingsTitle")}</h3>
+        <p class="setting-hint" data-i18n="transcripts.settingsIntro">${t("transcripts.settingsIntro")}</p>
+        <div class="settings-card">
+          <div class="setting-list">
+            <label class="setting-checkbox"><input id="pref-transcript-auto" type="checkbox"> <span data-i18n="transcripts.auto">${t("transcripts.auto")}</span>
+              <span class="setting-hint" data-i18n="transcripts.autoHint">${t("transcripts.autoHint")}</span></label>
+            <label class="setting-field"><span data-i18n="transcripts.language">${t("transcripts.language")}</span>
+              <select id="pref-transcript-language">
+                <option value="de" data-i18n="transcripts.languageDe">${t("transcripts.languageDe")}</option>
+                <option value="en" data-i18n="transcripts.languageEn">${t("transcripts.languageEn")}</option>
+                <option value="auto" data-i18n="transcripts.languageAuto">${t("transcripts.languageAuto")}</option>
+              </select></label>
+            <label class="setting-field"><span data-i18n="transcripts.retention">${t("transcripts.retention")}</span>
+              <select id="pref-transcript-retention">${retention}</select></label>
+            <label class="setting-field"><span data-i18n="transcripts.summaryProfile">${t("transcripts.summaryProfile")}</span>
+              <select id="pref-transcript-summary-profile"><option value="" data-i18n="transcripts.summaryAuto">${t("transcripts.summaryAuto")}</option><option value="none" data-i18n="transcripts.summaryNone">${t("transcripts.summaryNone")}</option></select></label>
+            <p id="transcript-summary-mode" class="setting-hint" role="status"></p>
+          </div>
+        </div>
+        <div class="settings-card">
+          <strong data-i18n="transcripts.templateTitle">${t("transcripts.templateTitle")}</strong>
+          <div class="setting-list">${sections}</div>
+        </div>
+        <div class="settings-card">
+          <strong data-i18n="transcripts.folderTitle">${t("transcripts.folderTitle")}</strong>
+          <p><code id="transcript-folder"></code></p>
+          <p class="setting-hint" data-i18n="transcripts.folderHint">${t("transcripts.folderHint")}</p>
+          <div class="settings-actions">
+            <button id="transcript-choose-folder" type="button" data-i18n="transcripts.chooseFolder">${t("transcripts.chooseFolder")}</button>
+            <button id="transcript-reset-folder" type="button" data-i18n="transcripts.resetFolder" hidden>${t("transcripts.resetFolder")}</button>
+            <button id="transcript-open-folder" type="button" data-i18n="transcripts.openFolder">${t("transcripts.openFolder")}</button>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="transcript-list-head">
+            <strong data-i18n="transcripts.listTitle">${t("transcripts.listTitle")}</strong>
+            <button id="transcript-refresh" type="button" class="link-button" data-i18n="transcripts.refresh">${t("transcripts.refresh")}</button>
+          </div>
+          <p id="transcript-list-status" class="setting-hint" role="status"></p>
+          <ul id="transcript-list" class="transcript-list"></ul>
+          <details id="transcript-trash-box" class="transcript-trash" hidden>
+            <summary id="transcript-trash-title"></summary>
+            <p class="setting-hint" data-i18n="transcripts.trashHint">${t("transcripts.trashHint", { days: trashGraceDays })}</p>
+            <ul id="transcript-trash" class="transcript-list"></ul>
+          </details>
+          <details id="transcript-unassigned-box" class="transcript-trash" hidden>
+            <summary id="transcript-unassigned-title"></summary>
+            <p class="setting-hint" data-i18n="transcripts.unassignedHint">${t("transcripts.unassignedHint")}</p>
+            <ul id="transcript-unassigned" class="transcript-list"></ul>
+          </details>
+        </div>
+      </section>`;
+}
+
+export type TranscriptListDeps = {
+  platform: Platform;
+  preferences(): Preferences;
+  profiles(): PublicLlmProfile[];
+  /** The profile that would write a head right now (also the automatic local choice). */
+  summaryProfile?(): PublicLlmProfile | undefined;
+  /** Writes the head with the chosen profile; resolves when the file is rewritten. */
+  summarize?(file: string): Promise<void>;
+  summarizing(file: string): boolean;
+  folderChanged(folder: string): void;
+  sweep(): Promise<unknown>;
+  /** Sections whose transcription failed, per file; their audio waits in the spool. */
+  failedSections?(): Map<string, number>;
+  /** Tries failed and left-over sections again. */
+  retryFailed?(): Promise<void>;
+};
+
+/** Short description of where the summary is written, shown under the profile choice. */
+export function summaryModeText(profile: PublicLlmProfile | undefined): string {
+  if (!profile) return t("transcripts.summaryOff");
+  return isLocalEndpoint(profile.baseUrl)
+    ? t("transcripts.summaryLocal", { name: profile.name })
+    : t("transcripts.summaryOnline", { name: profile.name });
+}
+
+export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal) {
+  const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  if (!el("settings-transcripts")) return { refresh: async () => {} };
+  const { platform } = deps;
+  const available = Boolean(platform.listTranscripts && platform.transcriptsStatus);
+  let generation = 0;
+
+  /** Profiles with a model that can write a head; the automatic choice is the first local one. */
+  const usableProfiles = () => deps.profiles().filter((profile) => profile.model);
+  const localProfile = () => usableProfiles().find((profile) => isLocalEndpoint(profile.baseUrl));
+  /** The profile in force for the choice in the select: auto (`""`) picks the first local profile. */
+  const chosenProfile = (value: string) => value === "none" ? undefined
+    : value === "" ? deps.summaryProfile?.() ?? localProfile()
+    : deps.profiles().find((profile) => profile.id === value);
+
+  const fillProfiles = () => {
+    const select = el<HTMLSelectElement>("pref-transcript-summary-profile");
+    const keep = select.dataset.filled ? select.value : deps.preferences().transcriptSummaryProfile;
+    const options = [new Option(t("transcripts.summaryAuto"), ""), new Option(t("transcripts.summaryNone"), "none")];
+    for (const profile of usableProfiles()) {
+      options.push(new Option(`${profile.name} · ${profile.model} · ${t(isLocalEndpoint(profile.baseUrl) ? "transcripts.local" : "transcripts.online")}`, profile.id));
+    }
+    // A profile that is gone stays visible as such, so the saved choice is not silently replaced.
+    if (keep !== "" && keep !== "none" && !options.some((option) => option.value === keep)) {
+      options.push(new Option(t("transcripts.profileMissing"), keep));
+    }
+    select.replaceChildren(...options);
+    select.value = keep;
+    select.dataset.filled = "1";
+    el("transcript-summary-mode").textContent = summaryModeText(chosenProfile(select.value));
+  };
+  el<HTMLSelectElement>("pref-transcript-summary-profile").addEventListener("change", fillProfiles, { signal });
+
+  async function action(button: HTMLButtonElement, run: () => Promise<unknown>, reload = true) {
+    button.disabled = true;
+    try {
+      await run();
+      if (reload) await refresh();
+    } catch (error) {
+      el("transcript-list-status").textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const button = (label: string, run: () => Promise<unknown>, options: { danger?: boolean; title?: string; reload?: boolean } = {}) => {
+    const node = document.createElement("button");
+    node.type = "button";
+    node.textContent = label;
+    if (options.title) node.title = options.title;
+    if (options.danger) node.className = "danger";
+    node.onclick = () => void action(node, run, options.reload !== false);
+    return node;
+  };
+
+  /** Inline title editor in place of the heading; Enter saves, Escape leaves it. */
+  function rename(name: string, heading: HTMLElement) {
+    const input = document.createElement("input");
+    input.maxLength = 200;
+    input.setAttribute("aria-label", t("transcripts.renamePrompt"));
+    input.value = heading.textContent ?? "";
+    heading.replaceChildren(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const save = async (apply: boolean) => {
+      if (done) return;
+      done = true;
+      if (apply) {
+        const title = input.value.replace(/\s+/gu, " ").trim().slice(0, 200);
+        await withTranscriptFile(name, async () => {
+          const text = await platform.readTranscript!(name);
+          if (parseTranscript(text)) await platform.writeTranscript!(name, updateFrontMatter(text, { title: title || undefined }), false);
+        });
+      }
+      await refresh();
+    };
+    input.onkeydown = (event) => {
+      if (event.key === "Enter") { event.preventDefault(); void save(true).catch(() => {}); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); void save(false).catch(() => {}); }
+    };
+    input.onblur = () => void save(true).catch(() => {});
+    return Promise.resolve();
+  }
+
+  async function setKeep(name: string, keep: boolean) {
+    await withTranscriptFile(name, async () => {
+      const text = await platform.readTranscript!(name);
+      await platform.writeTranscript!(name, updateFrontMatter(text, { keep }), false);
+    });
+  }
+
+  async function refresh() {
+    const run = ++generation;
+    fillProfiles();
+    if (!available) {
+      el("transcript-list-status").textContent = t("transcripts.desktopOnly");
+      for (const id of ["transcript-choose-folder", "transcript-reset-folder", "transcript-open-folder", "transcript-refresh"]) el(id).hidden = true;
+      return;
+    }
+    const state = await platform.transcriptsStatus!();
+    if (run !== generation) return;
+    el("transcript-folder").textContent = state.folder;
+    el("transcript-reset-folder").hidden = !state.custom;
+    deps.folderChanged(state.folder);
+    const listing = await platform.listTranscripts!();
+    if (run !== generation) return;
+    const now = Date.now();
+    const files = listing.files.flatMap((file) => {
+      const front = parseFrontMatter(file.head);
+      if (!isOwnTranscript(front)) return [];
+      const start = typeof front!.start === "string" ? Date.parse(front!.start) : file.modified;
+      const end = typeof front!.end === "string" ? Date.parse(front!.end) : undefined;
+      return [{ ...file, front: front!, start: Number.isFinite(start) ? start : file.modified, end: Number.isFinite(end) ? end : undefined }];
+    }).sort((a, b) => b.start - a.start);
+    const plan = retentionPlan(files.map((file) => ({ name: file.name, start: file.start, keep: file.front.keep === true,
+      recording: file.front.status === "recording" || file.front.status === "incomplete" })), [],
+      deps.preferences().transcriptRetentionDays, now);
+    const failed = deps.failedSections?.() ?? new Map<string, number>();
+    el("transcript-list-status").textContent = files.length ? "" : t("transcripts.listEmpty");
+    el("transcript-list").replaceChildren(...files.map((file) => {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = (typeof file.front.title === "string" && file.front.title) ||
+        t("transcripts.headingDefault", { room: typeof file.front.room === "string" ? file.front.room : "" });
+      const meta = document.createElement("span");
+      meta.className = "setting-hint";
+      const minutes = durationMinutes({ start: file.start, end: file.end });
+      const parts = [formatDateTime(file.start, { dateStyle: "medium", timeStyle: "short" })];
+      if (minutes) parts.push(t("transcripts.minutes", { minutes }));
+      if (file.front.status === "recording") parts.push(t("transcripts.recordingLabel"));
+      if (file.front.status === "incomplete" || failed.get(file.name)) {
+        parts.push(t("transcripts.incompleteLabel", { count: failed.get(file.name) ?? 0 }));
+      }
+      if (typeof file.front.summary_by === "string") parts.push(t("transcripts.summarizedBy", { name: file.front.summary_by }));
+      if (file.front.keep === true) parts.push(t("transcripts.keptLabel"));
+      else if (plan.expiringSoon.includes(file.name)) parts.push(t("transcripts.expiresToday"));
+      meta.textContent = parts.join(" · ");
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "transcript-actions";
+      actions.append(button(t("transcripts.open"), () => platform.openTranscript!(file.name)));
+      if (deps.summarize && file.front.status !== "recording") {
+        const busy = deps.summarizing(file.name);
+        const summarize = button(t(busy ? "transcripts.summarizing" : file.front.summary_by ? "transcripts.resummarize" : "transcripts.summarize"),
+          () => deps.summarize!(file.name));
+        const ready = Boolean(chosenProfile(deps.preferences().transcriptSummaryProfile));
+        summarize.disabled = busy || !ready;
+        if (!ready) summarize.title = t("transcripts.summaryNeedsProfile");
+        actions.append(summarize);
+      }
+      if ((file.front.status === "incomplete" || failed.get(file.name)) && deps.retryFailed) {
+        actions.append(button(t("transcripts.retryFailed"), () => deps.retryFailed!()));
+      }
+      actions.append(
+        button(t("transcripts.rename"), () => rename(file.name, title), { reload: false }),
+        button(t(file.front.keep === true ? "transcripts.unkeep" : "transcripts.keep"), () => setKeep(file.name, file.front.keep !== true),
+          { title: t("transcripts.keepHint") }),
+      );
+      // A running transcript still writes into its file; it can go to the trash once the call is over.
+      const trashButton = button(t("transcripts.trash"), () => platform.trashTranscript!(file.name), { danger: true });
+      trashButton.disabled = file.front.status === "recording";
+      actions.append(trashButton);
+      item.append(info, actions);
+      return item;
+    }));
+    const unassigned = [...listing.unassigned ?? []].sort((a, b) => b.modified - a.modified);
+    el("transcript-unassigned-box").hidden = !unassigned.length || !platform.claimTranscript;
+    el("transcript-unassigned-title").textContent = t("transcripts.unassignedTitle", { count: unassigned.length });
+    el("transcript-unassigned").replaceChildren(...unassigned.map((file) => {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      const front = parseFrontMatter(file.head);
+      title.textContent = (typeof front?.title === "string" && front.title) || file.name;
+      const meta = document.createElement("span");
+      meta.className = "setting-hint";
+      meta.textContent = [typeof front?.room === "string" ? front.room : "", file.trashed ? t("transcripts.inTrash") : ""]
+        .filter(Boolean).join(" · ");
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "transcript-actions";
+      actions.append(button(t("transcripts.claim"), async () => {
+        if (await confirmAction(t("transcripts.claimConfirm", { name: file.name }), { confirmLabel: t("transcripts.claim") })) {
+          await platform.claimTranscript!(file.name, file.trashed);
+        }
+      }));
+      item.append(info, actions);
+      return item;
+    }));
+    const trash = [...listing.trash].sort((a, b) => b.trashedAt - a.trashedAt);
+    el("transcript-trash-box").hidden = !trash.length;
+    el("transcript-trash-title").textContent = t("transcripts.trashTitle", { count: trash.length });
+    el("transcript-trash").replaceChildren(...trash.map((file) => {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      const front = parseFrontMatter(file.head);
+      title.textContent = (typeof front?.title === "string" && front.title) || file.name;
+      const meta = document.createElement("span");
+      meta.className = "setting-hint";
+      const left = Math.max(0, Math.ceil((file.trashedAt + trashGraceDays * 86_400_000 - now) / 86_400_000));
+      meta.textContent = t("transcripts.trashLeft", { days: left });
+      info.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "transcript-actions";
+      actions.append(
+        button(t("transcripts.restore"), () => platform.restoreTranscript!(file.name)),
+        button(t("transcripts.deleteNow"), async () => {
+          if (await confirmAction(t("transcripts.deleteConfirm"), { danger: true, confirmLabel: t("transcripts.deleteNow") })) {
+            await platform.purgeTranscript!(file.name);
+          }
+        }, { danger: true }),
+      );
+      item.append(info, actions);
+      return item;
+    }));
+  }
+
+  el("transcript-refresh").addEventListener("click", () => void refresh().catch(() => {}), { signal });
+  el("transcript-open-folder").addEventListener("click", () => void platform.openTranscript?.().catch(() => {}), { signal });
+  el("transcript-choose-folder").addEventListener("click", () =>
+    void platform.chooseTranscriptFolder?.().then(() => deps.sweep()).then(refresh).catch(() => {}), { signal });
+  el("transcript-reset-folder").addEventListener("click", () =>
+    void platform.chooseTranscriptFolder?.(true).then(refresh).catch(() => {}), { signal });
+  return { refresh };
+}

@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import "./release-env.cjs";
 import { Autostart } from "./autostart.cjs";
@@ -14,6 +14,7 @@ import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
+import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession } from "./call-transcripts.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import {
@@ -472,6 +473,14 @@ async function open() {
     protectedVault.write(path, String(enabled === true));
   });
   let whisperJob: AbortController | undefined;
+  let transcriptJob: AbortController | undefined;
+  let whisperTail: Promise<unknown> = Promise.resolve();
+  /** One Whisper process at a time: voice messages and call transcript sections take turns. */
+  function withWhisper<T>(run: () => Promise<T>): Promise<T> {
+    const next = whisperTail.then(run, run);
+    whisperTail = next.catch(() => {});
+    return next;
+  }
   ipcMain.handle("extensions:transcribe", async (event, bytes: unknown, language: unknown = "auto", format: unknown = "text") => {
     validateSender(event);
     if (protectedVault.read(whisperPreference()) !== "true" || !types.isUint8Array(bytes) ||
@@ -482,9 +491,10 @@ async function open() {
     const job = new AbortController();
     whisperJob = job;
     try {
-      return await whisper.transcribe(bytes, language, AbortSignal.any([
+      // A call transcript section may hold Whisper for a few seconds; the voice message waits its turn.
+      return await withWhisper(() => whisper.transcribe(bytes, language, AbortSignal.any([
         job.signal, profileAbort.signal, AbortSignal.timeout(300_000),
-      ]), format);
+      ]), format));
     } finally { whisperJob = undefined; }
   });
   ipcMain.handle("extensions:cancel", (event) => {
@@ -494,11 +504,188 @@ async function open() {
   ipcMain.handle("extensions:uninstall", async (event) => {
     validateSender(event);
     if (vaultMigrating) throw new Error(mt("vault.setupFailed"));
-    if (checkingExtensionUpdates || installingExtensions || whisperJob) throw new Error(mt("extensions.busy"));
+    if (checkingExtensionUpdates || installingExtensions || whisperJob || transcriptJob) throw new Error(mt("extensions.busy"));
     protectedVault.write(whisperPreference(), "false");
     installingExtensions++;
     try { await whisper.uninstall(); }
     finally { installingExtensions--; }
+  });
+  // F-46: call transcripts. Files live in a folder of the owner's choice; audio waits encrypted in the vault spool.
+  function transcriptFolderPreference() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return join(vault, active.keys.state + "-transcripts-folder");
+  }
+  function defaultTranscriptFolder() {
+    // Lab and test profiles never write into the real documents folder.
+    if (process.env.KOALA_LAB_PROFILE) return join(userData, "Anrufe");
+    return join(app.getPath("documents"), "KoalaChat", "Anrufe");
+  }
+  function transcriptFolder() {
+    const chosen = readSecure(transcriptFolderPreference());
+    return chosen && isAbsolute(chosen) ? chosen : defaultTranscriptFolder();
+  }
+  function transcriptProfile() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return transcriptProfileTag(active.keys.state);
+  }
+  const transcripts = new CallTranscriptStore(transcriptFolder, transcriptProfile);
+  const transcriptSpool = join(vault, "transcript-spool");
+  mkdirSync(transcriptSpool, { recursive: true, mode: 0o700 });
+  function spoolPath(session: unknown, seq?: unknown, kind: "wav" | "info" = "wav") {
+    if (!active || vaultMigrating || !validSpoolSession(session) || (seq !== undefined && !validSpoolSeq(seq))) {
+      throw new Error("Invalid transcript spool reference");
+    }
+    requireSecureStorage();
+    return join(transcriptSpool, `${active.keys.state}-${session}` + (seq === undefined ? ".json" : `-${seq}.${kind}`));
+  }
+  ipcMain.handle("transcripts:status", (event) => {
+    validateSender(event);
+    const chosen = readSecure(transcriptFolderPreference());
+    return { folder: transcriptFolder(), custom: Boolean(chosen && isAbsolute(chosen)), profile: transcriptProfile() };
+  });
+  ipcMain.handle("transcripts:choose-folder", async (event, reset: unknown) => {
+    validateSender(event);
+    const preference = transcriptFolderPreference();
+    if (reset === true) {
+      unlinkIfPresent(preference);
+      return transcriptFolder();
+    }
+    const result = await dialog.showOpenDialog(window, {
+      defaultPath: transcriptFolder(), properties: ["openDirectory", "createDirectory"],
+    });
+    validateSender(event);
+    if (preference !== transcriptFolderPreference()) throw new Error(mt("vault.locked"));
+    const chosen = result.canceled ? undefined : result.filePaths[0];
+    if (chosen && isAbsolute(chosen)) protectedVault.write(preference, chosen);
+    return transcriptFolder();
+  });
+  ipcMain.handle("transcripts:list", (event) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.list();
+  });
+  ipcMain.handle("transcripts:read", (event, name: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.read(name);
+  });
+  ipcMain.handle("transcripts:write", (event, name: unknown, text: unknown, create: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.write(name, text, create === true);
+  });
+  ipcMain.handle("transcripts:trash", (event, name: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.trash(name);
+  });
+  ipcMain.handle("transcripts:restore", (event, name: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.restore(name);
+  });
+  ipcMain.handle("transcripts:purge", (event, name: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.purge(name);
+  });
+  ipcMain.handle("transcripts:claim", (event, name: unknown, trashed: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    return transcripts.claim(name, trashed);
+  });
+  ipcMain.handle("transcripts:open", async (event, name: unknown) => {
+    validateSender(event);
+    transcriptFolderPreference();
+    const error = await shell.openPath(await transcripts.pathFor(name ?? undefined));
+    if (error) throw new Error(error);
+  });
+  ipcMain.handle("transcripts:spool-put", async (event, session: unknown, seq: unknown, bytes: unknown, info: unknown) => {
+    validateSender(event);
+    const path = spoolPath(session, seq);
+    const infoPath = spoolPath(session, seq, "info");
+    if (!types.isUint8Array(bytes) || bytes.byteLength <= 44 || bytes.byteLength > 19_200_044) {
+      throw new Error(mt("extensions.invalidAudio"));
+    }
+    if (typeof info !== "string" || Buffer.byteLength(info) > 4096) throw new Error("Invalid transcript spool data");
+    // Speaker and time first, the audio last: a section exists once its audio is renamed into place, and then
+    // everything needed to transcribe it again is on the disk.
+    await protectedVault.writeAsync(infoPath, info, { flush: true });
+    const data = await protectedVault.encodeAttachment(path, bytes);
+    profileAbort.signal.throwIfAborted();
+    const temp = path + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
+      await rename(temp, path);
+    } finally { unlinkIfPresent(temp); }
+  });
+  ipcMain.handle("transcripts:spool-meta", async (event, session: unknown, meta: unknown) => {
+    validateSender(event);
+    const path = spoolPath(session);
+    if (typeof meta !== "string" || Buffer.byteLength(meta) > 1024 * 1024) throw new Error("Invalid transcript spool data");
+    await protectedVault.writeAsync(path, meta, { flush: true });
+  });
+  ipcMain.handle("transcripts:spool-list", async (event) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    requireSecureStorage();
+    const names = await readdir(transcriptSpool);
+    const sessions = spoolEntries(names, active.keys.state);
+    const result: { session: string; meta: string | null; chunks: { seq: number; info: string }[]; audio: number[] }[] = [];
+    for (const [session, entry] of sessions) {
+      const chunks: { seq: number; info: string }[] = [];
+      for (const seq of entry.seqs) {
+        const info = await protectedVault.readAsync(spoolPath(session, seq, "info")).catch(() => null);
+        if (info) chunks.push({ seq, info });
+      }
+      // Sections written before info files existed only have audio; their speaker and time are in the meta.
+      const prefix = `${active.keys.state}-${session}-`;
+      const audio = names.flatMap((name) => {
+        const match = name.startsWith(prefix) ? /^(\d{1,6})\.wav$/u.exec(name.slice(prefix.length)) : null;
+        return match ? [Number(match[1])] : [];
+      });
+      result.push({ session, meta: entry.meta ? await protectedVault.readAsync(spoolPath(session)) : null, chunks, audio });
+    }
+    return result;
+  });
+  ipcMain.handle("transcripts:spool-transcribe", async (event, session: unknown, seq: unknown, language: unknown) => {
+    validateSender(event);
+    const path = spoolPath(session, seq);
+    if ((language !== "auto" && language !== "de" && language !== "en") ||
+        protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.invalidAudio"));
+    if (transcriptJob) throw new Error(mt("extensions.busy"));
+    const job = new AbortController();
+    transcriptJob = job;
+    try {
+      const signal = AbortSignal.any([job.signal, profileAbort.signal]);
+      return await withWhisper(async () => {
+        signal.throwIfAborted();
+        const bytes = await protectedVault.readAttachment(path);
+        if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
+        try {
+          return await whisper.transcribe(bytes, language, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), "srt");
+        } finally { bytes.fill(0); }
+      });
+    } finally { transcriptJob = undefined; }
+  });
+  ipcMain.handle("transcripts:spool-cancel", (event) => {
+    validateSender(event);
+    transcriptJob?.abort();
+  });
+  ipcMain.handle("transcripts:spool-drop", async (event, session: unknown, seq: unknown) => {
+    validateSender(event);
+    if (seq !== undefined && seq !== null) {
+      // Audio before info, so a crash in between leaves an info file, never audio without its speaker and time.
+      unlinkIfPresent(spoolPath(session, seq));
+      unlinkIfPresent(spoolPath(session, seq, "info"));
+      return;
+    }
+    const meta = spoolPath(session);
+    const prefix = meta.slice(transcriptSpool.length + 1, -".json".length) + "-";
+    const names = (await readdir(transcriptSpool)).filter((name) => name.startsWith(prefix));
+    for (const name of names) if (/^\d{1,6}\.wav$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
+    for (const name of names) if (/^\d{1,6}\.info$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
+    unlinkIfPresent(meta);
   });
   function extraSessionsPath() {
     return active ? join(vault, active.keys.state + "-extra-sessions") : undefined;
@@ -1721,6 +1908,10 @@ async function open() {
     for (const name of readdirSync(attachmentVault)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(attachmentVault, name));
     }
+    for (const name of readdirSync(transcriptSpool)) {
+      if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(transcriptSpool, name));
+    }
+    unlinkIfPresent(join(vault, keys.state + "-transcripts-folder"));
     forgetSession();
   });
   app.on("second-instance", restoreWindow);

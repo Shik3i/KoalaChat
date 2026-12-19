@@ -1,3 +1,5 @@
+import { renderTranscriptSettings } from "./call-transcript-settings";
+import { headSections } from "./call-transcript-doc";
 import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
@@ -115,7 +117,7 @@ const settingsGroups: Record<string, string[]> = {
   appearance: ["appearance", "profiles"],
   behavior: ["behavior"],
   notifications: ["notifications"],
-  calls: ["calls"],
+  calls: ["calls", "transcripts"],
   security: ["security", "devices", "recovery"],
   account: ["account"],
   extensions: ["extensions"],
@@ -126,6 +128,9 @@ export function settingsGroupOf(section: string): string {
   return Object.keys(settingsGroups).find((page) => settingsGroups[page].includes(section)) ?? section;
 }
 export let openSettingsAt: (target: string) => void = () => {};
+let transcriptSettingsShown: () => void = () => {};
+/** F-46: the transcript list reloads whenever the calls page opens. */
+export function setTranscriptSettingsShown(handler: () => void) { transcriptSettingsShown = handler; }
 
 export function renderSettingsTemplate(): string {
   return `
@@ -452,6 +457,7 @@ export function renderSettingsTemplate(): string {
         </div>
         ${renderCallServer()}
       </section>
+      ${renderTranscriptSettings()}
       <section id="settings-extensions" class="settings-content" data-i18n-aria-label="settings.pages.extensions" aria-label="${t("settings.pages.extensions")}" hidden>
         <div class="ext-toolbar">
           <p class="setting-hint" data-i18n="extensions.updateSource">${t("extensions.updateSource")}</p>
@@ -809,6 +815,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callNoise = $<HTMLInputElement>("#pref-call-noise");
   const callEcho = $<HTMLInputElement>("#pref-call-echo");
   const callGain = $<HTMLInputElement>("#pref-call-gain");
+  const transcriptAuto = $<HTMLInputElement>("#pref-transcript-auto");
+  const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
+  const transcriptRetention = $<HTMLSelectElement>("#pref-transcript-retention");
+  const transcriptProfile = $<HTMLSelectElement>("#pref-transcript-summary-profile");
+  const transcriptSectionBoxes = headSections.map((section) => [section, $<HTMLInputElement>(`#pref-transcript-section-${section}`)] as const);
   const refreshCallDevicesButton = $<HTMLButtonElement>("#refresh-call-devices");
   const canChooseOutput = "setSinkId" in HTMLMediaElement.prototype;
   let audioDevices: MediaDeviceInfo[] = [];
@@ -1140,7 +1151,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     }
     if (page === "notifications" || page === "behavior") extras.renderRooms();
     if (page === "notifications") renderAccountRules();
-    if (page === "calls") void refreshCallDevices();
+    if (page === "calls") {
+      void refreshCallDevices();
+      transcriptSettingsShown();
+    }
     else callTests.stop();
     if (page === "extensions") {
       refreshDynamicText();
@@ -1224,6 +1238,15 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callNoise.checked = prefs.callNoiseSuppression;
     callEcho.checked = prefs.callEchoCancellation;
     callGain.checked = prefs.callAutomaticGain;
+    transcriptAuto.checked = prefs.transcriptAuto;
+    transcriptLanguage.value = prefs.transcriptLanguage;
+    transcriptRetention.value = String(prefs.transcriptRetentionDays);
+    if (prefs.transcriptSummaryProfile !== "none" && prefs.transcriptSummaryProfile &&
+        ![...transcriptProfile.options].some((option) => option.value === prefs.transcriptSummaryProfile)) {
+      transcriptProfile.append(new Option(prefs.transcriptSummaryProfile, prefs.transcriptSummaryProfile));
+    }
+    transcriptProfile.value = prefs.transcriptSummaryProfile;
+    for (const [section, box] of transcriptSectionBoxes) box.checked = prefs.transcriptSections[section];
     readOnOpen.value = prefs.readOnOpen;
     messageTtl.value = String(prefs.defaultMessageTtl);
     for (const action of shortcutActions) $<HTMLInputElement>(`#shortcut-${action}`).value = shortcutLabel(prefs.shortcuts[action]);
@@ -1315,6 +1338,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callNoiseSuppression: callNoise.checked,
       callEchoCancellation: callEcho.checked,
       callAutomaticGain: callGain.checked,
+      transcriptAuto: transcriptAuto.checked,
+      transcriptLanguage: transcriptLanguage.value,
+      transcriptRetentionDays: Number(transcriptRetention.value),
+      transcriptSummaryProfile: transcriptProfile.value,
+      transcriptSections: Object.fromEntries(transcriptSectionBoxes.map(([section, box]) => [section, box.checked])),
       shortcuts: prefDraft.shortcuts,
       globalShortcuts: prefDraft.globalShortcuts,
       readOnOpen: readOnOpen.value,
@@ -1436,6 +1464,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (value) preview(value, prefDraft);
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
+      transcriptAuto, transcriptLanguage, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
       chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,

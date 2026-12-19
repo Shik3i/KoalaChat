@@ -75,6 +75,8 @@ export type LlmController = {
    * only if it runs on this machine. Resolves undefined when it takes longer than `budgetMs`.
    */
   quickReplies(request: { roomId: string; transcript: RoomTranscriptLine[]; budgetMs: number }): Promise<{ yes: string; no: string } | undefined>;
+  /** One answer from a chosen profile, without a chat thread (F-46 transcript head). */
+  complete(profileId: string, messages: LlmChatMessage[], overrides: { maxTokens: number; temperature: number }, signal?: AbortSignal): Promise<string>;
   reset(): void;
 };
 
@@ -868,6 +870,23 @@ export function createLlmController(opts: {
           if (requestId) void opts.platform.llmAbort?.(requestId);
           finish(undefined);
         }, request.budgetMs);
+      });
+    },
+    complete(profileId, messages, overrides, signal) {
+      const profile = profiles.find((item) => item.id === profileId);
+      if (!profile?.model) return Promise.reject(new Error(t("ai.configureFirstError")));
+      return new Promise<string>((resolve, reject) => {
+        if (signal?.aborted) { reject(signal.reason); return; }
+        const requestId = streamProfile(profile, messages, {
+          onDelta: () => {},
+          onDone: (full) => { signal?.removeEventListener("abort", abort); resolve(full); },
+          onError: (error) => { signal?.removeEventListener("abort", abort); reject(new Error(error)); },
+        }, overrides);
+        const abort = () => {
+          if (requestId) void opts.platform.llmAbort?.(requestId);
+          reject(signal!.reason);
+        };
+        signal?.addEventListener("abort", abort, { once: true });
       });
     },
     abortRoom(roomId: string) {

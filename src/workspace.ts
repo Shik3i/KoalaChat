@@ -276,6 +276,7 @@ export function renderWorkspaceTemplate(): string {
         <strong id="call-status-label" aria-live="polite"></strong>
         <span id="call-duration" class="call-duration" hidden></span>
         <span id="call-participants" class="call-count"></span>
+        <span id="call-transcript-badge" class="call-transcript-badge" role="status" hidden></span>
         <div class="call-header-actions">
           <button id="call-jump-room" type="button" class="call-head-btn call-jump-btn" data-i18n="calls.jumpToRoom" hidden>${t("calls.jumpToRoom")}</button>
           <button id="call-toggle-collapse" type="button" class="call-head-btn" data-i18n-aria-label="calls.collapse" data-i18n-title="calls.collapse" aria-label="${t("calls.collapse")}" title="${t("calls.collapse")}">${icon("chevronUp")}${icon("chevronDown")}</button>
@@ -311,6 +312,24 @@ export function renderWorkspaceTemplate(): string {
           <summary class="call-round" data-i18n-aria-label="calls.devicesAria" data-i18n-title="calls.devicesAria" aria-label="${t("calls.devicesAria")}" title="${t("calls.devicesAria")}">${icon("more")}</summary>
           <div class="call-device-popover">
             <label><span data-i18n="calls.micSelectAria">${t("calls.micSelectAria")}</span><select id="call-audio-input"></select></label>
+          </div>
+        </details>
+        <details id="call-transcript-menu" class="call-device-menu call-transcript-menu" hidden>
+          <summary class="call-round" data-i18n-aria-label="transcripts.menu" data-i18n-title="transcripts.menu" aria-label="${t("transcripts.menu")}" title="${t("transcripts.menu")}">${icon("note")}</summary>
+          <div class="call-device-popover call-transcript-popover">
+            <strong data-i18n="transcripts.menu">${t("transcripts.menu")}</strong>
+            <p id="call-transcript-state" class="setting-hint" aria-live="polite"></p>
+            <label id="call-transcript-language-row"><span data-i18n="transcripts.language">${t("transcripts.language")}</span><select id="call-transcript-language">
+              <option value="de" data-i18n="transcripts.languageDe">${t("transcripts.languageDe")}</option>
+              <option value="en" data-i18n="transcripts.languageEn">${t("transcripts.languageEn")}</option>
+              <option value="auto" data-i18n="transcripts.languageAuto">${t("transcripts.languageAuto")}</option>
+            </select></label>
+            <div class="call-transcript-actions">
+              <button id="call-transcript-toggle" type="button"></button>
+              <button id="call-transcript-pause" type="button" hidden></button>
+              <button id="call-transcript-mark" type="button" data-i18n="transcripts.mark" data-i18n-title="transcripts.markHint" title="${t("transcripts.markHint")}" hidden>${t("transcripts.mark")}</button>
+            </div>
+            <p id="call-transcript-hint" class="setting-hint"></p>
           </div>
         </details>
         <button id="call-reject" type="button" class="call-round call-round-wide call-danger" data-i18n-title="calls.reject" title="${t("calls.reject")}" hidden>${icon("phone")}<span data-i18n="calls.reject">${t("calls.reject")}</span></button>

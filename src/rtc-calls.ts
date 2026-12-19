@@ -43,7 +43,7 @@ type RtcSession = {
   keys: MatrixKeyProvider;
   local: MediaStream;
   screen?: MediaStream;
-  remote: Map<string, { userId: string; stream: MediaStream; screenStream?: MediaStream }>;
+  remote: Map<string, { userId: string; stream: MediaStream; screenStream?: MediaStream; joinedAt?: number }>;
   audio: MediaStream;
   phase: ActiveCallState["phase"];
   sawRemote: boolean;
@@ -58,6 +58,15 @@ type Ringing = { state: ActiveCallState; sender: string; expiresAt: number; sinc
 
 function intentKind(intent: unknown): "audio" | "video" {
   return intent === "m.video" || intent === "video" ? "video" : "audio";
+}
+
+/** Earliest join of each user in this LiveKit room; the call id of a room's MatrixRTC call does not change between calls. */
+function joinTimes(items: Iterable<{ userId: string; joinedAt?: number }>): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const item of items) {
+    if (item.joinedAt !== undefined) result[item.userId] = Math.min(result[item.userId] ?? Infinity, item.joinedAt);
+  }
+  return result;
 }
 
 export class RtcCallManager {
@@ -151,6 +160,7 @@ export class RtcCallManager {
       phase: session.phase, group: !session.direct, rtc: true,
       peerName: session.direct ? Array.from(session.remote.values())[0]?.userId : undefined,
       participants: [this.account, ...new Set(Array.from(session.remote.values(), (item) => item.userId))],
+      joinedAt: joinTimes(session.remote.values()),
       mutedAudio: !mic || mic.isMuted,
       mutedVideo: !camera || camera.isMuted,
       screenSharing: Boolean(session.screen),
@@ -320,7 +330,7 @@ export class RtcCallManager {
     const entry = (participant: Participant) => {
       let item = session.remote.get(participant.identity);
       if (!item) {
-        item = { userId: userOf(participant), stream: new MediaStream() };
+        item = { userId: userOf(participant), stream: new MediaStream(), joinedAt: participant.joinedAt?.getTime() };
         session.remote.set(participant.identity, item);
       }
       if (!session.sawRemote) {

@@ -34,6 +34,8 @@ import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
+import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
+import { bindTranscriptList } from "./call-transcript-settings";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
 import type { Platform, UpdateState } from "./platform";
@@ -68,7 +70,7 @@ import { bindSidebarLayout } from "./sidebar-layout";
 import { playSound } from "./sounds";
 import type { RoomSettingsHandler } from "./settings-extras";
 import { bindRecoverySettings } from "./recovery-settings";
-import { applyAppearance, bindSettings, setDiagnosticsProvider, setNotificationAccounts, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt } from "./settings";
+import { applyAppearance, bindSettings, setDiagnosticsProvider, setNotificationAccounts, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt, setTranscriptSettingsShown } from "./settings";
 import { contactRow, icon, renderWorkspaceTemplate, roomCaption, roomRow, setAvatar, viewNames, type ChatChip, type View } from "./workspace";
 import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
@@ -181,6 +183,8 @@ let threadEditing: { event: string; text: string; markdown: boolean } | undefine
 let threadReplyTo: Message | undefined;
 let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
 let llmUi: LlmController;
+let callTranscripts: CallTranscriptUi | undefined;
+let transcriptSummarizer: ReturnType<typeof createTranscriptSummarizer> | undefined;
 let commandPalette: { open: () => void };
 let appLocked = false;
 let privateProfileEnabled = false;
@@ -1288,10 +1292,68 @@ async function open(session: Session) {
     await timelineCache?.flush().catch(() => {});
     await searchIndex.flush();
   });
+  callTranscripts?.shutdown();
+  transcriptSummarizer?.abortAll();
+  /**
+   * F-46: the profile that writes the head. `none` switches summaries off; an empty choice (the default) uses
+   * the first local profile, so a head needs no online endpoint unless the owner picks one.
+   */
+  const summaryProfile = () => {
+    const wanted = (state.preferences ?? defaultPreferences).transcriptSummaryProfile;
+    const withModel = llmUi.profiles().filter((profile) => profile.model);
+    if (wanted === "none") return undefined;
+    if (wanted) return withModel.find((profile) => profile.id === wanted);
+    return withModel.find((profile) => isLocalEndpoint(profile.baseUrl));
+  };
+  const summarizer = transcriptSummarizer = createTranscriptSummarizer({
+    platform,
+    preferences: () => state.preferences ?? defaultPreferences,
+    profiles: () => llmUi.profiles(),
+    profile: summaryProfile,
+    complete: (profileId, messages, overrides, signal) => llmUi.complete(profileId, messages, overrides, signal),
+    status,
+    changed: () => void transcriptList.refresh().catch(() => {}),
+  });
+  const transcriptUi = callTranscripts = createCallTranscriptUi({
+    platform,
+    preferences: () => state.preferences ?? defaultPreferences,
+    whisperReady: () => whisperEnabled,
+    roomName: (roomId) => roomList.find((room) => room.id === roomId)?.name || roomId,
+    memberName: (roomId, userId) => callMemberName(userId,
+      roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
+    status,
+    summaryProfile,
+    saved: (file) => {
+      void transcriptList.refresh().catch(() => {});
+      // Not blocking: the raw text is already saved; the head follows when a profile is chosen.
+      if (summaryProfile()) void summarizer.summarize(file);
+    },
+    changed: () => void transcriptList.refresh().catch(() => {}),
+  });
+  transcriptUi.bind(sessionSignal);
+  const transcriptList = bindTranscriptList({
+    platform,
+    preferences: () => state.preferences ?? defaultPreferences,
+    profiles: () => llmUi.profiles(),
+    summaryProfile,
+    summarize: (file) => summarizer.summarize(file),
+    summarizing: (file) => summarizer.summarizing(file),
+    folderChanged: (folder) => transcriptUi.folderChanged(folder),
+    sweep: () => transcriptUi.sweep(),
+    failedSections: () => transcriptUi.failedSections(),
+    retryFailed: () => transcriptUi.resumeLeftovers(),
+  }, sessionSignal);
+  setTranscriptSettingsShown(() => void transcriptList.refresh().catch(() => {}));
+  // F-46: retention at the start and every six hours while the app runs.
+  const sweepTranscripts = () => void transcriptUi.sweep().catch(() => {});
+  sweepTranscripts();
+  const transcriptSweepTimer = setInterval(sweepTranscripts, 6 * 3600_000);
+  sessionSignal.addEventListener("abort", () => clearInterval(transcriptSweepTimer), { once: true });
   resetWhisperWorkbench = bindWhisperTools(platform, (enabled) => {
     whisperEnabled = enabled;
     timeline.invalidate();
     render();
+    if (enabled) void transcriptUi.resumeLeftovers().catch(() => {});
   });
   if (platform.ocrStatus) void import("./ocr-tools").then(({ bindOcrTools }) => bindOcrTools(platform, sessionSignal));
   platform.onExtensionDownloadProgress?.((id, received, total) => {
@@ -2785,6 +2847,7 @@ function lockApp() {
   const overlay = element("app-lock-overlay");
   const form = element("app-lock-form");
   overlay.hidden = false;
+  callTranscripts?.shutdown();
   registry.endCalls();
   resetVoiceRecorder();
   stopAllVoicePlayback();
@@ -4415,6 +4478,7 @@ function renderCallPanel(fresh: boolean) {
   lastCallFresh = fresh;
   const callOwner = registry.activeCallConnector();
   const call = callOwner?.activeCall();
+  callTranscripts?.update(call, callOwner);
   if (appLocked || call?.phase !== "connected") {
     koalaCall?.stop();
     koalaActivity?.set({ call: call?.phase === "ringing" ? (call.direction === "incoming" ? "ringing" : "calling")
@@ -6469,6 +6533,8 @@ function clearTranscription() {
 
 async function forgetSession() {
   endSessionScope();
+  callTranscripts?.shutdown();
+  transcriptSummarizer?.abortAll();
   clearTranscription();
   resetVoiceRecorder();
   stopAllVoicePlayback();
