@@ -36,6 +36,7 @@ import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId,
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
 import { bindTranscriptList } from "./call-transcript-settings";
+import { createTranscriptIndexer, transcriptFileOf } from "./call-transcript-index";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
 import type { Platform, UpdateState } from "./platform";
@@ -1314,6 +1315,9 @@ async function open(session: Session) {
     status,
     changed: () => void transcriptList.refresh().catch(() => {}),
   });
+  // F-46 M3: the profile's transcripts in its search indexes; the listing decides, so other profiles never show.
+  const transcriptIndexer = createTranscriptIndexer({ platform, search: () => searchIndex, semantic: () => semanticIndex });
+  sessionSignal.addEventListener("abort", () => transcriptIndexer.reset(), { once: true });
   const transcriptUi = callTranscripts = createCallTranscriptUi({
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
@@ -1342,10 +1346,17 @@ async function open(session: Session) {
     sweep: () => transcriptUi.sweep(),
     failedSections: () => transcriptUi.failedSections(),
     retryFailed: () => transcriptUi.resumeLeftovers(),
+    share: async (roomId, text) => {
+      const room = roomList.find((item) => item.id === roomId);
+      if (!room) throw new Error(t("transcripts.shareNoRoom"));
+      const owner = registry.connectorForRoom(room.id, room.accountId);
+      await owner.send({ id: crypto.randomUUID(), room: room.id, accountId: owner.account, text, markdown: true, asFile: false }, async () => {});
+    },
+    indexChanged: (file) => void (file ? transcriptIndexer.refresh(file) : transcriptIndexer.sync()).catch(() => {}),
   }, sessionSignal);
   setTranscriptSettingsShown(() => void transcriptList.refresh().catch(() => {}));
   // F-46: retention at the start and every six hours while the app runs.
-  const sweepTranscripts = () => void transcriptUi.sweep().catch(() => {});
+  const sweepTranscripts = () => void transcriptUi.sweep().then(() => transcriptIndexer.sync()).catch(() => {});
   sweepTranscripts();
   const transcriptSweepTimer = setInterval(sweepTranscripts, 6 * 3600_000);
   sessionSignal.addEventListener("abort", () => clearInterval(transcriptSweepTimer), { once: true });
@@ -3311,7 +3322,11 @@ function renderHistorySearch(term: string) {
     sample.className = "result-preview";
     sample.textContent = match.snippet;
     button.append(label, sample);
+    const transcript = transcriptFileOf(match.eventId);
+    if (transcript) button.dataset.transcript = transcript;
     button.onclick = () => {
+      // F-46 M3: a transcript hit opens the call's Markdown file.
+      if (transcript) { void platform.openTranscript?.(transcript).catch((error) => status(String(error), "error")); return; }
       void select(match.roomId, match.accountId).then(() => jumpToMessage(match.eventId, match.threadRootId)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     };
     return button;
@@ -3331,7 +3346,9 @@ function renderHistorySearch(term: string) {
     const text = doc.body.replace(/\s+/gu, " ").trim();
     sample.textContent = text.length > 120 ? `${text.slice(0, 120)}…` : text;
     button.append(label, sample);
+    const transcript = transcriptFileOf(doc.eventId);
     button.onclick = () => {
+      if (transcript) { void platform.openTranscript?.(transcript).catch((error) => status(String(error), "error")); return; }
       void select(doc.roomId, doc.accountId).then(() => jumpToMessage(doc.eventId, doc.threadRootId)).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
     };
     return button;

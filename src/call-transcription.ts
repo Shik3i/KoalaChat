@@ -15,7 +15,7 @@ import {
 import type { Platform, TranscriptSpoolEntry } from "./platform";
 
 type SpoolPlatform = Required<Pick<Platform, "writeTranscript" | "readTranscript" | "spoolTranscriptAudio" | "spoolTranscriptMeta" |
-  "transcribeSpooled" | "dropTranscriptSpool">> & Pick<Platform, "claimTranscript">;
+  "transcribeSpooled" | "dropTranscriptSpool">> & Pick<Platform, "claimTranscript" | "keepTranscriptAudio">;
 
 type SpoolChunk = { seq: number; at: number; speaker: string };
 type FailedChunk = SpoolChunk & { tries: number; error: string };
@@ -75,6 +75,8 @@ export class TranscriptSession {
   error = "";
   /** Delay before a failed section is tried again; tests make it short. */
   retryDelay = 1_500;
+  /** M3: true while the owner keeps section audio; then it moves to the audio store instead of being deleted. */
+  keepAudio: () => boolean = () => false;
   /** Called every time the queue settles (also again after "try again" brought a failed section home). */
   onSettled?: (file: string) => void;
 
@@ -306,6 +308,12 @@ export class TranscriptSession {
       const lines = parseSrt(srt!).map((cue) => ({ at: chunk.at + cue.startMs, speaker: chunk.speaker, text: cue.text }));
       await this.commit({ seq: chunk.seq, lines });
       this.chunks.shift();
+      if (this.keepAudio() && this.platform.keepTranscriptAudio) {
+        // Kept audio is a choice of the owner; if keeping fails the transcript still goes on, and the error shows.
+        await this.platform.keepTranscriptAudio(this.session, chunk.seq, this.spool.file).catch((error) => {
+          this.error = message(error);
+        });
+      }
       // Only once its lines are in the file does the section leave the spool.
       await this.platform.dropTranscriptSpool(this.session, chunk.seq).catch(() => {});
       this.changed();

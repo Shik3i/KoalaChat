@@ -60,6 +60,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   let whisperSupported = true;
   const sections = (): HeadSections => deps.preferences().transcriptSections;
   const changed = () => { deps.changed(); render(); };
+  const keepAudio = () => deps.preferences().transcriptAudioDays > 0;
 
   const supported = () => transcriptionSupported(deps.platform);
   // Unsupported systems (e.g. macOS on Intel, Linux) see the switch off with the reason, never half a feature.
@@ -140,6 +141,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         track(session);
         throw new Error("cancelled");
       }
+      session.keepAudio = keepAudio;
       const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error));
       running = { callId: call.callId, roomId: call.roomId, session, transcriber, owner };
       starting = undefined;
@@ -185,6 +187,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   }
 
   function track(session: TranscriptSession) {
+    session.keepAudio = keepAudio;
     if (finishing.has(session.session)) return;
     finishing.set(session.session, session);
     // Fires on every settle, also when a failed section comes home later through "try again".
@@ -408,7 +411,12 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       }
       const plan = retentionPlan(files, listing.trash, deps.preferences().transcriptRetentionDays, now);
       for (const name of plan.toTrash) await deps.platform.trashTranscript(name).catch(() => {});
-      for (const name of plan.toPurge) await deps.platform.purgeTranscript(name).catch(() => {});
+      for (const name of plan.toPurge) {
+        await deps.platform.purgeTranscript(name).catch(() => {});
+        await deps.platform.dropTranscriptAudio?.(name).catch(() => {});
+      }
+      // M3: kept audio has its own, shorter clock; switched off, what is left goes now.
+      await deps.platform.sweepTranscriptAudio?.(deps.preferences().transcriptAudioDays).catch(() => {});
       return plan;
     },
     active: () => Boolean(running),

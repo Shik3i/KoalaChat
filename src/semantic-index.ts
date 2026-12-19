@@ -121,6 +121,9 @@ function fromBase64(text: string): Int8Array {
 
 export type SemanticEngine = { profileId: string; model: string };
 
+/** F-46: vectors of call transcripts carry event ids `transcript:<file>#<part>`; only the search uses them. */
+const transcriptPrefix = "transcript:";
+
 export class SemanticIndex {
   private entries = new Map<string, Entry>();
   private rooms = new Set<string>();
@@ -240,6 +243,44 @@ export class SemanticIndex {
     this.onChange();
   }
 
+  /** True when the owner made this chat semantically searchable in any of the profile's accounts. */
+  roomEnabledAnyAccount(roomId: string): boolean {
+    for (const key of this.rooms) if (key.slice(key.indexOf("\u0000") + 1) === roomId) return true;
+    return false;
+  }
+
+  /**
+   * F-46: queues the parts of one call transcript, replacing earlier vectors of that file. Only for calls in chats
+   * the owner made semantically searchable, so a transcript reaches the embedding profile no sooner than its chat.
+   */
+  setTranscript(file: string, items: { roomId: string; eventId: string; timestamp: number; text: string }[]) {
+    this.removeTranscript(file);
+    if (!this.available) return;
+    for (const item of items) {
+      const text = item.text.replace(/\s+/gu, " ").trim();
+      if (!item.eventId.startsWith(`${transcriptPrefix}${file}#`) || text.length < minTextLength || !this.roomEnabledAnyAccount(item.roomId)) continue;
+      const key = this.entryKey(item.roomId, item.eventId);
+      this.queued.add(key);
+      this.pending.push({ key, roomId: item.roomId, eventId: item.eventId, timestamp: item.timestamp, text });
+    }
+    void this.drain();
+  }
+
+  /** F-46: forgets the vectors of one transcript (trash, delete, changed). */
+  removeTranscript(file: string) {
+    const prefix = `${transcriptPrefix}${file}#`;
+    let removed = false;
+    for (const [key, entry] of this.entries) {
+      if (entry.eventId.startsWith(prefix)) { this.entries.delete(key); removed = true; }
+    }
+    this.pending = this.pending.filter((item) => {
+      const drop = item.eventId.startsWith(prefix);
+      if (drop) this.queued.delete(item.key);
+      return !drop;
+    });
+    if (removed) this.scheduleSave();
+  }
+
   removeRoom(roomId: string, accountId?: string) {
     for (const [key, entry] of this.entries) {
       if (entry.roomId === roomId && (accountId === undefined || entry.accountId === accountId)) this.entries.delete(key);
@@ -307,7 +348,7 @@ export class SemanticIndex {
     for (const entry of this.entries.values()) {
       if (options.roomId && entry.roomId !== options.roomId) continue;
       if (options.accountId && entry.accountId !== options.accountId) continue;
-      if (options.exclude?.has(entry.eventId)) continue;
+      if (options.exclude?.has(entry.eventId) || entry.eventId.startsWith(transcriptPrefix)) continue;
       scored.push({ roomId: entry.roomId, accountId: entry.accountId, eventId: entry.eventId, timestamp: entry.timestamp, score: cosineInt8(query, entry), z: 0 });
     }
     if (scored.length < minPool) return [];
@@ -467,7 +508,9 @@ export class SemanticIndex {
         for (const [index, item] of batch.entries()) {
           this.queued.delete(item.key);
           const values = vectors[index];
-          if (!values || !this.isEnabled(item.roomId, item.accountId)) continue;
+          const enabled = item.eventId.startsWith(transcriptPrefix)
+            ? this.roomEnabledAnyAccount(item.roomId) : this.isEnabled(item.roomId, item.accountId);
+          if (!values || !enabled) continue;
           if (!this.dimension) this.dimension = values.length;
           if (values.length !== this.dimension) continue;
           this.entries.set(item.key, { roomId: item.roomId, accountId: item.accountId, eventId: item.eventId, timestamp: item.timestamp, ...quantizeVector(values) });

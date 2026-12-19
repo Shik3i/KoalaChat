@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { types } from "node:util";
@@ -14,7 +14,7 @@ import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
-import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession } from "./call-transcripts.cjs";
+import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import {
@@ -686,6 +686,70 @@ async function open() {
     for (const name of names) if (/^\d{1,6}\.wav$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
     for (const name of names) if (/^\d{1,6}\.info$/u.test(name.slice(prefix.length))) unlinkIfPresent(join(transcriptSpool, name));
     unlinkIfPresent(meta);
+  });
+  // F-46 M3: audio of transcribed sections, kept only when the owner switched it on; per profile, encrypted.
+  const transcriptAudio = join(vault, "transcript-audio");
+  mkdirSync(transcriptAudio, { recursive: true, mode: 0o700 });
+  function audioPrefix(file: unknown) {
+    if (!active || vaultMigrating || !validTranscriptName(file)) throw new Error("Invalid transcript audio reference");
+    requireSecureStorage();
+    return `${active.keys.state}-${createHash("sha256").update(file).digest("hex").slice(0, 16)}-`;
+  }
+  ipcMain.handle("transcripts:audio-keep", async (event, session: unknown, seq: unknown, file: unknown) => {
+    validateSender(event);
+    const from = spoolPath(session, seq);
+    const target = join(transcriptAudio, `${audioPrefix(file)}${session}-${seq}.wav`);
+    const bytes = await protectedVault.readAttachment(from);
+    if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
+    try {
+      const data = await protectedVault.encodeAttachment(target, bytes);
+      const temp = target + "." + randomUUID() + ".tmp";
+      try {
+        await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
+        await rename(temp, target);
+      } finally { unlinkIfPresent(temp); }
+    } finally { bytes.fill(0); }
+  });
+  ipcMain.handle("transcripts:audio-list", async (event, files: unknown) => {
+    validateSender(event);
+    if (!Array.isArray(files) || files.length > 2_000) throw new Error("Invalid transcript audio reference");
+    const names = await readdir(transcriptAudio);
+    const result: Record<string, { sections: number; bytes: number; oldest: number }> = {};
+    for (const file of files) {
+      if (!validTranscriptName(file)) continue;
+      const prefix = audioPrefix(file);
+      for (const name of names) {
+        if (!name.startsWith(prefix) || !name.endsWith(".wav")) continue;
+        const info = await lstat(join(transcriptAudio, name)).catch(() => undefined);
+        if (!info?.isFile()) continue;
+        const entry = result[file] ?? { sections: 0, bytes: 0, oldest: info.mtimeMs };
+        entry.sections++;
+        entry.bytes += info.size;
+        entry.oldest = Math.min(entry.oldest, info.mtimeMs);
+        result[file] = entry;
+      }
+    }
+    return result;
+  });
+  ipcMain.handle("transcripts:audio-drop", async (event, file: unknown) => {
+    validateSender(event);
+    const prefix = audioPrefix(file);
+    for (const name of await readdir(transcriptAudio)) if (name.startsWith(prefix)) unlinkIfPresent(join(transcriptAudio, name));
+  });
+  /** Deletes this profile's kept audio older than `days`; 0 (audio off) deletes all of it. */
+  ipcMain.handle("transcripts:audio-sweep", async (event, days: unknown) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 3_650) throw new Error("Invalid retention");
+    const prefix = active.keys.state + "-";
+    const before = Date.now() - days * 86_400_000;
+    let removed = 0;
+    for (const name of await readdir(transcriptAudio)) {
+      if (!name.startsWith(prefix)) continue;
+      const info = await lstat(join(transcriptAudio, name)).catch(() => undefined);
+      if (info?.isFile() && (days === 0 || info.mtimeMs <= before)) { unlinkIfPresent(join(transcriptAudio, name)); removed++; }
+    }
+    return removed;
   });
   function extraSessionsPath() {
     return active ? join(vault, active.keys.state + "-extra-sessions") : undefined;
@@ -1910,6 +1974,9 @@ async function open() {
     }
     for (const name of readdirSync(transcriptSpool)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(transcriptSpool, name));
+    }
+    for (const name of readdirSync(transcriptAudio)) {
+      if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(transcriptAudio, name));
     }
     unlinkIfPresent(join(vault, keys.state + "-transcripts-folder"));
     forgetSession();
