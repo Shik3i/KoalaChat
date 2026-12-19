@@ -79,6 +79,8 @@ export class TranscriptSession {
   onLines?: (lines: { at: number; speaker: string; text: string }[]) => void;
   /** M3: true while the owner keeps section audio; then it moves to the audio store instead of being deleted. */
   keepAudio: () => boolean = () => false;
+  /** Called every time the queue settles (also again after "try again" brought a failed section home). */
+  onSettled?: (file: string) => void;
 
   private constructor(
     private readonly platform: SpoolPlatform,
@@ -330,8 +332,9 @@ export class TranscriptSession {
         await this.platform.dropTranscriptSpool(this.session).catch(() => {});
         this.closed = true;
       } else await this.saveSpool();
-      this.doneWaiters.resolve(this.spool.file);
       this.changed();
+      this.doneWaiters.resolve(this.spool.file);
+      try { this.onSettled?.(this.spool.file); } catch { /* the queue must never fail on a listener */ }
     }
   }
 

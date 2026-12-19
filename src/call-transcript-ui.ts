@@ -7,7 +7,8 @@ import type { MatrixConnector } from "./matrix";
 import type { Platform, PublicLlmProfile } from "./platform";
 import type { Preferences } from "./preferences";
 import {
-  parseFrontMatter, isOwnTranscript, parseTranscript, renderTranscript, retentionPlan, type HeadSections, type TranscriptLanguage,
+  parseFrontMatter, isOwnTranscript, parseTranscript, renderTranscript, retentionPlan, updateFrontMatter,
+  type HeadSections, type TranscriptLanguage,
 } from "./call-transcript-doc";
 import { summarizeTranscript, type ChatMessage } from "./call-transcript-summary";
 import { isLocalEndpoint } from "./llm";
@@ -279,11 +280,13 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     session.keepAudio = keepAudio;
     if (finishing.has(session.session)) return;
     finishing.set(session.session, session);
-    void session.done.then((file) => {
+    // Fires on every settle, also when a failed section comes home later through "try again".
+    session.onSettled = (file) => {
       deps.status(t(session.failures ? "transcripts.savedIncomplete" : "transcripts.saved", { file, count: session.failures }),
         session.failures ? "error" : undefined);
       deps.saved(file);
-    }, () => {}).finally(() => {
+    };
+    void session.done.catch(() => {}).finally(() => {
       if (finishing.get(session.session) === session) finishing.delete(session.session);
       render();
     });
@@ -479,14 +482,36 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     async sweep(now = Date.now()) {
       if (!deps.platform.listTranscripts || !deps.platform.trashTranscript || !deps.platform.purgeTranscript) return;
       const listing = await deps.platform.listTranscripts();
-      const files = listing.files.flatMap((file) => {
+      // Protected while this window writes to it or a spool session still waits to finish it; a "recording" file
+      // whose spool is gone (crash before the spool was saved, profile removed) would otherwise stay protected
+      // forever: it becomes "incomplete" and is then handled like any other transcript.
+      const live = new Set<string>([...running ? [running.session.file] : [], ...[...finishing.values()].map((session) => session.file)]);
+      const spooled = new Set<string>();
+      const entries = deps.platform.listTranscriptSpool ? await deps.platform.listTranscriptSpool().catch(() => []) : [];
+      for (const entry of entries) {
+        try {
+          const meta = JSON.parse(entry.meta ?? "") as { file?: unknown };
+          if (typeof meta.file === "string") spooled.add(meta.file);
+        } catch { /* a broken spool entry protects nothing */ }
+      }
+      const waiting = (name: string) => live.has(name) || spooled.has(name);
+      const files = [];
+      for (const file of listing.files) {
         const front = parseFrontMatter(file.head);
-        if (!isOwnTranscript(front)) return [];
+        if (!isOwnTranscript(front)) continue;
+        let status = front!.status;
+        if (status === "recording" && !waiting(file.name) && deps.platform.readTranscript && deps.platform.writeTranscript) {
+          const text = await deps.platform.readTranscript(file.name).catch(() => undefined);
+          if (text && parseTranscript(text)) {
+            await deps.platform.writeTranscript(file.name, updateFrontMatter(text, { status: "incomplete" }), false).catch(() => {});
+            status = "incomplete";
+          }
+        }
         const start = typeof front!.start === "string" ? Date.parse(front!.start) : NaN;
-        return [{ name: file.name, start: Number.isFinite(start) ? start : file.modified, keep: front!.keep === true,
+        files.push({ name: file.name, start: Number.isFinite(start) ? start : file.modified, keep: front!.keep === true,
           // Running and incomplete transcripts still have sections in the spool; they wait until those are in.
-          recording: front!.status === "recording" || front!.status === "incomplete" }];
-      });
+          recording: (status === "recording" || status === "incomplete") && waiting(file.name) });
+      }
       const plan = retentionPlan(files, listing.trash, deps.preferences().transcriptRetentionDays, now);
       for (const name of plan.toTrash) await deps.platform.trashTranscript(name).catch(() => {});
       for (const name of plan.toPurge) {
@@ -511,6 +536,8 @@ export function createTranscriptSummarizer(deps: {
   platform: Platform;
   preferences(): Preferences;
   profiles(): PublicLlmProfile[];
+  /** The profile for this head; without it the saved choice is looked up directly. */
+  profile?: () => PublicLlmProfile | undefined;
   complete(profileId: string, messages: ChatMessage[], overrides: { maxTokens: number; temperature: number }, signal?: AbortSignal): Promise<string>;
   status(message: string, kind?: "error"): void;
   changed(): void;
@@ -524,7 +551,7 @@ export function createTranscriptSummarizer(deps: {
     },
     async summarize(file: string) {
       const { platform } = deps;
-      const profile = deps.profiles().find((item) => item.id === deps.preferences().transcriptSummaryProfile);
+      const profile = deps.profile ? deps.profile() : deps.profiles().find((item) => item.id === deps.preferences().transcriptSummaryProfile);
       if (!profile?.model || !platform.readTranscript || !platform.writeTranscript || running.has(file)) return;
       const controller = new AbortController();
       running.set(file, controller);

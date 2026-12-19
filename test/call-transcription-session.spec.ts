@@ -155,12 +155,15 @@ test("Two calls in the same minute get their own files and a busy Whisper is ret
 test("A section that keeps failing stays in the spool with its audio and is written on a later run", async () => {
   const platform = fakePlatform();
   const session = fast(await TranscriptSession.start(platform, input));
+  let settled = 0;
+  session.onSettled = () => { settled++; };
   // More failures than tries: the first section gives up for now, the second one is not held up by it.
   platform.failTimes(transcribeTries + 2);
   await session.addSection("Justus", start + 1_000, wav);
   await session.addSection("Ich", start + 6_000, wav);
   session.finish(start + 10_000);
   expect(await session.done).toBe(session.file);
+  expect(settled).toBe(1);
   expect(session.failures).toBe(1);
   let parsed = parseTranscript(platform.files.get(session.file)!)!;
   expect(parsed.meta.incomplete).toBe(true);
@@ -171,6 +174,7 @@ test("A section that keeps failing stays in the spool with its audio and is writ
   // "Try again" in the same window: one more failure is left, then it works.
   session.retryFailed();
   await tick(200);
+  expect(settled).toBe(2);
   expect(session.failures).toBe(0);
   parsed = parseTranscript(platform.files.get(session.file)!)!;
   expect(parsed.meta.incomplete).toBeUndefined();

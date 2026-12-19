@@ -1296,12 +1296,22 @@ async function open(session: Session) {
   });
   callTranscripts?.shutdown();
   transcriptSummarizer?.abortAll();
-  const summaryProfile = () => llmUi.profiles().find((profile) =>
-    profile.id === (state.preferences ?? defaultPreferences).transcriptSummaryProfile && profile.model);
+  /**
+   * F-46: the profile that writes the head. `none` switches summaries off; an empty choice (the default) uses
+   * the first local profile, so a head needs no online endpoint unless the owner picks one.
+   */
+  const summaryProfile = () => {
+    const wanted = (state.preferences ?? defaultPreferences).transcriptSummaryProfile;
+    const withModel = llmUi.profiles().filter((profile) => profile.model);
+    if (wanted === "none") return undefined;
+    if (wanted) return withModel.find((profile) => profile.id === wanted);
+    return withModel.find((profile) => isLocalEndpoint(profile.baseUrl));
+  };
   const summarizer = transcriptSummarizer = createTranscriptSummarizer({
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
     profiles: () => llmUi.profiles(),
+    profile: summaryProfile,
     complete: (profileId, messages, overrides, signal) => llmUi.complete(profileId, messages, overrides, signal),
     status,
     changed: () => void transcriptList.refresh().catch(() => {}),
@@ -1387,6 +1397,7 @@ async function open(session: Session) {
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
     profiles: () => llmUi.profiles(),
+    summaryProfile,
     summarize: (file) => summarizer.summarize(file),
     summarizing: (file) => summarizer.summarizing(file),
     folderChanged: (folder) => transcriptUi.folderChanged(folder),
