@@ -71,7 +71,7 @@ export type ThemePack = {
 };
 
 const visualPreferenceKeys = [
-  "palette", "chatStyle", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
+  "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
   "wallpaperDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
   "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "customCssVars",

@@ -11,7 +11,9 @@ import { defaultShortcuts, parseShortcuts, type Shortcuts, defaultGlobalShortcut
 
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
-export type ChatStyle = "bubbles" | "bubbles-left" | "flat" | "irc";
+export type ChatStyle = "bubbles" | "flat" | "irc";
+/** Which side own messages sit on, in bubbles and in the flat style. */
+export type OwnSide = "right" | "left";
 export type OwnBubble = "accent" | "neutral";
 export type MetaPlacement = "in" | "out";
 export type MessageSpacing = "compact" | "normal" | "relaxed";
@@ -53,6 +55,7 @@ export type Preferences = {
   sendKey: SendKey;
   longMessageMode: LongMessageMode;
   chatStyle: ChatStyle;
+  ownSide: OwnSide;
   /** Own bubbles in the accent colour or neutral. */
   ownBubble: OwnBubble;
   /** Time and send state inside the bubble or next to it. */
@@ -178,6 +181,7 @@ export const defaultPreferences: Preferences = {
   sendKey: "enter",
   longMessageMode: "ask",
   chatStyle: "bubbles",
+  ownSide: "right",
   ownBubble: "accent",
   metaPlacement: "in",
   sidebarWidth: "normal",
@@ -262,7 +266,7 @@ export const sidebarRailPx = 72;
 export const sidebarRailSnapPx = 150;
 const sendKeys = new Set<SendKey>(["enter", "ctrl-enter"]);
 const longModes = new Set<LongMessageMode>(["ask", "split", "file"]);
-const chatStyles = new Set<ChatStyle>(["bubbles", "bubbles-left", "flat", "irc"]);
+const chatStyles = new Set<ChatStyle>(["bubbles", "flat", "irc"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
 const toastCornerChoices: readonly ToastCorner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
@@ -337,8 +341,12 @@ export function parsePreferences(value: unknown): Preferences {
     sendKey: sendKeys.has(input.sendKey as SendKey) ? input.sendKey as SendKey : defaultPreferences.sendKey,
     longMessageMode: longModes.has(input.longMessageMode as LongMessageMode)
       ? input.longMessageMode as LongMessageMode : defaultPreferences.longMessageMode,
-    chatStyle: chatStyles.has(input.chatStyle as ChatStyle)
+    // "bubbles-left" was a chat style before the side became its own choice; it is now bubbles on the left.
+    chatStyle: input.chatStyle === "bubbles-left" ? "bubbles" : chatStyles.has(input.chatStyle as ChatStyle)
       ? input.chatStyle as ChatStyle : defaultPreferences.chatStyle,
+    // Profiles from before the choice keep what they showed: own messages on the left in bubbles-left and flat.
+    ownSide: input.ownSide === "left" || input.ownSide === "right" ? input.ownSide
+      : input.chatStyle === "bubbles-left" || input.chatStyle === "flat" ? "left" : defaultPreferences.ownSide,
     sidebarWidth: sidebarWidths.has(input.sidebarWidth as SidebarWidth)
       ? input.sidebarWidth as SidebarWidth : defaultPreferences.sidebarWidth,
     sidebarPx: typeof input.sidebarPx === "number" && Number.isFinite(input.sidebarPx) && input.sidebarPx > 0
@@ -494,6 +502,7 @@ export function applyPreferences(prefs: Preferences) {
   if (setDateTimeFormats(prefs.timeFormat, prefs.dateFormat)) document.dispatchEvent(new CustomEvent("koala:formats"));
   const root = document.documentElement;
   root.dataset.chatStyle = prefs.chatStyle;
+  root.dataset.ownSide = prefs.ownSide;
   root.dataset.sidebar = prefs.sidebarWidth;
   const rail = Boolean(prefs.sidebarRail && !prefs.sidebarCollapsed);
   root.toggleAttribute("data-sidebar-rail", rail);

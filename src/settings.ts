@@ -247,9 +247,14 @@ export function renderSettingsTemplate(): string {
           <label class="setting-field"><span data-i18n="settings.chatStyle">${t("settings.chatStyle")}</span>
             <select id="pref-chat-style">
               <option value="bubbles" data-i18n="settings.chatBubbles">${t("settings.chatBubbles")}</option>
-              <option value="bubbles-left" data-i18n="settings.chatBubblesLeft">${t("settings.chatBubblesLeft")}</option>
               <option value="flat" data-i18n="settings.chatFlat">${t("settings.chatFlat")}</option>
               <option value="irc" data-i18n="settings.chatIrc">${t("settings.chatIrc")}</option>
+            </select>
+          </label>
+          <label class="setting-field"><span data-i18n="settings.ownSide">${t("settings.ownSide")}</span>
+            <select id="pref-own-side">
+              <option value="right" data-i18n="settings.ownSideRight">${t("settings.ownSideRight")}</option>
+              <option value="left" data-i18n="settings.ownSideLeft">${t("settings.ownSideLeft")}</option>
             </select>
           </label>
           <label class="setting-field"><span data-i18n="settings.ownBubble">${t("settings.ownBubble")}</span>
@@ -897,6 +902,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const customCssVars = $<HTMLTextAreaElement>("#pref-custom-css-vars");
   const groupMessages = $<HTMLInputElement>("#pref-group-messages");
   const ownBubble = $<HTMLSelectElement>("#pref-own-bubble");
+  const ownSide = $<HTMLSelectElement>("#pref-own-side");
   const metaPlacement = $<HTMLSelectElement>("#pref-meta-placement");
   const sendKey = $<HTMLSelectElement>("#pref-send-key");
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
@@ -1334,6 +1340,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     customCssVars.value = prefs.customCssVars;
     groupMessages.checked = prefs.groupMessages;
     ownBubble.value = prefs.ownBubble;
+    ownSide.value = prefs.ownSide;
     metaPlacement.value = prefs.metaPlacement;
     sendKey.value = prefs.sendKey;
     longMode.value = prefs.longMessageMode;
@@ -1412,6 +1419,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       sidebarPx: sidebarWidth.value === prefDraft.sidebarWidth ? prefDraft.sidebarPx : 0,
       groupMessages: groupMessages.checked,
       ownBubble: ownBubble.value,
+      ownSide: ownSide.value,
       metaPlacement: metaPlacement.value,
       customAccent: prefDraft.customAccent,
       customBg: prefDraft.customBg,
@@ -1525,7 +1533,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
       transcriptAuto, transcriptChips, transcriptLanguage, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
-      chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
+      chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
