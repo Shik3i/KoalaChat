@@ -75,6 +75,8 @@ export class TranscriptSession {
   error = "";
   /** Delay before a failed section is tried again; tests make it short. */
   retryDelay = 1_500;
+  /** M4: new raw lines as they reach the file, for the live suggestions. */
+  onLines?: (lines: { at: number; speaker: string; text: string }[]) => void;
   /** M3: true while the owner keeps section audio; then it moves to the audio store instead of being deleted. */
   keepAudio: () => boolean = () => false;
   /** Called every time the queue settles (also again after "try again" brought a failed section home). */
@@ -308,6 +310,9 @@ export class TranscriptSession {
       const lines = parseSrt(srt!).map((cue) => ({ at: chunk.at + cue.startMs, speaker: chunk.speaker, text: cue.text }));
       await this.commit({ seq: chunk.seq, lines });
       this.chunks.shift();
+      if (lines.length && !this.finished) {
+        try { this.onLines?.(lines); } catch { /* suggestions never hold up the transcript */ }
+      }
       if (this.keepAudio() && this.platform.keepTranscriptAudio) {
         // Kept audio is a choice of the owner; if keeping fails the transcript still goes on, and the error shows.
         await this.platform.keepTranscriptAudio(this.session, chunk.seq, this.spool.file).catch((error) => {

@@ -817,6 +817,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callEcho = $<HTMLInputElement>("#pref-call-echo");
   const callGain = $<HTMLInputElement>("#pref-call-gain");
   const transcriptAuto = $<HTMLInputElement>("#pref-transcript-auto");
+  const transcriptChips = $<HTMLInputElement>("#pref-transcript-chips");
   const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
   const transcriptRetention = $<HTMLSelectElement>("#pref-transcript-retention");
   const transcriptAudio = $<HTMLSelectElement>("#pref-transcript-audio");
@@ -1241,6 +1242,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callEcho.checked = prefs.callEchoCancellation;
     callGain.checked = prefs.callAutomaticGain;
     transcriptAuto.checked = prefs.transcriptAuto;
+    transcriptChips.checked = prefs.transcriptChips;
     transcriptLanguage.value = prefs.transcriptLanguage;
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
     transcriptAudio.value = String(prefs.transcriptAudioDays);
@@ -1343,6 +1345,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callEchoCancellation: callEcho.checked,
       callAutomaticGain: callGain.checked,
       transcriptAuto: transcriptAuto.checked,
+      transcriptChips: transcriptChips.checked,
       transcriptLanguage: transcriptLanguage.value,
       transcriptRetentionDays: Number(transcriptRetention.value),
       transcriptAudioDays: Number(transcriptAudio.value),
@@ -1469,7 +1472,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (value) preview(value, prefDraft);
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
-      transcriptAuto, transcriptLanguage, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
+      transcriptAuto, transcriptChips, transcriptLanguage, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
       chatStyle, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,

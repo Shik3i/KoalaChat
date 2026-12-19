@@ -35,6 +35,7 @@ import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
+import { icsEvent, localChipModels, type LiveChip, type LiveLine } from "./call-live-chips";
 import { bindTranscriptList } from "./call-transcript-settings";
 import { createTranscriptIndexer, transcriptFileOf } from "./call-transcript-index";
 import { splitLongMessage } from "./message-split";
@@ -1333,8 +1334,65 @@ async function open(session: Session) {
       if (summaryProfile()) void summarizer.summarize(file);
     },
     changed: () => void transcriptList.refresh().catch(() => {}),
+    chipModels: () => liveChipModels(),
+    chipAction: (chip, call, lines) => runLiveChip(chip, call, lines),
+    petState: ({ transcribing, thinking }) => {
+      const callKoala = document.getElementById("call-koala");
+      if (callKoala) callKoala.dataset.transcript = !transcribing ? "" : thinking ? "thinking" : "listening";
+    },
   });
   transcriptUi.bind(sessionSignal);
+  /**
+   * F-46 M4: models for the live chips. Only local endpoints take part in recognition: an online-only setup gets
+   * rules and "maybe" chips, never a request per window.
+   */
+  const liveChipModels = () => localChipModels({
+    profiles: llmUi.profiles(),
+    isLocal: isLocalEndpoint,
+    embed: platform.llmEmbed && ((profileId, inputs) => platform.llmEmbed!({ profileId, inputs })),
+    complete: (profileId, messages, signal) => llmUi.complete(profileId, messages, { maxTokens: 4, temperature: 0 }, signal),
+  });
+  /** A chip does something only here, after the click, and never sends: drafts, dialogs and files wait for the owner. */
+  const runLiveChip = async (chip: LiveChip, call: { roomId: string; callId: string }, lines: LiveLine[]) => {
+    const room = roomList.find((item) => item.id === call.roomId);
+    const toComposer = async (text: string) => {
+      if (room) await select(room.id, room.accountId);
+      const draft = element<HTMLTextAreaElement>("draft");
+      draft.value = draft.value.trim() ? `${draft.value.trimEnd()}\n${text}` : text;
+      draft.dispatchEvent(new Event("input"));
+      draft.focus();
+      status(t("chips.draftDone"));
+    };
+    if (chip.kind === "question") {
+      // The one place a larger (possibly online) model is used: the owner asked for a reply draft.
+      const profile = summaryProfile() ?? llmUi.profiles().find((item) => item.model && isLocalEndpoint(item.baseUrl));
+      const excerpt = lines.slice(-8).map((line) => `${line.speaker}: ${line.text}`).join("\n");
+      let reply = "";
+      if (profile) {
+        reply = (await llmUi.complete(profile.id, [
+          { role: "system", content: t("chips.replySystem") },
+          { role: "user", content: JSON.stringify({ excerpt }).replace(/</gu, "\\u003c") },
+        ], { maxTokens: 160, temperature: 0.3 }).catch(() => "")).replace(/<think>[\s\S]*?<\/think>/gu, "").trim();
+      }
+      await toComposer(reply ? `> ${chip.excerpt}\n\n${reply}` : `> ${chip.excerpt}\n\n`);
+    } else if (chip.kind === "appointment" && chip.when) {
+      const title = t("chips.icsTitle", { room: room?.name ?? call.roomId });
+      await platform.download(`${title.replace(/[^\p{L}\p{N}-]+/gu, "_")}.ics`,
+        new TextEncoder().encode(icsEvent({ title, start: chip.when.start, description: chip.excerpt })));
+      koalaActivity?.react("happy");
+    } else if (chip.kind === "sync") {
+      await toComposer(t("chips.syncDraft"));
+    } else if (chip.kind === "party" && chip.url) {
+      await platform.openLink(`https://party.koalastuff.net/share?url=${encodeURIComponent(chip.url)}`);
+    } else if (chip.kind === "poll") {
+      if (room) await select(room.id, room.accountId);
+      if (!selected?.canSend || selected.unencrypted) return;
+      element<HTMLFormElement>("poll-form").reset();
+      element<HTMLInputElement>("poll-question").value = chip.excerpt;
+      element<HTMLDialogElement>("poll-dialog").showModal();
+      status(t("chips.pollDone"));
+    }
+  };
   const transcriptList = bindTranscriptList({
     platform,
     preferences: () => state.preferences ?? defaultPreferences,

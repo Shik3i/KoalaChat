@@ -27,6 +27,8 @@ export function renderTranscriptSettings(): string {
           <div class="setting-list">
             <label class="setting-checkbox"><input id="pref-transcript-auto" type="checkbox"> <span data-i18n="transcripts.auto">${t("transcripts.auto")}</span>
               <span class="setting-hint" data-i18n="transcripts.autoHint">${t("transcripts.autoHint")}</span></label>
+            <label class="setting-checkbox"><input id="pref-transcript-chips" type="checkbox"> <span data-i18n="chips.setting">${t("chips.setting")}</span>
+              <span class="setting-hint" data-i18n="chips.settingHint">${t("chips.settingHint")}</span></label>
             <label class="setting-field"><span data-i18n="transcripts.language">${t("transcripts.language")}</span>
               <select id="pref-transcript-language">
                 <option value="de" data-i18n="transcripts.languageDe">${t("transcripts.languageDe")}</option>

@@ -3320,3 +3320,17 @@ article.keyword-match {
 .transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-1, .25rem); }
 .transcript-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .transcript-trash { margin-top: var(--space-3); }
+
+/* F-46 M4: live chips under the call and the koala's "Mitschrift" sign. */
+.call-live-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.4rem 0.6rem; }
+.call-live-chips[hidden] { display: none; }
+.call-live-chip { display: inline-flex; align-items: center; border: 1px solid var(--border, #8884); border-radius: 999px; background: var(--surface, transparent); overflow: hidden; }
+.call-live-chip > button { border: 0; background: transparent; color: inherit; padding: 0.25rem 0.6rem; font: inherit; cursor: pointer; }
+.call-live-chip > button:focus-visible { outline: 2px solid var(--accent, #4a8); outline-offset: -2px; }
+.call-live-chip-dismiss { padding-inline: 0.45rem !important; opacity: 0.7; }
+.call-live-chip[data-confidence="maybe"] { border-style: dashed; }
+.koala-sign { position: absolute; bottom: 0.4rem; left: 50%; transform: translateX(-50%); padding: 0.1rem 0.5rem; border-radius: 0.3rem; background: var(--surface, #fff); color: var(--text, #222); font-size: 0.75rem; box-shadow: 0 1px 3px #0003; }
+.koala-sign[hidden] { display: none; }
+.call-koala[data-transcript="thinking"] .koala-sign { animation: koala-sign-think 1.2s ease-in-out infinite; }
+@keyframes koala-sign-think { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .call-koala[data-transcript="thinking"] .koala-sign { animation: none; } }

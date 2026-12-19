@@ -294,7 +294,7 @@ export function renderWorkspaceTemplate(): string {
         <div id="call-group-participants" class="call-group-participants" hidden></div>
         <div id="call-videos" class="call-videos" hidden>
           <figure class="call-tile call-tile-main">
-            <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span></div>
+            <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span><span id="call-koala-sign" class="koala-sign" data-i18n="transcripts.koalaSign" hidden>${t("transcripts.koalaSign")}</span></div>
             <video id="call-remote-video" autoplay muted playsinline></video>
             <figcaption id="call-remote-name" class="call-tile-name"></figcaption>
           </figure>
@@ -304,6 +304,7 @@ export function renderWorkspaceTemplate(): string {
           <figcaption class="call-tile-name" data-i18n="calls.you">${t("calls.you")}</figcaption>
         </figure>
       </div>
+      <div id="call-live-chips" class="call-live-chips" role="group" data-i18n-aria-label="chips.groupAria" aria-label="${t("chips.groupAria")}" hidden></div>
       <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
         <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
         <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
