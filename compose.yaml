@@ -132,7 +132,7 @@ services:
         aliases: [koalachat-rtc.test]
   livekit:
     profiles: [rtc]
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.14.0
     command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
     ports:
       - "127.0.0.1:7880:7880"
