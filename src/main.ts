@@ -84,6 +84,8 @@ import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./u
 import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
+import { bindCallScreenView, syncCallScreenView } from "./call-screen-view";
+import { parseScreenShareMode } from "./screen-share";
 
 type DraftText = { text: string; markdown: boolean };
 type RoomDraft = DraftText & { replyTo?: string; editing?: DraftText & { event: string }; pending?: Operation; fileCaption?: string };
@@ -1948,6 +1950,15 @@ async function open(session: Session) {
       if (menu?.open && !menu.contains(event.target as Node)) menu.open = false;
     });
   }
+  bindCallScreenView({
+    stop: () => element("call-toggle-screen").click(),
+  });
+  const screenMode = element<HTMLSelectElement>("call-screen-mode");
+  const screenAudio = element<HTMLInputElement>("call-screen-audio");
+  screenMode.value = (state.preferences ?? defaultPreferences).screenShareMode;
+  screenAudio.checked = (state.preferences ?? defaultPreferences).screenShareAudio;
+  screenMode.onchange = () => updatePreferences({ screenShareMode: parseScreenShareMode(screenMode.value) });
+  screenAudio.onchange = () => updatePreferences({ screenShareAudio: screenAudio.checked });
   element<HTMLSelectElement>("call-audio-input").onchange = (event) => {
     const id = (event.target as HTMLSelectElement).value;
     element<HTMLDetailsElement>("call-device-menu").open = false;
@@ -4514,6 +4525,28 @@ let connectedCallId = "";
 let outgoingRingingCallId = "";
 let lastAcceptedCallId = "";
 
+let announcedScreenKey = "";
+
+/** Tells this side once when someone else starts sharing a screen: a toast, a short tone, and a desktop
+ *  notification while the window is in the background. */
+function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: { id: string; name: string } | undefined, roomName: string) {
+  const key = sharer ? `${call.callId}\n${sharer.id}` : "";
+  if (key === announcedScreenKey) return;
+  announcedScreenKey = key;
+  if (!sharer || appLocked) return;
+  const message = t("calls.screenShareStarted", { name: sharer.name });
+  status(message);
+  const prefs = state.preferences ?? defaultPreferences;
+  const accept = prefs.sounds.callAccept;
+  if (accept.sound !== "none" && accept.volume > 0) {
+    void playCallTone(prefs.callAudioOutput, prefs.callOutputVolume / 100 * accept.volume / 100, "sparkle").catch(() => {});
+  }
+  if (!document.hasFocus() && prefs.callStyle !== "off" && prefs.callStyle !== "badge") {
+    const title = prefs.callStyle === "preview" && prefs.notificationPreview ? roomName : t("common.appName");
+    void platform.notify?.(title, message, call.roomId, { initials: toastInitials(roomName) });
+  }
+}
+
 function playCallEventTone(event: "callAccept" | "callBusy" | "callEnd") {
   if (appLocked) return;
   const prefs = state.preferences ?? defaultPreferences;
@@ -4720,6 +4753,7 @@ function renderCallPanel(fresh: boolean) {
     localVid.srcObject = null;
     screenVid.srcObject = null;
     element("call-screen-tile").hidden = true;
+    syncCallScreenView(undefined);
     for (const tile of participants.querySelectorAll<HTMLElement>(".koala")) disposeKoala(tile);
     participants.replaceChildren();
     return;
@@ -4858,8 +4892,21 @@ function renderCallPanel(fresh: boolean) {
   if (remoteVid.srcObject !== remoteCamStream) remoteVid.srcObject = remoteCamStream;
   if (screenVid.srcObject !== (activeScreenStream ?? null)) screenVid.srcObject = activeScreenStream ?? null;
   screenTile.hidden = !activeScreenStream;
-  panel.dataset.screen = activeScreenStream ? "true" : "false";
-  element("call-screen-label").textContent = activeScreenStream ? t("calls.screenShareLabel") : "";
+  const screenRoom = roomList.find((r) => r.id === call.roomId);
+  const ownScreen = Boolean(activeScreenStream && activeScreenStream === streams.localScreen);
+  const screenSharer = !activeScreenStream || ownScreen ? undefined
+    : groupScreen && activeScreenStream === groupScreen.screenStream
+      ? { id: groupScreen.userId, name: callMemberName(groupScreen.userId,
+        screenRoom?.members?.find((entry) => entry.userId === groupScreen.userId)?.displayName) }
+      : { id: call.peerName || call.roomId, name: call.peerName || roomName };
+  // Your own share stays a small preview: you already see your screen, the call stays in view.
+  panel.dataset.screen = !activeScreenStream ? "false" : ownScreen ? "own" : "true";
+  element("call-screen-own").hidden = !ownScreen;
+  syncCallScreenView(activeScreenStream ?? undefined);
+  element("call-screen-label").textContent = !activeScreenStream ? ""
+    : ownScreen ? t("calls.screenShareOwn")
+    : t("calls.screenShareFrom", { name: screenSharer!.name });
+  announceRemoteScreen(call, screenSharer, roomName);
   const participantsById = new Map((streams.group ?? []).map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) {
@@ -4948,13 +4995,14 @@ function renderCallPanel(fresh: boolean) {
     deviceMenu.open = false;
   } else if (lastAudioDevicesCallId !== call.callId) {
     lastAudioDevicesCallId = call.callId;
-    deviceMenu.hidden = true;
+    deviceMenu.hidden = false;
+    element("call-audio-input-row").hidden = true;
     void callOwner.listAudioInputs().then((devices) => {
       audioSelect.replaceChildren(new Option(t("settings.callDeviceDefault"), ""),
         ...devices.filter((device) => device.deviceId && device.deviceId !== "default")
           .map((device) => new Option(device.label, device.deviceId)));
       audioSelect.value = state.preferences?.callAudioInput ?? "";
-      deviceMenu.hidden = !devices.length;
+      element("call-audio-input-row").hidden = !devices.length;
     }).catch(() => {});
   }
 }

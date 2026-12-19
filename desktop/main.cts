@@ -285,7 +285,9 @@ async function open() {
         defaultId: 0,
         cancelId: 0,
       });
-      callback(response > 0 && sources[response - 1] ? { video: sources[response - 1] } : {});
+      // The renderer only asks for audio when the user wants the shared sound in the call.
+      const source = response > 0 ? sources[response - 1] : undefined;
+      callback(source ? { video: source, ...(request.audioRequested ? { audio: "loopback" as const } : {}) } : {});
     } catch {
       callback({});
     }

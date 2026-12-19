@@ -1381,7 +1381,18 @@
     "compactView": "Normal size",
     "fullscreen": "Fullscreen",
     "exitFullscreen": "Exit fullscreen",
-    "screenShareLabel": "Shared screen"
+    "screenShareOwn": "Your shared screen",
+    "screenShareFrom": "{name}'s screen",
+    "screenShareStarted": "{name} started sharing their screen",
+    "screenToolsAria": "Shared screen",
+    "screenZoomReset": "Reset zoom (Ctrl+scroll zooms)",
+    "screenPip": "Picture in picture",
+    "screenFullscreen": "Screen in full screen (double-click)",
+    "screenOwnHint": "You are sharing your screen",
+    "screenQuality": "Screen sharing",
+    "screenQualityDetail": "Text (sharp)",
+    "screenQualityMotion": "Motion (smooth, for videos and games)",
+    "screenAudio": "Share sound (not in every call type)"
   },
   "voice": {
     "pause": "Pause",

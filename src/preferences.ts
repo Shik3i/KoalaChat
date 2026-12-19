@@ -1,4 +1,5 @@
 import { rtcOverride } from "./rtc-override";
+import { parseScreenShareMode, setScreenShareOptions, type ScreenShareMode } from "./screen-share";
 import { defaultHeadSections, headSections, retentionChoices, audioRetentionChoices, type HeadSections } from "./call-transcript-doc";
 import type { DesktopPetSettings, PetLevel, PetSize } from "../desktop/pet-contract.cjs";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
@@ -32,6 +33,8 @@ export type Preferences = {
   callCamera: string;
   callOutputVolume: number;
   callRing: boolean;
+  screenShareMode: ScreenShareMode;
+  screenShareAudio: boolean;
   callNoiseSuppression: boolean;
   callEchoCancellation: boolean;
   callAutomaticGain: boolean;
@@ -163,6 +166,8 @@ export const defaultPreferences: Preferences = {
   callCamera: "",
   callOutputVolume: 100,
   callRing: true,
+  screenShareMode: "detail",
+  screenShareAudio: false,
   callNoiseSuppression: true,
   callEchoCancellation: true,
   callAutomaticGain: true,
@@ -318,6 +323,8 @@ export function parsePreferences(value: unknown): Preferences {
     callOutputVolume: typeof input.callOutputVolume === "number" && Number.isFinite(input.callOutputVolume)
       ? Math.min(300, Math.max(1, Math.round(input.callOutputVolume))) : defaultPreferences.callOutputVolume,
     callRing: input.callRing !== false,
+    screenShareMode: parseScreenShareMode(input.screenShareMode),
+    screenShareAudio: input.screenShareAudio === true,
     callNoiseSuppression: input.callNoiseSuppression !== false,
     callEchoCancellation: input.callEchoCancellation !== false,
     callAutomaticGain: input.callAutomaticGain !== false,
@@ -499,6 +506,7 @@ export function desktopPetSettings(prefs: Preferences): DesktopPetSettings {
 
 export function applyPreferences(prefs: Preferences) {
   rtcOverride.serviceUrl = prefs.rtcServiceUrl;
+  setScreenShareOptions({ mode: prefs.screenShareMode, audio: prefs.screenShareAudio });
   if (setDateTimeFormats(prefs.timeFormat, prefs.dateFormat)) document.dispatchEvent(new CustomEvent("koala:formats"));
   const root = document.documentElement;
   root.dataset.chatStyle = prefs.chatStyle;

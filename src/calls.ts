@@ -6,6 +6,7 @@ import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
 import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
+import { captureScreen } from "./screen-share";
 
 const callTtlMs = 60_000;
 const screenEventType = "im.koalachat.call.screen";
@@ -482,7 +483,7 @@ export class MatrixCallManager {
         return false;
       }
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
-      display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      display = await captureScreen(false);
       const screenTrack = display.getVideoTracks()[0];
       if (!screenTrack || this.screenRequest !== request) return false;
       this.screenStream = display;

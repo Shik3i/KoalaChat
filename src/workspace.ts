@@ -290,6 +290,15 @@ export function renderWorkspaceTemplate(): string {
         <figure id="call-screen-tile" class="call-tile call-tile-screen" hidden>
           <video id="call-screen-video" autoplay muted playsinline></video>
           <figcaption id="call-screen-label" class="call-tile-name"></figcaption>
+          <div class="call-screen-tools" role="toolbar" data-i18n-aria-label="calls.screenToolsAria" aria-label="${t("calls.screenToolsAria")}">
+            <button id="call-screen-zoom-reset" type="button" class="call-head-btn" data-i18n-title="calls.screenZoomReset" title="${t("calls.screenZoomReset")}" hidden></button>
+            <button id="call-screen-pip" type="button" class="call-head-btn" data-i18n-aria-label="calls.screenPip" data-i18n-title="calls.screenPip" aria-label="${t("calls.screenPip")}" title="${t("calls.screenPip")}">${icon("pip")}</button>
+            <button id="call-screen-fullscreen" type="button" class="call-head-btn" data-i18n-aria-label="calls.screenFullscreen" data-i18n-title="calls.screenFullscreen" aria-label="${t("calls.screenFullscreen")}" title="${t("calls.screenFullscreen")}">${icon("fullscreen")}</button>
+          </div>
+          <div id="call-screen-own" class="call-screen-own" hidden>
+            <span data-i18n="calls.screenOwnHint">${t("calls.screenOwnHint")}</span>
+            <button id="call-screen-own-stop" type="button" data-i18n="calls.screenStop">${t("calls.screenStop")}</button>
+          </div>
         </figure>
         <div id="call-group-participants" class="call-group-participants" hidden></div>
         <div id="call-videos" class="call-videos" hidden>
@@ -312,7 +321,12 @@ export function renderWorkspaceTemplate(): string {
         <details id="call-device-menu" class="call-device-menu" hidden>
           <summary class="call-round" data-i18n-aria-label="calls.devicesAria" data-i18n-title="calls.devicesAria" aria-label="${t("calls.devicesAria")}" title="${t("calls.devicesAria")}">${icon("more")}</summary>
           <div class="call-device-popover">
-            <label><span data-i18n="calls.micSelectAria">${t("calls.micSelectAria")}</span><select id="call-audio-input"></select></label>
+            <label id="call-audio-input-row" hidden><span data-i18n="calls.micSelectAria">${t("calls.micSelectAria")}</span><select id="call-audio-input"></select></label>
+            <label><span data-i18n="calls.screenQuality">${t("calls.screenQuality")}</span><select id="call-screen-mode">
+              <option value="detail" data-i18n="calls.screenQualityDetail">${t("calls.screenQualityDetail")}</option>
+              <option value="motion" data-i18n="calls.screenQualityMotion">${t("calls.screenQualityMotion")}</option>
+            </select></label>
+            <label class="setting-checkbox"><input id="call-screen-audio" type="checkbox"> <span data-i18n="calls.screenAudio">${t("calls.screenAudio")}</span></label>
           </div>
         </details>
         <details id="call-transcript-menu" class="call-device-menu call-transcript-menu" hidden>

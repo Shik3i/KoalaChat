@@ -2,6 +2,7 @@ import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEven
 import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
 import { webRtcReady } from "./webrtc-warmup";
+import { captureScreen } from "./screen-share";
 
 const eventType = "im.koalachat.group_call.v1";
 const heartbeatMs = 12_000;
@@ -289,7 +290,7 @@ export class GroupCallManager {
         await Promise.all(replaceVideo(camera));
         return false;
       }
-      display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      display = await captureScreen(false);
       const track = display.getVideoTracks()[0];
       if (this.session !== session || !track) return false;
       session.screen = display;
