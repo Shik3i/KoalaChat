@@ -15,6 +15,7 @@ import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
 import { rtcOverride, type CallServer } from "./rtc-override";
 import { webRtcReady } from "./webrtc-warmup";
+import { captureScreen } from "./screen-share";
 
 const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
@@ -155,10 +156,11 @@ export class RtcCallManager {
     const local = session.livekit.localParticipant;
     const mic = local.getTrackPublication(Track.Source.Microphone);
     const camera = local.getTrackPublication(Track.Source.Camera);
+    const peerId = session.direct ? Array.from(session.remote.values())[0]?.userId : undefined;
     return {
       roomId: session.roomId, callId: "rtc:" + session.roomId, direction: "outgoing", kind: session.kind,
       phase: session.phase, group: !session.direct, rtc: true,
-      peerName: session.direct ? Array.from(session.remote.values())[0]?.userId : undefined,
+      peerName: peerId ? this.client.getRoom(session.roomId)?.getMember(peerId)?.name || peerId : undefined,
       participants: [this.account, ...new Set(Array.from(session.remote.values(), (item) => item.userId))],
       joinedAt: joinTimes(session.remote.values()),
       mutedAudio: !mic || mic.isMuted,
@@ -494,21 +496,28 @@ export class RtcCallManager {
     const session = this.session;
     if (!session) return false;
     if (session.screen) {
-      const shared = this.publication(Track.Source.ScreenShare);
-      if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track);
+      for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+        const shared = this.publication(source);
+        if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track);
+      }
       for (const track of session.screen.getTracks()) track.stop();
       session.screen = undefined;
       this.update();
       return false;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
-    const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    const display = await captureScreen(true);
     const track = display.getVideoTracks()[0];
     if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
     session.screen = display;
     track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare(); };
     try {
       await session.livekit.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
+      const sound = display.getAudioTracks()[0];
+      if (sound && sound.readyState === "live" && session.screen === display) {
+        await session.livekit.localParticipant.publishTrack(sound, { source: Track.Source.ScreenShareAudio })
+          .catch(() => sound.stop());
+      }
     } catch (error) {
       if (session.screen === display) session.screen = undefined;
       for (const item of display.getTracks()) item.stop();

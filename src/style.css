@@ -1266,6 +1266,73 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 :is(.call-panel[data-view="expanded"], .call-panel:fullscreen) .call-tile-screen { max-height: 100%; height: 100%; }
 :is(.call-panel[data-view="expanded"], .call-panel:fullscreen)[data-screen="true"] .call-tile:not(.call-tile-screen) { max-height: 8rem; }
 .call-tile:has(> .call-koala:not([hidden])) { max-height: 15rem; }
+/* While a screen is shared it gets the stage: everyone else lines up underneath, and whoever has no
+   camera shrinks from a koala tile to a name chip. */
+.call-panel[data-screen="true"] .call-stage { display: flex; flex-wrap: wrap; align-items: flex-end; align-content: center; }
+.call-panel[data-screen="true"] .call-tile-screen { flex: 1 0 100%; }
+.call-panel[data-screen="true"] .call-videos { display: contents; }
+.call-panel[data-screen="true"] .call-tile:not(.call-tile-screen):not(.call-self-view) { flex: 0 1 12rem; max-height: 7rem; }
+.call-panel[data-screen="true"] .call-tile:not(.call-tile-screen):has(> .call-koala:not([hidden])) {
+  flex: 0 1 auto;
+  width: auto;
+  aspect-ratio: auto;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.call-panel[data-screen="true"] .call-tile:not(.call-tile-screen) > .call-koala:not([hidden]) { display: none; }
+.call-panel[data-screen="true"] .call-tile:has(> .call-koala:not([hidden])) .call-tile-name {
+  position: static;
+  max-width: 16rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.call-tile-screen video { transform-origin: 0 0; }
+.call-tile-screen[data-zoomed="true"] { cursor: grab; touch-action: none; }
+.call-tile-screen[data-dragging="true"] { cursor: grabbing; }
+.call-tile-screen[data-zoomed="true"] .call-tile-name { z-index: 1; }
+.call-screen-tools {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.call-tile-screen:is(:hover, :focus-within) .call-screen-tools,
+.call-tile-screen[data-zoomed="true"] .call-screen-tools { opacity: 1; }
+.call-screen-tools .call-head-btn { background: color-mix(in srgb, var(--page) 82%, transparent); font-variant-numeric: tabular-nums; }
+.call-screen-tools [hidden] { display: none; }
+.call-tile-screen:fullscreen { max-height: none; height: 100%; border: 0; border-radius: 0; }
+/* Your own share: a small preview with a clear way to stop, the call itself keeps its normal size. */
+.call-panel[data-screen="own"] .call-tile-screen { justify-self: center; width: min(100%, 20rem); max-height: 11.25rem; aspect-ratio: 16 / 9; }
+.call-panel[data-screen="own"] .call-screen-tools,
+.call-panel[data-screen="own"] #call-screen-label { display: none; }
+.call-screen-own {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: linear-gradient(transparent, color-mix(in srgb, #000 72%, transparent));
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.call-screen-own button {
+  padding: 3px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: #c62f24;
+  color: #fff;
+  font-size: .76rem;
+  font-weight: 600;
+}
 .call-self-view .call-tile-name { padding-inline-start: var(--space-2); }
 .call-panel[data-layout="direct"] .call-self-view .call-tile-name { display: none; }
 .call-tile .call-koala { position: absolute; inset: 0; display: grid; place-items: center; }

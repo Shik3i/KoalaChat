@@ -1381,7 +1381,18 @@
     "compactView": "Normale Größe",
     "fullscreen": "Vollbild",
     "exitFullscreen": "Vollbild beenden",
-    "screenShareLabel": "Geteilter Bildschirm"
+    "screenShareOwn": "Dein geteilter Bildschirm",
+    "screenShareFrom": "Bildschirm von {name}",
+    "screenShareStarted": "{name} teilt jetzt den Bildschirm",
+    "screenToolsAria": "Geteilter Bildschirm",
+    "screenZoomReset": "Zoom zurücksetzen (Strg+Mausrad zoomt)",
+    "screenPip": "Bild im Bild",
+    "screenFullscreen": "Bildschirm im Vollbild (Doppelklick)",
+    "screenOwnHint": "Du teilst deinen Bildschirm",
+    "screenQuality": "Bildschirmfreigabe",
+    "screenQualityDetail": "Text (scharf)",
+    "screenQualityMotion": "Bewegung (flüssig, für Videos und Spiele)",
+    "screenAudio": "Ton mitteilen (nicht bei allen Anrufarten)"
   },
   "voice": {
     "pause": "Pausieren",

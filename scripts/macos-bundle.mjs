@@ -7,6 +7,7 @@ const helpers = ["", " (GPU)", " (Plugin)", " (Renderer)"];
 const usage = {
   NSMicrophoneUsageDescription: "KoalaChat verwendet das Mikrofon für Sprachnachrichten und Anrufe.",
   NSCameraUsageDescription: "KoalaChat verwendet die Kamera für Videoanrufe.",
+  NSAudioCaptureUsageDescription: "KoalaChat überträgt beim Teilen des Bildschirms auf Wunsch den Ton mit.",
 };
 
 function plist(file, values) {
