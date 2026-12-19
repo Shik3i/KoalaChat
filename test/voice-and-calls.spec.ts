@@ -7,6 +7,7 @@ import { supportedAudioType } from "../src/connector";
 import { checkMatrixSend } from "../src/matrix-wire";
 import { renderTranscript } from "../src/call-transcript-doc";
 import { formatAudioDuration } from "../src/voice-recorder";
+import { defaultSounds, soundIds } from "../src/sounds";
 import { formatVoiceTime, fromMatrixWaveform, normalizePeaks, toMatrixWaveform } from "../src/voice-ui";
 
 test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE constraints", () => {
@@ -14,6 +15,10 @@ test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE const
   expect(supportedAudioType("audio/webm; codecs=opus")).toBe("audio/webm");
   expect(supportedAudioType("audio/mp4")).toBe("audio/mp4");
   expect(supportedAudioType("image/png")).toBeUndefined();
+  expect(defaultSounds.callAccept.sound).toBe("accept");
+  expect(defaultSounds.callBusy.sound).toBe("busy");
+  expect(defaultSounds.callEnd.sound).toBe("hangup");
+  expect(soundIds.length).toBeGreaterThanOrEqual(17);
 
   expect(formatAudioDuration(0)).toBe("00:00");
   expect(formatAudioDuration(65_400)).toBe("01:05");

@@ -361,6 +361,7 @@
     "dropFiles": "Drop files here (up to 25 MiB)",
     "recordVoice": "Record voice message",
     "createPoll": "Create poll",
+    "openKoalaParty": "Open in KoalaParty",
     "createChecklist": "Create checklist",
     "createChecklistTitle": "Shared checklist",
     "insertEmoji": "Insert emoji",
@@ -453,7 +454,19 @@
     "tabEmoji": "Emoji",
     "tabGifs": "GIFs",
     "recentGifsEmpty": "Sent GIFs appear here, sorted by frequency.",
-    "removeRecentGif": "Remove GIF from recents"
+    "removeRecentGif": "Remove GIF from recents",
+    "emojiSearch": "Search emojis…",
+    "emojiEmpty": "No matching emoji found.",
+    "emojiCat": {
+      "all": "All",
+      "recent": "Recent",
+      "smileys": "Smileys",
+      "gestures": "Gestures",
+      "hearts": "Hearts & Party",
+      "nature": "Nature & Animals",
+      "food": "Food & Drink",
+      "objects": "Objects & Symbols"
+    }
   },
   "timeline": {
     "edited": "Edited",
@@ -1875,6 +1888,8 @@
     },
     "event": {
       "call": "Incoming call",
+      "callAccept": "Call accepted",
+      "callBusy": "Call busy / declined",
       "message": "Message",
       "mention": "Mention",
       "callEnd": "Call ended",
@@ -1884,10 +1899,18 @@
       "none": "No sound",
       "chime": "Chime",
       "classic": "Classic",
+      "ringtone": "Ringtone",
+      "accept": "Accept chime",
+      "busy": "Busy tone",
+      "hangup": "Hang up",
       "drop": "Drop",
       "pop": "Pop",
       "marimba": "Marimba",
       "bell": "Bell",
+      "soft": "Soft",
+      "sparkle": "Sparkle",
+      "wood": "Wood",
+      "chord": "Chord",
       "pulse": "Pulse",
       "low": "Low"
     },

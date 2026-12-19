@@ -234,6 +234,29 @@ test("Timeline UX: emoji reactions, typing indicator, context menu, and profile 
     await chip.click();
     await expect(chip).toHaveCount(0);
 
+    // 1b. Composer emoji picker (F-47): > 8 emojis, search filter, anchored above trigger
+    await page.locator("#insert-emoji").click();
+    const picker = page.locator("#emoji-picker");
+    await expect(picker).toBeVisible();
+    expect(await picker.locator(".emoji-grid button").count()).toBeGreaterThan(100);
+    const triggerBox = await page.locator("#insert-emoji").boundingBox();
+    const pickerBox = await picker.boundingBox();
+    expect(triggerBox && pickerBox && Math.abs((pickerBox.y + pickerBox.height) - triggerBox.y)).toBeLessThan(24);
+    await picker.locator(".emoji-picker-search").fill("koala");
+    await expect(picker.locator(".emoji-grid button")).toHaveCount(1);
+    await picker.locator(".emoji-grid button", { hasText: "🐨" }).click();
+    await expect(page.locator("#draft")).toHaveValue("🐨");
+
+    // 1c. Composer KoalaParty entry (F-45): hidden without YouTube link, visible with one
+    await page.locator("#composer-expand").click();
+    await page.locator("#composer-options > summary").click();
+    await expect(page.locator("#open-koala-party")).toBeHidden();
+    await page.locator("#draft").fill("Schau mal https://youtu.be/dQw4w9WgXcQ");
+    await expect(page.locator("#open-koala-party")).toBeVisible();
+    await page.locator("#composer-options > summary").click();
+    await page.locator("#composer-expand").click();
+    await page.locator("#draft").fill("");
+
     // 2. Context menu Copy & Reply
     await article.click({ button: "right" });
     const menu = page.locator("#message-context-menu");

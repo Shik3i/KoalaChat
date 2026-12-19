@@ -5,10 +5,18 @@ type Sound = { wave: OscillatorType; notes: Note[] };
 const library = {
   chime: { wave: "sine", notes: [[784, 0, 0.14], [1046.5, 0.09, 0.2]] },
   classic: { wave: "sine", notes: [[440, 0, 0.15], [554, 0.19, 0.15], [440, 0.38, 0.15], [554, 0.57, 0.15]] },
+  ringtone: { wave: "triangle", notes: [[523, 0, 0.14], [659, 0.14, 0.14], [784, 0.28, 0.18], [659, 0.5, 0.16]] },
+  accept: { wave: "sine", notes: [[523, 0, 0.09], [659, 0.08, 0.09], [784, 0.16, 0.18]] },
+  busy: { wave: "sine", notes: [[425, 0, 0.22], [425, 0.38, 0.22]] },
+  hangup: { wave: "sine", notes: [[659, 0, 0.09], [494, 0.08, 0.1], [392, 0.17, 0.2]] },
   drop: { wave: "sine", notes: [[988, 0, 0.09], [659, 0.08, 0.2]] },
   pop: { wave: "triangle", notes: [[520, 0, 0.07]] },
   marimba: { wave: "triangle", notes: [[523, 0, 0.18], [659, 0.1, 0.18], [784, 0.2, 0.26]] },
   bell: { wave: "sine", notes: [[1318, 0, 0.5], [1976, 0, 0.32]] },
+  soft: { wave: "sine", notes: [[587, 0, 0.14], [740, 0.1, 0.18]] },
+  sparkle: { wave: "sine", notes: [[880, 0, 0.08], [1175, 0.07, 0.09], [1568, 0.14, 0.18]] },
+  wood: { wave: "triangle", notes: [[740, 0, 0.05], [587, 0.06, 0.06]] },
+  chord: { wave: "sine", notes: [[440, 0, 0.28], [554, 0.02, 0.28], [659, 0.04, 0.3]] },
   pulse: { wave: "square", notes: [[392, 0, 0.09], [392, 0.16, 0.09]] },
   low: { wave: "triangle", notes: [[330, 0, 0.16], [247, 0.14, 0.24]] },
 } satisfies Record<string, Sound>;
@@ -16,16 +24,18 @@ const library = {
 export type SoundId = keyof typeof library | "none";
 export const soundIds: SoundId[] = ["none", ...Object.keys(library) as Array<keyof typeof library>];
 
-export const soundEvents = ["call", "message", "mention", "callEnd", "error"] as const;
+export const soundEvents = ["call", "callAccept", "callBusy", "callEnd", "message", "mention", "error"] as const;
 export type SoundEvent = typeof soundEvents[number];
 export type SoundChoice = { sound: SoundId; volume: number };
 export type SoundSettings = Record<SoundEvent, SoundChoice>;
 
 export const defaultSounds: SoundSettings = {
   call: { sound: "classic", volume: 100 },
+  callAccept: { sound: "accept", volume: 100 },
+  callBusy: { sound: "busy", volume: 100 },
+  callEnd: { sound: "hangup", volume: 100 },
   message: { sound: "chime", volume: 100 },
   mention: { sound: "chime", volume: 100 },
-  callEnd: { sound: "none", volume: 100 },
   error: { sound: "none", volume: 100 },
 };
 

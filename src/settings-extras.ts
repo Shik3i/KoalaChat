@@ -247,9 +247,10 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
     select.onchange = volume.onchange = apply;
     row.querySelector<HTMLButtonElement>("[data-preview]")!.onclick = () => {
       const prefs = context.current().prefs;
-      const base = event === "call" ? prefs.callOutputVolume : prefs.notificationVolume;
+      const isCallSound = event === "call" || event === "callAccept" || event === "callBusy" || event === "callEnd";
+      const base = isCallSound ? prefs.callOutputVolume : prefs.notificationVolume;
       void playSound(select.value as SoundId, base / 100 * Number(volume.value) / 100,
-        event === "call" ? prefs.callAudioOutput : "").catch(() => context.message(tDynamic("settings.callDeviceTestFailed")));
+        isCallSound ? prefs.callAudioOutput : "").catch(() => context.message(tDynamic("settings.callDeviceTestFailed")));
     };
   }
 

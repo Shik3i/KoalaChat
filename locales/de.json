@@ -361,6 +361,7 @@
     "dropFiles": "Dateien hier ablegen (bis 25 MiB)",
     "recordVoice": "Sprachnachricht aufnehmen",
     "createPoll": "Umfrage erstellen",
+    "openKoalaParty": "In KoalaParty öffnen",
     "createChecklist": "Checkliste erstellen",
     "createChecklistTitle": "Gemeinsame Checkliste",
     "insertEmoji": "Emoji einfügen",
@@ -453,7 +454,19 @@
     "tabEmoji": "Emoji",
     "tabGifs": "GIFs",
     "recentGifsEmpty": "Gesendete GIFs erscheinen hier, sortiert nach Häufigkeit.",
-    "removeRecentGif": "GIF aus Verlauf entfernen"
+    "removeRecentGif": "GIF aus Verlauf entfernen",
+    "emojiSearch": "Emoji suchen…",
+    "emojiEmpty": "Kein passendes Emoji gefunden.",
+    "emojiCat": {
+      "all": "Alle",
+      "recent": "Zuletzt",
+      "smileys": "Smileys",
+      "gestures": "Gesten",
+      "hearts": "Herzen & Party",
+      "nature": "Natur & Tiere",
+      "food": "Essen & Trinken",
+      "objects": "Objekte & Symbole"
+    }
   },
   "timeline": {
     "edited": "Bearbeitet",
@@ -1875,6 +1888,8 @@
     },
     "event": {
       "call": "Eingehender Anruf",
+      "callAccept": "Anruf angenommen",
+      "callBusy": "Anruf besetzt / abgelehnt",
       "message": "Nachricht",
       "mention": "Erwähnung",
       "callEnd": "Anruf beendet",
@@ -1884,10 +1899,18 @@
       "none": "Kein Ton",
       "chime": "Glockenspiel",
       "classic": "Klassisch",
+      "ringtone": "Klingelton",
+      "accept": "Annahme-Dreiklang",
+      "busy": "Besetztzeichen",
+      "hangup": "Auflegen",
       "drop": "Tropfen",
       "pop": "Plopp",
       "marimba": "Marimba",
       "bell": "Glocke",
+      "soft": "Sanft",
+      "sparkle": "Funkeln",
+      "wood": "Holz",
+      "chord": "Akkord",
       "pulse": "Puls",
       "low": "Tief"
     },

@@ -51,7 +51,9 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
-import { botBadge, createMessageArticle, quickEmojis, sendStateIcon } from "./timeline-item";
+import { botBadge, createMessageArticle, sendStateIcon } from "./timeline-item";
+import { emojiCategories, getRecentEmojis, recordRecentEmoji, searchEmojis, type EmojiCategoryId } from "./emojis";
+import { youtubeLink } from "./call-live-chips";
 import { VirtualTimeline } from "./virtual-timeline";
 import { VoiceRecorder, formatAudioDuration } from "./voice-recorder";
 import { createVoicePlayer, createWaveform, formatVoiceTime, stopAllVoicePlayback, toMatrixWaveform, voiceIcons, type VoicePlayer, type Waveform } from "./voice-ui";
@@ -2169,6 +2171,12 @@ async function open(session: Session) {
     element<HTMLFormElement>("poll-form").reset();
     element<HTMLDialogElement>("poll-dialog").showModal();
   };
+  element("open-koala-party").onclick = () => {
+    const url = draftYouTubeUrl();
+    if (!url) return;
+    element<HTMLDetailsElement>("composer-options").open = false;
+    void platform.openLink(`https://party.koalastuff.net/share?url=${encodeURIComponent(url)}`);
+  };
   element("open-checklist").onclick = () => {
     if (!selected?.canSend || selected.unencrypted) return;
     element<HTMLFormElement>("checklist-form").reset();
@@ -2422,7 +2430,7 @@ function bindWorkspace() {
   });
   bindSidebarLayout(app, () => state.preferences ?? defaultPreferences, updatePreferences);
   bindFormatBar(element("format-bar"), element<HTMLTextAreaElement>("draft"), element<HTMLInputElement>("markdown"));
-  for (const id of ["open-poll", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
+  for (const id of ["open-poll", "open-koala-party", "open-checklist", "ai-polish-draft", "preview-button", "toggle-schedule"]) {
     element(id).addEventListener("click", () => {
       const menu = element<HTMLDetailsElement>("composer-options");
       if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
@@ -3902,35 +3910,117 @@ function closeEmojiPicker() {
   picker.classList.remove("has-tabs");
 }
 
+function positionEmojiPicker(picker: HTMLElement, anchorRect: DOMRect) {
+  const box = picker.getBoundingClientRect();
+  const margin = 8;
+  const above = anchorRect.top - box.height - 6;
+  const below = anchorRect.bottom + 6;
+  const top = above >= margin ? above
+    : below + box.height <= window.innerHeight - margin ? below
+    : Math.max(margin, Math.min(window.innerHeight - box.height - margin, above));
+  const left = Math.max(margin, Math.min(window.innerWidth - box.width - margin, anchorRect.left));
+  picker.style.top = `${Math.round(top)}px`;
+  picker.style.left = `${Math.round(left)}px`;
+}
+
 function openEmojiPicker(
   anchor: HTMLElement,
   onSelect: (emoji: string) => void,
   options?: { onSendGif?: (name: string, bytes: Uint8Array) => Promise<void> | void },
 ) {
   const picker = element("emoji-picker");
+  const anchorRect = anchor.getBoundingClientRect();
   element("message-context-menu").hidden = true;
   revokeEmojiPickerBlobs();
 
-  const makeEmojiButtons = () => quickEmojis.map((emoji) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = emoji;
-    button.onclick = () => {
-      closeEmojiPicker();
-      onSelect(emoji);
+  const buildEmojiPanel = () => {
+    const wrap = document.createElement("div");
+    wrap.className = "emoji-panel";
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "emoji-picker-search";
+    search.placeholder = t("composer.emojiSearch");
+    search.setAttribute("aria-label", t("composer.emojiSearch"));
+
+    const cats = document.createElement("div");
+    cats.className = "emoji-cat-bar";
+    let activeCat: "all" | "recent" | EmojiCategoryId = "all";
+    const recent = getRecentEmojis();
+    const catDefs: Array<{ id: "all" | "recent" | EmojiCategoryId; icon: string; label: string }> = [
+      { id: "all", icon: "✦", label: t("composer.emojiCat.all") },
+      ...(recent.length ? [{ id: "recent" as const, icon: "⏱", label: t("composer.emojiCat.recent") }] : []),
+      { id: "smileys", icon: "😀", label: t("composer.emojiCat.smileys") },
+      { id: "gestures", icon: "👋", label: t("composer.emojiCat.gestures") },
+      { id: "hearts", icon: "❤️", label: t("composer.emojiCat.hearts") },
+      { id: "nature", icon: "🐨", label: t("composer.emojiCat.nature") },
+      { id: "food", icon: "☕", label: t("composer.emojiCat.food") },
+      { id: "objects", icon: "💡", label: t("composer.emojiCat.objects") },
+    ];
+
+    const grid = document.createElement("div");
+    grid.className = "emoji-grid";
+
+    const renderGrid = () => {
+      const q = search.value.trim();
+      const chars = q
+        ? searchEmojis(q).map((item) => item.char)
+        : activeCat === "recent" ? recent
+        : activeCat === "all" ? emojiCategories.flatMap((c) => c.emojis.map((item) => item.char))
+        : (emojiCategories.find((c) => c.id === activeCat)?.emojis.map((item) => item.char) ?? []);
+      if (!chars.length) {
+        const empty = document.createElement("p");
+        empty.className = "gif-empty";
+        empty.textContent = t("composer.emojiEmpty");
+        grid.replaceChildren(empty);
+        return;
+      }
+      grid.replaceChildren(...chars.map((char) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = char;
+        button.onclick = () => {
+          recordRecentEmoji(char);
+          closeEmojiPicker();
+          onSelect(char);
+        };
+        return button;
+      }));
     };
-    return button;
-  });
+
+    const catButtons = catDefs.map((def) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = def.icon;
+      btn.title = def.label;
+      btn.setAttribute("aria-label", def.label);
+      btn.setAttribute("aria-pressed", String(def.id === activeCat));
+      btn.onclick = () => {
+        activeCat = def.id;
+        search.value = "";
+        for (const b of catButtons) b.setAttribute("aria-pressed", String(b === btn));
+        renderGrid();
+        positionEmojiPicker(picker, anchorRect);
+      };
+      return btn;
+    });
+    cats.append(...catButtons);
+    search.oninput = () => {
+      cats.hidden = Boolean(search.value.trim());
+      renderGrid();
+      positionEmojiPicker(picker, anchorRect);
+    };
+    renderGrid();
+    wrap.append(search, cats, grid);
+    return { wrap, search };
+  };
 
   if (!options?.onSendGif) {
     picker.classList.remove("has-tabs");
-    picker.replaceChildren(...makeEmojiButtons());
+    const { wrap, search } = buildEmojiPanel();
+    picker.replaceChildren(wrap);
     picker.hidden = false;
-    const rect = anchor.getBoundingClientRect();
-    const top = Math.max(8, Math.min(window.innerHeight - 60, rect.top > 72 ? rect.top - 48 : rect.bottom + 6));
-    const left = Math.max(8, Math.min(window.innerWidth - 280, rect.left));
-    picker.style.top = `${top}px`;
-    picker.style.left = `${left}px`;
+    positionEmojiPicker(picker, anchorRect);
+    search.focus({ preventScroll: true });
     return;
   }
 
@@ -3954,10 +4044,13 @@ function openEmojiPicker(
     revokeEmojiPickerBlobs();
     emojiTab.setAttribute("aria-selected", "true");
     gifTab.setAttribute("aria-selected", "false");
-    const row = document.createElement("div");
-    row.className = "emoji-grid-row";
-    row.append(...makeEmojiButtons());
-    body.replaceChildren(row);
+    const { wrap, search } = buildEmojiPanel();
+    body.replaceChildren(wrap);
+    if (!picker.hidden) {
+      positionEmojiPicker(picker, anchorRect);
+      search.focus({ preventScroll: true });
+    }
+    return search;
   };
 
   const showGifs = async () => {
@@ -3971,6 +4064,7 @@ function openEmojiPicker(
       empty.className = "gif-empty";
       empty.textContent = t("composer.recentGifsEmpty");
       body.replaceChildren(empty);
+      positionEmojiPicker(picker, anchorRect);
       return;
     }
     const grid = document.createElement("div");
@@ -4019,18 +4113,16 @@ function openEmojiPicker(
     } else {
       body.replaceChildren(grid);
     }
+    positionEmojiPicker(picker, anchorRect);
   };
 
-  emojiTab.onclick = showEmojis;
+  emojiTab.onclick = () => { void showEmojis(); };
   gifTab.onclick = () => void showGifs();
-  showEmojis();
+  const search = showEmojis();
   picker.replaceChildren(tabs, body);
   picker.hidden = false;
-  const rect = anchor.getBoundingClientRect();
-  const top = Math.max(8, Math.min(window.innerHeight - 310, rect.top > 310 ? rect.top - 290 : rect.bottom + 6));
-  const left = Math.max(8, Math.min(window.innerWidth - 310, rect.left));
-  picker.style.top = `${top}px`;
-  picker.style.left = `${left}px`;
+  positionEmojiPicker(picker, anchorRect);
+  search.focus({ preventScroll: true });
 }
 
 function openContextMenu(room: string, message: Message, event: MouseEvent) {
@@ -4418,6 +4510,17 @@ function sendVisibleReceipt() {
 let lastAudioDevicesCallId = "";
 let lastEndedCallId = "";
 let lastRingingCallId = "";
+let connectedCallId = "";
+let outgoingRingingCallId = "";
+let lastAcceptedCallId = "";
+
+function playCallEventTone(event: "callAccept" | "callBusy" | "callEnd") {
+  if (appLocked) return;
+  const prefs = state.preferences ?? defaultPreferences;
+  const choice = prefs.sounds[event];
+  if (choice.sound === "none" || choice.volume <= 0) return;
+  void playCallTone(prefs.callAudioOutput, prefs.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
+}
 
 function renderCallHistory() {
   const log = state.callLog ?? [];
@@ -4581,6 +4684,20 @@ function renderCallPanel(fresh: boolean) {
   if (!call || !callOwner) {
     lastAudioDevicesCallId = "";
     lastCallViewId = "";
+    if (connectedCallId && lastEndedCallId !== connectedCallId) {
+      lastEndedCallId = connectedCallId;
+      connectedCallId = "";
+      outgoingRingingCallId = "";
+      playCallEventTone("callEnd");
+    } else if (outgoingRingingCallId && lastEndedCallId !== outgoingRingingCallId) {
+      lastEndedCallId = outgoingRingingCallId;
+      outgoingRingingCallId = "";
+      connectedCallId = "";
+      playCallEventTone("callBusy");
+    } else {
+      connectedCallId = "";
+      outgoingRingingCallId = "";
+    }
     callViewMode = "docked";
     panel.dataset.view = "docked";
     panel.dataset.otherRoom = "false";
@@ -4657,9 +4774,27 @@ function renderCallPanel(fresh: boolean) {
     play();
     ringTimer = window.setInterval(play, 3_000);
   } else if (!ringNow) stopRinging();
+  if (call.direction === "outgoing" && (call.phase === "ringing" || call.phase === "connecting")) {
+    outgoingRingingCallId = call.callId;
+  }
+  if (call.phase === "connected") {
+    connectedCallId = call.callId;
+    outgoingRingingCallId = "";
+    if (lastAcceptedCallId !== call.callId) {
+      lastAcceptedCallId = call.callId;
+      playCallEventTone("callAccept");
+    }
+  }
   if (call.phase === "ended" && lastEndedCallId !== call.callId) {
     lastEndedCallId = call.callId;
-    playEventSound("callEnd");
+    if (connectedCallId === call.callId) {
+      connectedCallId = "";
+      outgoingRingingCallId = "";
+      playCallEventTone("callEnd");
+    } else if (outgoingRingingCallId === call.callId) {
+      outgoingRingingCallId = "";
+      playCallEventTone("callBusy");
+    }
   }
   const ended = call.phase === "ended";
   const inCall = !incomingRinging && !ended;
@@ -5730,6 +5865,14 @@ function explainDisabled(button: HTMLElement, reason: string | undefined, normal
   if (text) button.title = text; else button.removeAttribute("title");
 }
 
+function draftYouTubeUrl(): string | undefined {
+  const draftEl = element<HTMLTextAreaElement>("draft");
+  const start = draftEl.selectionStart ?? 0;
+  const end = draftEl.selectionEnd ?? 0;
+  const selectedText = end > start ? draftEl.value.slice(start, end) : "";
+  return (selectedText && youtubeLink(selectedText)) || youtubeLink(draftEl.value);
+}
+
 function updateControls() {
   updateComposerTimer();
   const room = selected;
@@ -5818,6 +5961,7 @@ function updateControls() {
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
   unread.textContent = room?.markedUnread ? t("chat.removeUnread") : t("chat.markUnread");
   element("composer").hidden = view === "ai" || !state.selected || Boolean(room?.invited || (!room && ownerReady));
+  element("open-koala-party").hidden = !draftYouTubeUrl();
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
   element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
   element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
