@@ -7,6 +7,7 @@ import { GroupCallManager } from "./group-calls";
 import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
 import { captureScreen } from "./screen-share";
+import { statEntries, type StatsSource } from "./call-stats";
 
 const callTtlMs = 60_000;
 const screenEventType = "im.koalachat.call.screen";
@@ -21,6 +22,8 @@ export class MatrixCallManager {
   private mediaRequest?: object;
   private screenRequest?: object;
   private peer?: RTCPeerConnection;
+  /** Connection state of the peer when the call ended, for the stats panel's last view. */
+  private endedPeerState?: RTCPeerConnectionState;
   private localStream?: MediaStream;
   private remoteStream?: MediaStream;
   private screenStream?: MediaStream;
@@ -101,6 +104,22 @@ export class MatrixCallManager {
   }
 
   callServer() { return this.rtc.callServer(); }
+
+  /** F-52: raw WebRTC statistics of every connection of the running call; only polled while the panel is open. */
+  async stats(): Promise<StatsSource[]> {
+    if (this.rtc.activeCall()) return this.rtc.stats();
+    if (this.group.activeCall()) return this.group.stats();
+    const state = this.state;
+    if (!state) return [];
+    const userId = state.participants.find((id) => id !== this.account);
+    const peer = this.peer;
+    if (!peer) return [{ id: "direct", userId, connectionState: state.phase === "ended" ? this.endedPeerState ?? "closed" : undefined }];
+    const report = await peer.getStats().catch(() => undefined);
+    return [{
+      id: "direct", userId, connectionState: peer.connectionState, iceConnectionState: peer.iceConnectionState,
+      entries: report ? statEntries(report) : undefined,
+    }];
+  }
 
   groupAvailable(roomId: string): boolean {
     return this.rtc.available(roomId) || this.group.available(roomId);
@@ -690,6 +709,7 @@ export class MatrixCallManager {
     this.cameraTrack = undefined;
     const peer = this.peer;
     this.peer = undefined;
+    this.endedPeerState = peer?.connectionState;
     try { peer?.close(); } catch {}
     this.state = error ? { ...(this.state ?? {
       roomId: "", callId: "", direction: "outgoing", kind: "audio",

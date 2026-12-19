@@ -37,6 +37,8 @@ test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE const
 });
 
 test("Voice recording, encrypted voice upload/playback, microphone denial, and encrypted calls work in Electron", async ({}, testInfo) => {
+  // Walks through recording, transcripts, the call panel and its stats flap in one profile.
+  test.setTimeout(240_000);
   const user = "@caller:koalachat.test";
   const deviceId = "VOICEDEV1";
   const encRoom = "!enc-voice:koalachat.test";
@@ -413,6 +415,36 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#call-remote-video")).toBeHidden();
     await page.locator("#call-panel").screenshot({ path: testInfo.outputPath("call-koala-calling.png") });
     await expect(page.locator("#call-screen-video")).toHaveCSS("object-fit", "contain");
+    // F-52: Stats for Nerds opens under the header, reads getStats about once a second and stops when closed.
+    const stats = page.locator("#call-stats");
+    await expect(stats).toBeHidden();
+    await page.locator("#call-toggle-stats").click();
+    await expect(page.locator("#call-toggle-stats")).toHaveAttribute("aria-pressed", "true");
+    await expect(stats).toBeVisible();
+    await expect(stats.locator(".call-stats-peer")).toHaveCount(1);
+    await expect(stats.locator(".call-stats-peer")).toHaveAttribute("open", "");
+    await expect(stats.locator(".call-stats-detail")).toContainText("Codec");
+    await expect.poll(async () => Number(await stats.getAttribute("data-polls")), { timeout: 5_000 }).toBeGreaterThanOrEqual(3);
+    await page.locator("#call-panel").screenshot({ path: testInfo.outputPath("call-stats.png") });
+    await page.locator("#call-stats-copy").click();
+    await expect(page.locator("#call-stats-copied")).toHaveText("Bericht kopiert");
+    const copied = await desktop.evaluate(({ clipboard }) => clipboard.readText());
+    expect(copied).toContain("KoalaChat – Anrufdiagnose");
+    expect(copied).toContain("[Verbindung]");
+    expect(copied).not.toMatch(/Adressen:/u);
+    await page.locator("#call-stats-addresses").check();
+    await page.locator("#call-stats-copy").click();
+    await expect.poll(() => desktop.evaluate(({ clipboard }) => clipboard.readText())).toContain("Adressen:");
+    await page.locator("#call-toggle-collapse").click();
+    await expect(stats).toBeVisible();
+    await page.locator("#call-toggle-collapse").click();
+    await page.locator("#call-toggle-stats").click();
+    await expect(stats).toBeHidden();
+    const pollsWhenClosed = Number(await stats.getAttribute("data-polls"));
+    await page.waitForTimeout(2_500);
+    expect(Number(await stats.getAttribute("data-polls"))).toBe(pollsWhenClosed);
+    await page.locator("#call-toggle-stats").click();
+    await expect(stats).toBeVisible();
     await page.locator("#call-toggle-collapse").click();
     await expect(page.locator("#call-panel")).toHaveAttribute("data-view", "compact");
     await expect(page.locator("#call-panel .call-stage")).toBeHidden();
@@ -430,6 +462,9 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect.poll(() => encryptedSends.filter((s) => s.type === "m.room.encrypted").length).toBeGreaterThanOrEqual(2);
     await page.locator("#call-hangup").click();
     await expect(page.locator("#call-panel")).toBeHidden();
+    // The flap lives only as long as its call: the next call starts with it closed.
+    await expect(stats).toBeHidden();
+    await expect(page.locator("#call-stats .call-stats-peer")).toHaveCount(0);
 
     // 5. Microphone permission denied surfaces clear error state
     await page.evaluate(() => {

@@ -320,6 +320,8 @@ export interface Connector {
     remoteScreen?: MediaStream;
     group?: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
   };
+  /** F-52: raw WebRTC statistics of the running call's connections, for the "Stats for Nerds" panel. */
+  callStats?(): Promise<import("./call-stats").StatsSource[]>;
   loadEventContext?(roomId: string, eventId: string): Promise<boolean>;
   startPoll?(roomId: string, question: string, options: string[]): Promise<void>;
   votePoll?(roomId: string, pollEventId: string, optionId: string): Promise<void>;

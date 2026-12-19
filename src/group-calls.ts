@@ -3,6 +3,7 @@ import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
 import { webRtcReady } from "./webrtc-warmup";
 import { captureScreen } from "./screen-share";
+import { statEntries, type StatsSource } from "./call-stats";
 
 const eventType = "im.koalachat.group_call.v1";
 const heartbeatMs = 12_000;
@@ -78,6 +79,19 @@ export class GroupCallManager {
         id: participant.memberId, userId: participant.userId, stream, screenStream: undefined as MediaStream | undefined,
       })),
     };
+  }
+
+  /** F-52: one statistics source per peer connection of the mesh. */
+  async stats(): Promise<StatsSource[]> {
+    const peers = [...(this.session?.peers.values() ?? [])];
+    return Promise.all(peers.map(async ({ participant, connection }) => {
+      const report = await connection.getStats().catch(() => undefined);
+      return {
+        id: participant.memberId, userId: participant.userId,
+        connectionState: connection.connectionState, iceConnectionState: connection.iceConnectionState,
+        entries: report ? statEntries(report) : undefined,
+      };
+    }));
   }
 
   available(roomId: string): boolean {
