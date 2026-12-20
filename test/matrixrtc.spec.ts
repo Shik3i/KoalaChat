@@ -258,12 +258,17 @@ async function expectPlayback(page: Page, present: number[], absent: number[] = 
   }).toEqual([]);
 }
 
+const groupTile = (page: Page, userId: string) =>
+  page.locator(`#call-group-participants > figure:is([title="${userId}"], [data-tooltip-title="${userId}"])`);
+// At boost and during a device transition the codec or gain curve can introduce microphone harmonics.
+const screenToneHz = 1370;
+
 async function checkGroupVoices(a: Client, b: Client, c: Client, aliceId: string, bobId: string) {
   for (const client of [a, b, c]) {
     await client.page.locator("#call-toggle-cam").click();
   }
-  const alice = c.page.locator(`#call-group-participants [title="${aliceId}"]`);
-  const bob = c.page.locator(`#call-group-participants [title="${bobId}"]`);
+  const alice = groupTile(c.page, aliceId);
+  const bob = groupTile(c.page, bobId);
   const speaking = c.page.locator('#call-group-participants [data-voice-speaking="true"]');
   await expect(speaking).toHaveCount(0);
   await expect(alice.locator(".call-voice-tile-avatar")).toHaveAttribute("data-koala", "false");
@@ -293,23 +298,23 @@ async function checkGroupVoices(a: Client, b: Client, c: Client, aliceId: string
   await expect(alice.locator(".call-voice-mouth")).toBeHidden();
   await expect(alice).toHaveAttribute("data-voice-speaking", "true");
   await c.page.emulateMedia({ reducedMotion: "no-preference" });
-  await expectPlayback(c.page, [440, 600], [1200]);
+  await expectPlayback(c.page, [440, 600], [screenToneHz]);
   // Compare the actual destination at unity and at boost with both voices and an independently published screen tone.
   await a.page.locator("#call-device-menu").evaluate((menu: HTMLDetailsElement) => { menu.open = true; });
   await a.page.locator("#call-screen-audio").check();
   await a.page.locator("#call-device-menu").evaluate((menu: HTMLDetailsElement) => { menu.open = false; });
   await a.page.locator("#call-toggle-screen").click();
   await expect.poll(() => remoteAudio(c.page)).toBe(3);
-  await expectPlayback(c.page, [440, 600, 1200]);
+  await expectPlayback(c.page, [440, 600, screenToneHz]);
   await playbackOptions(c.page, 190, false, false, true);
-  await expectPlayback(c.page, [440, 600, 1200]);
+  await expectPlayback(c.page, [440, 600, screenToneHz]);
   await playbackOptions(c.page, 300, true, true);
   await voiceLevel(a.page, 0.44);
-  await expectPlayback(c.page, [440, 600, 1200]);
+  await expectPlayback(c.page, [440, 600, screenToneHz]);
   await voiceLevel(a.page, 0.06);
   await a.page.locator("#call-toggle-screen").click();
   await expect.poll(() => remoteAudio(c.page)).toBe(2);
-  await expectPlayback(c.page, [440, 600], [1200]);
+  await expectPlayback(c.page, [440, 600], [screenToneHz]);
   await a.page.locator("#call-toggle-mic").click();
   await expect(alice).toHaveAttribute("data-voice-speaking", "false");
   await expect(bob).toHaveAttribute("data-voice-speaking", "true");
@@ -335,7 +340,7 @@ async function checkGroupVoices(a: Client, b: Client, c: Client, aliceId: string
   await expect.poll(socketCount, { timeout: 45_000 }).toBeGreaterThan(before);
   await expect(bob).toHaveAttribute("data-voice-speaking", "true");
   await expect(alice).toHaveAttribute("data-voice-speaking", "false");
-  await expectPlayback(c.page, [600], [1200]);
+  await expectPlayback(c.page, [600], [screenToneHz]);
   await c.page.locator("#open-settings").click();
   await c.page.getByRole("button", { name: "Sprache & Video", exact: true }).click();
   await c.page.locator("#reset-call-playback").click();
@@ -343,14 +348,14 @@ async function checkGroupVoices(a: Client, b: Client, c: Client, aliceId: string
   await expect(c.page.locator("#pref-call-compression")).not.toBeChecked();
   await expect(c.page.locator("#pref-call-clarity")).not.toBeChecked();
   await c.page.locator("#settings-close").click();
-  await expectPlayback(c.page, [600], [1200]);
+  await expectPlayback(c.page, [600], [screenToneHz]);
   await voiceLevel(b.page, 0.001);
   await expect(speaking).toHaveCount(0);
 }
 
 async function checkScreenAudio(sender: Page, receiver: Page) {
   // Exercise the real call and publication path without opening an OS picker or capturing the desktop.
-  await sender.evaluate(() => {
+  await sender.evaluate((screenTone) => {
     navigator.mediaDevices.getDisplayMedia = async ({ audio } = {}) => {
       const canvas = document.createElement("canvas");
       canvas.width = 320;
@@ -367,7 +372,7 @@ async function checkScreenAudio(sender: Page, receiver: Page) {
         sound = new AudioContext();
         await sound.resume();
         const tone = sound.createOscillator();
-        tone.frequency.value = 1200;
+        tone.frequency.value = screenTone;
         const destination = sound.createMediaStreamDestination();
         tone.connect(destination);
         tone.start();
@@ -381,7 +386,7 @@ async function checkScreenAudio(sender: Page, receiver: Page) {
       };
       return stream;
     };
-  });
+  }, screenToneHz);
   const stats = receiver.locator("#call-stats");
   await receiver.locator("#call-toggle-stats").click();
   await expect(stats.locator('[data-peer="uplink"] summary')).toContainText("Anrufserver · Upload");
@@ -409,7 +414,7 @@ async function checkScreenAudio(sender: Page, receiver: Page) {
     await expect.poll(() => remoteAudio(receiver)).toBe(withAudio ? 2 : 1);
     if (withAudio) {
       // Check the decoded track itself. Browser RTP reports can omit audioLevel.
-      await expect.poll(() => receiver.locator("#call-remote-audio").evaluate(async (audio: HTMLAudioElement, micIds) => {
+      await expect.poll(() => receiver.locator("#call-remote-audio").evaluate(async (audio: HTMLAudioElement, { micIds, screenTone }) => {
         const track = (audio.srcObject as MediaStream).getAudioTracks().find((item) => !micIds.includes(item.id));
         if (!track) return false;
         const context = new AudioContext();
@@ -425,9 +430,9 @@ async function checkScreenAudio(sender: Page, receiver: Page) {
           analyser.getFloatFrequencyData(bins);
           const peak = bins.indexOf(Math.max(...bins));
           const frequency = peak * context.sampleRate / analyser.fftSize;
-          return bins[peak] > -60 && Math.abs(frequency - 1200) < 70;
+          return bins[peak] > -60 && Math.abs(frequency - screenTone) < 70;
         } finally { await context.close(); }
-      }, microphoneIds)).toBe(true);
+      }, { micIds: microphoneIds, screenTone: screenToneHz })).toBe(true);
       await stats.screenshot({ path: test.info().outputPath("matrixrtc-stats-screen-audio.png") });
     }
     await share.click();
@@ -558,8 +563,8 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
     }
     await checkGroupVoices(a, b, c, alice.userId, bob.userId);
     await b.page.locator("#call-hangup").click();
-    await expect(a.page.locator(`#call-group-participants [title="${bob.userId}"]`)).toHaveCount(0, { timeout: 30_000 });
-    await expect(a.page.locator(`#call-group-participants [title="${carol.userId}"]`)).toBeVisible();
+    await expect(groupTile(a.page, bob.userId)).toHaveCount(0, { timeout: 30_000 });
+    await expect(groupTile(a.page, carol.userId)).toBeVisible();
     await expect.poll(() => remoteAudio(a.page)).toBe(1);
     for (const client of [a, c]) await client.page.locator("#call-hangup").click();
   } finally {
@@ -625,8 +630,8 @@ test("Legacy direct and mesh calls attribute activity to their connected peers",
     }
     for (const client of clients) await expect.poll(() => remoteAudio(client.page), { timeout: 25_000 }).toBe(2);
     await voiceLevel(a.page, 0.06);
-    const aTile = c.page.locator(`#call-group-participants [title="${alice.userId}"]`);
-    const bTile = c.page.locator(`#call-group-participants [title="${bob.userId}"]`);
+    const aTile = groupTile(c.page, alice.userId);
+    const bTile = groupTile(c.page, bob.userId);
     await expect(aTile).toHaveAttribute("data-voice-speaking", "true");
     await expect(bTile).toHaveAttribute("data-voice-speaking", "false");
     await voiceLevel(b.page, 0.06);
