@@ -576,6 +576,12 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
     await test.step("Charlie joins a private encrypted group and confirms receipt of a new message", async () => {
       await login(charlie.page, homeserver, accounts.charlie);
       await setUpIdentity(charlie.page, accounts.charlie);
+      // This step checks the explicit receipt actions, independently of window focus.
+      for (const page of [bob.page, charlie.page]) {
+        await openDeviceSettings(page);
+        await page.locator("#pref-read-on-open").selectOption("manual");
+        await page.locator("#settings-close").click();
+      }
       await alice.page.locator("#compose-room").click();
       await alice.page.getByRole("button", { name: "Neue Gruppe", exact: true }).click();
       const groupName = "Projekt Koala " + marker.slice(-6);

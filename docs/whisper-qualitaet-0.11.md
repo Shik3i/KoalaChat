@@ -13,9 +13,12 @@ Sechs gleichbleibende FLEURS-Sprachaufnahmen, drei DE und drei EN, mit 128 Refer
 | Variante | Wortfehler | Erste Zeile im Schnitt | Dekodierung je Aufnahme im Schnitt |
 | --- | ---: | ---: | ---: |
 | Bisherige Call-Segmentierung, Base | 51 | — | — |
-| Begrenzter Live-Pegelausgleich, Base | 29 | 10,1 s | 1,3 s |
-| Live, Base mit Silero | 30 | 10,0 s | 1,3 s |
+| Begrenzter Live-Pegelausgleich, Base | 30 | 10,1 s | 1,3 s |
+| Live, Base mit Silero | 29 | 10,3 s | 1,6 s |
+| Live, Small | 18 | 12,3 s | 3,8 s |
 | Live, Small mit Silero | 16 | 12,0 s | 3,5 s |
 | Live, Large v3 Turbo mit Silero | 16 | 20,7 s | 13,7 s |
 | Voll-WAV, Small | 9 | — | 3,1 s |
 | Voll-WAV, Large v3 Turbo | 9 | — | 11,7 s |
+
+Die Base- und Small-Live-Werte stammen aus der Nachmessung der endgültigen Pegelaufbereitung. Die Turbo- und Voll-WAV-Werte stammen aus der ersten Messreihe.
