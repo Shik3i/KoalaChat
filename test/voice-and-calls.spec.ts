@@ -18,6 +18,10 @@ test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE const
   expect(defaultSounds.callAccept.sound).toBe("accept");
   expect(defaultSounds.callBusy.sound).toBe("busy");
   expect(defaultSounds.callEnd.sound).toBe("hangup");
+  expect(defaultSounds.callMute.sound).toBe("micOff");
+  expect(defaultSounds.callUnmute.sound).toBe("micOn");
+  expect(defaultSounds.callJoin.sound).toBe("join");
+  expect(defaultSounds.callLeave.sound).toBe("leave");
   expect(soundIds.length).toBeGreaterThanOrEqual(17);
 
   expect(formatAudioDuration(0)).toBe("00:00");
@@ -457,11 +461,34 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#call-panel")).toHaveAttribute("data-view", "expanded");
     await page.keyboard.press("Escape");
     await expect(page.locator("#call-panel")).toHaveAttribute("data-view", "docked");
+    // Muting and hanging up are heard: every tone is synthesised, so the oscillator frequencies show which one played.
+    await page.evaluate(() => {
+      // The test speaker id is not a real device; tones go to the default output instead.
+      (AudioContext.prototype as AudioContext & { setSinkId(id: string): Promise<void> }).setSinkId = async () => {};
+      const played: number[] = [];
+      (window as unknown as { playedTones: number[] }).playedTones = played;
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (this: OscillatorNode, ...args: Parameters<OscillatorNode["start"]>) {
+        played.push(this.frequency.value);
+        return start.apply(this, args);
+      };
+    });
+    const playedTones = () => page.evaluate(() => (window as unknown as { playedTones: number[] }).playedTones);
+    await page.locator("#call-toggle-mic").click();
+    await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon aktivieren");
+    await expect.poll(playedTones).toContain(698);
+    await page.locator("#call-toggle-mic").click();
+    await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon stumm");
+    await expect.poll(playedTones).toContain(466);
     await page.locator("#call-toggle-mic").click();
     await expect(page.locator("#call-toggle-mic")).toHaveText("Mikrofon aktivieren");
     await expect.poll(() => encryptedSends.filter((s) => s.type === "m.room.encrypted").length).toBeGreaterThanOrEqual(2);
     await page.locator("#call-hangup").click();
     await expect(page.locator("#call-panel")).toBeHidden();
+    // Cancelling a ringing call sounds like hanging up, once, and not like a busy line.
+    await expect.poll(playedTones).toContain(392);
+    expect((await playedTones()).filter((frequency) => frequency === 392)).toHaveLength(1);
+    expect(await playedTones()).not.toContain(425);
     // The flap lives only as long as its call: the next call starts with it closed.
     await expect(stats).toBeHidden();
     await expect(page.locator("#call-stats .call-stats-peer")).toHaveCount(0);

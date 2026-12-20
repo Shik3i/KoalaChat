@@ -10,7 +10,7 @@ import type { Platform } from "./platform";
 import { defaultPreferences, parseRtcService, type Preferences } from "./preferences";
 import type { CallServer } from "./rtc-override";
 import type { Appearance } from "./settings";
-import { playSound, soundEvents, soundIds, type SoundEvent, type SoundId } from "./sounds";
+import { callSoundEvents, playSound, soundEvents, soundIds, type SoundEvent, type SoundId } from "./sounds";
 import { scrollIntoNearest } from "./scroll";
 
 export type RoomSetting = {
@@ -247,7 +247,7 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
     select.onchange = volume.onchange = apply;
     row.querySelector<HTMLButtonElement>("[data-preview]")!.onclick = () => {
       const prefs = context.current().prefs;
-      const isCallSound = event === "call" || event === "callAccept" || event === "callBusy" || event === "callEnd";
+      const isCallSound = callSoundEvents.has(event);
       const base = isCallSound ? prefs.callOutputVolume : prefs.notificationVolume;
       void playSound(select.value as SoundId, base / 100 * Number(volume.value) / 100,
         isCallSound ? prefs.callAudioOutput : "").catch(() => context.message(tDynamic("settings.callDeviceTestFailed")));
