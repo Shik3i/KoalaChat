@@ -14,20 +14,20 @@ const require = createRequire(import.meta.url);
 const updater = require(resolve(root, "dist-main/updater.cjs"));
 const { manifestAssetName } = require(resolve(root, "dist-main/app-update.cjs"));
 // The archive holds exactly one named folder, so the Windows Explorer can open and extract it.
-const archiveRoot = `KoalaChat-${process.platform}-${process.arch}/`;
-const requiredMembers = (process.platform === "darwin" ? [
+const macMembers = [
   "KoalaChat.app/Contents/MacOS/KoalaChat",
   "KoalaChat.app/Contents/Resources/app/dist-main/main.cjs",
   "KoalaChat.app/Contents/Resources/app/extensions/catalog.json",
   "KoalaChat.app/Contents/Resources/app/update-public.pem",
-] : [
+];
+const windowsMembers = [
   "KoalaChat.exe",
   "Uninstall-KoalaChat.exe",
   "resources/app/dist-main/main.cjs",
   "resources/app/dist-main/whisper-sandbox.exe",
   "resources/app/extensions/catalog.json",
   "resources/app/update-public.pem",
-]).map((member) => archiveRoot + member);
+];
 
 function argument(name) {
   const index = process.argv.indexOf(name);
@@ -52,6 +52,9 @@ export async function verifyRelease({ archive, manifestJson, publicKeys, current
     throw new Error("Archive checksum does not match the signed manifest");
   }
   const listed = archiveMembers(archive);
+  const mac = basename(archive) === "KoalaChat-darwin-arm64.zip";
+  const archiveRoot = mac ? "KoalaChat-darwin-arm64/" : `KoalaChat-${process.platform}-${process.arch}/`;
+  const requiredMembers = (mac || process.platform === "darwin" ? macMembers : windowsMembers).map((member) => archiveRoot + member);
   const outside = listed.find((member) => !member.startsWith(archiveRoot));
   if (outside) throw new Error("Archive entry outside its top-level folder: " + outside);
   const members = new Set(listed);

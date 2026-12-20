@@ -492,6 +492,10 @@ export function renderSettingsTemplate(): string {
             <label class="setting-field"><span data-i18n="settings.callVolume">${t("settings.callVolume")}</span>
               <span class="range-field"><input id="pref-call-volume" type="range" min="1" max="300" step="1"><output id="pref-call-volume-label" for="pref-call-volume" class="range-value"></output></span>
             </label>
+            <label class="setting-checkbox"><input id="pref-call-compression" type="checkbox"> <span data-i18n="settings.callSpeechCompression">${t("settings.callSpeechCompression")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-clarity" type="checkbox"> <span data-i18n="settings.callSpeechClarity">${t("settings.callSpeechClarity")}</span></label>
+            <p class="setting-hint" data-i18n="settings.callPlaybackHint">${t("settings.callPlaybackHint")}</p>
+            <div class="settings-actions"><button id="reset-call-playback" type="button" data-i18n="settings.callPlaybackReset">${t("settings.callPlaybackReset")}</button></div>
             <label class="setting-field"><span data-i18n="settings.callCamera">${t("settings.callCamera")}</span>
               <span class="setting-control-row"><select id="pref-call-camera"></select><button id="test-call-camera" type="button">${t("settings.testCamera")}</button></span>
             </label>
@@ -863,6 +867,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callSpeaker = $<HTMLSelectElement>("#pref-call-speaker");
   const callCamera = $<HTMLSelectElement>("#pref-call-camera");
   const callVolume = $<HTMLInputElement>("#pref-call-volume");
+  const callCompression = $<HTMLInputElement>("#pref-call-compression");
+  const callClarity = $<HTMLInputElement>("#pref-call-clarity");
   callVolume.addEventListener("input", () => { $("#pref-call-volume-label").textContent = callVolume.value + " %"; });
   const callRing = $<HTMLInputElement>("#pref-call-ring");
   const callNoise = $<HTMLInputElement>("#pref-call-noise");
@@ -871,6 +877,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const transcriptAuto = $<HTMLInputElement>("#pref-transcript-auto");
   const transcriptChips = $<HTMLInputElement>("#pref-transcript-chips");
   const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
+  const transcriptQuality = $<HTMLSelectElement>("#pref-transcript-quality");
+  const transcriptVad = $<HTMLInputElement>("#pref-transcript-vad");
   const transcriptRetention = $<HTMLSelectElement>("#pref-transcript-retention");
   const transcriptAudio = $<HTMLSelectElement>("#pref-transcript-audio");
   const transcriptProfile = $<HTMLSelectElement>("#pref-transcript-summary-profile");
@@ -1293,6 +1301,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     setLocale(prefs.language);
     renderCallDevices();
     callVolume.value = String(prefs.callOutputVolume);
+    callCompression.checked = prefs.callSpeechCompression;
+    callClarity.checked = prefs.callSpeechClarity;
     $("#pref-call-volume-label").textContent = prefs.callOutputVolume + " %";
     callRing.checked = prefs.callRing;
     callNoise.checked = prefs.callNoiseSuppression;
@@ -1301,6 +1311,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptChips.checked = prefs.transcriptChips;
     transcriptLanguage.value = prefs.transcriptLanguage;
+    transcriptQuality.value = prefs.transcriptQuality;
+    transcriptVad.checked = prefs.transcriptVad;
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
     transcriptAudio.value = String(prefs.transcriptAudioDays);
     transcriptAudio.dataset.confirmed = transcriptAudio.value;
@@ -1398,6 +1410,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callAudioOutput: callSpeaker.value,
       callCamera: callCamera.value,
       callOutputVolume: Number(callVolume.value),
+      callSpeechCompression: callCompression.checked,
+      callSpeechClarity: callClarity.checked,
       callRing: callRing.checked,
       callNoiseSuppression: callNoise.checked,
       callEchoCancellation: callEcho.checked,
@@ -1405,6 +1419,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       transcriptAuto: transcriptAuto.checked,
       transcriptChips: transcriptChips.checked,
       transcriptLanguage: transcriptLanguage.value,
+      transcriptQuality: transcriptQuality.value,
+      transcriptVad: transcriptVad.checked,
       transcriptRetentionDays: Number(transcriptRetention.value),
       transcriptAudioDays: Number(transcriptAudio.value),
       transcriptSummaryProfile: transcriptProfile.value,
@@ -1530,8 +1546,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const value = parseAppearance(Object.fromEntries(new FormData(form)));
     if (value) preview(value, prefDraft);
   };
-  for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain,
-      transcriptAuto, transcriptChips, transcriptLanguage, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
+  for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain, callCompression, callClarity,
+      transcriptAuto, transcriptChips, transcriptLanguage, transcriptQuality, transcriptVad, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
       chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
@@ -1563,6 +1579,12 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   wallpaperDim.oninput = () => preview(draft, readPrefs());
   toastSeconds.oninput = () => preview(draft, readPrefs());
   callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
+  $("#reset-call-playback").onclick = () => {
+    callVolume.value = String(defaultPreferences.callOutputVolume);
+    callCompression.checked = defaultPreferences.callSpeechCompression;
+    callClarity.checked = defaultPreferences.callSpeechClarity;
+    preview(draft, readPrefs());
+  };
   bubbleRadius.oninput = () => preview(draft, readPrefs());
   saveLockPinBtn.onclick = async () => {
     const raw = lockPinInput.value.trim();

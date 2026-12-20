@@ -1,7 +1,7 @@
 name: macOS build
 
-# Runs only when started by hand. Builds KoalaChat.app on a Mac, checks that it starts and keeps
-# the unsigned archive as a workflow artifact. Publishes no release.
+# Runs only when started by hand. Smoke-tests KoalaChat.app and builds a hardened archive on a release tag.
+# The maintainer signs the release update manifest after downloading the workflow artifact.
 on:
   workflow_dispatch:
 
@@ -32,6 +32,15 @@ jobs:
       - run: node scripts/package-desktop.mjs
       - name: Start the packaged app
         run: node scripts/smoke-desktop.mjs ".local/release/KoalaChat-darwin-$(node -p process.arch)/KoalaChat.app/Contents/MacOS/KoalaChat"
+      - name: Package the production release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KOALA_EXTENSION_PUBLIC_KEY_FILE: release/extension-catalog-public.pem
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          test "$(uname -m)" = arm64
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+          node scripts/package-desktop.mjs --production --external-update-signing
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

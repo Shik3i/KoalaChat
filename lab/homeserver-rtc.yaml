@@ -15,9 +15,21 @@ rc_login:
   account: { per_second: 100, burst_count: 1000 }
 rc_message: { per_second: 100, burst_count: 1000 }
 rc_registration: { per_second: 100, burst_count: 1000 }
+app_service_config_files:
+  - /registration/lk-jwt.json
+experimental_features:
+  msc4143_enabled: true
+  msc4502_enabled: true
+  msc4512_enabled: true
+max_event_delay_duration: 24h
 matrix_rtc:
+  advertise_msc4195_stable: true
   transports:
+    - type: m.livekit
+      url: ws://localhost:7880
+      livekit_service_url: http://localhost:8070
     - type: livekit
+      url: ws://localhost:7880
       livekit_service_url: http://localhost:8070
 listeners:
   - port: 8008

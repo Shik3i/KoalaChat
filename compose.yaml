@@ -101,9 +101,11 @@ services:
     profiles: [rtc]
     image: ghcr.io/element-hq/synapse:v1.167.0
     user: "0:0"
-    entrypoint: ["chown", "991:991", "/data"]
+    entrypoint: ["python", "/lab/init-rtc.py"]
     volumes:
+      - ./lab:/lab:ro
       - synapse-rtc-data:/data
+      - rtc-registration:/registration
   synapse-rtc:
     profiles: [rtc]
     image: ghcr.io/element-hq/synapse:v1.167.0
@@ -112,6 +114,7 @@ services:
     volumes:
       - ./lab:/lab:ro
       - synapse-rtc-data:/data
+      - rtc-registration:/registration:ro
     ports:
       - "127.0.0.1:8028:8008"
     depends_on:
@@ -148,8 +151,12 @@ services:
       LIVEKIT_URL: ws://localhost:7880
       LIVEKIT_KEY: devkey
       LIVEKIT_SECRET: secret
-      LIVEKIT_FULL_ACCESS_HOMESERVERS: koalachat-rtc.test
+      LIVEKIT_HS_SERVER_NAME: koalachat-rtc.test
+      LIVEKIT_CS_API_URL_OVERRIDES: koalachat-rtc.test=http://synapse-rtc:8008
+      LIVEKIT_AS_REGISTRATION_FILE: /registration/lk-jwt.json
       LIVEKIT_INSECURE_SKIP_VERIFY_TLS: YES_I_KNOW_WHAT_I_AM_DOING
+    volumes:
+      - rtc-registration:/registration:ro
     depends_on:
       livekit:
         condition: service_started
@@ -163,3 +170,4 @@ volumes:
   mas-db:
   mas-keys:
   synapse-rtc-data:
+  rtc-registration:

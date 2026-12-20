@@ -23,10 +23,11 @@ import { formatContextTime, isLocalEndpoint, parseAssistantCommand, selectKeywor
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { SemanticIndex, type SemanticHit } from "./semantic-index";
 import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
-import { bindKoalaPet, callKoalaState, createKoala, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
+import { bindKoalaPet, callKoalaState, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
 import { KoalaActivityController } from "./koala/activity";
 import { KoalaCallActivity } from "./koala/call-activity";
+import { bindCallVoiceView, type CallVoiceParticipant } from "./call-voice-view";
 import { bindTooltips } from "./tooltips";
 import { ExtensionHost, type ExtensionContext, type ExtensionMessage } from "./extension-host";
 import { showExtensionPanel } from "./extension-panel";
@@ -46,7 +47,7 @@ import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { RecentGifStore } from "./recent-gifs";
 import { appendCall, createCallTracker, formatDuration, type CallLogEntry } from "./call-history";
-import { amplifyCallAudio, stopAmplifier } from "./call-amplifier";
+import { callToneOutput, syncCallPlayback, stopAmplifier } from "./call-amplifier";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
@@ -71,7 +72,7 @@ import { bindPersonPage, renderPersonPageTemplate, type ContactSounds, type Pers
 import { bindFormatBar } from "./composer-format";
 import { showToast, type ToastKind } from "./toast";
 import { bindSidebarLayout } from "./sidebar-layout";
-import { playSound } from "./sounds";
+import { callToneVolume, playSound } from "./sounds";
 import type { RoomSettingsHandler } from "./settings-extras";
 import { bindRecoverySettings } from "./recovery-settings";
 import { applyAppearance, bindSettings, setDiagnosticsProvider, setNotificationAccounts, defaultAppearance, hashPin, verifyPin, parseAppearance, renderSettingsTemplate, type Appearance, openSettingsAt, setTranscriptSettingsShown } from "./settings";
@@ -493,6 +494,8 @@ function scheduleDraftWrite() {
 let koalaPet: KoalaPet | undefined;
 let koalaActivity: KoalaActivityController | undefined;
 let koalaCall: KoalaCallActivity | undefined;
+let callVoiceView: ReturnType<typeof bindCallVoiceView> | undefined;
+let voiceCall: { owner: MatrixConnector; id: string } | undefined;
 let petAiBusy = false;
 let petBotBusy = false;
 let loginKoala: { dispose(): void } | undefined;
@@ -816,7 +819,22 @@ async function open(session: Session) {
     void platform.setKoalaActivity?.(next, locked).catch(() => {});
   });
   koalaActivity = activity;
-  const callActivity = new KoalaCallActivity((call) => activity.set({ call }));
+  const voiceView = bindCallVoiceView(element("call-voice-rail"), (avatar, person) => {
+    setAvatar(avatar, person.name, person.userId, person.avatarUrl, (url) => loadAvatar(url, voiceCall?.owner.account));
+  }, (userId) => {
+    const selected = new Set((state.preferences ?? defaultPreferences).callVoiceKoalaUsers);
+    if (selected.has(userId)) selected.delete(userId);
+    else selected.add(userId);
+    updatePreferences({ callVoiceKoalaUsers: [...selected].slice(-256) });
+    renderCallPanel(lastCallFresh);
+  });
+  callVoiceView = voiceView;
+  const callActivity = new KoalaCallActivity((speakers) => {
+    voiceView.setSpeaking(speakers);
+    if (registry.activeCallConnector()?.activeCall()?.phase === "connected") {
+      activity.set({ call: speakers.has("self") ? "speaking" : "listening" });
+    }
+  });
   koalaCall = callActivity;
   activity.set({ locked: appLocked });
   activity.nudge();
@@ -833,10 +851,15 @@ async function open(session: Session) {
   sessionSignal.addEventListener("abort", () => {
     activity.dispose();
     callActivity.stop();
+    voiceView.clear();
     pet.dispose();
     if (koalaPet === pet) koalaPet = undefined;
     if (koalaActivity === activity) koalaActivity = undefined;
     if (koalaCall === callActivity) koalaCall = undefined;
+    if (callVoiceView === voiceView) {
+      callVoiceView = undefined;
+      voiceCall = undefined;
+    }
     platform.onDesktopPetEnabled?.(undefined);
   }, { once: true });
   // Ready before the first call, so its phone clips are loaded when it rings.
@@ -1076,9 +1099,9 @@ async function open(session: Session) {
     },
     previewSound: (sound, isCall) => {
       const prefs = state.preferences ?? defaultPreferences;
-      const base = isCall ? prefs.callOutputVolume : prefs.notificationVolume;
       const eventVol = prefs.sounds[isCall ? "call" : "message"].volume;
-      void playSound(sound, base / 100 * eventVol / 100, isCall ? prefs.callAudioOutput : "").catch(() => {});
+      const volume = isCall ? callToneVolume(prefs.callOutputVolume, eventVol) : prefs.notificationVolume * eventVol / 10_000;
+      void playSound(sound, volume, isCall ? prefs.callAudioOutput : "").catch(() => {});
     },
   });
   diagnosticsReport = async () => {
@@ -1317,9 +1340,11 @@ async function open(session: Session) {
     preferences: () => state.preferences ?? defaultPreferences,
     profiles: () => llmUi.profiles(),
     profile: summaryProfile,
+    confirmOnline: (profile) => confirmAction(t("transcripts.confirmOnline", { name: profile.name, url: profile.baseUrl }),
+      { title: t("transcripts.summaryProfile"), confirmLabel: t("transcripts.summarize") }),
     complete: (profileId, messages, overrides, signal) => llmUi.complete(profileId, messages, overrides, signal),
     status,
-    changed: () => void transcriptList.refresh().catch(() => {}),
+    changed: refreshVisibleTranscripts,
   });
   // F-46 M3: the profile's transcripts in its search indexes; the listing decides, so other profiles never show.
   const transcriptIndexer = createTranscriptIndexer({ platform, search: () => searchIndex, semantic: () => semanticIndex });
@@ -1328,6 +1353,9 @@ async function open(session: Session) {
     platform,
     preferences: () => state.preferences ?? defaultPreferences,
     whisperReady: () => whisperEnabled,
+    confirmStorage: (folder) => confirmAction(t("transcripts.confirmStorage", { folder }),
+      { title: t("transcripts.menu"), confirmLabel: t("transcripts.start") }),
+    canShowDocument: (owner) => owner.account === (state.selectedAccount ?? registry.primary.account),
     roomName: (roomId) => roomList.find((room) => room.id === roomId)?.name || roomId,
     memberName: (roomId, userId) => callMemberName(userId,
       roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
@@ -1336,9 +1364,9 @@ async function open(session: Session) {
     saved: (file) => {
       void transcriptList.refresh().catch(() => {});
       // Not blocking: the raw text is already saved; the head follows when a profile is chosen.
-      if (summaryProfile()) void summarizer.summarize(file);
+      void summarizer.summarize(file, true);
     },
-    changed: () => void transcriptList.refresh().catch(() => {}),
+    changed: refreshVisibleTranscripts,
     chipModels: () => liveChipModels(),
     chipAction: (chip, call, lines) => runLiveChip(chip, call, lines),
     petState: ({ transcribing, thinking }) => {
@@ -1409,6 +1437,9 @@ async function open(session: Session) {
     sweep: () => transcriptUi.sweep(),
     failedSections: () => transcriptUi.failedSections(),
     retryFailed: () => transcriptUi.resumeLeftovers(),
+    discardRecoveryAudio: (session) => transcriptUi.discardRecoveryAudio(session),
+    isProcessingRecovery: (session) => transcriptUi.isProcessingRecovery(session),
+    isCapturing: (session) => transcriptUi.isCapturing(session),
     share: async (roomId, text) => {
       const room = roomList.find((item) => item.id === roomId);
       if (!room) throw new Error(t("transcripts.shareNoRoom"));
@@ -1417,6 +1448,11 @@ async function open(session: Session) {
     },
     indexChanged: (file) => void (file ? transcriptIndexer.refresh(file) : transcriptIndexer.sync()).catch(() => {}),
   }, sessionSignal);
+  function refreshVisibleTranscripts() {
+    if (document.querySelector("#settings[open] #settings-transcripts:not([hidden])")) {
+      void transcriptList.refresh().catch(() => {});
+    }
+  }
   setTranscriptSettingsShown(() => void transcriptList.refresh().catch(() => {}));
   // F-46: retention at the start and every six hours while the app runs.
   const sweepTranscripts = () => void transcriptUi.sweep().then(() => transcriptIndexer.sync()).catch(() => {});
@@ -2955,6 +2991,7 @@ function lockApp() {
   appLocked = true;
   koalaActivity?.set({ locked: true });
   koalaCall?.stop();
+  callVoiceView?.clear();
   setWorkspaceInert(true);
   const overlay = element("app-lock-overlay");
   const form = element("app-lock-form");
@@ -4563,7 +4600,7 @@ function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: 
   const prefs = state.preferences ?? defaultPreferences;
   const accept = prefs.sounds.callAccept;
   if (accept.sound !== "none" && accept.volume > 0) {
-    void playCallTone(prefs.callAudioOutput, prefs.callOutputVolume / 100 * accept.volume / 100, "sparkle").catch(() => {});
+    void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, accept.volume), "sparkle", undefined, callToneOutput()).catch(() => {});
   }
   if (!document.hasFocus() && prefs.callStyle !== "off" && prefs.callStyle !== "badge") {
     const title = prefs.callStyle === "preview" && prefs.notificationPreview ? roomName : t("common.appName");
@@ -4578,7 +4615,8 @@ function playCallEventTone(event: CallToneEvent) {
   const prefs = state.preferences ?? defaultPreferences;
   const choice = prefs.sounds[event];
   if (choice.sound === "none" || choice.volume <= 0) return;
-  void playCallTone(prefs.callAudioOutput, prefs.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
+  const output = event === "callEnd" || event === "callBusy" ? undefined : callToneOutput();
+  void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, choice.volume), choice.sound, undefined, output).catch(() => {});
 }
 
 /** Hanging up, cancelling or declining is heard at once, not only when the other side or the server confirms it.
@@ -4742,6 +4780,11 @@ function renderCallPanel(fresh: boolean) {
   lastCallFresh = fresh;
   const callOwner = registry.activeCallConnector();
   const call = callOwner?.activeCall();
+  if (!call || call.phase === "ended" || appLocked || voiceCall?.owner !== callOwner || voiceCall?.id !== call.callId) {
+    koalaCall?.stop();
+    callVoiceView?.clear();
+    voiceCall = call && callOwner && !appLocked && call.phase !== "ended" ? { owner: callOwner, id: call.callId } : undefined;
+  }
   callTranscripts?.update(call, callOwner);
   if (appLocked || call?.phase !== "connected") {
     koalaCall?.stop();
@@ -4809,7 +4852,6 @@ function renderCallPanel(fresh: boolean) {
     screenVid.srcObject = null;
     element("call-screen-tile").hidden = true;
     syncCallScreenView(undefined);
-    for (const tile of participants.querySelectorAll<HTMLElement>(".koala")) disposeKoala(tile);
     participants.replaceChildren();
     return;
   }
@@ -4858,7 +4900,9 @@ function renderCallPanel(fresh: boolean) {
         (callPeer ? state.contactSounds?.[callPeer]?.callSound : undefined);
       const soundId = customCall || choice.sound;
       if (soundId === "none") return;
-      void playCallTone(callPreferences.callAudioOutput, callPreferences.callOutputVolume / 100 * choice.volume / 100, soundId).catch(() => {});
+      ringSound?.abort();
+      ringSound = new AbortController();
+      void playCallTone(callPreferences.callAudioOutput, callToneVolume(callPreferences.callOutputVolume, choice.volume), soundId, ringSound.signal).catch(() => {});
     };
     play();
     ringTimer = window.setInterval(play, 3_000);
@@ -4866,15 +4910,15 @@ function renderCallPanel(fresh: boolean) {
   if (call.direction === "outgoing" && (call.phase === "ringing" || call.phase === "connecting")) {
     outgoingRingingCallId = call.callId;
   }
+  let acceptedNow = false;
   if (call.phase === "connected") {
     connectedCallId = call.callId;
     outgoingRingingCallId = "";
     if (lastAcceptedCallId !== call.callId) {
       lastAcceptedCallId = call.callId;
-      playCallEventTone("callAccept");
+      acceptedNow = true;
     }
   }
-  trackCallMembers(call);
   if (call.phase === "ended" && lastEndedCallId !== call.callId) {
     lastEndedCallId = call.callId;
     if (connectedCallId === call.callId) {
@@ -4927,10 +4971,6 @@ function renderCallPanel(fresh: boolean) {
   element("call-toggle-screen").setAttribute("aria-pressed", String(call.screenSharing));
   updateCallDuration(call.phase === "connected" ? call.callId : undefined);
   const streams = callOwner.callStreams();
-  if (call.phase === "connected" && !appLocked) {
-    koalaCall?.set(call.mutedAudio ? [] : streams.local?.getAudioTracks() ?? [],
-      [...(streams.remote?.getAudioTracks() ?? []), ...streams.group.flatMap(({ stream }) => stream.getAudioTracks())]);
-  }
   const remoteVid = element<HTMLVideoElement>("call-remote-video");
   const localVid = element<HTMLVideoElement>("call-local-video");
   const screenVid = element<HTMLVideoElement>("call-screen-video");
@@ -4966,12 +5006,12 @@ function renderCallPanel(fresh: boolean) {
   const participantsById = new Map((streams.group ?? []).map((entry) => [entry.id, entry]));
   for (const tile of Array.from(participants.children) as HTMLElement[]) {
     if (!participantsById.has(tile.dataset.participant ?? "")) {
-      disposeKoala(tile.querySelector<HTMLElement>(".koala"));
       tile.remove();
     }
   }
   const callRoom = roomList.find((r) => r.id === call.roomId);
-  for (const { id, userId, stream } of streams.group ?? []) {
+  const voicePeople: CallVoiceParticipant[] = [];
+  for (const { id, userId, stream, cameraActive } of streams.group ?? []) {
     let tile = Array.from(participants.children).find((child) =>
       (child as HTMLElement).dataset.participant === id) as HTMLElement | undefined;
     if (!tile) {
@@ -4983,16 +5023,13 @@ function renderCallPanel(fresh: boolean) {
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
-      const placeholder = document.createElement("div");
-      placeholder.className = "call-koala";
-      placeholder.append(createKoala("talking", "koala-small"));
       const caption = document.createElement("figcaption");
       caption.className = "call-tile-name";
       const avatar = document.createElement("span");
       avatar.className = "avatar";
       avatar.setAttribute("aria-hidden", "true");
       caption.append(avatar, document.createElement("span"));
-      tile.append(placeholder, video, caption);
+      tile.append(video, caption);
       participants.append(tile);
     }
     const member = callRoom?.members?.find((entry) => entry.userId === userId);
@@ -5004,19 +5041,28 @@ function renderCallPanel(fresh: boolean) {
       setAvatar(tile.querySelector<HTMLElement>(".call-tile-name .avatar")!, name, userId, member?.avatarUrl,
         (url) => loadAvatar(url, callRoom?.accountId));
     }
-    const tileHasVideo = hasLiveVideo(stream);
+    const tileHasVideo = cameraActive !== false && hasLiveVideo(stream);
     tile.querySelector("video")!.hidden = !tileHasVideo;
-    tile.querySelector<HTMLElement>(".call-koala")!.hidden = tileHasVideo;
+    voicePeople.push({ id, userId, name, tile, avatarUrl: member?.avatarUrl, hasVideo: tileHasVideo });
   }
   const outputId = callPreferences.callAudioOutput;
   const callLevel = callPreferences.callOutputVolume / 100;
-  if (callLevel > 1 && streams.remote?.getAudioTracks().length) {
-    remoteAudio.volume = 0;
-    amplifyCallAudio(streams.remote, callLevel, outputId);
+  if (inCall && !appLocked && streams.remote?.getAudioTracks().length) {
+    const speech = callOwner.callVoiceTracks(true).filter(({ id }) => id !== "self").map(({ track }) => track);
+    syncCallPlayback(streams.remote, speech, {
+      factor: callLevel, deviceId: outputId,
+      compression: callPreferences.callSpeechCompression, clarity: callPreferences.callSpeechClarity,
+    }, (managed) => {
+      remoteAudio.volume = managed ? 0 : Math.min(1, callLevel);
+      remoteAudio.dataset.playbackRoute = managed ? "mixed" : "native";
+    });
   } else {
     stopAmplifier();
     remoteAudio.volume = Math.min(1, callLevel);
+    remoteAudio.dataset.playbackRoute = "native";
   }
+  if (acceptedNow) playCallEventTone("callAccept");
+  trackCallMembers(call);
   // Compared with what the element really uses, not with what was asked for last time: a failed switch
   // is tried again and said out loud, instead of the sound quietly staying on the default device.
   if ("setSinkId" in remoteAudio && remoteAudio.sinkId !== outputId && outputRequest !== outputId && outputFailed !== outputId) {
@@ -5034,16 +5080,36 @@ function renderCallPanel(fresh: boolean) {
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
   // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
-  const remoteHasVideo = !call.group && hasLiveVideo(remoteCamStream);
+  const remoteHasVideo = !call.group && streams.remoteCameraActive !== false && hasLiveVideo(remoteCamStream);
   const localHasVideo = inCall && Boolean(streams.local?.getVideoTracks().some((track) => track.readyState === "live" && track.enabled));
   const showMainTile = (!call.group && !remoteDirectIsScreen) || (call.group && participants.childElementCount === 0 && !activeScreenStream);
   remoteVid.hidden = !remoteHasVideo;
-  element("call-self-tile").hidden = !localHasVideo;
+  const selfTile = element("call-self-tile");
+  const showOwnVoice = Boolean(call.group && call.phase === "connected");
+  selfTile.hidden = !localHasVideo && !showOwnVoice;
+  localVid.hidden = !localHasVideo;
+  if (showOwnVoice) {
+    const member = callRoom?.members?.find(({ userId }) => userId === callOwner.account);
+    voicePeople.unshift({ id: "self", userId: callOwner.account, name: t("calls.you"), tile: selfTile,
+      avatarUrl: member?.avatarUrl, hasVideo: localHasVideo });
+  }
+  const peerId = !call.group ? call.participants.find((userId) => userId !== callOwner.account) : undefined;
+  const showPeerVoice = Boolean(peerId && call.phase === "connected");
+  if (peerId && showPeerVoice) {
+    const member = callRoom?.members?.find(({ userId }) => userId === peerId);
+    voicePeople.unshift({ id: "direct", userId: peerId, tile: element("call-videos").querySelector<HTMLElement>(".call-tile-main")!,
+      name: callMemberName(peerId, member?.displayName), avatarUrl: member?.avatarUrl, hasVideo: remoteHasVideo || remoteDirectIsScreen });
+  }
   const callKoala = element("call-koala");
-  callKoala.hidden = remoteHasVideo;
+  callKoala.hidden = remoteHasVideo || showPeerVoice;
   setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));
   element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
   element("call-videos").hidden = !showMainTile;
+  callVoiceView?.sync(!appLocked && inCall ? voicePeople : [], callPreferences.callVoiceKoalaUsers);
+  if (call.phase === "connected" && !appLocked) {
+    koalaCall?.set(callOwner.callVoiceTracks());
+    koalaActivity?.set({ call: koalaCall?.localSpeaking ? "speaking" : "listening" });
+  }
   const deviceMenu = element<HTMLDetailsElement>("call-device-menu");
   const audioSelect = element<HTMLSelectElement>("call-audio-input");
   if (!inCall) {
@@ -5958,10 +6024,13 @@ document.addEventListener("click", (event) => {
 let outputRequest: string | undefined;
 let outputFailed = "";
 let ringTimer: number | undefined;
+let ringSound: AbortController | undefined;
 let ringAllowed = false;
 function stopRinging() {
   if (ringTimer !== undefined) window.clearInterval(ringTimer);
   ringTimer = undefined;
+  ringSound?.abort();
+  ringSound = undefined;
 }
 
 function explainDisabled(button: HTMLElement, reason: string | undefined, normal?: string) {

@@ -18,6 +18,7 @@ class KoalaTranscriptTap extends AudioWorkletProcessor {
         this.paused = data.paused;
       }
       if (typeof data.flush === "number") {
+        this.paused = true;
         this.send();
         this.port.postMessage({ flushed: data.flush });
       }

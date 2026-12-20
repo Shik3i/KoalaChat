@@ -54,3 +54,7 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Audit 0.6.2](audit-2026-12-11.md) | 11. Dezember 2026 | Offene Issues, Sicherheit (S-02/S-03, SFU-Freigabe, App-PIN), große Räume, Ungelesen-Logik, Fensterscrollen, Implementierungsplan |
 | [Umsetzung 0.7.0](implementation-0.7.0-2026-12-11.md) | 11. Dezember 2026 | Was aus dem Audit umgesetzt wurde, Prüfstand und offene Abnahme |
 | [Gesamtaudit 0.7.1 → 0.7.2](audit-2026-12-13.md) | 13. Dezember 2026 | Komplettes Code-Audit (Main, Matrix/E2EE, Renderer, Web/PWA, A11y, Ops) und direkte Korrekturen für 0.7.2 |
+| [Release-Audit](release-audit-2026-12-20.md) | 20. Dezember 2026 | Priorisierte Befunde zu Mitschrift, Datenschutz, Oberfläche und MatrixRTC-Statistik mit Abnahmekriterien |
+| [Mitschrift im Release-Kandidaten](mitschrift-release-kandidat-2026-12-20.md) | 20. Dezember 2026 | Umsetzung der P0-Befunde, Live-Mitschrift, echte Sprach-Fixtures und verbundenes MatrixRTC-Labor |
+| [Voice-Avatare und Whisper-Qualität](voice-avatare-2026-12-20.md) | 20. Dezember 2026 | Mikrofonzuordnung, Sprechrahmen, Koala-Auswahl und Verbesserungsoptionen für die Transkription |
+| [Whisper-Qualität in 0.11](whisper-qualitaet-0.11.md) | 20. Dezember 2026 | Live-Audioaufbereitung, Modelle, zweiter Durchlauf und Wortfehlermessung |

@@ -342,3 +342,48 @@ test("A file write that fails keeps the section in the spool and is tried again"
   expect(lines(platform, session.file)).toEqual(["Justus: Satz 0", "Justus: [Musik]"]);
   expect(platform.audio.size).toBe(0);
 });
+
+test("A transient read failure preserves confirmed lines and never creates another document", async () => {
+  const platform = fakePlatform();
+  const session = fast(await TranscriptSession.start(platform, input));
+  await session.addSection("Justus", start + 1_000, wav);
+  await expect.poll(() => lines(platform, session.file).length).toBe(2);
+  const read = platform.readTranscript;
+  let unavailable = true;
+  platform.readTranscript = async (name) => {
+    if (unavailable) throw new Error("offline volume");
+    return read(name);
+  };
+  await session.addSection("Ich", start + 30_000, wav);
+  await expect.poll(() => session.error).toBe("offline volume");
+  expect([...platform.files.keys()]).toEqual([session.file]);
+  expect(platform.audio.size).toBe(1);
+  unavailable = false;
+  session.finish(start + 40_000);
+  await session.done;
+  expect(lines(platform, session.file)).toEqual(["Justus: Satz 0", "Justus: [Musik]", "Ich: Satz 1", "Ich: [Musik]"]);
+  expect(platform.audio.size).toBe(0);
+});
+
+test("Recovery keeps audio whose section metadata is missing", async () => {
+  const platform = fakePlatform();
+  const initial = await TranscriptSession.start(platform, input);
+  const orphan = `${initial.session}/0`;
+  platform.audio.set(orphan, wav);
+  initial.close();
+  const [session] = await resumeAll(platform);
+  await session.done;
+  expect(session.failures).toBe(1);
+  expect(parseTranscript(platform.files.get(session.file)!)?.meta.incomplete).toBe(true);
+  expect(platform.audio.has(orphan)).toBe(true);
+});
+
+test("A capture interruption marks the document incomplete without leaving an empty spool", async () => {
+  const platform = fakePlatform();
+  const session = await TranscriptSession.start(platform, input);
+  session.markCaptureInterrupted();
+  session.finish(start + 1_000);
+  await session.done;
+  expect(parseTranscript(platform.files.get(session.file)!)?.meta.incomplete).toBe(true);
+  expect(platform.metas.size).toBe(0);
+});

@@ -327,7 +327,16 @@ export function renderWorkspaceTemplate(): string {
           <figcaption class="call-tile-name" data-i18n="calls.you">${t("calls.you")}</figcaption>
         </figure>
       </div>
+      <div id="call-voice-rail" class="call-voice-rail" role="group" data-i18n-aria-label="calls.voiceAvatars" aria-label="${t("calls.voiceAvatars")}" hidden></div>
       <div id="call-live-chips" class="call-live-chips" role="group" data-i18n-aria-label="chips.groupAria" aria-label="${t("chips.groupAria")}" hidden></div>
+      <details id="call-transcript-live" class="call-transcript-live" hidden>
+        <summary data-i18n="transcripts.liveTitle">${t("transcripts.liveTitle")}</summary>
+        <p id="call-transcript-live-status" class="setting-hint" role="status"></p>
+        <div class="call-transcript-scroll" id="call-transcript-scroll" tabindex="0" role="region" aria-label="${t("transcripts.liveTitle")}" data-i18n-aria-label="transcripts.liveTitle">
+          <ol id="call-transcript-lines"></ol>
+        </div>
+        <button id="call-transcript-jump" type="button" class="link-button" data-i18n="transcripts.jumpLive" hidden>${t("transcripts.jumpLive")}</button>
+      </details>
       <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
         <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
         <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
@@ -366,6 +375,11 @@ export function renderWorkspaceTemplate(): string {
         <button id="call-hangup" type="button" class="call-round call-danger" data-i18n-aria-label="calls.hangup" data-i18n-title="calls.hangup" aria-label="${t("calls.hangup")}" title="${t("calls.hangup")}" hidden>${icon("phone")}<span class="sr-only" data-i18n="calls.hangup">${t("calls.hangup")}</span></button>
       </div>
     </section>
+    <div id="call-transcript-result" class="pinned-bar" hidden>
+      <span id="call-transcript-result-status" role="status"></span>
+      <button id="call-transcript-result-open" type="button" data-i18n="transcripts.openDocument">${t("transcripts.openDocument")}</button>
+      <button id="call-transcript-result-close" type="button" data-i18n="common.close">${t("common.close")}</button>
+    </div>
     <div id="multiselect-bar" class="pinned-bar" hidden>
       <strong id="multiselect-count"></strong>
       <button id="multiselect-copy" type="button" data-i18n="common.copy">${t("common.copy")}</button>

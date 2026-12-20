@@ -44,3 +44,13 @@ test("each system gets the Whisper build made for it", () => {
   const picked = whisperManifest(bundledCatalog).platform;
   expect(picked).toBe(process.platform === "darwin" ? "darwin-arm64" : "win32-x64");
 });
+
+test("the signed catalog restricts optional speech models to pinned official assets", () => {
+  expect(() => verifyCatalog(envelope(clone()), pem)).not.toThrow();
+  const otherHost = clone();
+  otherHost.whisperModels.vad.url = otherHost.whisperModels.vad.url.replace("huggingface.co", "example.org");
+  expect(() => verifyCatalog(envelope(otherHost), pem)).toThrow();
+  const renamed = clone();
+  renamed.whisperModels.turbo.name = "ggml-base-q5_1.bin";
+  expect(() => verifyCatalog(envelope(renamed), pem)).toThrow();
+});

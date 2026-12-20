@@ -6,8 +6,8 @@
  * spool, it leaves the spool only after its lines are in the file, and the file remembers which sections it holds,
  * so a crash at any step neither loses a section nor writes its lines twice.
  */
-import { Downsampler, encodeWav, speechRate, SpeechSegmenter } from "./call-transcript-audio";
-import { parseSrt } from "./call-transcript-text";
+import { Downsampler, encodeWav, liveTranscriptAudioOptions, speechRate, SpeechSegmenter } from "./call-transcript-audio";
+import { parseSrt, trimRepeatedContext } from "./call-transcript-text";
 import {
   defaultHeadSections, parseTranscript, renderTranscript, segmentApplied, transcriptId,
   type HeadSections, type ParsedTranscript, type TranscriptEntry, type TranscriptLanguage, type TranscriptMeta,
@@ -17,16 +17,20 @@ import type { Platform, TranscriptSpoolEntry } from "./platform";
 type SpoolPlatform = Required<Pick<Platform, "writeTranscript" | "readTranscript" | "spoolTranscriptAudio" | "spoolTranscriptMeta" |
   "transcribeSpooled" | "dropTranscriptSpool">> & Pick<Platform, "claimTranscript" | "keepTranscriptAudio">;
 
-type SpoolChunk = { seq: number; at: number; speaker: string };
+type SpoolChunk = { seq: number; at: number; speaker: string; overlapMs?: number; source?: string };
 type FailedChunk = SpoolChunk & { tries: number; error: string };
 /** Version 1 (PR #54) kept the sections in the meta; version 2 keeps them next to their audio. */
 type SpoolMeta = {
   version: 2; file: string; meta: TranscriptMeta; nextSeq: number;
+  quality?: "base" | "small" | "turbo";
+  vad?: boolean;
+  captureInterrupted?: boolean;
   failed?: { seq: number; tries: number; error: string }[];
 };
 type SpoolMetaV1 = { version: 1; file: string; meta: TranscriptMeta; nextSeq: number; chunks: SpoolChunk[] };
 
-export const whisperModelLabel = "whisper base-q5_1";
+export const whisperModels = { base: "whisper base-q5_1", small: "whisper small-q5_1", turbo: "whisper large-v3-turbo-q5_0" };
+export const whisperModelLabel = whisperModels.base;
 /** Tries per section before it waits, with its audio, for a later run (next start or "try again"). */
 export const transcribeTries = 3;
 
@@ -57,6 +61,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export class TranscriptSession {
   private chunks: SpoolChunk[] = [];
   private failed = new Map<number, FailedChunk>();
+  private orphanedAudio = 0;
   private markers: number[] = [];
   private working?: Promise<void>;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -77,6 +82,7 @@ export class TranscriptSession {
   retryDelay = 1_500;
   /** M4: new raw lines as they reach the file, for the live suggestions. */
   onLines?: (lines: { at: number; speaker: string; text: string }[]) => void;
+  onEntries?: (entries: TranscriptEntry[]) => void;
   /** M3: true while the owner keeps section audio; then it moves to the audio store instead of being deleted. */
   keepAudio: () => boolean = () => false;
   /** Called every time the queue settles (also again after "try again" brought a failed section home). */
@@ -92,17 +98,29 @@ export class TranscriptSession {
 
   /** A new file for a new call. Two calls in the same room and minute get two files (`-2`). */
   static async start(platform: SpoolPlatform, input: {
-    room: string; roomId: string; language: TranscriptLanguage; participants: string[]; start?: number; profile?: string;
+    room: string; roomId: string; language: TranscriptLanguage; participants: string[]; start?: number; profile?: string; folder?: string;
+    quality?: "base" | "small" | "turbo";
+    vad?: boolean;
   }, sections: () => HeadSections = () => defaultHeadSections, changed: () => void = () => {}): Promise<TranscriptSession> {
     const start = input.start ?? Date.now();
     const meta: TranscriptMeta = {
       id: transcriptId(input.room, start), room: input.room, roomId: input.roomId, start,
       participants: [...new Set(input.participants)], language: input.language,
-      transcribedBy: whisperModelLabel, recording: true, keep: false, profile: input.profile,
+      transcribedBy: whisperModels[input.quality ?? "base"], recording: true, keep: false, profile: input.profile,
     };
-    const file = await platform.writeTranscript(meta.id + ".md", renderTranscript({ meta, entries: [] }, sections()), true);
+    // Reserve the profile's destination before touching the document. An empty reservation has no audio.
+    const session = new TranscriptSession(platform, crypto.randomUUID(),
+      { version: 2, file: "", meta, nextSeq: 0, quality: input.quality, vad: input.vad }, sections, changed);
+    await session.saveSpool(input.folder);
+    let file: string;
+    try {
+      file = await platform.writeTranscript(meta.id + ".md", renderTranscript({ meta, entries: [] }, sections()), true);
+    } catch (error) {
+      await platform.dropTranscriptSpool(session.session).catch(() => {});
+      throw error;
+    }
+    session.spool.file = file;
     meta.id = file.slice(0, -3);
-    const session = new TranscriptSession(platform, crypto.randomUUID(), { version: 2, file, meta, nextSeq: 0 }, sections, changed);
     await session.saveSpool();
     // The first write had the old id when the name was taken; write it again with the final one.
     if (file !== transcriptId(input.room, start) + ".md") await session.commit();
@@ -111,18 +129,24 @@ export class TranscriptSession {
 
   /**
    * Switches the transcript on again in a call that already has a file: the same file goes on, with its language,
-   * lines, markers, head and properties. A file that is gone meanwhile is written anew under its name.
+   * lines, markers, head and properties.
    */
   static async continueFile(platform: SpoolPlatform, file: string, fallback: Parameters<typeof TranscriptSession.start>[1],
     sections: () => HeadSections = () => defaultHeadSections, changed: () => void = () => {}): Promise<TranscriptSession> {
-    const existing = await platform.readTranscript(file).then(parseTranscript, () => undefined);
-    if (!existing) return TranscriptSession.start(platform, fallback, sections, changed);
+    const existing = parseTranscript(await platform.readTranscript(file));
+    if (!existing) throw new Error("Invalid transcript");
     const meta: TranscriptMeta = { ...existing.meta, recording: true, end: undefined, incomplete: undefined,
       profile: existing.meta.profile ?? fallback.profile };
-    const session = new TranscriptSession(platform, crypto.randomUUID(), { version: 2, file, meta, nextSeq: 0 }, sections, changed);
+    const quality = (Object.entries(whisperModels).find(([, label]) => label === meta.transcribedBy)?.[0] ?? "base") as keyof typeof whisperModels;
+    const session = new TranscriptSession(platform, crypto.randomUUID(),
+      { version: 2, file, meta, nextSeq: 0, quality, vad: fallback.vad }, sections, changed);
     session.lineCount = existing.entries.length;
-    await session.saveSpool();
-    await session.commit();
+    await session.saveSpool(fallback.folder);
+    try { await session.commit(); }
+    catch (error) {
+      await platform.dropTranscriptSpool(session.session).catch(() => {});
+      throw error;
+    }
     return session;
   }
 
@@ -132,14 +156,16 @@ export class TranscriptSession {
     let stored: SpoolMeta | SpoolMetaV1;
     try {
       stored = JSON.parse(entry.meta ?? "") as SpoolMeta | SpoolMetaV1;
-      if ((stored.version !== 1 && stored.version !== 2) || typeof stored.file !== "string" || !stored.meta) return undefined;
+      if ((stored.version !== 1 && stored.version !== 2) || typeof stored.file !== "string" || !stored.file || !stored.meta) return undefined;
     } catch { return undefined; }
     const chunks: SpoolChunk[] = [];
     const audio = new Set(entry.audio);
     for (const { seq, info } of entry.chunks) {
       try {
-        const parsed = JSON.parse(info) as { at?: unknown; speaker?: unknown };
-        if (typeof parsed.at === "number" && typeof parsed.speaker === "string") chunks.push({ seq, at: parsed.at, speaker: parsed.speaker });
+        const parsed = JSON.parse(info) as Partial<SpoolChunk>;
+        if (typeof parsed.at === "number" && typeof parsed.speaker === "string") {
+          chunks.push({ seq, at: parsed.at, speaker: parsed.speaker, overlapMs: parsed.overlapMs, source: parsed.source });
+        }
       } catch { /* a broken info file keeps its audio in the spool; nothing is invented for it */ }
     }
     if (stored.version === 1) {
@@ -151,16 +177,22 @@ export class TranscriptSession {
     chunks.sort((a, b) => a.seq - b.seq);
     const spool: SpoolMeta = {
       version: 2, file: stored.file, meta: { ...stored.meta, profile: stored.meta.profile ?? profile },
+      quality: stored.version === 2 ? stored.quality : undefined,
+      vad: stored.version === 2 ? stored.vad : undefined,
+      captureInterrupted: stored.version === 2 ? stored.captureInterrupted : undefined,
       nextSeq: Math.max(stored.nextSeq ?? 0, ...entry.audio.map((seq) => seq + 1), ...chunks.map((chunk) => chunk.seq + 1)),
     };
     const resumed = new TranscriptSession(platform, entry.session, spool, sections, changed);
     // Every waiting section gets a fresh set of tries, also those that failed last time.
     resumed.chunks = chunks;
+    const addressable = new Set(chunks.map(({ seq }) => seq));
+    resumed.orphanedAudio = entry.audio.filter((seq) => !addressable.has(seq)).length;
     if (!stored.meta.profile && platform.claimTranscript) {
       // A spool from before profile tags: this profile's own spool names the file, which proves whose it is.
       await platform.claimTranscript(spool.file, false).catch(() => {});
     }
-    const existing = await resumed.read();
+    // The destination may be offline. Start the worker so it can visibly retry without losing the spool.
+    const existing = await resumed.read().catch(() => undefined);
     resumed.lineCount = existing?.entries.length ?? 0;
     resumed.finished = true;
     resumed.spool.meta.end ??= Math.max(spool.meta.start, ...(existing?.entries ?? []).map((item) => item.at),
@@ -175,10 +207,13 @@ export class TranscriptSession {
   /** Sections still waiting for Whisper (not counting failed ones). */
   get pending() { return this.chunks.length; }
   /** Sections whose transcription failed; their audio waits in the spool. */
-  get failures() { return this.failed.size; }
+  get failures() { return this.failed.size + this.orphanedAudio; }
+  get incomplete() { return this.failures > 0 || this.spool.captureInterrupted === true; }
   get lines() { return this.lineCount; }
   get language() { return this.spool.meta.language; }
   get recording() { return !this.finished && !this.closed; }
+  async snapshot() { return (await this.read()).entries; }
+  markCaptureInterrupted() { this.spool.captureInterrupted = true; }
 
   addParticipant(name: string) {
     if (this.closed || this.spool.meta.participants.includes(name)) return;
@@ -190,15 +225,15 @@ export class TranscriptSession {
    * Hands one section to the spool. Resolves once audio, speaker and time are stored together; rejects when that
    * failed, and then the caller must stop listening, because what it hears next could not be kept either.
    */
-  async addSection(speaker: string, at: number, wav: Uint8Array) {
+  async addSection(speaker: string, at: number, wav: Uint8Array, source?: string, overlapMs?: number) {
     if (this.closed || this.finished) return;
     const seq = this.spool.nextSeq++;
     // Sections flushed at hang-up are still on their way to the spool when `finish` comes; the end waits for them.
     this.adding++;
     try {
       await this.saveSpool();
-      await this.platform.spoolTranscriptAudio(this.session, seq, wav, JSON.stringify({ at, speaker }));
-      this.chunks.push({ seq, at, speaker });
+      await this.platform.spoolTranscriptAudio(this.session, seq, wav, JSON.stringify({ at, speaker, source, overlapMs }));
+      this.chunks.push({ seq, at, speaker, overlapMs, source });
       this.chunks.sort((a, b) => a.seq - b.seq);
       this.addParticipant(speaker);
     } finally {
@@ -286,7 +321,7 @@ export class TranscriptSession {
       let tries = 0;
       for (;;) {
         try {
-          srt = await this.platform.transcribeSpooled(this.session, chunk.seq, this.spool.meta.language);
+          srt = await this.platform.transcribeSpooled(this.session, chunk.seq, this.spool.meta.language, this.spool.quality, this.spool.vad);
           this.error = "";
           break;
         } catch (error) {
@@ -307,8 +342,12 @@ export class TranscriptSession {
         this.changed();
         continue;
       }
-      const lines = parseSrt(srt!).map((cue) => ({ at: chunk.at + cue.startMs, speaker: chunk.speaker, text: cue.text }));
-      await this.commit({ seq: chunk.seq, lines });
+      const overlap = chunk.overlapMs ?? 0;
+      const lines = parseSrt(srt!).filter((cue) => cue.endMs > overlap).map((cue) => ({
+        at: chunk.at + Math.max(overlap, cue.startMs), speaker: chunk.speaker, text: cue.text,
+      }));
+      await this.commit({ seq: chunk.seq, lines, overlap: overlap > 0 });
+      if (this.closed) return;
       this.chunks.shift();
       if (lines.length && !this.finished) {
         try { this.onLines?.(lines); } catch { /* suggestions never hold up the transcript */ }
@@ -325,10 +364,10 @@ export class TranscriptSession {
     }
     if (!this.closed && this.finished && !this.chunks.length && !this.adding && !this.markers.length && !this.settled) {
       this.spool.meta.recording = false;
-      this.spool.meta.incomplete = this.failed.size > 0 || undefined;
+      this.spool.meta.incomplete = this.incomplete || undefined;
       await this.commit();
       this.settled = true;
-      if (!this.failed.size) {
+      if (!this.failures) {
         await this.platform.dropTranscriptSpool(this.session).catch(() => {});
         this.closed = true;
       } else await this.saveSpool();
@@ -338,27 +377,37 @@ export class TranscriptSession {
     }
   }
 
-  /** The file as it is now; `undefined` when it is gone (or not a transcript of this profile). */
-  private async read(): Promise<ParsedTranscript | undefined> {
-    try { return parseTranscript(await this.platform.readTranscript(this.spool.file)); }
-    catch { return undefined; }
+  private async read(): Promise<ParsedTranscript> {
+    const parsed = parseTranscript(await this.platform.readTranscript(this.spool.file));
+    if (!parsed) throw new Error("Invalid transcript");
+    return parsed;
   }
 
   /**
    * Writes the file from what is on the disk now plus this change: lines of one section (unless the file already
    * holds that section), markers, and this session's properties. Head, title, keep and lines written by others stay.
    */
-  private commit(change: { seq?: number; lines?: TranscriptEntry[]; markers?: number[] } = {}) {
+  private commit(change: { seq?: number; lines?: { at: number; speaker: string; text: string }[]; markers?: number[]; overlap?: boolean } = {}) {
     return withTranscriptFile(this.spool.file, async () => {
-      const existing = await this.read();
-      const base = existing ?? { meta: this.spool.meta, entries: [], headText: "", applied: {} };
+      const base = await this.read();
+      if (this.closed) throw new Error("closed");
       const applied = { ...base.applied };
       const entries = [...base.entries];
+      const appended: TranscriptEntry[] = [];
       if (change.seq !== undefined && !segmentApplied(applied, this.session, change.seq)) {
-        entries.push(...change.lines ?? []);
+        const [first, ...rest] = change.lines ?? [];
+        if (first) {
+          const previous = change.overlap ? entries.findLast((entry) => "text" in entry && entry.speaker === first.speaker && entry.at <= first.at) : undefined;
+          if (previous && "text" in previous) {
+            const text = trimRepeatedContext(first.text, previous.text);
+            if (text) appended.push({ ...first, text });
+          } else appended.push(first);
+          appended.push(...rest);
+        }
         applied[this.session] = [...applied[this.session] ?? [], change.seq];
       }
-      for (const at of change.markers ?? []) entries.push({ at, marker: true });
+      for (const at of change.markers ?? []) appended.push({ at, marker: true });
+      entries.push(...appended);
       const own = this.spool.meta;
       const meta: TranscriptMeta = {
         ...base.meta,
@@ -372,22 +421,17 @@ export class TranscriptSession {
       };
       own.participants = meta.participants;
       const text = renderTranscript({ meta, entries, headText: base.headText, applied }, this.sections());
-      if (existing) await this.platform.writeTranscript(this.spool.file, text, false);
-      else {
-        // Moved or deleted meanwhile: what is still to come gets a file of its own again.
-        const file = await this.platform.writeTranscript(this.spool.file, text, true);
-        if (file !== this.spool.file) {
-          this.spool.file = file;
-          await this.saveSpool();
-        }
-      }
+      await this.platform.writeTranscript(this.spool.file, text, false);
       this.lineCount = entries.length;
+      if (appended.length && !this.closed) {
+        try { this.onEntries?.(appended); } catch { /* The document view must not hold up the spool. */ }
+      }
     });
   }
 
-  private saveSpool() {
+  private saveSpool(expectedFolder?: string) {
     const spool: SpoolMeta = { ...this.spool, failed: [...this.failed.values()].map(({ seq, tries, error }) => ({ seq, tries, error })) };
-    return this.platform.spoolTranscriptMeta(this.session, JSON.stringify(spool));
+    return this.platform.spoolTranscriptMeta(this.session, JSON.stringify(spool), expectedFolder);
   }
 }
 
@@ -410,13 +454,18 @@ export class CallTranscriber {
   private readonly flushWaiters = new Map<number, () => void>();
   private readonly taps = new Map<string, Tap>();
   private stopped = false;
+  private syncGeneration = 0;
   paused = false;
 
-  constructor(readonly session: TranscriptSession, private readonly ownName: string, private readonly failed: (message: string) => void) {}
+  constructor(readonly session: TranscriptSession, private readonly ownName: string, private readonly failed: (message: string) => void,
+    private readonly captureChanged: () => void = () => {}) {}
+
+  get captureSuspended() { return this.context?.state === "suspended"; }
 
   /** Follows the call's tracks: new participants get a tap, gone ones are flushed and removed. */
   async sync(sources: CallAudioSources) {
     if (this.stopped) return;
+    const generation = ++this.syncGeneration;
     const wanted = new Map<string, { track: MediaStreamTrack; speaker: string }>();
     if (sources.own?.readyState === "live") wanted.set(sources.own.id, { track: sources.own, speaker: this.ownName });
     for (const item of sources.remote) if (item.track.readyState === "live") wanted.set(item.track.id, item);
@@ -424,13 +473,19 @@ export class CallTranscriber {
     if (![...wanted.keys()].some((id) => !this.taps.has(id))) return;
     if (!this.context) {
       this.context = new AudioContext();
-      this.loading = this.context.audioWorklet.addModule(new URL("call-transcript-tap.js", document.baseURI).href);
+      const context = this.context;
+      context.onstatechange = () => this.captureChanged();
+      this.loading = context.audioWorklet.addModule(new URL("call-transcript-tap.js", document.baseURI).href);
+      if (context.state === "suspended") void context.resume().catch((error) => {
+        if (!this.stopped && this.context === context) this.failed(message(error));
+      });
     }
     try { await this.loading; }
     catch (error) {
-      this.failed(message(error));
+      if (!this.stopped && generation === this.syncGeneration) this.failed(message(error));
       return;
     }
+    if (generation !== this.syncGeneration) return;
     for (const [id, { track, speaker }] of wanted) {
       if (this.taps.has(id) || !this.context || this.stopped) continue;
       this.attach(id, track, speaker);
@@ -476,7 +531,7 @@ export class CallTranscriber {
         const origin = this.wallAt(data.frame);
         tap.run = {
           origin, nextFrame: data.frame, down: new Downsampler(context.sampleRate),
-          segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples)),
+          segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples, section.overlapMs), liveTranscriptAudioOptions),
         };
       }
       const run = tap.run;
@@ -487,8 +542,8 @@ export class CallTranscriber {
     tap.source.connect(tap.node);
   }
 
-  private emit(tap: Tap, at: number, samples: Float32Array) {
-    void this.session.addSection(tap.speaker, Math.round(at), encodeWav(samples, speechRate))
+  private emit(tap: Tap, at: number, samples: Float32Array, overlapMs?: number) {
+    void this.session.addSection(tap.speaker, Math.round(at), encodeWav(samples, speechRate), tap.track.id, overlapMs)
       .catch((error) => this.failed(message(error)));
   }
 
@@ -536,7 +591,10 @@ export class CallTranscriber {
     for (const [id, tap] of this.taps) {
       try { this.detach(id, tap); } catch { /* a closed track cannot stop the hang-up */ }
     }
-    void this.context?.close().catch(() => {});
+    if (this.context) {
+      this.context.onstatechange = null;
+      void this.context.close().catch(() => {});
+    }
     this.context = undefined;
   }
 }

@@ -71,6 +71,36 @@ test("Reports of several tracks merge by id", () => {
   expect(merged.map((entry) => entry.id).sort()).toEqual(["IA", "IV", "T01"]);
 });
 
+test("A replacement with the same stream count, missing loss counters and counter resets stay unknown", () => {
+  const before = report(1_000, 0);
+  const after = report(2_000, 1);
+  const changed = (fields: Partial<StatEntry>) => after.map((entry) => entry.id === "IA" ? { ...entry, ...fields } : entry);
+  for (const fields of [{ id: "IB" }, { trackId: "replacement" }, { packetsReceived: 0 }, { timestamp: 1000 }]) {
+    const stream = summarizeStats(changed(fields), before).audioIn;
+    expect(stream.kbps).toBeUndefined();
+    expect(stream.lossPct).toBeUndefined();
+  }
+  const unknown = summarizeStats(changed({ packetsLost: undefined }), before).audioIn;
+  expect(unknown.kbps).toBe(32);
+  expect(unknown.lossPct).toBeUndefined();
+  expect(summarizeStats(changed({ packetsLost: 10 }), before).audioIn.lossPct).toBe(0);
+});
+
+test("A silent screen track is present, and a participant has no server ping", () => {
+  const microphone = { id: "MIC", type: "inbound-rtp", kind: "audio", source: "microphone", audioLevel: 0.4 } as const;
+  const screenAudio = { id: "SCREEN", type: "inbound-rtp", kind: "audio", source: "screen_share_audio", audioLevel: 0 } as const;
+  const absent = summarizeStats([microphone], undefined, { id: "peer", tracks: ["microphone"] });
+  const silent = summarizeStats([microphone, screenAudio, ...report(1000, 0).filter((entry) => entry.type === "transport" || entry.type === "candidate-pair")],
+    undefined, { id: "peer", tracks: ["microphone", "screen_share_audio"] });
+  expect(absent.media?.find(({ source }) => source === "screen_share_audio")?.input.present).toBe(false);
+  expect(silent.media?.find(({ source }) => source === "screen_share_audio")?.input).toMatchObject({ present: true, level: 0 });
+  expect(silent.media?.find(({ source }) => source === "microphone")?.input.level).toBe(0.4);
+  expect(pingMs(silent)).toBeUndefined();
+  expect(statsLines(silent).some(({ section }) => section === "Verbindung")).toBe(false);
+  const download = summarizeStats(report(1000, 0), undefined, { id: "downlink", server: "download" });
+  expect(statsLines(download)[0].lines).toContainEqual({ label: "Server-Ping", value: "42 ms" });
+});
+
 test("The copied report masks addresses unless allowed, and lists the call's switches", () => {
   const metrics = summarizeStats(report(2_000, 1), report(1_000, 0));
   const input = {

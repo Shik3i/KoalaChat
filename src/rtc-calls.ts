@@ -16,7 +16,8 @@ import { t } from "./i18n";
 import { rtcOverride, type CallServer } from "./rtc-override";
 import { webRtcReady } from "./webrtc-warmup";
 import { captureScreen } from "./screen-share";
-import { statEntries, type StatsSource } from "./call-stats";
+import { statEntries, type MediaSource, type StatEntry, type StatsSource } from "./call-stats";
+import type { CallVoiceTrack } from "./koala/call-activity";
 
 const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.matrix.msc4075.call.notify", "m.call.notify"]);
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
@@ -173,23 +174,41 @@ export class RtcCallManager {
     };
   }
 
-  /** F-52: the own uplink to the call server, then one source per remote participant (their subscribed tracks). */
+  /** MatrixRTC reports server transports separately from the participants' subscribed media. */
   async stats(): Promise<StatsSource[]> {
     const session = this.session;
     if (!session) return [];
     const { livekit } = session;
     const state = String(livekit.state);
-    const reports = (tracks: Iterable<{ track?: { getRTCStatsReport(): Promise<RTCStatsReport | undefined> } }>) =>
-      Promise.all(Array.from(tracks, (publication) => publication.track?.getRTCStatsReport().catch(() => undefined)));
+    async function readTracks(publications: Participant["trackPublications"]): Promise<{ tracks: MediaSource[]; entries: StatEntry[] }> {
+      const tracks: MediaSource[] = [];
+      const reports = await Promise.all(Array.from(publications.values(), async ({ source, track }) => {
+        if (!track || track.mediaStreamTrack.readyState !== "live") return [];
+        const media = source === Track.Source.Unknown ? undefined : source;
+        if (media) tracks.push(media);
+        const trackId = track.mediaStreamTrack.id;
+        const report = await track.getRTCStatsReport().catch(() => undefined);
+        return statEntries(report).map((entry) => entry.type.endsWith("-rtp") ? { ...entry, source: media, trackId } : entry);
+      }));
+      const entries = new Map(reports.flat().map((entry) => [entry.id, entry]));
+      return { tracks, entries: [...entries.values()] };
+    }
     const uplink: StatsSource = {
-      id: "uplink", uplink: true, connectionState: state,
-      entries: statEntries(...await reports(livekit.localParticipant.trackPublications.values())),
+      id: "uplink", server: "upload", connectionState: state,
+      ...await readTracks(livekit.localParticipant.trackPublications),
     };
-    const remote = await Promise.all(Array.from(livekit.remoteParticipants.values(), async (participant) => ({
+    const remote: StatsSource[] = await Promise.all(Array.from(livekit.remoteParticipants.values(), async (participant) => ({
       id: participant.identity, userId: session.remote.get(participant.identity)?.userId, connectionState: state,
-      entries: statEntries(...await reports(participant.trackPublications.values())),
+      ...await readTracks(participant.trackPublications),
     })));
-    return [uplink, ...remote];
+    const downlink = new Map<string, StatEntry>();
+    for (const { entries } of remote) {
+      for (const entry of entries ?? []) {
+        if (entry.type === "transport" || entry.type === "candidate-pair" ||
+            entry.type === "local-candidate" || entry.type === "remote-candidate") downlink.set(entry.id, entry);
+      }
+    }
+    return [uplink, { id: "downlink", server: "download", connectionState: state, entries: [...downlink.values()] }, ...remote];
   }
 
   streams() {
@@ -197,20 +216,51 @@ export class RtcCallManager {
     if (!session) {
       return {
         local: undefined, localScreen: undefined, remote: undefined, remoteScreen: undefined,
-        group: [] as { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[],
+        remoteCameraActive: undefined,
+        group: [] as { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean }[],
       };
     }
-    const remote = Array.from(session.remote, ([id, item]) => ({
-      id, userId: item.userId, stream: item.stream, screenStream: item.screenStream,
-    }));
+    const remote = Array.from(session.remote, ([id, item]) => {
+      const camera = session.livekit.remoteParticipants.get(id)?.getTrackPublication(Track.Source.Camera);
+      return { id, userId: item.userId, stream: item.stream, screenStream: item.screenStream,
+        cameraActive: Boolean(camera?.track && !camera.isMuted) };
+    });
     return {
       local: session.local,
       localScreen: session.screen,
       // 1:1 calls show the other side directly, group calls as tiles with one shared audio stream.
       remote: session.direct ? remote[0]?.stream ?? session.audio : session.audio,
       remoteScreen: session.direct ? remote[0]?.screenStream : undefined,
+      remoteCameraActive: session.direct ? remote[0]?.cameraActive : undefined,
       group: session.direct ? [] : remote,
     };
+  }
+
+  transcriptionMicrophones(): { track: MediaStreamTrack; userId: string; participantId: string }[] {
+    const session = this.session;
+    if (!session) return [];
+    return [...session.livekit.remoteParticipants.values()].flatMap((participant) => {
+      const track = participant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+      const userId = session.remote.get(participant.identity)?.userId;
+      return track?.readyState === "live" && userId
+        ? [{ track, userId, participantId: participant.sid }]
+        : [];
+    });
+  }
+
+  voiceTracks(includeMuted = false): CallVoiceTrack[] {
+    const session = this.session;
+    if (!session || (!includeMuted && session.livekit.state !== ConnectionState.Connected)) return [];
+    const mic = (participant: Participant, id: string) => {
+      const publication = participant.getTrackPublication(Track.Source.Microphone);
+      const track = publication?.track?.mediaStreamTrack;
+      return publication && (includeMuted || !publication.isMuted) && track ? [{ id, track }] : [];
+    };
+    return [
+      ...mic(session.livekit.localParticipant, "self"),
+      ...Array.from(session.livekit.remoteParticipants.values()).flatMap((peer) =>
+        session.remote.has(peer.identity) ? mic(peer, session.direct ? "direct" : peer.identity) : []),
+    ];
   }
 
   async join(roomId: string, kind: "audio" | "video", options: { ring?: boolean } = {}) {
@@ -362,9 +412,16 @@ export class RtcCallManager {
       }
       return item;
     };
+    const trackEvents = new AbortController();
+    session.cleanup.push(() => trackEvents.abort());
+    const updateTrackState = () => { if (this.session === session) this.update(); };
     livekit.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication, participant) => {
       if (this.session !== session) return;
       const media = track.mediaStreamTrack;
+      if (media.kind === "video") {
+        media.addEventListener("mute", updateTrackState, { signal: trackEvents.signal });
+        media.addEventListener("unmute", updateTrackState, { signal: trackEvents.signal });
+      }
       const target = entry(participant);
       if (publication.source === Track.Source.ScreenShare) {
         if (!target.screenStream) target.screenStream = new MediaStream();
@@ -377,6 +434,8 @@ export class RtcCallManager {
     });
     livekit.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack, publication, participant) => {
       const media = track.mediaStreamTrack;
+      media.removeEventListener("mute", updateTrackState);
+      media.removeEventListener("unmute", updateTrackState);
       const target = session.remote.get(participant.identity);
       if (publication.source === Track.Source.ScreenShare) {
         target?.screenStream?.removeTrack(media);
@@ -510,6 +569,7 @@ export class RtcCallManager {
     session.local.removeTrack(previous);
     session.local.addTrack(next);
     previous.stop();
+    this.update();
   }
 
   async toggleScreenShare(): Promise<boolean> {

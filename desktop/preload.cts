@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   },
   whisperStatus: () => ipcRenderer.invoke("extensions:status"),
   installWhisper: () => ipcRenderer.invoke("extensions:install"),
+  whisperQualityStatus: () => ipcRenderer.invoke("extensions:whisper-quality-status"),
+  installWhisperQuality: (quality: string) => ipcRenderer.invoke("extensions:whisper-quality-install", quality),
   enableWhisper: (enabled: boolean) => ipcRenderer.invoke("extensions:enable", enabled),
   transcribeWhisper: (bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt") =>
     ipcRenderer.invoke("extensions:transcribe", bytes, language, format),
@@ -73,14 +75,17 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   openTranscript: (name?: string) => ipcRenderer.invoke("transcripts:open", name),
   spoolTranscriptAudio: (session: string, seq: number, wav: Uint8Array, info: string) =>
     ipcRenderer.invoke("transcripts:spool-put", session, seq, wav, info),
-  spoolTranscriptMeta: (session: string, meta: string) => ipcRenderer.invoke("transcripts:spool-meta", session, meta),
+  spoolTranscriptMeta: (session: string, meta: string, expectedFolder?: string) =>
+    ipcRenderer.invoke("transcripts:spool-meta", session, meta, expectedFolder),
   listTranscriptSpool: () => ipcRenderer.invoke("transcripts:spool-list"),
-  transcribeSpooled: (session: string, seq: number, language: string) =>
-    ipcRenderer.invoke("transcripts:spool-transcribe", session, seq, language),
+  transcribeSpooled: (session: string, seq: number, language: string, quality?: string, vad?: boolean) =>
+    ipcRenderer.invoke("transcripts:spool-transcribe", session, seq, language, quality, vad),
   cancelSpooledTranscription: () => ipcRenderer.invoke("transcripts:spool-cancel"),
   dropTranscriptSpool: (session: string, seq?: number) => ipcRenderer.invoke("transcripts:spool-drop", session, seq),
   keepTranscriptAudio: (session: string, seq: number, file: string) => ipcRenderer.invoke("transcripts:audio-keep", session, seq, file),
   listTranscriptAudio: (files: string[]) => ipcRenderer.invoke("transcripts:audio-list", files),
+  refineTranscriptAudio: (file: string, language: string, quality: string) =>
+    ipcRenderer.invoke("transcripts:audio-refine", file, language, quality),
   dropTranscriptAudio: (file: string) => ipcRenderer.invoke("transcripts:audio-drop", file),
   sweepTranscriptAudio: (days: number) => ipcRenderer.invoke("transcripts:audio-sweep", days),
   ocrStatus: () => ipcRenderer.invoke("extensions:ocr-status"),

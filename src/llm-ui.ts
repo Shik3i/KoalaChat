@@ -179,6 +179,7 @@ export function createLlmController(opts: {
     void opts.platform.llmStream({
       requestId,
       profileId: profile.id,
+      expectedTarget: { baseUrl: profile.baseUrl, model: profile.model },
       messages,
       temperature: overrides?.temperature ?? profile.temperature,
       maxTokens: overrides?.maxTokens ?? profile.maxTokens,

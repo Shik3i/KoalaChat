@@ -1,67 +1,89 @@
-type CallPose = "speaking" | "listening";
-type Meter = { source: MediaStreamAudioSourceNode; analyser: AnalyserNode; local: boolean };
-const holdMs = 420;
+export type CallVoiceTrack = { id: string; track: MediaStreamTrack };
 
-/** Reads the call's existing tracks into a local scratch buffer through a graph with no audio output. */
+type Meter = {
+  track: MediaStreamTrack;
+  source: MediaStreamAudioSourceNode;
+  analyser: AnalyserNode;
+  floor: number;
+  hits: number;
+  until: number;
+};
+
+const holdMs = 360;
+const intervalMs = 40;
+const minimumLevel = 0.006;
+
+/** Samples only the microphone tracks attributed by the call managers. The graph has no audible output. */
 export class KoalaCallActivity {
   private context?: AudioContext;
-  private readonly meters = new Map<MediaStreamTrack, Meter>();
-  private readonly sample = new Float32Array(512);
+  private readonly meters = new Map<string, Meter>();
+  private readonly sample = new Float32Array(1024);
   private timer?: ReturnType<typeof setInterval>;
-  private localUntil = 0;
-  private remoteUntil = 0;
+  private published = new Set<string>();
 
-  constructor(private readonly deliver: (pose: CallPose) => void) {}
+  constructor(private readonly deliver: (speakers: ReadonlySet<string>) => void) {}
+  get localSpeaking() { return this.published.has("self"); }
 
-  set(local: MediaStreamTrack[], remote: MediaStreamTrack[]) {
-    const active = (track: MediaStreamTrack) => track.readyState === "live" && track.enabled;
-    const mine = new Set(local.filter(active));
-    const current = new Set([...mine, ...remote.filter(active)]);
-    for (const [track, meter] of this.meters) {
-      if (current.has(track) && mine.has(track) === meter.local) continue;
+  set(tracks: CallVoiceTrack[]) {
+    const active = new Map(tracks.filter(({ track }) => track.readyState === "live" && track.enabled).map(({ id, track }) => [id, track]));
+    for (const [id, meter] of this.meters) {
+      if (active.get(id) === meter.track) continue;
       meter.source.disconnect();
-      this.meters.delete(track);
+      this.meters.delete(id);
     }
-    if (mine.size === 0) this.localUntil = 0;
-    if (!current.size || typeof AudioContext === "undefined") {
+    if (!active.size || typeof AudioContext === "undefined") {
       this.stop();
-      this.deliver(mine.size ? "speaking" : "listening");
       return;
     }
     try {
       const context = this.context ??= new AudioContext();
-      for (const track of current) {
-        if (this.meters.has(track)) continue;
+      for (const [id, track] of active) {
+        if (this.meters.has(id)) continue;
         const source = context.createMediaStreamSource(new MediaStream([track]));
         const analyser = context.createAnalyser();
         analyser.fftSize = this.sample.length;
         source.connect(analyser);
-        this.meters.set(track, { source, analyser, local: mine.has(track) });
+        this.meters.set(id, { track, source, analyser, floor: 0, hits: 0, until: 0 });
       }
       if (context.state === "suspended") void context.resume().catch(() => {});
-      this.timer ??= setInterval(() => this.read(), 140);
-      this.read();
+      this.timer ??= setInterval(() => this.read(), intervalMs);
+      this.publish(new Set([...this.published].filter((id) => {
+        const meter = this.meters.get(id);
+        return meter && !meter.track.muted && meter.until > performance.now();
+      })));
     } catch {
       this.stop();
-      this.deliver(mine.size ? "speaking" : "listening");
     }
+  }
+
+  private publish(speakers: Set<string>) {
+    if (speakers.size === this.published.size && [...speakers].every((id) => this.published.has(id))) return;
+    this.published = speakers;
+    this.deliver(speakers);
   }
 
   private read() {
     const now = performance.now();
-    let micActive = false;
-    for (const [track, meter] of this.meters) {
-      if (track.muted || !track.enabled || track.readyState !== "live") continue;
-      if (meter.local) micActive = true;
-      if (this.context?.state !== "running") continue;
+    const speakers = new Set<string>();
+    for (const [id, meter] of this.meters) {
+      const { track } = meter;
+      if (track.muted || !track.enabled || track.readyState !== "live" || this.context?.state !== "running") {
+        meter.hits = meter.until = 0;
+        continue;
+      }
       meter.analyser.getFloatTimeDomainData(this.sample);
       let sum = 0;
       for (const sample of this.sample) sum += sample * sample;
-      if (sum / this.sample.length < (meter.local ? .00016 : .00009)) continue;
-      if (meter.local) this.localUntil = now + holdMs;
-      else this.remoteUntil = now + holdMs;
+      const level = Math.sqrt(sum / this.sample.length);
+      if (level >= Math.max(minimumLevel, meter.floor * 3)) {
+        if (++meter.hits >= 2) meter.until = now + holdMs;
+      } else {
+        meter.hits = 0;
+        if (now >= meter.until) meter.floor = meter.floor * 0.9 + level * 0.1;
+      }
+      if (meter.until > now) speakers.add(id);
     }
-    this.deliver(micActive && (now < this.localUntil || now >= this.remoteUntil) ? "speaking" : "listening");
+    this.publish(speakers);
   }
 
   stop() {
@@ -71,7 +93,7 @@ export class KoalaCallActivity {
     this.meters.clear();
     void this.context?.close().catch(() => {});
     this.context = undefined;
-    this.localUntil = this.remoteUntil = 0;
     this.sample.fill(0);
+    this.publish(new Set());
   }
 }

@@ -102,7 +102,7 @@ async function poll() {
       peers.set(source.id, peer);
       peer.source = { ...source, entries: undefined };
       if (!source.entries) continue;
-      peer.metrics = summarizeStats(source.entries, peer.previous);
+      peer.metrics = summarizeStats(source.entries, peer.previous, source);
       peer.previous = source.entries;
       peer.history.push({ ping: pingMs(peer.metrics), loss: lossPct(peer.metrics), kbps: totalKbps(peer.metrics, "in") });
       if (peer.history.length > historyLength) peer.history.shift();
@@ -115,7 +115,7 @@ async function poll() {
 }
 
 function peerName(call: ActiveCallState, source: StatsSource): string {
-  if (source.uplink) return t("callStats.uplink");
+  if (source.server) return t(source.server === "upload" ? "callStats.uplink" : "callStats.downlink");
   if (!source.userId) return call.peerName || t("callStats.otherSide");
   return deps?.memberName(call.roomId, source.userId) || source.userId;
 }
@@ -151,6 +151,7 @@ function render(call: ActiveCallState) {
     cell("state").textContent = stateLabel(peer.source);
     view.dataset.state = peer.source.connectionState ?? "";
     cell("ping").textContent = metrics ? formatValue(pingMs(metrics), "ms") : "–";
+    cell("ping").title = peer.source.server ? t("callStats.serverPing") : "";
     cell("loss").textContent = metrics ? formatValue(lossPct(metrics), "%", 1) : "–";
     cell("kbps").textContent = metrics
       ? `↓ ${formatValue(totalKbps(metrics, "in"))} · ↑ ${formatValue(totalKbps(metrics, "out"))}` : "–";
@@ -167,7 +168,7 @@ function renderDetail(target: HTMLElement, peer: Peer) {
     target.replaceChildren(empty);
     return;
   }
-  nodes.push(sparklines(peer.history));
+  nodes.push(sparklines(peer.history, peer.source));
   for (const { section, lines } of statsLines(peer.metrics)) {
     const group = document.createElement("dl");
     group.className = "call-stats-group";
@@ -187,24 +188,26 @@ function renderDetail(target: HTMLElement, peer: Peer) {
 }
 
 /** The last minute of ping, loss and incoming bitrate as small lines; no animation. */
-function sparklines(history: Peer["history"]): HTMLElement {
+function sparklines(history: Peer["history"], source: StatsSource): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "call-stats-trends";
-  const series: [keyof Peer["history"][number], string][] = [
-    ["ping", t("callStats.ping")], ["loss", t("callStats.loss")], ["kbps", t("callStats.bitrateIn")],
+  const series: (readonly [keyof Peer["history"][number], string])[] = [
+    ...(source.tracks && !source.server ? [] : [["ping", t(source.server ? "callStats.serverPing" : "callStats.ping")] as const]),
+    ["loss", t("callStats.loss")], ["kbps", t("callStats.bitrateIn")],
   ];
   for (const [key, label] of series) {
     const values = history.map((point) => point[key]);
     const known = values.filter((value): value is number => value !== undefined);
-    const max = Math.max(1, ...known);
+    const observedMax = known.length ? Math.max(...known) : undefined;
+    const scale = Math.max(1, observedMax ?? 0);
     const points = values.map((value, index) => value === undefined ? undefined
-      : `${(index + historyLength - values.length) / (historyLength - 1) * 100},${28 - value / max * 26}`)
+      : `${(index + historyLength - values.length) / (historyLength - 1) * 100},${28 - value / scale * 26}`)
       .filter(Boolean).join(" ");
     const figure = document.createElement("figure");
     figure.className = "call-stats-trend";
     figure.dataset.series = key;
     figure.innerHTML = `<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg><figcaption></figcaption>`;
-    figure.querySelector("figcaption")!.textContent = `${label} · max ${formatValue(known.length ? max : undefined)}`;
+    figure.querySelector("figcaption")!.textContent = `${label} · max ${formatValue(observedMax)}`;
     wrap.append(figure);
   }
   return wrap;

@@ -144,14 +144,25 @@ internal static class WhisperSandbox
     {
         try
         {
-            if ((args.Length != 2 && args.Length != 3) || (args[1] != "auto" && args[1] != "de" && args[1] != "en") ||
-                (args.Length == 3 && args[2] != "timestamps"))
+            if ((args.Length != 2 && args.Length != 3 && args.Length != 5) ||
+                (args[1] != "auto" && args[1] != "de" && args[1] != "en") ||
+                (args.Length >= 3 && args[2] != "timestamps" && args[2] != "text") ||
+                (args.Length == 5 && args[4] != "vad" && args[4] != "no-vad"))
                 throw new ArgumentException("Expected a Whisper package directory and language");
             string directory = Path.GetFullPath(args[0]);
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Whisper package cannot be a reparse point");
             string executable = Path.Combine(directory, "whisper-cli.exe");
-            string model = Path.Combine(directory, "ggml-base-q5_1.bin");
+            string modelName;
+            switch (args.Length == 5 ? args[3] : "base")
+            {
+                case "base": modelName = "ggml-base-q5_1.bin"; break;
+                case "small": modelName = "ggml-small-q5_1.bin"; break;
+                case "turbo": modelName = "ggml-large-v3-turbo-q5_0.bin"; break;
+                default: throw new ArgumentException("Unknown Whisper model");
+            }
+            string model = Path.Combine(directory, modelName);
+            bool vad = args.Length == 5 && args[4] == "vad";
             IntPtr sid;
             int result = CreateAppContainerProfile(Identity, "KoalaChat Whisper", "Local speech transcription",
                 IntPtr.Zero, 0, out sid);
@@ -180,7 +191,7 @@ internal static class WhisperSandbox
                         PropagationFlags.None, AccessControlType.Allow));
                     Directory.SetAccessControl(directory, permissions);
                 }
-                return Run(executable, model, directory, args[1], args.Length == 3, sid);
+                return Run(executable, model, directory, args[1], args.Length >= 3 && args[2] == "timestamps", vad, sid);
             }
             finally { FreeSid(sid); }
         }
@@ -191,7 +202,7 @@ internal static class WhisperSandbox
         }
     }
 
-    private static int Run(string executable, string model, string directory, string language, bool timestamps, IntPtr sid)
+    private static int Run(string executable, string model, string directory, string language, bool timestamps, bool vad, IntPtr sid)
     {
         IntPtr job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
         Check(job != IntPtr.Zero, "Create Whisper job");
@@ -237,6 +248,7 @@ internal static class WhisperSandbox
             int threads = Math.Max(1, Environment.ProcessorCount / 2);
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
                 "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" + (timestamps ? "" : " -nt"));
+            if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vspd 120 -vsd 400 -vp 320");
             ProcessInfo process;
             Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                 ExtendedStartupInfo | NoWindow | BelowNormalPriorityClass,

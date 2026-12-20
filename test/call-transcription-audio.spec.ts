@@ -200,6 +200,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       const log: string[] = [];
       const files = new Map<string, string>();
       const audio = new Map<string, Uint8Array>();
+      const recordedSpeakers: string[] = [];
       let spoolFails = false;
       const platform = {
         transcriptsStatus: async () => ({ folder: "/Anrufe", custom: false, profile: "0123456789abcdef" }),
@@ -211,9 +212,10 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
           return target;
         },
         readTranscript: async (name: string) => { if (!files.has(name)) throw new Error("missing"); return files.get(name)!; },
-        spoolTranscriptAudio: async (session: string, seq: number, wav: Uint8Array) => {
+        spoolTranscriptAudio: async (session: string, seq: number, wav: Uint8Array, info: string) => {
           if (spoolFails) throw new Error("disk full");
           log.push("spool");
+          recordedSpeakers.push(JSON.parse(info).speaker);
           audio.set(`${session}/${seq}`, wav);
         },
         spoolTranscriptMeta: async () => {},
@@ -239,9 +241,13 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       const call = (callId: string, phase = "connected") => ({ roomId: "!r:x", callId, phase, direction: "outgoing", kind: "audio",
         group: false, peerName: "Justus", participants: ["@me:x"], mutedAudio: false, mutedVideo: true, screenSharing: false });
       let current: Any = call("c1");
+      let microphones: Any[] = [];
       const owner = {
         activeCall: () => current,
-        callStreams: () => ({ local: mic, remote: undefined, group: [] }),
+        callStreams: () => current.rtc
+          ? { group: [{ id: "screen", userId: "Screen", stream: mic }] }
+          : { local: mic, remote: undefined, group: [] },
+        transcriptionMicrophones: () => microphones,
         announceCallTranscription: async (_room: string, callId: string, active: boolean) => {
           if (active && mode === "fail") { log.push(`notice-failed:${callId}`); throw new Error("offline"); }
           if (active && mode === "hold") await new Promise<void>((resolve) => { release = resolve; });
@@ -301,7 +307,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       release();
       await wait(300);
       steps.hangUp = { active: ui.active(), files: files.size, stop: log.includes("notice:c3:false") };
-      // 7. Lock while the notice is on its way: no file, nothing heard, nothing more sent.
+      // 7. Lock while the notice is on its way: no file or audio, and a delivered notice is retracted.
       current = call("c4");
       ui.update(current, owner);
       toggle.click();
@@ -319,6 +325,22 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       release();
       await wait(300);
       steps.cancel = { active: ui.active(), files: files.size, stop: log.includes("notice:c5:false") };
+      mode = "ok";
+      current = { ...call("c6"), rtc: true, group: true };
+      ui.update(current, owner);
+      toggle.click();
+      await wait(300);
+      recordedSpeakers.length = 0;
+      mode = "hold";
+      microphones = [{ track: mic.getAudioTracks()[0], userId: "Late", participantId: "late-join" }];
+      ui.update(current, owner);
+      await wait(2700);
+      const beforeLateNotice = [...recordedSpeakers];
+      mode = "ok";
+      release();
+      await wait(3000);
+      steps.lateJoin = { beforeNotice: beforeLateNotice, afterNotice: [...new Set(recordedSpeakers)] };
+      ui.shutdown();
       const spoolsBeforeNotice = log.findIndex((entry) => entry === "spool") < log.indexOf("notice:c1:true");
       oscillator.stop();
       return { steps, log, spoolsBeforeNotice, retryLabel: w.t("transcripts.retry") };
@@ -339,8 +361,9 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
     expect(steps.second.active).toBe(true);
     expect(steps.spoolFailed).toEqual({ active: false, stopNotice: true, error: "true" });
     expect(steps.hangUp).toEqual({ active: false, files: 2, stop: true });
-    expect(steps.lock).toEqual({ active: false, files: 2, stop: false });
+    expect(steps.lock).toEqual({ active: false, files: 2, stop: true });
     expect(steps.cancel).toEqual({ active: false, files: 2, stop: true });
+    expect(steps.lateJoin).toEqual({ beforeNotice: [], afterNotice: ["Late"] });
   });
 });
 
@@ -361,7 +384,10 @@ test("Live chips appear from the running transcript, act only on a click, and st
         <button id="call-transcript-toggle"></button><button id="call-transcript-pause"></button><button id="call-transcript-mark"></button>
         <p id="call-transcript-hint"></p></details>
         <div id="call-koala" class="call-koala"><span id="call-koala-sign" class="koala-sign" hidden>Mitschrift</span></div>
-        <div id="call-live-chips" hidden></div>`;
+        <div id="call-live-chips" hidden></div>
+        <details id="call-transcript-live" hidden><summary>Mitschrift</summary>
+          <p id="call-transcript-live-status"></p><div id="call-transcript-scroll"><ol id="call-transcript-lines"></ol></div>
+          <button id="call-transcript-jump" hidden></button></details>`;
       document.body.innerHTML = markup;
       const files = new Map<string, string>();
       // Speech of the call, with an instruction hidden in it: it may raise a chip, it never acts.
@@ -409,12 +435,14 @@ test("Live chips appear from the running transcript, act only on a click, and st
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
       const run = async (options: { chips: boolean; whisper: boolean; callId: string }) => {
         document.body.innerHTML = markup;
+        let visibleAccount = true;
         const preferences = { transcriptAuto: true, transcriptLanguage: "de", transcriptSections: w.defaultHeadSections,
           transcriptRetentionDays: 30, transcriptChips: options.chips };
         // No local model in this setup: chipModels gives neither embedder nor decider.
         const ui = w.createCallTranscriptUi({
           platform, preferences: () => preferences, whisperReady: () => options.whisper, roomName: () => "Justus",
           memberName: (_r: string, id: string) => id, status: () => {}, saved: () => {}, changed: () => {},
+          canShowDocument: () => visibleAccount,
           chipModels: () => ({}),
           chipAction: async (chip: Any) => { actions.push({ kind: chip.kind, url: chip.url, stage: chip.stage }); },
           petState: (state: Any) => pets.push(state),
@@ -433,12 +461,17 @@ test("Live chips appear from the running transcript, act only on a click, and st
         dismiss?.click();
         const after = [...box.querySelectorAll<HTMLElement>(".call-live-chip")].map((chip) => chip.dataset.kind);
         const sign = !document.getElementById("call-koala-sign")!.hidden;
+        const live = document.getElementById("call-transcript-lines")!.textContent;
+        visibleAccount = false;
+        ui.update(current, owner);
+        const accountCleared = !document.getElementById("call-transcript-lines")!.textContent;
         current = call(options.callId, "ended");
         ui.update(current, owner);
         await wait(500);
         const gone = document.getElementById("call-live-chips")!.hidden;
         ui.shutdown();
-        return { seen, before, after, sign, gone, active: files.size };
+        return { seen, before, after, sign, gone, active: files.size, live, accountCleared,
+          cleared: !document.getElementById("call-transcript-lines")!.textContent };
       };
       const on = await run({ chips: true, whisper: true, callId: "c1" });
       const actionsOn = [...actions];
@@ -458,8 +491,12 @@ test("Live chips appear from the running transcript, act only on a click, and st
     expect(result.pets.some((state: { transcribing: boolean }) => state.transcribing)).toBe(true);
     // Switched off: the transcript runs, chips do not.
     expect(result.off.seen).toEqual([]);
+    expect(result.off.live).toContain("Morgen um 15 Uhr passt.");
+    expect(result.off.accountCleared).toBe(true);
+    expect(result.off.cleared).toBe(true);
     // Unsupported (no Whisper on this platform): nothing is heard, no chip, no action.
     expect(result.unsupported.seen).toEqual([]);
+    expect(result.unsupported.live).toBe("");
     expect(result.actions).toHaveLength(1);
   });
 });

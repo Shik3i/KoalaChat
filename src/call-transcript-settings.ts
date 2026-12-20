@@ -2,15 +2,16 @@
  * F-46: settings section "Transcripts": defaults, retention, template sections, storage folder and the list of
  * transcripts (open, keep, rename, summarise, trash) with the trash and its grace period.
  */
-import { audioRetentionChoices, durationMinutes, headSections, parseFrontMatter, parseTranscript, retentionPlan, retentionChoices,
-  isOwnTranscript, trashGraceDays, updateFrontMatter } from "./call-transcript-doc";
+import { audioRetentionChoices, durationMinutes, headSections, isMarker, parseFrontMatter, parseTranscript, renderTranscript,
+  retentionPlan, retentionChoices, isOwnTranscript, trashGraceDays, updateFrontMatter } from "./call-transcript-doc";
+import { parseSrt } from "./call-transcript-text";
 import { renameSpeakers, shareText, speakersOf } from "./call-transcript-manage";
 import { formatDateTime, t, tDynamic } from "./i18n";
 import type { Platform, PublicLlmProfile } from "./platform";
 import type { Preferences } from "./preferences";
 import { isLocalEndpoint } from "./llm";
 import { confirmAction } from "./confirm-dialog";
-import { withTranscriptFile } from "./call-transcription";
+import { whisperModels, withTranscriptFile } from "./call-transcription";
 
 export function renderTranscriptSettings(): string {
   const retention = retentionChoices.map((days) =>
@@ -35,6 +36,19 @@ export function renderTranscriptSettings(): string {
                 <option value="en" data-i18n="transcripts.languageEn">${t("transcripts.languageEn")}</option>
                 <option value="auto" data-i18n="transcripts.languageAuto">${t("transcripts.languageAuto")}</option>
               </select></label>
+            <label class="setting-field"><span>${t("transcripts.whisperQuality")}</span>
+              <select id="pref-transcript-quality">
+                <option value="base">Base</option>
+                <option value="small" disabled>Small</option>
+                <option value="turbo" disabled>Large v3 Turbo</option>
+              </select>
+              <span class="setting-hint">${t("transcripts.whisperQualityHint")}</span>
+            </label>
+            <div class="setting-actions" id="transcript-quality-actions" hidden></div>
+            <label class="setting-checkbox">
+              <input id="pref-transcript-vad" type="checkbox" disabled> <span>${t("transcripts.whisperVad")}</span>
+            </label>
+            <p class="setting-hint" id="transcript-quality-status" role="status"></p>
             <label class="setting-field"><span data-i18n="transcripts.retention">${t("transcripts.retention")}</span>
               <select id="pref-transcript-retention">${retention}</select></label>
             <label class="setting-field"><span data-i18n="transcripts.audio">${t("transcripts.audio")}</span>
@@ -58,6 +72,11 @@ export function renderTranscriptSettings(): string {
             <button id="transcript-reset-folder" type="button" data-i18n="transcripts.resetFolder" hidden>${t("transcripts.resetFolder")}</button>
             <button id="transcript-open-folder" type="button" data-i18n="transcripts.openFolder">${t("transcripts.openFolder")}</button>
           </div>
+        </div>
+        <div class="settings-card">
+          <strong data-i18n="transcripts.recoveryTitle">${t("transcripts.recoveryTitle")}</strong>
+          <p class="setting-hint" data-i18n="transcripts.recoveryHint">${t("transcripts.recoveryHint")}</p>
+          <ul id="transcript-recovery" class="transcript-list"></ul>
         </div>
         <div class="settings-card">
           <div class="transcript-list-head">
@@ -95,6 +114,9 @@ export type TranscriptListDeps = {
   failedSections?(): Map<string, number>;
   /** Tries failed and left-over sections again. */
   retryFailed?(): Promise<void>;
+  discardRecoveryAudio?(session: string): Promise<void>;
+  isProcessingRecovery?(session: string): boolean;
+  isCapturing?(session: string): boolean;
   /** M3: posts the head of a transcript as a message in its call's chat; only after the owner saw the preview. */
   share?(roomId: string, text: string): Promise<void>;
   /** M3: the file changed (speakers, title) or left (trash, delete): the search follows. */
@@ -163,6 +185,69 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
     node.onclick = () => void action(node, run, options.reload !== false);
     return node;
   };
+
+  let installingQuality = false;
+  async function refreshQuality() {
+    if (!platform.whisperQualityStatus || !platform.installWhisperQuality || installingQuality) return;
+    const actions = el("transcript-quality-actions");
+    const extension = await platform.whisperStatus?.();
+    if (signal.aborted) return;
+    actions.hidden = !extension?.installed;
+    if (!extension?.installed) return;
+    const state = await platform.whisperQualityStatus();
+    if (signal.aborted) return;
+    el<HTMLInputElement>("pref-transcript-vad").disabled = !state.vad;
+    const select = el<HTMLSelectElement>("pref-transcript-quality");
+    for (const key of ["small", "turbo"] as const) {
+      select.querySelector<HTMLOptionElement>(`[value="${key}"]`)!.disabled = !state[key];
+    }
+    actions.replaceChildren();
+    const status = el("transcript-quality-status");
+    const addDownload = (quality: "base" | "small" | "turbo", label: string) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.textContent = label;
+      control.addEventListener("click", async () => {
+        if (installingQuality) return;
+        installingQuality = true;
+        for (const item of actions.querySelectorAll("button")) item.disabled = true;
+        status.textContent = t("transcripts.whisperDownloading");
+        try {
+          await platform.installWhisperQuality!(quality);
+          status.textContent = t("transcripts.whisperReady");
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+          installingQuality = false;
+          await refreshQuality().catch(() => {});
+        }
+      }, { signal });
+      actions.append(control);
+    };
+    if (!state.vad) addDownload("base", t("transcripts.whisperInstallVad"));
+    if (!state.small) addDownload("small", t("transcripts.whisperInstallSmall"));
+    if (!state.turbo) addDownload("turbo", t("transcripts.whisperInstallTurbo"));
+  }
+
+  async function refine(name: string) {
+    if (!await confirmAction(t("transcripts.whisperReprocessConfirm"), { confirmLabel: t("transcripts.whisperReprocess") })) return;
+    const original = parseTranscript(await platform.readTranscript!(name));
+    if (!original || original.meta.recording) return;
+    const quality = deps.preferences().transcriptQuality;
+    const audio = await platform.refineTranscriptAudio!(name, original.meta.language, quality);
+    if (signal.aborted) return;
+    const lines = audio.flatMap(({ at, speaker, srt }) =>
+      parseSrt(srt).map((cue) => ({ at: at + cue.startMs, speaker, text: cue.text })));
+    if (!lines.length) throw new Error(t("transcripts.whisperNoAudio"));
+    const id = original.meta.id + "-refined";
+    const title = t("transcripts.whisperReprocessedTitle", { title: original.meta.title || original.meta.room });
+    const entries = [...original.entries.filter(isMarker), ...lines];
+    const meta = { ...original.meta, id, title, summaryBy: undefined, transcribedBy: whisperModels[quality], keep: false };
+    const file = await platform.writeTranscript!(id + ".md", renderTranscript({ meta, entries }), true);
+    deps.indexChanged?.(file);
+    await refresh();
+    el("transcript-list-status").textContent = t("transcripts.whisperReprocessed", { file });
+  }
 
   /** Inline title editor in place of the heading; Enter saves, Escape leaves it. */
   function rename(name: string, heading: HTMLElement) {
@@ -288,6 +373,7 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
   }
 
   async function refresh() {
+    void refreshQuality().catch(() => {});
     const run = ++generation;
     fillProfiles();
     if (!available) {
@@ -300,6 +386,37 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
     el("transcript-folder").textContent = state.folder;
     el("transcript-reset-folder").hidden = !state.custom;
     deps.folderChanged(state.folder);
+    const recovery = await platform.listTranscriptSpool?.().catch(() => []) ?? [];
+    if (run !== generation) return;
+    el("transcript-recovery").replaceChildren(...recovery.map((entry) => {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      let file: unknown;
+      try { file = JSON.parse(entry.meta ?? "")?.file; } catch { /* Missing metadata does not hide recoverable audio. */ }
+      const title = document.createElement("strong");
+      title.textContent = typeof file === "string" && file ? file : t("transcripts.recoveryUnknown");
+      const count = document.createElement("span");
+      count.className = "setting-hint";
+      count.textContent = t("transcripts.recoverySections", { count: entry.audio.length });
+      info.append(title, count);
+      const actions = document.createElement("div");
+      actions.className = "transcript-actions";
+      if (deps.discardRecoveryAudio) {
+        const discard = button(t("transcripts.discardRecovery"), async () => {
+          if (await confirmAction(t("transcripts.discardRecoveryConfirm"), { danger: true, confirmLabel: t("transcripts.discardRecovery") })) {
+            await deps.discardRecoveryAudio!(entry.session);
+            await deps.sweep();
+          }
+        }, { danger: true });
+        discard.disabled = Boolean(deps.isCapturing?.(entry.session));
+        actions.append(discard);
+      }
+      if (deps.retryFailed && !deps.isProcessingRecovery?.(entry.session) && file) {
+        actions.prepend(button(t("transcripts.retryFailed"), deps.retryFailed));
+      }
+      item.append(info, actions);
+      return item;
+    }));
     const listing = await platform.listTranscripts!();
     if (run !== generation) return;
     const now = Date.now();
@@ -335,7 +452,7 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       }
       if (typeof file.front.summary_by === "string") parts.push(t("transcripts.summarizedBy", { name: file.front.summary_by }));
       if (file.front.keep === true) parts.push(t("transcripts.keptLabel"));
-      const kept = (audio as Record<string, { sections: number }>)[file.name];
+      const kept = (audio as Record<string, { sections: number; refinable?: number }>)[file.name];
       if (kept?.sections) parts.push(t("transcripts.audioKept", { count: kept.sections }));
       else if (plan.expiringSoon.includes(file.name)) parts.push(t("transcripts.expiresToday"));
       meta.textContent = parts.join(" · ");
@@ -343,6 +460,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       const actions = document.createElement("div");
       actions.className = "transcript-actions";
       actions.append(button(t("transcripts.open"), () => platform.openTranscript!(file.name)));
+      if (file.front.status !== "recording" && kept?.refinable && kept.refinable === kept.sections && platform.refineTranscriptAudio) {
+        actions.append(button(t("transcripts.whisperReprocess"), () => refine(file.name), { reload: false }));
+      }
       if (deps.summarize && file.front.status !== "recording") {
         const busy = deps.summarizing(file.name);
         const summarize = button(t(busy ? "transcripts.summarizing" : file.front.summary_by ? "transcripts.resummarize" : "transcripts.summarize"),
@@ -438,9 +558,14 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
 
   el("transcript-refresh").addEventListener("click", () => void refresh().catch(() => {}), { signal });
   el("transcript-open-folder").addEventListener("click", () => void platform.openTranscript?.().catch(() => {}), { signal });
-  el("transcript-choose-folder").addEventListener("click", () =>
-    void platform.chooseTranscriptFolder?.().then(() => deps.sweep()).then(refresh).catch(() => {}), { signal });
-  el("transcript-reset-folder").addEventListener("click", () =>
-    void platform.chooseTranscriptFolder?.(true).then(refresh).catch(() => {}), { signal });
+  el("transcript-choose-folder").addEventListener("click", (event) => {
+    void action(event.currentTarget as HTMLButtonElement, async () => {
+      await platform.chooseTranscriptFolder?.();
+      await deps.sweep();
+    });
+  }, { signal });
+  el("transcript-reset-folder").addEventListener("click", (event) => {
+    void action(event.currentTarget as HTMLButtonElement, () => platform.chooseTranscriptFolder?.(true) ?? Promise.resolve());
+  }, { signal });
   return { refresh };
 }

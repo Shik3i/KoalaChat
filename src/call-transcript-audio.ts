@@ -76,6 +76,9 @@ export type SegmenterOptions = {
   minSpeechMs: number;
   /** RMS a frame needs at least to count as speech. */
   minLevel: number;
+  tailMs?: number;
+  conditionAudio?: boolean;
+  cutContextMs?: number;
 };
 
 export const transcriptSegmenterOptions: SegmenterOptions = {
@@ -84,14 +87,57 @@ export const transcriptSegmenterOptions: SegmenterOptions = {
   softPauseMs: 300,
   maxMs: 28_000,
   prerollMs: 240,
-  minSpeechMs: 600,
-  minLevel: 0.012,
+  minSpeechMs: 400,
+  minLevel: 0.0015,
 };
+
+export const liveTranscriptAudioOptions: Partial<SegmenterOptions> = {
+  prerollMs: 360, tailMs: 320, minSpeechMs: 160, conditionAudio: true, cutContextMs: 600,
+};
+
+/** A 75 Hz high-pass and bounded gain from the latest non-quiet frames, independently per microphone. */
+export class TranscriptAudioConditioner {
+  private readonly cutoff = Math.exp(-2 * Math.PI * 75 / speechRate);
+  private previous = 0;
+  private high = 0;
+  private gain = 1;
+  private target = 1;
+  private readonly recent: number[] = [];
+  private cursor = 0;
+  private frames = 0;
+
+  process(frame: Float32Array) {
+    let energy = 0;
+    let peak = 0;
+    for (let i = 0; i < frame.length; i++) {
+      const sample = frame[i];
+      this.high = this.cutoff * (this.high + sample - this.previous);
+      this.previous = sample;
+      frame[i] = this.high;
+      energy += this.high * this.high;
+      peak = Math.max(peak, Math.abs(this.high));
+    }
+    const level = Math.sqrt(energy / frame.length);
+    if (level >= 0.0008) {
+      this.recent[this.cursor] = level;
+      this.cursor = (this.cursor + 1) % 100;
+    }
+    if (this.recent.length && ++this.frames % 5 === 1) {
+      const sorted = [...this.recent].sort((a, b) => a - b);
+      this.target = Math.max(1, Math.min(4, 0.05 / sorted[Math.floor((sorted.length - 1) * 0.9)]));
+    }
+    const limit = peak > 0 ? 0.95 / peak : 4;
+    const start = Math.min(this.gain, limit);
+    this.gain = Math.min(limit, start + (this.target - start) * 0.2);
+    for (let i = 0; i < frame.length; i++) frame[i] *= start + (this.gain - start) * (i + 1) / frame.length;
+  }
+}
 
 export type SpeechSection = {
   /** Offset of the first sample since the segmenter started, in milliseconds. */
   startMs: number;
   samples: Float32Array;
+  overlapMs?: number;
 };
 
 /** Energy-based voice activity detection on 16 kHz audio, in 20 ms frames. */
@@ -101,10 +147,13 @@ export class SpeechSegmenter {
   private framesSeen = 0;
   private noise = 0;
   private readonly preroll: Float32Array[] = [];
-  private section?: { startFrame: number; frames: Float32Array[]; speechFrames: number; silentFrames: number };
+  private readonly conditioner?: TranscriptAudioConditioner;
+  private lastCutFrame = 0;
+  private section?: { startFrame: number; overlapMs: number; frames: Float32Array[]; speechFrames: number; silentFrames: number };
 
   constructor(private readonly emit: (section: SpeechSection) => void, options: Partial<SegmenterOptions> = {}) {
     this.options = { ...transcriptSegmenterOptions, ...options };
+    if (this.options.conditionAudio) this.conditioner = new TranscriptAudioConditioner();
   }
 
   push(samples: Float32Array) {
@@ -123,17 +172,19 @@ export class SpeechSegmenter {
     this.finish();
     this.pending = new Float32Array(0);
     this.preroll.length = 0;
+    this.lastCutFrame = 0;
   }
 
   private frame(frame: Float32Array) {
     const index = this.framesSeen++;
+    this.conditioner?.process(frame);
     let energy = 0;
     for (const value of frame) energy += value * value;
     const level = Math.sqrt(energy / frame.length);
     const threshold = Math.max(this.options.minLevel, this.noise * 3);
     const speech = level >= threshold;
     // The noise floor follows quiet frames only, so a long speaker does not raise their own threshold.
-    if (!speech) this.noise = this.noise ? this.noise * 0.95 + level * 0.05 : level;
+    if (!speech) this.noise = this.conditioner || this.noise ? this.noise * 0.95 + level * 0.05 : level;
     const ms = (frames: number) => frames * 20;
     if (!this.section) {
       if (!speech) {
@@ -141,7 +192,9 @@ export class SpeechSegmenter {
         if (ms(this.preroll.length) > this.options.prerollMs) this.preroll.shift();
         return;
       }
-      this.section = { startFrame: index - this.preroll.length, frames: this.preroll.splice(0), speechFrames: 0, silentFrames: 0 };
+      const startFrame = index - this.preroll.length;
+      this.section = { startFrame, overlapMs: ms(Math.max(0, this.lastCutFrame - startFrame)),
+        frames: this.preroll.splice(0), speechFrames: 0, silentFrames: 0 };
     }
     const section = this.section;
     section.frames.push(frame);
@@ -152,17 +205,24 @@ export class SpeechSegmenter {
     const length = ms(section.frames.length);
     const pause = ms(section.silentFrames);
     if (pause >= this.options.pauseMs || length >= this.options.maxMs ||
-        (length >= this.options.softMaxMs && pause >= this.options.softPauseMs)) this.finish();
+        (length >= this.options.softMaxMs && pause >= this.options.softPauseMs)) {
+      this.finish(length >= this.options.maxMs && pause < this.options.softPauseMs);
+    }
   }
 
-  private finish() {
+  private finish(hardCut = false) {
     const section = this.section;
     this.section = undefined;
     if (!section || section.speechFrames * 20 < this.options.minSpeechMs) return;
     // Trailing silence carries nothing; keep a short tail so the last word is not clipped.
-    const keep = section.frames.length - Math.max(0, section.silentFrames - 10);
+    const keep = section.frames.length - Math.max(0, section.silentFrames - (this.options.tailMs ?? 200) / 20);
     const samples = new Float32Array(keep * frameSamples);
     for (let i = 0; i < keep; i++) samples.set(section.frames[i], i * frameSamples);
-    this.emit({ startMs: section.startFrame * 20, samples });
+    const context = (this.options.cutContextMs ?? 0) / 20;
+    if (hardCut && context) {
+      this.preroll.push(...section.frames.slice(Math.max(0, keep - context), keep));
+      this.lastCutFrame = section.startFrame + keep;
+    }
+    this.emit({ startMs: section.startFrame * 20, samples, ...(section.overlapMs ? { overlapMs: section.overlapMs } : {}) });
   }
 }

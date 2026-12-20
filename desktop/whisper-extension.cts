@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { mt } from "./i18n.cjs";
 import { downloadAsset } from "./extension-download.cjs";
 
-import { bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest } from "./extension-catalog.cjs";
+import { bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest, type WhisperQuality } from "./extension-catalog.cjs";
 
 const modelName = "ggml-base-q5_1.bin";
 const extractArchive = promisify(execFile);
@@ -67,6 +67,33 @@ export class WhisperExtension {
     };
   }
 
+  async installQuality(quality: WhisperQuality, signal: AbortSignal) {
+    const models = this.manifest.models;
+    if (!models || this.installing || this.running || !this.status().installed) throw new Error(mt("extensions.busy"));
+    this.installing = true;
+    let staging: string | undefined;
+    try {
+      if (!await this.verified(true)) throw new Error(mt("extensions.integrityFailed"));
+      staging = await mkdtemp(join(this.parent, ".whisper-model-"));
+      for (const asset of quality === "base" ? [models.vad] : [models.vad, models[quality]]) {
+        if (await verifyFile(this.path, asset)) continue;
+        await downloadAsset(asset, asset.url, "https://us.aws.cdn.hf.co", staging, signal);
+        signal.throwIfAborted();
+        await rename(join(staging, asset.name), join(this.path, asset.name));
+        this.verifiedStamps.delete(join(this.path, asset.name));
+      }
+    } finally {
+      this.installing = false;
+      if (staging) await this.removePackage(staging).catch(() => {});
+    }
+  }
+
+  async qualityStatus() {
+    const models = this.manifest.models;
+    const ready = async (asset?: Asset) => !!asset && await verifyFile(this.path, asset, this.verifiedStamps);
+    return { vad: await ready(models?.vad), small: await ready(models?.small), turbo: await ready(models?.turbo) };
+  }
+
   async install(signal: AbortSignal, previousVersion?: string, progress?: (received: number) => void) {
     if (!this.status().supported || this.installing || this.running) throw new Error(mt("extensions.downloadFailed"));
     this.installing = true;
@@ -112,7 +139,7 @@ export class WhisperExtension {
 
   private async removePackage(path: string) {
     if ((await lstat(path)).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
-    for (const file of [...this.manifest.files, this.manifest.runtime]) {
+    for (const file of [...this.manifest.files, this.manifest.runtime, ...Object.values(this.manifest.models ?? {})]) {
       await unlink(join(path, file.name)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
       });
@@ -137,7 +164,8 @@ export class WhisperExtension {
       const root = await lstat(this.path);
       if (!root.isDirectory() || root.isSymbolicLink()) return false;
       const entries = await readdir(this.path);
-      if (entries.length !== this.manifest.files.length) return false;
+      const allowed = new Set([...this.manifest.files, ...Object.values(this.manifest.models ?? {})].map(({ name }) => name));
+      if (entries.some((name) => !allowed.has(name))) return false;
       const runtimeChecks = this.runtimeFiles.map((file) =>
         verifyFile(this.path, file, forceRuntimeHash ? undefined : this.verifiedStamps));
       return (await Promise.all([...runtimeChecks, verifyFile(this.path, this.model, this.verifiedStamps)])).every(Boolean);
@@ -146,7 +174,8 @@ export class WhisperExtension {
     }
   }
 
-  async transcribe(wav: Uint8Array, language: string, signal: AbortSignal, format: "text" | "srt" = "text") {
+  async transcribe(wav: Uint8Array, language: string, signal: AbortSignal, format: "text" | "srt" = "text",
+    options?: { quality: WhisperQuality; vad: boolean }) {
     if (this.running || this.installing) throw new Error(mt("extensions.busy"));
     if (wav.byteLength <= 44 || wav.byteLength > 19_200_044 ||
         !Buffer.from(wav.subarray(0, 4)).equals(Buffer.from("RIFF")) ||
@@ -156,15 +185,24 @@ export class WhisperExtension {
     this.running = true;
     try {
       if (!await this.verified(true)) throw new Error(mt("extensions.integrityFailed"));
+      const models = this.manifest.models;
+      const selected = options && options.quality !== "base" ? models?.[options.quality] : undefined;
+      if (options && options.quality !== "base" && (!selected || !await verifyFile(this.path, selected, this.verifiedStamps))) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+      const vad = options?.vad && models?.vad && await verifyFile(this.path, models.vad, this.verifiedStamps) ? models.vad : undefined;
+      const model = selected?.name ?? modelName;
       signal.throwIfAborted();
       const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
       const threads = String(Math.max(1, Math.floor(cpus().length / 2)));
       return await new Promise<string>((resolve, reject) => {
         const child = this.manifest.platform === "darwin-arm64"
-          ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, modelName),
-            "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"])],
+          ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, model),
+            "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"]),
+            ...(vad ? ["--vad", "-vm", join(this.path, vad.name), "-vspd", "120", "-vsd", "400", "-vp", "320"] : [])],
           { cwd: this.path, stdio: ["pipe", "pipe", "ignore"], signal, env: { PATH: "/usr/bin:/bin" } })
-          : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, ...(format === "srt" ? ["timestamps"] : [])], {
+          : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, format === "srt" ? "timestamps" : "text",
+            options?.quality ?? "base", vad ? "vad" : "no-vad"], {
             cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], signal,
             env: windowsEnvironment,
           });

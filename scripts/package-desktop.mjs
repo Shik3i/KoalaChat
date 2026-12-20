@@ -10,6 +10,7 @@ import { buildSetup } from "./windows-setup.mjs";
 const root = process.cwd();
 const skipBuild = process.argv.includes("--skip-build");
 const production = process.argv.includes("--production");
+const externalSigning = process.argv.includes("--external-update-signing");
 const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
 const extensionPublicKeyFile = process.env.KOALA_EXTENSION_PUBLIC_KEY_FILE;
 const updatePrivateKey = process.env.KOALA_UPDATE_PRIVATE_KEY_PEM
@@ -20,8 +21,11 @@ if (Boolean(updatePrivateKey) !== Boolean(updateUrl) ||
     (updateUrl && (updateUrl.protocol !== "https:" || updateUrl.username || updateUrl.password))) {
   throw new Error("Desktop updates require an Ed25519 key and a credential-free HTTPS archive URL");
 }
-if (production && (!updatePrivateKey || !extensionPublicKeyFile || skipBuild)) {
-  throw new Error("Production packaging requires a fresh build, an Ed25519 update key and an extension catalog public key");
+if (externalSigning && (!production || process.platform !== "darwin" || updatePrivateKey)) {
+  throw new Error("External update signing is available only for macOS production archives built without a local update key");
+}
+if (production && ((!updatePrivateKey && !externalSigning) || !extensionPublicKeyFile || skipBuild)) {
+  throw new Error("Production packaging requires a fresh build, update signing and an extension catalog public key");
 }
 const extensionPublicKey = extensionPublicKeyFile ? createPublicKey(readFileSync(extensionPublicKeyFile)) : undefined;
 if (extensionPublicKey && extensionPublicKey.asymmetricKeyType !== "ed25519") {

@@ -52,6 +52,10 @@ export const defaultSounds: SoundSettings = {
   error: { sound: "none", volume: 100 },
 };
 
+export function callToneVolume(outputPercent: number, tonePercent: number) {
+  return Math.min(100, outputPercent) / 100 * tonePercent / 100;
+}
+
 export function parseSounds(value: unknown): SoundSettings {
   const input = value && typeof value === "object" ? value as Record<string, Partial<SoundChoice> | undefined> : {};
   return Object.fromEntries(soundEvents.map((event) => {
@@ -77,22 +81,33 @@ export function unlockAudio() {
   if (sharedContext.state === "suspended") void sharedContext.resume().catch(() => {});
 }
 
-export async function playSound(id: SoundId, volume = 1, deviceId = "") {
-  if (id === "none" || volume <= 0 || !globalThis.AudioContext) return;
+export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?: AbortSignal, output?: AudioNode) {
+  if (id === "none" || volume <= 0 || signal?.aborted || !globalThis.AudioContext) return;
   const { wave, notes } = library[id];
-  if (!sharedContext || sharedContext.state === "closed") {
+  if (!output && (!sharedContext || sharedContext.state === "closed")) {
     sharedContext = new AudioContext() as SharedAudio;
     sharedDeviceId = "";
   }
-  const context = sharedContext;
-  if (deviceId !== sharedDeviceId) {
+  const context = (output?.context as SharedAudio | undefined) ?? sharedContext!;
+  if (!output && deviceId !== sharedDeviceId) {
     if (deviceId && !context.setSinkId) throw new Error("setSinkId unavailable");
     if (context.setSinkId) await context.setSinkId(deviceId);
     sharedDeviceId = deviceId;
   }
   await context.resume();
+  if (signal?.aborted) return;
   const now = context.currentTime;
   const peak = (wave === "square" ? 0.09 : 0.22) * volume;
+  const bus = context.createGain();
+  bus.connect(output ?? context.destination);
+  const playing = new Set<OscillatorNode>();
+  const cancel = () => {
+    const at = context.currentTime;
+    bus.gain.cancelAndHoldAtTime(at);
+    bus.gain.linearRampToValueAtTime(0, at + 0.02);
+    for (const note of playing) note.stop(at + 0.02);
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   for (const [frequency, start, duration] of notes) {
     const note = context.createOscillator();
     const level = context.createGain();
@@ -101,7 +116,17 @@ export async function playSound(id: SoundId, volume = 1, deviceId = "") {
     level.gain.setValueAtTime(0.0001, now + start);
     level.gain.linearRampToValueAtTime(peak, now + start + 0.015);
     level.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
-    note.connect(level).connect(context.destination);
+    note.connect(level).connect(bus);
+    playing.add(note);
+    note.onended = () => {
+      note.disconnect();
+      level.disconnect();
+      playing.delete(note);
+      if (!playing.size) {
+        bus.disconnect();
+        signal?.removeEventListener("abort", cancel);
+      }
+    };
     note.start(now + start);
     note.stop(now + start + duration + 0.02);
   }

@@ -78,6 +78,8 @@ export type TranscriptSpoolEntry = { session: string; meta: string | null; chunk
 export interface Platform {
   whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
   installWhisper?(): Promise<void>;
+  whisperQualityStatus?(): Promise<{ vad: boolean; small: boolean; turbo: boolean }>;
+  installWhisperQuality?(quality: "base" | "small" | "turbo"): Promise<void>;
   enableWhisper?(enabled: boolean): Promise<void>;
   transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt"): Promise<string>;
   cancelWhisper?(): Promise<void>;
@@ -99,15 +101,17 @@ export interface Platform {
   openTranscript?(name?: string): Promise<void>;
   /** Speech sections wait encrypted in the profile until Whisper has turned them into text. */
   spoolTranscriptAudio?(session: string, seq: number, wav: Uint8Array, info: string): Promise<void>;
-  spoolTranscriptMeta?(session: string, meta: string): Promise<void>;
+  spoolTranscriptMeta?(session: string, meta: string, expectedFolder?: string): Promise<void>;
   listTranscriptSpool?(): Promise<TranscriptSpoolEntry[]>;
-  transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en"): Promise<string>;
+  transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en", quality?: "base" | "small" | "turbo", vad?: boolean): Promise<string>;
   cancelSpooledTranscription?(): Promise<void>;
   /** Without `seq` the whole session leaves the spool. */
   dropTranscriptSpool?(session: string, seq?: number): Promise<void>;
   /** F-46 M3: keeps the audio of a transcribed section (only when the owner switched audio retention on). */
   keepTranscriptAudio?(session: string, seq: number, file: string): Promise<void>;
-  listTranscriptAudio?(files: string[]): Promise<Record<string, { sections: number; bytes: number; oldest: number }>>;
+  listTranscriptAudio?(files: string[]): Promise<Record<string, { sections: number; bytes: number; oldest: number; refinable?: number }>>;
+  refineTranscriptAudio?(file: string, language: "de" | "en" | "auto", quality: "base" | "small" | "turbo"):
+    Promise<{ at: number; speaker: string; srt: string }[]>;
   dropTranscriptAudio?(file: string): Promise<void>;
   /** Deletes kept audio older than `days`; 0 deletes all of it. Resolves how many sections went. */
   sweepTranscriptAudio?(days: number): Promise<number>;
@@ -208,6 +212,7 @@ export interface Platform {
   llmStream?(opts: {
     requestId: string;
     profileId: string;
+    expectedTarget?: { baseUrl: string; model: string };
     messages: LlmChatMessage[];
     temperature?: number;
     maxTokens?: number;

@@ -77,7 +77,12 @@ test("reset invalidates in-flight LLM profile loads", async () => {
 test("failed display-track attachment stops capture and leaves sharing off", async () => {
   const localStop = { count: 0 };
   const displayStop = { count: 0 };
-  const track = { readyState: "live", stop: () => { displayStop.count++; } };
+  const track = {
+    readyState: "live",
+    applyConstraints: async () => {},
+    addEventListener() {},
+    stop: () => { displayStop.count++; },
+  };
   const sender = { replaceTrack: async () => { throw new Error("replacement failed"); } };
   const peer = {
     addTrack() {},

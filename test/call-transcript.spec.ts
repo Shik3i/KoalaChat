@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { Downsampler, encodeWav, SpeechSegmenter, speechRate, type SpeechSection } from "../src/call-transcript-audio";
-import { isWhisperNoise, parseSrt } from "../src/call-transcript-text";
+import { Downsampler, encodeWav, liveTranscriptAudioOptions, SpeechSegmenter, speechRate, type SpeechSection } from "../src/call-transcript-audio";
+import { isWhisperNoise, parseSrt, trimRepeatedContext } from "../src/call-transcript-text";
 import {
   defaultHeadSections, headMarker, isOwnTranscript, parseFrontMatter, parseTranscript, renderTranscript, retentionPlan,
   transcriptId, transcriptMarker, updateFrontMatter, type TranscriptMeta,
@@ -9,6 +9,7 @@ import {
   CallTranscriptStore, headProfile, ownTranscriptHead, spoolEntries, transcriptProfileTag, validTranscriptName,
 } from "../desktop/call-transcripts.cts";
 import { transcribersOf, noteTranscriptionNotice, type TranscriptionNotice } from "../src/call-transcription-notice";
+import { transcriptAudioWindows } from "../desktop/transcript-audio-pass.cts";
 import { mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +81,18 @@ test("Segmenter prefers a short pause once a section is long", () => {
   segmenter.push(quiet(400));
   expect(sections).toHaveLength(1);
   expect(sections[0].samples.length / 16).toBeLessThan(22_000);
+});
+
+test("Quiet speech passes the floor while low background audio and a short click stay out", () => {
+  const sections: SpeechSection[] = [];
+  const segmenter = new SpeechSegmenter((section) => sections.push(section));
+  segmenter.push(tone(1500, 0.0003));
+  segmenter.push(tone(80));
+  segmenter.push(quiet(1000));
+  expect(sections).toHaveLength(0);
+  segmenter.push(tone(800, 0.003));
+  segmenter.push(quiet(1000));
+  expect(sections).toHaveLength(1);
 });
 
 test("SRT cues and Whisper noise filter", () => {
@@ -386,4 +399,40 @@ test("A transcription notice lights the badge only in the call it names", () => 
   expect(transcribersOf({ ...rtc, joinedAt: { "@j:x": now - 600_000 } }, rtcRoom)).toEqual(["@j:x"]);
   // Not in the call (left): no badge.
   expect(transcribersOf({ ...rtc, participants: ["@me:x"] }, rtcRoom)).toEqual([]);
+});
+test("the live segmenter retains a short answer and bounded context after a forced cut", () => {
+  const sections: SpeechSection[] = [];
+  const tone = (ms: number) => Float32Array.from({ length: 16 * ms }, (_, i) =>
+    0.0014 * Math.sin(2 * Math.PI * 325 * i / speechRate));
+  const short = new SpeechSegmenter((section) => sections.push(section), liveTranscriptAudioOptions);
+  short.push(new Float32Array(16 * 400));
+  short.push(tone(220));
+  short.push(new Float32Array(16 * 950));
+  expect(sections).toHaveLength(1);
+  expect(sections[0].startMs).toBeGreaterThanOrEqual(40);
+  expect(sections[0].startMs).toBeLessThanOrEqual(100);
+  expect(sections[0].samples.length / 16).toBeLessThan(940);
+
+  sections.length = 0;
+  const long = new SpeechSegmenter((section) => sections.push(section), { ...liveTranscriptAudioOptions, maxMs: 1000 });
+  long.push(tone(1590));
+  long.flush();
+  expect(sections[1].overlapMs).toBe(600);
+  expect(sections[1].startMs).toBe(sections[0].startMs + 400);
+  expect(trimRepeatedContext("im Anruf, ist klar", "Sprache im Anruf")).toBe("ist klar");
+  expect(trimRepeatedContext("ja, was?", "noch mal ja")).toBe("ja, was?");
+});
+
+test("refinement joins overlapping audio only from the same microphone", async () => {
+  const sections = [
+    { path: "a1", at: 1000, speaker: "Alex", source: "microphone-a" },
+    { path: "b1", at: 1500, speaker: "Alex", source: "microphone-b" },
+    { path: "a2", at: 1750, speaker: "Alex", source: "microphone-a" },
+    { path: "a3", at: 4500, speaker: "Alex", source: "microphone-a" },
+  ];
+  const result = [];
+  for await (const window of transcriptAudioWindows(sections, async () => encodeWav(tone(1000)))) {
+    result.push([window.at, window.wav.readUInt32LE(40), window.wav.length - 44]);
+  }
+  expect(result).toEqual([[1000, 56000, 56000], [4500, 32000, 32000], [1500, 32000, 32000]]);
 });

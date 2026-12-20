@@ -32,6 +32,9 @@ export type Preferences = {
   callAudioOutput: string;
   callCamera: string;
   callOutputVolume: number;
+  callSpeechCompression: boolean;
+  callSpeechClarity: boolean;
+  callVoiceKoalaUsers: string[];
   callRing: boolean;
   screenShareMode: ScreenShareMode;
   screenShareAudio: boolean;
@@ -147,6 +150,8 @@ export type Preferences = {
   transcriptAuto: boolean;
   /** Language Whisper is told for the whole call; `auto` jumps between languages on short sections. */
   transcriptLanguage: "de" | "en" | "auto";
+  transcriptQuality: "base" | "small" | "turbo";
+  transcriptVad: boolean;
   /** Days before a transcript goes to the trash; 0 keeps them. */
   transcriptRetentionDays: number;
   /** F-46 M3: days to keep the audio of transcribed sections; 0 (default) keeps none. Over 7 only by explicit choice. */
@@ -165,6 +170,9 @@ export const defaultPreferences: Preferences = {
   callAudioOutput: "",
   callCamera: "",
   callOutputVolume: 100,
+  callSpeechCompression: false,
+  callSpeechClarity: false,
+  callVoiceKoalaUsers: [],
   callRing: true,
   screenShareMode: "detail",
   screenShareAudio: false,
@@ -258,6 +266,8 @@ export const defaultPreferences: Preferences = {
   accountNotifications: {},
   transcriptAuto: false,
   transcriptLanguage: "de",
+  transcriptQuality: "base",
+  transcriptVad: false,
   transcriptRetentionDays: 30,
   transcriptAudioDays: 0,
   transcriptChips: true,
@@ -322,6 +332,11 @@ export function parsePreferences(value: unknown): Preferences {
     callCamera: typeof input.callCamera === "string" ? input.callCamera.slice(0, 256) : "",
     callOutputVolume: typeof input.callOutputVolume === "number" && Number.isFinite(input.callOutputVolume)
       ? Math.min(300, Math.max(1, Math.round(input.callOutputVolume))) : defaultPreferences.callOutputVolume,
+    callSpeechCompression: input.callSpeechCompression === true,
+    callSpeechClarity: input.callSpeechClarity === true,
+    callVoiceKoalaUsers: Array.isArray(input.callVoiceKoalaUsers)
+      ? [...new Set(input.callVoiceKoalaUsers.filter((id): id is string => typeof id === "string" && /^@[^\s:]+:[^\s]+$/u.test(id) && id.length <= 255))].slice(0, 256)
+      : [],
     callRing: input.callRing !== false,
     screenShareMode: parseScreenShareMode(input.screenShareMode),
     screenShareAudio: input.screenShareAudio === true,
@@ -452,6 +467,8 @@ export function parsePreferences(value: unknown): Preferences {
     accountNotifications: parseAccountNotifications(input.accountNotifications),
     transcriptAuto: input.transcriptAuto === true,
     transcriptLanguage: oneOf(input.transcriptLanguage, ["de", "en", "auto"], "de"),
+    transcriptQuality: oneOf(input.transcriptQuality, ["base", "small", "turbo"], "base"),
+    transcriptVad: input.transcriptVad === true,
     transcriptRetentionDays: typeof input.transcriptRetentionDays === "number" &&
       (retentionChoices as readonly number[]).includes(input.transcriptRetentionDays) ? input.transcriptRetentionDays : 30,
     transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&

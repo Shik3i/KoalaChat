@@ -1,9 +1,9 @@
 import { t } from "./i18n";
 import { playSound, type SoundId } from "./sounds";
 
-export async function playCallTone(deviceId: string, volume: number, sound: SoundId = "chime") {
+export async function playCallTone(deviceId: string, volume: number, sound: SoundId = "chime", signal?: AbortSignal, output?: AudioNode) {
   try {
-    await playSound(sound, volume, deviceId);
+    await playSound(sound, Math.min(1, volume), deviceId, signal, output);
   } catch {
     throw new Error(t("settings.callDeviceTestFailed"));
   }

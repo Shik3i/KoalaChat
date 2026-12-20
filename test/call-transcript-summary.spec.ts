@@ -82,6 +82,8 @@ test("Summarizer rewrites only the head of the file, keeps a given title and nam
   const raw = (text: string) => text.slice(text.indexOf("<!-- koalachat:transcript -->"));
   const before = raw(files.get("f.md")!);
   const messages: string[] = [];
+  let allowed = false;
+  let calls = 0;
   const summarizer = createTranscriptSummarizer({
     platform: {
       readTranscript: async (name: string) => files.get(name)!,
@@ -89,11 +91,19 @@ test("Summarizer rewrites only the head of the file, keeps a given title and nam
     } as never,
     preferences: () => ({ ...defaultPreferences, transcriptSummaryProfile: "p1" }),
     profiles: () => [{ id: "p1", name: "Hermes", baseUrl: "https://hermes.example/v1", model: "hermes-4" } as never],
-    complete: async (_profile, prompt) => prompt[0].content.includes("head of call minutes")
-      ? JSON.stringify({ title: "Poe", summary: "Kurz." }) : "{}",
+    confirmOnline: async () => allowed,
+    complete: async (_profile, prompt) => {
+      calls++;
+      return prompt[0].content.includes("head of call minutes") ? JSON.stringify({ title: "Poe", summary: "Kurz." }) : "{}";
+    },
     status: (message) => messages.push(message),
     changed: () => {},
   });
+  await summarizer.summarize("f.md");
+  expect(calls).toBe(0);
+  allowed = true;
+  await summarizer.summarize("f.md", true);
+  expect(calls).toBe(0);
   await summarizer.summarize("f.md");
   const parsed = parseTranscript(files.get("f.md")!)!;
   expect(parsed.meta).toMatchObject({ title: "Poe", keep: true, summaryBy: "hermes-4 (online)" });

@@ -14,6 +14,7 @@ import { summarizeTranscript, type ChatMessage } from "./call-transcript-summary
 import { isLocalEndpoint } from "./llm";
 import { CallTranscriber, TranscriptSession, transcriptionSupported, withTranscriptFile, type CallAudioSources } from "./call-transcription";
 import { t } from "./i18n";
+import { bindLiveTranscript } from "./call-transcript-live";
 import { LiveChipEngine, type LiveChip, type LiveChipOptions, type LiveLine } from "./call-live-chips";
 
 type Running = {
@@ -22,6 +23,9 @@ type Running = {
   session: TranscriptSession;
   transcriber: CallTranscriber;
   owner: MatrixConnector;
+  admitted: Set<string>;
+  notice?: Promise<void>;
+  reconnecting?: boolean;
 };
 
 /** A start in progress: the notice is on its way, nothing is heard yet. */
@@ -31,6 +35,8 @@ export type CallTranscriptUiDeps = {
   platform: Platform;
   preferences(): Preferences;
   whisperReady(): boolean;
+  confirmStorage?(folder: string): Promise<boolean>;
+  canShowDocument?(owner: MatrixConnector): boolean;
   roomName(roomId: string): string;
   memberName(roomId: string, userId: string): string;
   status(message: string, kind?: "error"): void;
@@ -51,6 +57,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   let running: Running | undefined;
   let starting: Starting | undefined;
+  let draining: Promise<void> | undefined;
   /** Bumped by every stop, lock and logout; a start that comes back to another generation stops itself. */
   let generation = 0;
   /** Why the last start or the running transcript stopped, per call; the switch offers to try again. */
@@ -59,12 +66,19 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   const declined = new Set<string>();
   /** The file of each call of this window: switching on again continues it, a new call gets its own. */
   const callFiles = new Map<string, string>();
+  const callFolders = new Map<string, string>();
   const finishing = new Map<string, TranscriptSession>();
+  let readingSpool = false;
+  let scopeGeneration = 0;
   let lastCall: ActiveCallState | undefined;
   let lastOwner: MatrixConnector | undefined;
   let folder = "";
   let profile = "";
   let whisperSupported = true;
+  let liveView: ReturnType<typeof bindLiveTranscript>;
+  let liveSession: TranscriptSession | undefined;
+  let visibleSession: TranscriptSession | undefined;
+  let recent: { callId: string; owner: MatrixConnector; session: TranscriptSession; done: boolean } | undefined;
   const sections = (): HeadSections => deps.preferences().transcriptSections;
   /** M4: suggestions of the running call, newest first; they live only in this window. */
   let chips: LiveChip[] = [];
@@ -81,33 +95,37 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     : !whisperSupported ? t("transcripts.unsupported")
     : !deps.whisperReady() ? t("transcripts.needsWhisper") : "";
 
-  function sources(call: ActiveCallState, owner: MatrixConnector): CallAudioSources {
+  function sources(call: ActiveCallState, owner: MatrixConnector) {
     const streams = owner.callStreams();
     // Only the microphone counts as "me", never the sound of a shared screen.
     const own = streams.local?.getAudioTracks()[0];
-    const remote: CallAudioSources["remote"] = [];
-    if (call.group) {
-      for (const { userId, stream } of streams.group ?? []) {
+    const remote: (CallAudioSources["remote"][number] & { participantId: string })[] = [];
+    if (call.rtc) {
+      for (const { track, userId, participantId } of owner.transcriptionMicrophones()) {
+        remote.push({ track, speaker: deps.memberName(call.roomId, userId), participantId });
+      }
+    } else if (call.group) {
+      for (const { id, userId, stream } of streams.group ?? []) {
         const name = deps.memberName(call.roomId, userId);
-        for (const track of stream.getAudioTracks()) remote.push({ track, speaker: name });
+        for (const track of stream.getAudioTracks()) remote.push({ track, speaker: name, participantId: id ?? userId });
       }
     } else {
       const name = call.peerName || deps.roomName(call.roomId);
-      for (const track of streams.remote?.getAudioTracks() ?? []) remote.push({ track, speaker: name });
+      for (const track of streams.remote?.getAudioTracks() ?? []) remote.push({ track, speaker: name, participantId: "peer" });
     }
     return { own, remote };
   }
 
   const stillIn = (callId: string, owner: MatrixConnector) => {
     const current = owner.activeCall();
-    return current && current.callId === callId && current.phase !== "ended" && lastOwner === owner ? current : undefined;
+    return current && current.callId === callId && current.phase === "connected" && lastOwner === owner ? current : undefined;
   };
 
   const announce = (owner: MatrixConnector, roomId: string, callId: string, active: boolean) =>
     owner.announceCallTranscription(roomId, callId, active, t(active ? "transcripts.noticeStart" : "transcripts.noticeStop"));
 
   /** The session for this call: the one still finishing, the call's file continued, or a new file. */
-  async function sessionFor(call: ActiveCallState, language: TranscriptLanguage) {
+  async function sessionFor(call: ActiveCallState, language: TranscriptLanguage, destination: string) {
     const platform = deps.platform as Parameters<typeof TranscriptSession.start>[0];
     const file = callFiles.get(call.callId);
     const queued = file ? [...finishing.values()].find((session) => session.file === file) : undefined;
@@ -116,7 +134,9 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       return queued;
     }
     const input = {
-      room: deps.roomName(call.roomId), roomId: call.roomId, language, participants: [t("transcripts.me")], profile,
+      room: deps.roomName(call.roomId), roomId: call.roomId, language, participants: [t("transcripts.me")], profile, folder: destination || undefined,
+      quality: deps.preferences().transcriptQuality,
+      vad: deps.preferences().transcriptVad,
     };
     return file
       ? TranscriptSession.continueFile(platform, file, input, sections, changed)
@@ -131,7 +151,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   async function start(call: ActiveCallState, owner: MatrixConnector) {
     const reason = unavailableReason();
     if (reason) { deps.status(reason, "error"); return; }
-    if (running || starting) return;
+    if (running || starting || call.phase !== "connected") return;
     const mine: Starting = { callId: call.callId, roomId: call.roomId, owner, generation: ++generation };
     starting = mine;
     failures.delete(call.callId);
@@ -142,38 +162,97 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     const chosen = el<HTMLSelectElement>("call-transcript-language").value;
     const language: TranscriptLanguage = queued?.language ?? (chosen === "en" || chosen === "auto" ? chosen : "de");
     const current = () => mine.generation === generation && starting === mine && stillIn(mine.callId, owner);
+    const scope = scopeGeneration;
     let announced = false;
+    let sendingNotice = false;
     try {
-      await announce(owner, call.roomId, call.callId, true);
-      announced = true;
+      if (draining) await draining;
       if (!current()) throw new Error("cancelled");
-      const session = await sessionFor(call, language);
-      callFiles.set(call.callId, session.file);
-      if (!current()) {
-        session.finish();
-        track(session);
+      const state = await deps.platform.transcriptsStatus?.();
+      const destination = state?.folder ?? folder;
+      if (!current()) throw new Error("cancelled");
+      if (state) profile = state.profile;
+      const previousFolder = callFolders.get(call.callId);
+      if (previousFolder !== undefined && previousFolder !== destination) throw new Error(t("transcripts.folderBusy"));
+      if (previousFolder === undefined && deps.confirmStorage && !await deps.confirmStorage(destination)) {
+        declined.add(call.callId);
         throw new Error("cancelled");
       }
+      const active = current();
+      if (!active) throw new Error("cancelled");
+      const admitted = new Set(sources(active, owner).remote.map(({ participantId }) => participantId));
+      sendingNotice = true;
+      await announce(owner, call.roomId, call.callId, true);
+      announced = true;
+      sendingNotice = false;
+      if (!current()) throw new Error("cancelled");
+      const session = await sessionFor(call, language, destination);
+      if (!current()) {
+        if (scope === scopeGeneration) {
+          session.finish();
+          track(session);
+        } else session.close();
+        throw new Error("cancelled");
+      }
+      callFiles.set(call.callId, session.file);
+      callFolders.set(call.callId, destination);
       session.keepAudio = keepAudio;
-      const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error));
-      running = { callId: call.callId, roomId: call.roomId, session, transcriber, owner };
+      const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error), render);
+      running = { callId: call.callId, roomId: call.roomId, session, transcriber, owner, admitted };
       starting = undefined;
+      if (liveView) {
+        liveSession = session;
+        session.onEntries = (entries) => {
+          if (visibleSession === session) liveView?.append(entries, session.meta.start);
+        };
+      }
+      recent = { callId: call.callId, owner, session, done: false };
       listen(session, call);
-      await transcriber.sync(sources(stillIn(call.callId, owner)!, owner));
+      await syncSources(running, stillIn(call.callId, owner)!);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       if (text !== "cancelled") {
-        failures.set(call.callId, t(announced ? "transcripts.startFailed" : "transcripts.noticeFailed", { error: text }));
+        failures.set(call.callId, t(sendingNotice ? "transcripts.noticeFailed" : "transcripts.startFailed", { error: text }));
         deps.status(failures.get(call.callId)!, "error");
       }
       // The room was told; it hears that nothing came of it, unless the app is locking (then nothing can be sent).
-      if (announced && running?.callId !== call.callId && lastOwner === owner) {
+      if (announced && running?.callId !== call.callId) {
         void announce(owner, call.roomId, call.callId, false).catch(() => {});
       }
     } finally {
       if (starting === mine) starting = undefined;
       render();
     }
+  }
+
+  async function syncSources(current: Running, call: ActiveCallState) {
+    if (call.phase !== "connected") {
+      current.reconnecting = true;
+      current.admitted.clear();
+      await current.transcriber.sync({ remote: [] });
+      return;
+    }
+    const { own, remote } = sources(call, current.owner);
+    // Drop departed participants from the admitted set, so a reconnect must get a fresh notice.
+    const present = new Set(remote.map(({ participantId }) => participantId));
+    for (const id of current.admitted) if (!present.has(id)) current.admitted.delete(id);
+    await current.transcriber.sync({ own: current.reconnecting ? undefined : own,
+      remote: current.reconnecting ? [] : remote.filter(({ participantId }) => current.admitted.has(participantId)) });
+    const additions = remote.filter(({ participantId }) => !current.admitted.has(participantId));
+    if ((!additions.length && !current.reconnecting) || current.notice || running !== current) return;
+    const notice = announce(current.owner, call.roomId, call.callId, true);
+    current.notice = notice;
+    try {
+      await notice;
+      if (running !== current || !stillIn(current.callId, current.owner)) return;
+      current.reconnecting = false;
+      for (const { participantId } of additions) current.admitted.add(participantId);
+    } catch (error) {
+      fail(current.session, error instanceof Error ? error.message : String(error), "transcripts.noticeFailed");
+      return;
+    } finally { current.notice = undefined; }
+    const active = stillIn(current.callId, current.owner);
+    if (active && running === current) await syncSources(current, active);
   }
 
   /** M4: feeds new lines of the running call into the cascade; chips appear, nothing else happens. */
@@ -251,9 +330,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   }
 
   /** The spool could not keep a section: stop listening at once, say so, and offer to try again. */
-  function fail(session: TranscriptSession, error: string) {
+  function fail(session: TranscriptSession, error: string, key: "transcripts.spoolFailed" | "transcripts.noticeFailed" = "transcripts.spoolFailed") {
     if (running?.session !== session) return;
-    failures.set(running.callId, t("transcripts.spoolFailed", { error }));
+    session.markCaptureInterrupted();
+    failures.set(running.callId, t(key, { error }));
     deps.status(failures.get(running.callId)!, "error");
     void stop({ announce: true });
   }
@@ -267,12 +347,18 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     current.session.onLines = undefined;
     chips = [];
     render();
-    try {
-      if (options.now) current.transcriber.stopNow();
-      else await current.transcriber.stop();
-    } catch { /* hang-up must not fail on a closed track */ }
+    if (options.now) current.transcriber.stopNow();
+    else draining = current.transcriber.stop().catch(() => {});
+    if (options.announce) {
+      const send = () => announce(current.owner, current.roomId, current.callId, false).catch(() => {});
+      if (current.notice) void current.notice.then(send, send);
+      else void send();
+    }
+    if (!options.now) {
+      await draining;
+      draining = undefined;
+    }
     current.session.finish();
-    if (options.announce) void announce(current.owner, current.roomId, current.callId, false).catch(() => {});
     track(current.session);
   }
 
@@ -282,8 +368,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     finishing.set(session.session, session);
     // Fires on every settle, also when a failed section comes home later through "try again".
     session.onSettled = (file) => {
-      deps.status(t(session.failures ? "transcripts.savedIncomplete" : "transcripts.saved", { file, count: session.failures }),
-        session.failures ? "error" : undefined);
+      if (recent?.session === session) recent.done = true;
+      deps.status(session.failures ? t("transcripts.savedIncomplete", { file, count: session.failures })
+        : session.incomplete ? t("transcripts.documentIncomplete") : t("transcripts.saved", { file }),
+        session.incomplete ? "error" : undefined);
       deps.saved(file);
     };
     void session.done.catch(() => {}).finally(() => {
@@ -296,6 +384,8 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     if (running) {
       const { session, transcriber } = running;
       if (transcriber.paused) return t("transcripts.statePaused");
+      if (running.reconnecting) return t("transcripts.captureReconnecting");
+      if (transcriber.captureSuspended) return t("transcripts.captureSuspended");
       const base = session.pending
         ? t("transcripts.stateQueued", { lines: session.lines, pending: session.pending })
         : t("transcripts.stateRunning", { lines: session.lines });
@@ -328,12 +418,38 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       ? t(running!.transcriber.paused ? "transcripts.badgePaused" : "transcripts.badgeOwn") +
         (peers.length ? " · " + t("transcripts.badgePeer", { names: peers.join(", ") }) : "")
       : peers.length ? t("transcripts.badgePeer", { names: peers.join(", ") }) : "";
-    el("call-transcript-state").textContent = stateText();
+    const state = stateText();
+    if (el("call-transcript-state").textContent !== state) el("call-transcript-state").textContent = state;
+    const showRecent = recent && (deps.canShowDocument?.(recent.owner) ?? true);
+    const shown = showRecent && inCall && recent?.callId === call?.callId ? liveSession : undefined;
+    if (shown !== visibleSession) {
+      visibleSession = shown;
+      liveView?.clear();
+      if (shown) {
+        liveView?.open();
+        void shown.snapshot().then((entries) => {
+          if (visibleSession === shown) liveView?.append(entries, shown.meta.start);
+        }).catch(() => {});
+      }
+    }
+    liveView?.render(Boolean(shown),
+      own && !running?.session.lines && !running?.session.pending && !running?.session.error && !running?.transcriber.paused &&
+        !running?.reconnecting && !running?.transcriber.captureSuspended
+        ? t("transcripts.waitingSpeech") : recent?.done && !running
+          ? t(recent.session.incomplete ? "transcripts.documentIncomplete" : "transcripts.documentReady") : state);
+    const result = el("call-transcript-result");
+    if (result) {
+      result.hidden = !showRecent || inCall;
+      const text = recent?.done ? t(recent.session.incomplete ? "transcripts.documentIncomplete" : "transcripts.documentReady")
+        : t("transcripts.stateFinishing", { pending: recent?.session.pending ?? 0 });
+      const status = el("call-transcript-result-status");
+      if (status.textContent !== text) status.textContent = text;
+    }
     el("call-transcript-state").dataset.error = String(Boolean(call && !own && !opening && failures.has(call.callId)));
     const toggle = el<HTMLButtonElement>("call-transcript-toggle");
     toggle.textContent = t(own ? "transcripts.stop" : opening ? "transcripts.cancelStart"
       : call && failures.has(call.callId) ? "transcripts.retry" : "transcripts.start");
-    toggle.disabled = !own && !opening && Boolean(unavailableReason());
+    toggle.disabled = !own && !opening && (call?.phase !== "connected" || Boolean(unavailableReason()));
     const pause = el<HTMLButtonElement>("call-transcript-pause");
     pause.hidden = !own;
     pause.textContent = t(running?.transcriber.paused ? "transcripts.resume" : "transcripts.pause");
@@ -353,6 +469,16 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   }
 
   function bind(signal: AbortSignal) {
+    liveView = bindLiveTranscript(signal);
+    el("call-transcript-result-open")?.addEventListener("click", () => {
+      if (recent && (deps.canShowDocument?.(recent.owner) ?? true)) {
+        void deps.platform.openTranscript?.(recent.session.file).catch((error) => deps.status(String(error), "error"));
+      }
+    }, { signal });
+    el("call-transcript-result-close")?.addEventListener("click", () => {
+      recent = undefined;
+      render();
+    }, { signal });
     el<HTMLSelectElement>("call-transcript-language").value = deps.preferences().transcriptLanguage;
     el("call-transcript-toggle").onclick = () => {
       if (running) {
@@ -389,8 +515,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
 
   async function refreshStatus() {
     if (!deps.platform.transcriptsStatus) return;
+    const scope = scopeGeneration;
     try {
       const state = await deps.platform.transcriptsStatus();
+      if (scope !== scopeGeneration) return;
       folder = state.folder;
       profile = state.profile;
     } catch { /* locked: the next unlock asks again */ }
@@ -407,6 +535,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       if (previous && (!call || call.callId !== previous.callId || call.phase === "ended")) {
         // That call is over: a later call, even in the same room and minute, gets a file of its own.
         callFiles.delete(previous.callId);
+        callFolders.delete(previous.callId);
         failures.delete(previous.callId);
         engineFor.delete(previous.callId);
         chipAbort?.abort();
@@ -417,12 +546,13 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         starting = undefined;
         generation++;
       }
-      if (running && (!call || !owner || call.callId !== running.callId || call.phase === "ended")) {
+      if (running && (!call || owner !== running.owner || call.callId !== running.callId || call.phase === "ended")) {
         // Hang-up: listening stops; the room hears it, so a badge never outlives the transcript.
         void stop({ announce: true });
       }
       if (running && call && owner && call.phase !== "ended") {
-        void running.transcriber.sync(sources(call, owner)).catch(() => {});
+        const current = running;
+        void syncSources(current, call).catch((error) => fail(current.session, error instanceof Error ? error.message : String(error)));
       }
       if (!running && !starting && call && owner && call.phase === "connected" && deps.preferences().transcriptAuto &&
           !declined.has(call.callId) && !unavailableReason()) {
@@ -434,38 +564,73 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     /** Lock, logout or profile switch: stop hearing at once; leftovers wait in the spool for the next start. */
     shutdown() {
       generation++;
+      scopeGeneration++;
       chipAbort?.abort();
       chipEngine = undefined;
       engineFor.clear();
       chips = [];
       chipWindow = [];
       starting = undefined;
-      try { void stop({ announce: false, now: true }); } catch { /* never block the lock screen */ }
+      try { void stop({ announce: true, now: true }); } catch { /* never block the lock screen */ }
       for (const session of finishing.values()) session.close();
       finishing.clear();
       callFiles.clear();
+      callFolders.clear();
+      recent = undefined;
+      liveSession = undefined;
+      visibleSession = undefined;
+      liveView?.clear();
       failures.clear();
       profile = "";
       lastCall = undefined;
       lastOwner = undefined;
+      render();
     },
     folderChanged(value: string) { folder = value; render(); },
     /** Finishes sections a closed window or a crash left behind; failed sections get another set of tries. */
     async resumeLeftovers() {
-      if (!supported() || !deps.whisperReady() || !deps.platform.listTranscriptSpool) return;
-      if (!profile) await refreshStatus();
-      const platform = deps.platform as Parameters<typeof TranscriptSession.start>[0];
-      for (const session of finishing.values()) session.retryFailed();
-      for (const entry of await deps.platform.listTranscriptSpool().catch(() => [])) {
-        if (running?.session.session === entry.session || finishing.has(entry.session)) continue;
-        const session = entry.meta
-          ? await TranscriptSession.resume(platform, entry, profile || undefined, sections, changed).catch(() => undefined)
-          : undefined;
-        if (session) track(session);
-        // Without its meta a session cannot be placed in a file; its audio is only dropped when there is none.
-        else if (!entry.meta && !entry.audio.length) await deps.platform.dropTranscriptSpool?.(entry.session).catch(() => {});
-      }
-      render();
+      if (readingSpool || !supported() || !deps.whisperReady() || !deps.platform.listTranscriptSpool) return;
+      readingSpool = true;
+      const scope = scopeGeneration;
+      try {
+        if (!profile) await refreshStatus();
+        if (scope !== scopeGeneration) return;
+        const platform = deps.platform as Parameters<typeof TranscriptSession.start>[0];
+        for (const session of finishing.values()) session.retryFailed();
+        for (const entry of await deps.platform.listTranscriptSpool().catch(() => [])) {
+          if (scope !== scopeGeneration) return;
+          if (running?.session.session === entry.session || finishing.has(entry.session)) continue;
+          const session = entry.meta
+            ? await TranscriptSession.resume(platform, entry, profile || undefined, sections, changed).catch(() => undefined)
+            : undefined;
+          if (scope !== scopeGeneration) { session?.close(); return; }
+          if (session) track(session);
+          else if (!entry.audio.length) await deps.platform.dropTranscriptSpool?.(entry.session).catch(() => {});
+        }
+        render();
+      } finally { readingSpool = false; }
+    },
+    async discardRecoveryAudio(session: string) {
+      const { listTranscriptSpool, dropTranscriptSpool } = deps.platform;
+      if (readingSpool || !listTranscriptSpool || !dropTranscriptSpool) throw new Error(t("transcripts.folderBusy"));
+      readingSpool = true;
+      const scope = scopeGeneration;
+      try {
+        const entries = await listTranscriptSpool();
+        if (scope !== scopeGeneration || !entries.some((entry) => entry.session === session)) return;
+        if (running?.session.session === session || (draining && recent?.session.session === session)) {
+          throw new Error(t("transcripts.folderBusy"));
+        }
+        finishing.get(session)?.close();
+        finishing.delete(session);
+        await dropTranscriptSpool(session);
+      } finally { readingSpool = false; }
+    },
+    isProcessingRecovery(session: string) {
+      return readingSpool || running?.session.session === session || finishing.has(session);
+    },
+    isCapturing(session: string) {
+      return readingSpool || running?.session.session === session || Boolean(draining && recent?.session.session === session);
     },
     /** Failed sections that wait for another try, per file; for the list. */
     failedSections(): Map<string, number> {
@@ -538,6 +703,7 @@ export function createTranscriptSummarizer(deps: {
   profiles(): PublicLlmProfile[];
   /** The profile for this head; without it the saved choice is looked up directly. */
   profile?: () => PublicLlmProfile | undefined;
+  confirmOnline?(profile: PublicLlmProfile): Promise<boolean>;
   complete(profileId: string, messages: ChatMessage[], overrides: { maxTokens: number; temperature: number }, signal?: AbortSignal): Promise<string>;
   status(message: string, kind?: "error"): void;
   changed(): void;
@@ -549,21 +715,33 @@ export function createTranscriptSummarizer(deps: {
       for (const controller of running.values()) controller.abort();
       running.clear();
     },
-    async summarize(file: string) {
+    async summarize(file: string, automatic = false) {
       const { platform } = deps;
       const profile = deps.profile ? deps.profile() : deps.profiles().find((item) => item.id === deps.preferences().transcriptSummaryProfile);
       if (!profile?.model || !platform.readTranscript || !platform.writeTranscript || running.has(file)) return;
+      const local = isLocalEndpoint(profile.baseUrl);
+      if (!local && (automatic || !deps.confirmOnline)) return;
       const controller = new AbortController();
       running.set(file, controller);
       deps.changed();
       try {
+        if (!local && !await deps.confirmOnline!(profile)) return;
+        controller.signal.throwIfAborted();
         const parsed = parseTranscript(await platform.readTranscript(file));
         if (!parsed) throw new Error(t("transcripts.summaryFailed"));
         const head = await summarizeTranscript(parsed.entries, parsed.meta.language,
-          (messages, options) => deps.complete(profile.id, messages, options, controller.signal), controller.signal);
+          (messages, options) => {
+            controller.signal.throwIfAborted();
+            const current = deps.profiles().find((item) => item.id === profile.id);
+            if (current?.baseUrl !== profile.baseUrl || current?.model !== profile.model) {
+              throw new Error(t("transcripts.summaryTargetChanged"));
+            }
+            return deps.complete(profile.id, messages, options, controller.signal);
+          }, controller.signal);
         // The file may have grown meanwhile: the head goes into what is there now; lines, markers and the record of
         // spooled sections stay as they are.
         await withTranscriptFile(file, async () => {
+          controller.signal.throwIfAborted();
           const current = parseTranscript(await platform.readTranscript!(file));
           if (!current) throw new Error(t("transcripts.summaryFailed"));
           const meta = {

@@ -3,7 +3,8 @@
 import { t } from "./i18n";
 
 /** One entry of an `RTCStatsReport`, as a plain object. */
-export type StatEntry = { id: string; type: string; timestamp?: number; [key: string]: unknown };
+export type MediaSource = "microphone" | "screen_share_audio" | "camera" | "screen_share";
+export type StatEntry = { id: string; type: string; timestamp?: number; source?: MediaSource; trackId?: string; [key: string]: unknown };
 
 /** One connection the call runs over: a peer in a mesh call, or one direction to the call server. */
 export type StatsSource = {
@@ -11,8 +12,9 @@ export type StatsSource = {
   id: string;
   /** The other person, once known. */
   userId?: string;
-  /** The own uplink to a call server rather than a connection to one person. */
-  uplink?: boolean;
+  server?: "upload" | "download";
+  /** LiveKit publications with an attached track, even before RTP counters arrive. */
+  tracks?: MediaSource[];
   connectionState?: string;
   iceConnectionState?: string;
   /** Missing once the connection is gone: the panel then keeps the last figures. */
@@ -59,9 +61,9 @@ export type PeerMetrics = {
   audioOut: StreamMetrics;
   videoIn: StreamMetrics;
   videoOut: StreamMetrics;
+  scope?: "upload" | "download" | "participant";
+  media?: { source: MediaSource; input: StreamMetrics; output: StreamMetrics }[];
 };
-
-type Totals = { at?: number; bytes: number; packets: number; lost: number; count: number };
 
 const num = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const str = (value: unknown): string | undefined => typeof value === "string" && value ? value : undefined;
@@ -79,18 +81,37 @@ export function statEntries(...reports: (RTCStatsReport | undefined)[]): StatEnt
   return [...merged.values()];
 }
 
-function totals(entries: StatEntry[], type: string, kind: string, bytesKey: string, packetsKey: string): Totals {
-  const result: Totals = { bytes: 0, packets: 0, lost: 0, count: 0 };
-  for (const entry of entries) {
-    if (entry.type !== type || kindOf(entry) !== kind) continue;
-    result.count++;
-    result.bytes += num(entry[bytesKey]) ?? 0;
-    result.packets += num(entry[packetsKey]) ?? 0;
-    result.lost += num(entry.packetsLost) ?? 0;
-    const at = num(entry.timestamp);
-    if (at !== undefined) result.at = Math.max(result.at ?? 0, at);
+const mediaSources: MediaSource[] = ["microphone", "screen_share_audio", "camera", "screen_share"];
+
+function interval(streams: StatEntry[], previous: StatEntry[], bytesKey: string, packetsKey: string, inbound: boolean) {
+  if (streams.length !== previous.length) return {};
+  const byId = new Map(previous.map((entry) => [entry.id, entry]));
+  let kbps: number | undefined = 0;
+  let lossKnown = inbound;
+  let lost = 0;
+  let received = 0;
+  for (const stream of streams) {
+    const before = byId.get(stream.id);
+    if (!before || stream.ssrc !== before.ssrc || stream.trackId !== before.trackId ||
+        stream.trackIdentifier !== before.trackIdentifier || stream.mediaSourceId !== before.mediaSourceId) return {};
+    const at = num(stream.timestamp);
+    const previousAt = num(before.timestamp);
+    if (at === undefined || previousAt === undefined || at <= previousAt) return {};
+    const delta = (key: string) => {
+      const current = num(stream[key]);
+      const prior = num(before[key]);
+      return current === undefined || prior === undefined ? undefined : current - prior;
+    };
+    const bytes = delta(bytesKey);
+    const packets = delta(packetsKey);
+    const loss = inbound ? delta("packetsLost") : undefined;
+    if ((bytes ?? 0) < 0 || (packets ?? 0) < 0 || (loss ?? 0) < 0) return {};
+    kbps = bytes === undefined || kbps === undefined ? undefined : kbps + bytes * 8 / (at - previousAt);
+    if (packets === undefined || loss === undefined) lossKnown = false;
+    received += packets ?? 0;
+    lost += loss ?? 0;
   }
-  return result;
+  return { kbps, lossPct: lossKnown && received + lost > 0 ? 100 * lost / (received + lost) : undefined };
 }
 
 function codecName(byId: Map<string, StatEntry>, entry: StatEntry | undefined): string | undefined {
@@ -106,20 +127,20 @@ function sum(entries: StatEntry[], key: string): number | undefined {
 
 function streamMetrics(
   entries: StatEntry[], byId: Map<string, StatEntry>, previous: StatEntry[] | undefined,
-  direction: "in" | "out", kind: "audio" | "video",
+  direction: "in" | "out", kind: "audio" | "video", source?: MediaSource,
 ): StreamMetrics {
   const type = direction === "in" ? "inbound-rtp" : "outbound-rtp";
   const bytesKey = direction === "in" ? "bytesReceived" : "bytesSent";
   const packetsKey = direction === "in" ? "packetsReceived" : "packetsSent";
-  const streams = entries.filter((entry) => entry.type === type && kindOf(entry) === kind);
-  const now = totals(entries, type, kind, bytesKey, packetsKey);
+  const matches = (entry: StatEntry) => entry.type === type && kindOf(entry) === kind && (!source || entry.source === source);
+  const streams = entries.filter(matches);
   if (!streams.length) return { present: false };
   // The stream that carries the most (the top simulcast layer, the live transceiver) names codec and picture size.
   const main = [...streams].sort((a, b) =>
     (num(b.frameWidth) ?? 0) - (num(a.frameWidth) ?? 0) || (num(b[bytesKey]) ?? 0) - (num(a[bytesKey]) ?? 0))[0];
   const result: StreamMetrics = {
-    present: now.bytes > 0 || now.packets > 0,
-    packets: now.packets,
+    present: source !== undefined || streams.some((entry) => (num(entry[bytesKey]) ?? 0) > 0 || (num(entry[packetsKey]) ?? 0) > 0),
+    packets: sum(streams, packetsKey),
     codec: codecName(byId, main),
     width: num(main.frameWidth),
     height: num(main.frameHeight),
@@ -136,26 +157,15 @@ function streamMetrics(
   } else {
     const limitation = str(main.qualityLimitationReason);
     if (limitation) result.limitation = limitation;
-    const source = byId.get(str(main.mediaSourceId) ?? "");
-    if (num(source?.audioLevel) !== undefined) result.level = num(source?.audioLevel);
-    const remote = entries.filter((entry) => entry.type === "remote-inbound-rtp" && kindOf(entry) === kind);
+    result.level = num(byId.get(str(main.mediaSourceId) ?? "")?.audioLevel);
+    const remote = entries.filter((entry) => entry.type === "remote-inbound-rtp" && kindOf(entry) === kind &&
+      (!source || entry.source === source));
     const fractions = remote.map((entry) => num(entry.fractionLost)).filter((value): value is number => value !== undefined);
     if (fractions.length) result.remoteLossPct = Math.max(...fractions) * 100;
     const rtts = remote.map((entry) => num(entry.roundTripTime)).filter((value): value is number => value !== undefined);
     if (rtts.length) result.remoteRttMs = Math.max(...rtts) * 1000;
   }
-  if (previous) {
-    const before = totals(previous, type, kind, bytesKey, packetsKey);
-    const elapsed = now.at !== undefined && before.at !== undefined ? now.at - before.at : 0;
-    const bytes = now.bytes - before.bytes;
-    // A stream that went away or restarted makes the totals jump back: no figure beats a wrong one.
-    if (elapsed > 0 && bytes >= 0 && before.count === now.count) result.kbps = bytes * 8 / elapsed;
-    if (direction === "in" && before.count === now.count) {
-      const lost = now.lost - before.lost;
-      const received = now.packets - before.packets;
-      if (lost >= 0 && received >= 0 && lost + received > 0) result.lossPct = lost / (lost + received) * 100;
-    }
-  }
+  if (previous) Object.assign(result, interval(streams, previous.filter(matches), bytesKey, packetsKey, direction === "in"));
   return result;
 }
 
@@ -195,14 +205,23 @@ function connectionMetrics(entries: StatEntry[], byId: Map<string, StatEntry>): 
 }
 
 /** Figures for one connection; `previous` is the report from the last poll and turns totals into rates. */
-export function summarizeStats(entries: StatEntry[], previous?: StatEntry[]): PeerMetrics {
+export function summarizeStats(entries: StatEntry[], previous?: StatEntry[], source?: StatsSource): PeerMetrics {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const tracks = source?.tracks;
   return {
-    connection: connectionMetrics(entries, byId),
+    connection: tracks && !source?.server ? {} : connectionMetrics(entries, byId),
+    scope: source?.server ?? (tracks ? "participant" : undefined),
     audioIn: streamMetrics(entries, byId, previous, "in", "audio"),
     audioOut: streamMetrics(entries, byId, previous, "out", "audio"),
     videoIn: streamMetrics(entries, byId, previous, "in", "video"),
     videoOut: streamMetrics(entries, byId, previous, "out", "video"),
+    media: tracks && mediaSources.map((kind) => {
+      const audio = kind === "microphone" || kind === "screen_share_audio";
+      const input = streamMetrics(entries, byId, previous, "in", audio ? "audio" : "video", kind);
+      const output = streamMetrics(entries, byId, previous, "out", audio ? "audio" : "video", kind);
+      if (tracks.includes(kind)) (source?.server === "upload" ? output : input).present = true;
+      return { source: kind, input, output };
+    }),
   };
 }
 
@@ -252,11 +271,34 @@ export function statsLines(metrics: PeerMetrics, includeAddresses = false): { se
     lines: [
       { label: t("callStats.ice"), value: [connection.iceState, connection.dtlsState && `DTLS ${connection.dtlsState}`].filter(Boolean).join(" · ") || "–" },
       { label: t("callStats.route"), value: formatRoute(connection) },
-      { label: t("callStats.ping"), value: formatValue(pingMs(metrics), "ms") },
+      { label: t(metrics.scope ? "callStats.serverPing" : "callStats.ping"), value: formatValue(pingMs(metrics), "ms") },
       { label: t("callStats.outgoingBudget"), value: formatValue(connection.outgoingKbps, "kbit/s") },
       ...(includeAddresses ? [{ label: t("callStats.addresses"), value: `${connection.localAddress ?? "–"} → ${connection.remoteAddress ?? "–"}` }] : []),
     ],
-  }, {
+  }];
+  if (metrics.scope === "participant") sections.length = 0;
+  if (metrics.media) {
+    for (const { source, input, output } of metrics.media) {
+      const stream = output.present ? output : input;
+      sections.push({
+        section: t(`callStats.media.${source}`),
+        lines: [
+          { label: t("callStats.track"), value: t(stream.present ? "callStats.trackPresent" : "callStats.trackMissing") },
+          ...(stream.present ? [
+            { label: t("callStats.bitrate"), value: formatValue(stream.kbps, "kbit/s") },
+            { label: t("callStats.loss"), value: formatValue(output.present ? stream.remoteLossPct : stream.lossPct, "%", 1) },
+            { label: t("callStats.codec"), value: stream.codec ?? "–" },
+            source === "microphone" || source === "screen_share_audio"
+              ? { label: t("callStats.level"), value: formatValue(stream.level, "", 2) }
+              : { label: t(output.present ? "callStats.resolutionOut" : "callStats.resolutionIn"), value: formatResolution(stream) },
+          ] : []),
+        ],
+      });
+    }
+    return sections;
+  }
+  if (metrics.scope === "download") return sections;
+  sections.push({
     section: t("callStats.audio"),
     lines: [
       { label: t("callStats.bitrateInOut"), value: `${formatValue(audioIn.kbps, "kbit/s")} / ${formatValue(audioOut.kbps, "kbit/s")}` },
@@ -266,7 +308,7 @@ export function statsLines(metrics: PeerMetrics, includeAddresses = false): { se
       { label: t("callStats.levelInOut"), value: `${formatValue(audioIn.level, "", 2)} / ${formatValue(audioOut.level, "", 2)}` },
       { label: t("callStats.codec"), value: audioIn.codec ?? audioOut.codec ?? "–" },
     ],
-  }];
+  });
   if (videoIn.present || videoOut.present) {
     sections.push({
       section: t("callStats.video"),

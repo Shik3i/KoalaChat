@@ -69,6 +69,18 @@ export class MatrixCallManager {
     return transcribedBy.length ? { ...call, transcribedBy } : call;
   }
 
+  transcriptionMicrophones() { return this.rtc.transcriptionMicrophones(); }
+
+  voiceTracks(includeMuted = false) {
+    if (this.rtc.activeCall()) return this.rtc.voiceTracks(includeMuted);
+    if (this.group.activeCall()) return this.group.voiceTracks();
+    if (this.peer?.connectionState !== "connected") return [];
+    return [
+      ...(this.localStream?.getAudioTracks() ?? []).slice(0, 1).map((track) => ({ id: "self", track })),
+      ...(this.remoteStream?.getAudioTracks() ?? []).slice(0, 1).map((track) => ({ id: "direct", track })),
+    ];
+  }
+
   /** F-46: tells the room that this device transcribes the running call (or stopped doing so). */
   async announceTranscription(roomId: string, callId: string, active: boolean, body: string): Promise<void> {
     await this.sendCallEvent(roomId, EventType.RoomMessage, {
@@ -95,7 +107,8 @@ export class MatrixCallManager {
     localScreen?: MediaStream;
     remote?: MediaStream;
     remoteScreen?: MediaStream;
-    group: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
+    remoteCameraActive?: boolean;
+    group: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean }[];
   } {
     if (this.rtc.activeCall()) return this.rtc.streams();
     return this.group.activeCall()
@@ -192,6 +205,8 @@ export class MatrixCallManager {
         this.onUpdate();
       } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         this.cleanup(t("calls.connectionEnded"));
+      } else {
+        this.onUpdate();
       }
     };
     return pc;
@@ -654,9 +669,15 @@ export class MatrixCallManager {
     if (type === "m.call.answer") {
       const answer = content.answer as { sdp?: string } | undefined;
       if (answer?.sdp && this.peer && this.peer.signalingState === "have-local-offer") {
+        const answering = this.state;
         this.state.phase = "connecting";
         this.onUpdate();
-        void this.setRemoteDescription(this.peer, { type: "answer", sdp: answer.sdp }).catch(() => {
+        void this.setRemoteDescription(this.peer, { type: "answer", sdp: answer.sdp }).then(() => {
+          if (this.state !== answering || answering.direction !== "outgoing") return;
+          answering.participants = [this.account, sender];
+          answering.peerName = this.client.getRoom(roomId)?.getMember(sender)?.name || sender;
+          this.onUpdate();
+        }).catch(() => {
           if (this.state?.callId === callId) this.cleanup(t("calls.connectionEnded"));
         });
       }

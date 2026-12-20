@@ -81,6 +81,18 @@ export class GroupCallManager {
     };
   }
 
+  voiceTracks() {
+    const session = this.session;
+    const connected = [...(session?.peers.values() ?? [])].filter(({ connection }) => connection.connectionState === "connected");
+    if (!session || !connected.length) return [];
+    return [
+      ...session.local.getAudioTracks().slice(0, 1).map((track) => ({ id: "self", track })),
+      // The mesh shares video only. Audio on each peer connection is its microphone.
+      ...connected.flatMap(({ participant, stream }) =>
+        stream.getAudioTracks().slice(0, 1).map((track) => ({ id: participant.memberId, track }))),
+    ];
+  }
+
   /** F-52: one statistics source per peer connection of the mesh. */
   async stats(): Promise<StatsSource[]> {
     const peers = [...(this.session?.peers.values() ?? [])];
