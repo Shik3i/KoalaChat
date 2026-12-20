@@ -53,9 +53,10 @@ export async function verifyRelease({ archive, manifestJson, publicKeys, current
   }
   const listed = archiveMembers(archive);
   const mac = basename(archive) === "KoalaChat-darwin-arm64.zip";
-  const archiveRoot = mac ? "KoalaChat-darwin-arm64/" : `KoalaChat-${process.platform}-${process.arch}/`;
-  const requiredMembers = (mac || process.platform === "darwin" ? macMembers : windowsMembers).map((member) => archiveRoot + member);
-  const outside = listed.find((member) => !member.startsWith(archiveRoot));
+  const archiveRoot = mac ? "KoalaChat.app/" : `KoalaChat-${process.platform}-${process.arch}/`;
+  const requiredMembers = mac ? macMembers : windowsMembers.map((member) => archiveRoot + member);
+  const outside = listed.find((member) => /(?:^|\/)\.\.(?:\/|$)/u.test(member) ||
+    (!member.startsWith(archiveRoot) && !(mac && member.startsWith("__MACOSX/"))));
   if (outside) throw new Error("Archive entry outside its top-level folder: " + outside);
   const members = new Set(listed);
   for (const member of requiredMembers) {

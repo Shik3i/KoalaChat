@@ -246,10 +246,16 @@ async function expectPlayback(page: Page, present: number[], absent: number[] = 
   await expect(page.locator("#call-remote-audio")).toHaveJSProperty("volume", 0);
   await expect.poll(async () => {
     const result = await playbackLevels(page, [...present, ...absent]);
-    return result.peak <= 0.99 &&
-      result.levels.slice(0, present.length).every((level) => level > -55) &&
-      result.levels.slice(present.length).every((level) => level < -65);
-  }).toBe(true);
+    const failures = result.peak > 0.99 ? [`peak ${result.peak}`] : [];
+    for (const [index, frequency] of present.entries()) {
+      if (!(result.levels[index] > -55)) failures.push(`missing ${frequency} Hz: ${result.levels[index]} dB`);
+    }
+    for (const [index, frequency] of absent.entries()) {
+      const level = result.levels[present.length + index];
+      if (!(level < -65)) failures.push(`unexpected ${frequency} Hz: ${level} dB`);
+    }
+    return failures;
+  }).toEqual([]);
 }
 
 async function checkGroupVoices(a: Client, b: Client, c: Client, aliceId: string, bobId: string) {
@@ -552,7 +558,9 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
     }
     await checkGroupVoices(a, b, c, alice.userId, bob.userId);
     await b.page.locator("#call-hangup").click();
-    await expect.poll(async () => (await frames(a.page, "#call-group-participants video")).length, { timeout: 30_000 }).toBe(1);
+    await expect(a.page.locator(`#call-group-participants [title="${bob.userId}"]`)).toHaveCount(0, { timeout: 30_000 });
+    await expect(a.page.locator(`#call-group-participants [title="${carol.userId}"]`)).toBeVisible();
+    await expect.poll(() => remoteAudio(a.page)).toBe(1);
     for (const client of [a, c]) await client.page.locator("#call-hangup").click();
   } finally {
     for (const client of clients) {
