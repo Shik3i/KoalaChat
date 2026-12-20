@@ -1962,6 +1962,10 @@
       "message": "Message",
       "mention": "Mention",
       "callEnd": "Call ended",
+      "callMute": "Microphone muted",
+      "callUnmute": "Microphone on",
+      "callJoin": "Someone joins the call",
+      "callLeave": "Someone leaves the call",
       "error": "Error"
     },
     "sound": {
@@ -1981,7 +1985,11 @@
       "wood": "Wood",
       "chord": "Chord",
       "pulse": "Pulse",
-      "low": "Low"
+      "low": "Low",
+      "micOff": "Mic off",
+      "micOn": "Mic on",
+      "join": "Join",
+      "leave": "Leave"
     },
     "palette": {
       "koala": "Koala",

@@ -1906,13 +1906,24 @@ async function open(session: Session) {
     const callOwner = registry.activeCallConnector();
     callTracker.declined(callOwner?.activeCall()?.callId);
     if (!callOwner) { status(t("calls.noLongerRinging"), "error"); return; }
+    endCallSound(callOwner.activeCall());
     void callOwner.rejectCall().catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
   };
   element("call-hangup").onclick = () => {
-    void registry.activeCallConnector()?.hangupCall();
+    const callOwner = registry.activeCallConnector();
+    endCallSound(callOwner?.activeCall());
+    void callOwner?.hangupCall();
   };
   element("call-toggle-mic").onclick = () => {
-    void registry.activeCallConnector()?.toggleCallAudio();
+    const callOwner = registry.activeCallConnector();
+    const before = callOwner?.activeCall();
+    void callOwner?.toggleCallAudio?.().then(() => {
+      const after = callOwner.activeCall();
+      // Only a change that really happened is heard: MatrixRTC reports "muted" when there is no microphone at all.
+      if (after && before && after.callId === before.callId && after.mutedAudio !== before.mutedAudio) {
+        playCallEventTone(after.mutedAudio ? "callMute" : "callUnmute");
+      }
+    }).catch(() => {});
   };
   element("call-toggle-cam").onclick = () => {
     void registry.activeCallConnector()?.toggleCallVideo();
@@ -4560,12 +4571,41 @@ function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: 
   }
 }
 
-function playCallEventTone(event: "callAccept" | "callBusy" | "callEnd") {
+type CallToneEvent = "callAccept" | "callBusy" | "callEnd" | "callMute" | "callUnmute" | "callJoin" | "callLeave";
+
+function playCallEventTone(event: CallToneEvent) {
   if (appLocked) return;
   const prefs = state.preferences ?? defaultPreferences;
   const choice = prefs.sounds[event];
   if (choice.sound === "none" || choice.volume <= 0) return;
   void playCallTone(prefs.callAudioOutput, prefs.callOutputVolume / 100 * choice.volume / 100, choice.sound).catch(() => {});
+}
+
+/** Hanging up, cancelling or declining is heard at once, not only when the other side or the server confirms it.
+ *  Marking the call as ended keeps the panel from playing the end or busy tone a second time. */
+function endCallSound(call: { callId: string; phase: string } | undefined) {
+  if (!call || call.phase === "ended" || lastEndedCallId === call.callId) return;
+  lastEndedCallId = call.callId;
+  connectedCallId = "";
+  outgoingRingingCallId = "";
+  playCallEventTone("callEnd");
+}
+
+/** Who else is in the group call, once it is connected: someone joining or leaving after that gets a short tone. */
+let callMembersSeen: { callId: string; members: Set<string> } | undefined;
+
+function trackCallMembers(call: { callId: string; phase: string; group?: boolean; participants: string[] } | undefined) {
+  if (!call || !call.group || call.phase === "ended") { callMembersSeen = undefined; return; }
+  const members = new Set(call.participants);
+  if (callMembersSeen?.callId !== call.callId) {
+    callMembersSeen = call.phase === "connected" ? { callId: call.callId, members } : undefined;
+    return;
+  }
+  const joined = [...members].some((id) => !callMembersSeen!.members.has(id));
+  const left = [...callMembersSeen.members].some((id) => !members.has(id));
+  callMembersSeen.members = members;
+  if (joined) playCallEventTone("callJoin");
+  else if (left) playCallEventTone("callLeave");
 }
 
 function renderCallHistory() {
@@ -4729,6 +4769,7 @@ function renderCallPanel(fresh: boolean) {
   syncCallStats(callOwner ? call : undefined);
   if (call && callOwner) void warmUpWebRtc();
   if (!call || !callOwner) {
+    callMembersSeen = undefined;
     lastAudioDevicesCallId = "";
     lastCallViewId = "";
     if (connectedCallId && lastEndedCallId !== connectedCallId) {
@@ -4833,6 +4874,7 @@ function renderCallPanel(fresh: boolean) {
       playCallEventTone("callAccept");
     }
   }
+  trackCallMembers(call);
   if (call.phase === "ended" && lastEndedCallId !== call.callId) {
     lastEndedCallId = call.callId;
     if (connectedCallId === call.callId) {

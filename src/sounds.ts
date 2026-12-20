@@ -19,12 +19,21 @@ const library = {
   chord: { wave: "sine", notes: [[440, 0, 0.28], [554, 0.02, 0.28], [659, 0.04, 0.3]] },
   pulse: { wave: "square", notes: [[392, 0, 0.09], [392, 0.16, 0.09]] },
   low: { wave: "triangle", notes: [[330, 0, 0.16], [247, 0.14, 0.24]] },
+  micOff: { wave: "sine", notes: [[698, 0, 0.06], [466, 0.07, 0.1]] },
+  micOn: { wave: "sine", notes: [[466, 0, 0.06], [698, 0.07, 0.1]] },
+  join: { wave: "triangle", notes: [[587, 0, 0.08], [784, 0.07, 0.08], [988, 0.14, 0.16]] },
+  leave: { wave: "triangle", notes: [[988, 0, 0.08], [784, 0.07, 0.08], [587, 0.14, 0.16]] },
 } satisfies Record<string, Sound>;
 
 export type SoundId = keyof typeof library | "none";
 export const soundIds: SoundId[] = ["none", ...Object.keys(library) as Array<keyof typeof library>];
 
-export const soundEvents = ["call", "callAccept", "callBusy", "callEnd", "message", "mention", "error"] as const;
+export const soundEvents = [
+  "call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callJoin", "callLeave", "message", "mention", "error",
+] as const;
+/** Played on the call's audio output at the call volume, not on the notification output. */
+export const callSoundEvents: ReadonlySet<SoundEvent> = new Set(
+  ["call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callJoin", "callLeave"]);
 export type SoundEvent = typeof soundEvents[number];
 export type SoundChoice = { sound: SoundId; volume: number };
 export type SoundSettings = Record<SoundEvent, SoundChoice>;
@@ -34,6 +43,10 @@ export const defaultSounds: SoundSettings = {
   callAccept: { sound: "accept", volume: 100 },
   callBusy: { sound: "busy", volume: 100 },
   callEnd: { sound: "hangup", volume: 100 },
+  callMute: { sound: "micOff", volume: 70 },
+  callUnmute: { sound: "micOn", volume: 70 },
+  callJoin: { sound: "join", volume: 80 },
+  callLeave: { sound: "leave", volume: 80 },
   message: { sound: "chime", volume: 100 },
   mention: { sound: "chime", volume: 100 },
   error: { sound: "none", volume: 100 },
