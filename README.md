@@ -18,7 +18,7 @@ Die aktuellen Vorab-Releases lassen sich direkt von [GitHub Releases](https://gi
 
 ## Entwicklung & lokales Labor
 
-Für die Entwicklung und eigene Builds: Git, Node.js `24.22.3` aus [`.node-version`](.node-version) mit npm und Docker mit Compose v2 installieren. Der Windows-x64-Build benötigt zusätzlich den .NET-Framework-Compiler `csc.exe`. Details und Fehlerbehebung stehen im [Contributor-Einstieg](CONTRIBUTING.md).
+Für die Entwicklung und eigene Builds: Git, Node.js `24.24.0` aus [`.node-version`](.node-version) mit npm und Docker mit Compose v2 installieren. Der Windows-x64-Build benötigt zusätzlich den .NET-Framework-Compiler `csc.exe`. Details und Fehlerbehebung stehen im [Contributor-Einstieg](CONTRIBUTING.md).
 
 ```powershell
 git clone https://github.com/Shik3i/KoalaChat.git

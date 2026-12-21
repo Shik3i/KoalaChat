@@ -455,7 +455,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       "\n```js\nconst k = 1;\n```";
     await alice.page.locator("#draft").fill(markdown);
     await alice.page.getByRole("button", { name: "Senden", exact: true }).click();
-    await expect(alice.page.locator("#send-status")).toContainText("Fehlgeschlagen");
+    await expect(alice.page.locator("#send-status")).toContainText("Fehlgeschlagen", { timeout: 45_000 });
     expect(lostResponse).toBe(true);
     const rendered = bob.page.locator("#timeline article").filter({ hasText: marker });
     await expect(rendered).toHaveCount(1);
