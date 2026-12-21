@@ -27,7 +27,7 @@
     "jsqr": "1.4.0",
     "livekit-client": "2.26.3",
     "markdown-it": "15.0.3",
-    "matrix-js-sdk": "45.2.0",
+    "matrix-js-sdk": "45.4.0",
     "qrcode": "1.5.4",
     "temml": "0.14.1"
   },
