@@ -3147,6 +3147,59 @@ article.keyword-match {
   .person-main { border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
+/* Unread overview: all unread chats on one page, like "All unreads" in Slack. */
+.unread-overview {
+  position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--custom-page, var(--page)); animation: bubble-in var(--dur-med) var(--ease-out);
+}
+.unread-overview[hidden] { display: none; }
+.unread-overview-head { min-height: 64px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px 8px 24px; border-bottom: 1px solid var(--line); background: var(--rail); }
+.unread-overview-heading { min-width: 0; }
+.unread-overview-heading h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.unread-overview-summary { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.unread-overview-summary:empty { display: none; }
+.unread-overview-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+#unread-overview-all { min-height: 32px; padding: 0 12px; border-radius: var(--radius-md); }
+.unread-overview-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 24px; }
+.unread-overview-body > * { width: 100%; max-width: 760px; margin-inline: auto; }
+.unread-overview-section[hidden] { display: none; }
+.unread-overview-section h3, .unread-overview-muted > summary { margin: 0 0 8px; color: var(--muted); font-size: 12px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+.unread-overview-muted > summary { cursor: pointer; }
+.unread-overview-inbox, .unread-overview-chats, .unread-chat-messages { list-style: none; margin: 0; padding: 0; }
+.unread-overview-inbox { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.unread-inbox-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; border-bottom: 1px solid var(--line); }
+.unread-inbox-row:last-child { border-bottom: 0; }
+.unread-inbox-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 10px; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; text-align: start; font: inherit; }
+.unread-inbox-open:hover { background: var(--hover); }
+.unread-inbox-open span { grid-column: 1; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.unread-inbox-open time { grid-column: 2; grid-row: 1; color: var(--muted); font-size: 12px; }
+.unread-overview-chats { display: flex; flex-direction: column; gap: 10px; }
+.unread-chat { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 12px 14px; background: var(--rail); }
+.unread-chat[data-mention="true"] { border-inline-start: 3px solid var(--accent); }
+.unread-chat-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.unread-chat-avatar { width: 32px; height: 32px; font-size: 13px; flex: none; }
+.unread-chat-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.unread-chat-count { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text, var(--accent)); font-size: 11.5px; font-weight: 600; line-height: 20px; text-align: center; }
+.unread-chat-count[data-mention="true"] { background: var(--accent); color: var(--accent-ink); }
+.unread-chat-actions { margin-inline-start: auto; display: flex; gap: 6px; flex: none; }
+.unread-chat-actions button, .unread-inbox-row > .unread-chat-done { min-height: 30px; padding: 0 12px; border-radius: var(--radius-md); }
+.unread-chat-messages { margin: 10px 0 0 42px; display: flex; flex-direction: column; gap: 4px; }
+.unread-chat-messages li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 13.5px; }
+.unread-chat-messages li[data-mention="true"] .unread-message-body { color: var(--accent-text, var(--accent)); font-weight: 500; }
+.unread-message-sender { font-weight: 600; max-width: 14em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.unread-message-body { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.unread-chat-messages time { color: var(--muted); font-size: 12px; }
+.unread-chat-messages .unread-message-more { display: block; color: var(--muted); font-size: 12.5px; }
+.unread-overview-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 0; color: var(--muted); text-align: center; }
+.unread-overview-empty[hidden] { display: none; }
+.unread-overview-empty strong { color: var(--ink); font-size: 16px; }
+@media (max-width: 760px) {
+  .unread-overview-body { padding: 16px; }
+  .unread-chat-messages { margin-inline-start: 0; }
+  .unread-chat-messages li { grid-template-columns: minmax(0, 1fr) auto; }
+  .unread-message-sender { grid-column: 1 / -1; }
+}
+
 /* UI audit 2026-12-05: every surface that appears now arrives with motion. Keyframes use the
    individual translate/scale properties so they never clobber an element's own transform or
    transitions; the reduced-motion rules above shorten all of them to an instant. */

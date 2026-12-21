@@ -4,6 +4,7 @@ export const defaultShortcuts = {
   settings: "Mod+,",
   lock: "Mod+L",
   sidebar: "Mod+Shift+B",
+  unread: "Mod+Shift+U",
 };
 
 export type ShortcutAction = keyof typeof defaultShortcuts;
