@@ -1,9 +1,29 @@
-import type { Conversation } from "./connector";
+import type { Conversation, Message } from "./connector";
 import type { Platform } from "./platform";
 
 const budget = 4 * 1024 * 1024;
-const messagesPerRoom = 40;
+const messagesPerRoom = 100;
 const encoder = new TextEncoder();
+
+function isValidMessage(value: unknown): value is Message {
+  if (!value || typeof value !== "object") return false;
+  const msg = value as Partial<Message>;
+  return typeof msg.id === "string" && msg.id.length > 0 &&
+    typeof msg.sender === "string" &&
+    typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) &&
+    typeof msg.body === "string";
+}
+
+export function mergeTimelineMessages(existing: readonly Message[], incoming: readonly Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  for (const msg of existing) {
+    if (isValidMessage(msg)) byId.set(msg.id, msg);
+  }
+  for (const msg of incoming) {
+    if (isValidMessage(msg)) byId.set(msg.id, msg);
+  }
+  return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+}
 
 function readOnly(room: Conversation): Conversation {
   return { ...room, canSend: false, canLoadOlder: false, inbox: room.inbox?.filter((item) => item.expiresAt === undefined),
@@ -56,8 +76,10 @@ export class TimelineCache {
       if (!value) return;
       const cache = JSON.parse(value);
       if (cache?.version !== 1 || !Array.isArray(cache.rooms)) return;
-      this.rooms = snapshot(cache.rooms.filter((room: Conversation | null) =>
-        room && typeof room.id === "string" && typeof room.name === "string" && Array.isArray(room.messages)));
+      this.rooms = snapshot(cache.rooms
+        .filter((room: Conversation | null) =>
+          room && typeof room.id === "string" && typeof room.name === "string" && Array.isArray(room.messages))
+        .map((room: Conversation) => ({ ...room, messages: mergeTimelineMessages([], room.messages) })));
       this.lastSignature = this.signatureOf(this.rooms);
       this.pendingSignature = this.lastSignature;
     } catch {
@@ -89,6 +111,23 @@ export class TimelineCache {
       this.timer = undefined;
     }
     this.refresh();
+    await this.writes;
+  }
+
+  async clear(): Promise<void> {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.rooms = [];
+    this.observed = [];
+    this.selected = undefined;
+    this.staged = undefined;
+    this.lastSignature = "";
+    this.pendingSignature = "";
+    this.writes = this.writes.then(async () => {
+      await this.platform.save(this.key, JSON.stringify({ version: 1, rooms: [] }));
+    }).catch(() => {});
     await this.writes;
   }
 

@@ -7,7 +7,7 @@ import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { parseSettingsFile, serializeSettings } from "./settings-file";
 import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
-import { clearMediaCache, mediaCacheStats } from "./media-cache";
+import { clearMediaCache, clearPersistentMediaCache, mediaCacheStats } from "./media-cache";
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
@@ -962,9 +962,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     refreshChatPreviews(dialog);
   };
   clearMediaCacheBtn.onclick = () => {
-    clearMediaCache();
-    refreshDynamicText();
-    status.textContent = t("settings.mediaCacheCleared");
+    void clearPersistentMediaCache().then(() => {
+      refreshDynamicText();
+      status.textContent = t("settings.mediaCacheCleared");
+    });
   };
   const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
   const compressImages = $<HTMLInputElement>("#pref-compress-images");

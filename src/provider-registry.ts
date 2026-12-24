@@ -154,10 +154,16 @@ export class ProviderRegistry {
 
   spaces(): SpaceInfo[] {
     const result: SpaceInfo[] = [];
+    const seen = new Set<string>();
     for (const provider of this.providers.values()) {
       if (!provider.ready) continue;
       if (this.accountFilter !== "all" && provider.account !== this.accountFilter) continue;
-      result.push(...provider.spaces());
+      for (const space of provider.spaces()) {
+        const key = `${space.accountId ?? provider.account}|${space.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push(space);
+      }
     }
     return result;
   }

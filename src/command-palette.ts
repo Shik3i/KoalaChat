@@ -38,6 +38,8 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
   let activeIndex = 0;
   let visible: CommandItem[] = [];
   let items: CommandItem[] = [];
+  let previousFocus: HTMLElement | null = null;
+  let ranCommand = false;
 
   const render = () => {
     const query = input.value.trim();
@@ -69,6 +71,7 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
         btn.append(hint);
       }
       btn.onclick = () => {
+        ranCommand = true;
         dialog.close();
         void Promise.resolve(item.run()).catch(() => onError(t("common.actionFailed")));
       };
@@ -93,12 +96,15 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
     } else if (event.key === "Enter" && visible[activeIndex]) {
       event.preventDefault();
       const target = visible[activeIndex];
+      ranCommand = true;
       dialog.close();
       void Promise.resolve(target.run()).catch(() => onError(t("common.actionFailed")));
     }
   };
 
   const open = () => {
+    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ranCommand = false;
     items = getItems();
     input.value = "";
     activeIndex = 0;
@@ -119,6 +125,13 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
     items = [];
     visible = [];
     list.replaceChildren();
+    const shouldRestore = !ranCommand;
+    const target = previousFocus;
+    previousFocus = null;
+    ranCommand = false;
+    if (shouldRestore && target && target.isConnected) {
+      target.focus({ preventScroll: true });
+    }
   });
   return { open };
 }

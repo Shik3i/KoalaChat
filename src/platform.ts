@@ -225,6 +225,11 @@ export interface Platform {
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;
   readAttachment(scope: string, id: string): Promise<Uint8Array>;
   discardAttachment(scope: string, id: string): Promise<void>;
+  /** Encrypted, profile-scoped persistent cache for already-decrypted media. */
+  mediaCachePut?(key: string, mime: string, bytes: Uint8Array): Promise<void>;
+  mediaCacheGet?(key: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
+  mediaCacheClear?(): Promise<void>;
+  mediaCacheStats?(): Promise<{ count: number; bytes: number; limitBytes: number }>;
 }
 
 declare global {

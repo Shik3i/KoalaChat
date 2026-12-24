@@ -8,7 +8,9 @@ import { defaultAppearance } from "../src/settings";
 import { parseThemePack, serializeThemePack } from "../src/theme-engine";
 import { pendingConfirmations } from "../src/confirm-requests";
 import { NotificationTracker } from "../src/notifications";
-import { secureLlmBaseUrl } from "../desktop/llm.cts";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { secureLlmBaseUrl } = require("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
 import type { Conversation } from "../src/connector";
 
 test("theme-engine export/import isolates visual preferences from security and device settings", () => {

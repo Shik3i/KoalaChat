@@ -19,7 +19,7 @@ import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storag
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
-  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
+  type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceChildInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
 import { parseConfirmRequest } from "./confirm-requests";
 import { MatrixCallManager } from "./calls";
 import {
@@ -2033,26 +2033,119 @@ export class MatrixConnector implements ChatProvider {
 
   spaces(): SpaceInfo[] {
     if (!this.ready) return [];
-    return this.client.getRooms()
-      .filter((room) => room.isSpaceRoom() && room.getMyMembership() === "join")
+    const spaceRooms = this.client.getRooms()
+      .filter((room) => room.isSpaceRoom() && ["join", "invite"].includes(room.getMyMembership()));
+    const spaceMap = new Map(spaceRooms.map((room) => [room.roomId, room]));
+    const parentSets = new Map<string, Set<string>>();
+    const directChildren = new Map<string, SpaceChildInfo[]>();
+    const ensureParentSet = (id: string) => {
+      let set = parentSets.get(id);
+      if (!set) {
+        set = new Set();
+        parentSets.set(id, set);
+      }
+      return set;
+    };
+
+    for (const space of spaceRooms) {
+      const childEvents = space.currentState.getStateEvents(EventType.SpaceChild);
+      const seenChildren = new Set<string>();
+      const children: SpaceChildInfo[] = [];
+      for (const event of childEvents) {
+        const childId = (event.getStateKey() ?? "").trim();
+        if (!childId || childId === space.roomId || seenChildren.has(childId)) continue;
+        const content = event.getContent();
+        const via = Array.isArray(content?.via)
+          ? content.via.filter((server): server is string => typeof server === "string" && server.trim().length > 0)
+          : [];
+        if (via.length === 0) continue;
+        seenChildren.add(childId);
+        const order = typeof content?.order === "string" && content.order.length > 0 ? content.order : undefined;
+        const childRoom = this.client.getRoom(childId);
+        const membership = childRoom?.getMyMembership();
+        if (childRoom && (membership === "join" || membership === "invite")) {
+          const isSpace = childRoom.isSpaceRoom();
+          children.push({
+            id: childId,
+            name: childRoom.name || childId,
+            isSpace,
+            membership,
+            ...(order ? { order } : {}),
+            via,
+          });
+          if (isSpace) ensureParentSet(childId).add(space.roomId);
+        } else {
+          children.push({
+            id: childId,
+            name: childId,
+            isSpace: false,
+            membership: "unavailable",
+            ...(order ? { order } : {}),
+            via,
+            inaccessible: true,
+          });
+        }
+      }
+      children.sort((a, b) => {
+        if (a.order !== undefined && b.order !== undefined && a.order !== b.order) {
+          return a.order < b.order ? -1 : 1;
+        }
+        if (a.order !== undefined) return -1;
+        if (b.order !== undefined) return 1;
+        if (a.isSpace !== b.isSpace) return a.isSpace ? -1 : 1;
+        return compareText(a.name, b.name);
+      });
+      directChildren.set(space.roomId, children);
+
+      const parentEvents = space.currentState.getStateEvents(EventType.SpaceParent);
+      for (const event of parentEvents) {
+        const parentId = (event.getStateKey() ?? "").trim();
+        if (!parentId || parentId === space.roomId || !spaceMap.has(parentId)) continue;
+        const content = event.getContent();
+        const via = Array.isArray(content?.via)
+          ? content.via.filter((server): server is string => typeof server === "string" && server.trim().length > 0)
+          : [];
+        if (via.length === 0) continue;
+        ensureParentSet(space.roomId).add(parentId);
+      }
+    }
+
+    const collectDescendants = (spaceId: string, visited = new Set<string>(), rooms = new Set<string>()): string[] => {
+      if (visited.has(spaceId)) return [];
+      visited.add(spaceId);
+      const children = directChildren.get(spaceId) ?? [];
+      for (const child of children) {
+        if (child.membership === "unavailable") continue;
+        if (child.isSpace) {
+          if (spaceMap.has(child.id)) collectDescendants(child.id, visited, rooms);
+        } else {
+          rooms.add(child.id);
+        }
+      }
+      return Array.from(rooms);
+    };
+
+    return spaceRooms
       .map((space) => {
-        const childEvents = space.currentState.getStateEvents(EventType.SpaceChild);
-        const childIds = childEvents
-          .filter((event) => {
-            const content = event.getContent();
-            return Array.isArray(content?.via) && content.via.length > 0;
-          })
-          .map((event) => event.getStateKey() ?? "")
-          .filter(Boolean);
+        const children = directChildren.get(space.roomId) ?? [];
+        const childIds = children
+          .filter((child) => child.membership !== "unavailable")
+          .map((child) => child.id);
+        const parentIds = Array.from(parentSets.get(space.roomId) ?? []).filter((id) => id !== space.roomId && spaceMap.has(id));
+        const descendantRoomIds = collectDescendants(space.roomId);
         return {
           id: space.roomId,
           name: space.name || t("errors.spaceFallbackName"),
           avatarUrl: space.getMxcAvatarUrl() || undefined,
           childIds,
+          descendantRoomIds,
+          parentIds,
+          children,
+          invited: space.getMyMembership() === "invite",
           accountId: this.account,
         };
       })
-      .sort((a, b) => compareText(a.name, b.name));
+      .sort((a, b) => Number(Boolean(a.invited)) - Number(Boolean(b.invited)) || compareText(a.name, b.name));
   }
 
   async togglePin(roomId: string, eventId: string): Promise<void> {

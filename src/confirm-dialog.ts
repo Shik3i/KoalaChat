@@ -48,6 +48,7 @@ export function confirmAction(message: string, options: ConfirmOptions = {}): Pr
   cancel.textContent = t("common.cancel");
   accept.textContent = options.confirmLabel ?? t("common.continue");
   accept.className = options.danger ? "danger-solid" : "primary";
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   return new Promise<boolean>((resolve) => {
     const finish = (value: boolean) => {
       if (pending !== settle) return;
@@ -56,6 +57,9 @@ export function confirmAction(message: string, options: ConfirmOptions = {}): Pr
       current.oncancel = null;
       current.onclick = null;
       if (current.open) current.close();
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
       resolve(value);
     };
     const settle = finish;

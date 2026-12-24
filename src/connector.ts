@@ -19,11 +19,25 @@ export type RoomMemberInfo = {
   role: "admin" | "mod" | "member";
 };
 
+export type SpaceChildInfo = {
+  id: string;
+  name: string;
+  isSpace: boolean;
+  membership: "join" | "invite" | "unavailable";
+  order?: string;
+  via?: string[];
+  inaccessible?: boolean;
+};
+
 export type SpaceInfo = {
   id: string;
   name: string;
   avatarUrl?: string;
   childIds: string[];
+  descendantRoomIds?: string[];
+  parentIds?: string[];
+  children?: SpaceChildInfo[];
+  invited?: boolean;
   accountId?: string;
 };
 

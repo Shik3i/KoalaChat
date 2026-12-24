@@ -169,4 +169,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),
   readAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:read", scope, id),
   discardAttachment: (scope: string, id: string) => ipcRenderer.invoke("attachment:discard", scope, id),
+  mediaCachePut: (key: string, mime: string, bytes: Uint8Array) => ipcRenderer.invoke("media-cache:put", key, mime, bytes),
+  mediaCacheGet: (key: string) => ipcRenderer.invoke("media-cache:get", key),
+  mediaCacheClear: () => ipcRenderer.invoke("media-cache:clear"),
+  mediaCacheStats: () => ipcRenderer.invoke("media-cache:stats"),
 });

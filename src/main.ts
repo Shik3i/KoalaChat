@@ -8,7 +8,7 @@ import { matchingMentions } from "./mentions";
 import { format, htmlToPlainText, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
-import { clearMediaCache, clearRoomMedia, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
+import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
 import { clearLinkPreviews } from "./link-preview";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
@@ -694,6 +694,7 @@ async function open(session: Session) {
   stateKey = "state-" + deviceKey;
   const draftsKey = "drafts-" + accountKey;
   timelineCache = new TimelineCache(platform, "cache-" + deviceKey);
+  attachPersistentMediaCache(platform, deviceKey);
   searchIndex = new SearchIndex(platform, "index-" + deviceKey);
   semanticIndex?.reset();
   llmProfilesLoaded = false;
@@ -1021,7 +1022,8 @@ async function open(session: Session) {
       registry.stopAll();
       await sessionConnector.logout();
       await sessionConnector.clearProfileCrypto();
-      clearMediaCache();
+      await clearPersistentMediaCache();
+      detachPersistentMediaCache();
       await platform.removeProfile();
     } catch {
       element("settings-status").textContent = t("settings.removeProfileFailed");
@@ -2654,6 +2656,19 @@ function bindWorkspace() {
       if (!menu.contains(event.target) && folderAssign) folderAssign.open = false;
     }
   }, { signal: sessionScope.signal });
+  element("rooms").addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const buttons = Array.from(element("rooms").querySelectorAll<HTMLButtonElement>("button.entry[data-room-id]"));
+    if (!buttons.length) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0 && event.key !== "ArrowDown" && event.key !== "Home") return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? buttons.length - 1
+        : event.key === "ArrowDown" ? Math.min(buttons.length - 1, current + 1)
+          : Math.max(0, current - 1);
+    buttons[next]?.focus();
+  }, { signal: sessionScope.signal });
   document.addEventListener("keydown", (event) => {
     lastActivityAt = Date.now();
     if (event.key === "Escape" && !event.defaultPrevented && activeThread && !appLocked && !document.querySelector("dialog[open]") &&
@@ -3114,6 +3129,34 @@ function renderScratchpadPanel() {
   }
 }
 
+function findSpaceRoot(spaceId: string, spaceById: Map<string, ReturnType<typeof registry.spaces>[number]>): string {
+  let current = spaceById.get(spaceId);
+  const visited = new Set<string>();
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    const parentId: string | undefined = current.parentIds?.find((id) => spaceById.has(id) && !visited.has(id));
+    if (!parentId) return current.id;
+    current = spaceById.get(parentId);
+  }
+  return spaceId;
+}
+
+function buildSpaceTrail(
+  space: ReturnType<typeof registry.spaces>[number],
+  spaceById: Map<string, ReturnType<typeof registry.spaces>[number]>,
+): Array<ReturnType<typeof registry.spaces>[number]> {
+  const trail: Array<ReturnType<typeof registry.spaces>[number]> = [];
+  const visited = new Set<string>();
+  let current: ReturnType<typeof registry.spaces>[number] | undefined = space;
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    trail.unshift(current);
+    const parentId: string | undefined = current.parentIds?.find((id) => spaceById.has(id) && !visited.has(id));
+    current = parentId ? spaceById.get(parentId) : undefined;
+  }
+  return trail;
+}
+
 function renderSidebar() {
   const search = element<HTMLInputElement>("filter");
   const term = foldCase(search.value.trim());
@@ -3139,6 +3182,7 @@ function renderSidebar() {
     koalaActivity?.set({ remoteTyping: false });
     element("folder-filter").hidden = true;
     element("space-filter").hidden = true;
+    element("space-nav").hidden = true;
     element("rooms").hidden = true;
     element("contact-list").hidden = true;
     element("history-search-results").hidden = true;
@@ -3161,23 +3205,122 @@ function renderSidebar() {
     folderFilterEl.value = currentFolder;
   }
   const spaces = registry.spaces();
-  if (activeSpaceId && !spaces.some((space) => space.id === activeSpaceId)) activeSpaceId = "";
+  const spaceById = new Map(spaces.map((space) => [space.id, space]));
+  if (activeSpaceId && !spaceById.has(activeSpaceId)) activeSpaceId = "";
   const spaceBar = element("space-filter");
+  const spaceNav = element("space-nav");
   spaceBar.hidden = contactsView || searchView || inboxView || spaces.length === 0;
   if (!spaceBar.hidden) {
-    const pills = [{ id: "", name: t("sidebar.allSpaces") }, ...spaces];
+    const rootSpaces = spaces.filter((space) => !space.parentIds?.some((pid) => spaceById.has(pid)));
+    const topLevel = rootSpaces.length > 0
+      ? rootSpaces
+      : spaces.filter((space) => space.parentIds?.some((pid) => spaceById.get(pid)?.parentIds?.includes(space.id)) ?? false);
+    const visibleTop = topLevel.length > 0 ? topLevel : spaces;
+    const activeInTop = !activeSpaceId || visibleTop.some((space) => space.id === activeSpaceId);
+    const pills = [{ id: "", name: t("sidebar.allSpaces"), invited: false }, ...visibleTop.map((space) => ({
+      id: space.id, name: space.name, invited: Boolean(space.invited),
+    }))];
     spaceBar.replaceChildren(...pills.map((space) => {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.spaceId = space.id;
-      button.setAttribute("aria-pressed", String(activeSpaceId === space.id));
+      const pressed = space.id === "" ? !activeSpaceId : (activeSpaceId === space.id || (!activeInTop && findSpaceRoot(activeSpaceId, spaceById) === space.id));
+      button.setAttribute("aria-pressed", String(pressed));
       button.textContent = space.name;
+      if (space.invited) {
+        const badge = document.createElement("span");
+        badge.className = "space-badge";
+        badge.textContent = t("sidebar.spaceInvited");
+        button.append(" ", badge);
+      }
       button.onclick = () => {
         activeSpaceId = space.id;
         renderSidebar();
       };
       return button;
     }));
+  }
+  const activeSpace = activeSpaceId ? spaceById.get(activeSpaceId) : undefined;
+  spaceNav.hidden = spaceBar.hidden || !activeSpace;
+  if (!spaceNav.hidden && activeSpace) {
+    const trail = buildSpaceTrail(activeSpace, spaceById);
+    const breadcrumb = document.createElement("div");
+    breadcrumb.className = "space-breadcrumb";
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.textContent = t("sidebar.allSpaces");
+    allBtn.onclick = () => {
+      activeSpaceId = "";
+      renderSidebar();
+    };
+    breadcrumb.append(allBtn);
+    for (const node of trail) {
+      const sep = document.createElement("span");
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "›";
+      breadcrumb.append(sep);
+      if (node.id === activeSpace.id) {
+        const current = document.createElement("span");
+        current.setAttribute("aria-current", "page");
+        current.textContent = node.name;
+        if (node.invited) {
+          const badge = document.createElement("span");
+          badge.className = "space-badge";
+          badge.textContent = t("sidebar.spaceInvited");
+          current.append(" ", badge);
+        }
+        breadcrumb.append(current);
+      } else {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.dataset.spaceId = node.id;
+        link.textContent = node.name;
+        link.onclick = () => {
+          activeSpaceId = node.id;
+          renderSidebar();
+        };
+        breadcrumb.append(link);
+      }
+    }
+    const items: HTMLElement[] = [breadcrumb];
+    const trailIds = new Set(trail.map((node) => node.id));
+    const directChildren = activeSpace.children ?? [];
+    const subspaces = directChildren.filter((child) => child.isSpace && spaceById.has(child.id) && !trailIds.has(child.id));
+    const unavailable = directChildren.filter((child) => child.inaccessible);
+    if (subspaces.length || unavailable.length) {
+      const childRow = document.createElement("div");
+      childRow.className = "space-children";
+      for (const sub of subspaces) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "space-subspace-btn";
+        btn.dataset.spaceId = sub.id;
+        btn.textContent = sub.name;
+        if (sub.membership === "invite") {
+          const badge = document.createElement("span");
+          badge.className = "space-badge";
+          badge.textContent = t("sidebar.spaceInvited");
+          btn.append(" ", badge);
+        }
+        btn.onclick = () => {
+          activeSpaceId = sub.id;
+          renderSidebar();
+        };
+        childRow.append(btn);
+      }
+      for (const missing of unavailable) {
+        const marker = document.createElement("span");
+        marker.className = "space-child-unavailable";
+        marker.dataset.unavailableRoomId = missing.id;
+        const label = `${t("sidebar.spaceUnavailableChild")}: ${missing.id}`;
+        marker.textContent = label;
+        marker.title = t("sidebar.spaceUnavailableHint");
+        marker.setAttribute("aria-label", `${label} (${t("sidebar.spaceUnavailableHint")})`);
+        childRow.append(marker);
+      }
+      items.push(childRow);
+    }
+    spaceNav.replaceChildren(...items);
   }
   element<HTMLButtonElement>("directory-search").disabled = !term || !connector.ready;
   element("history-search-results").hidden = !searchView && !bookmarksView && !inboxView;
@@ -3198,8 +3341,7 @@ function renderSidebar() {
   const pinnedSet = new Set(state.pinnedRooms ?? []);
   const activeFolderObj = state.activeFolder ? folders.find((f) => f.id === state.activeFolder) : undefined;
   const folderRoomSet = activeFolderObj ? new Set(activeFolderObj.rooms) : undefined;
-  const activeSpace = activeSpaceId ? spaces.find((space) => space.id === activeSpaceId) : undefined;
-  const spaceRoomSet = activeSpace ? new Set(activeSpace.childIds) : undefined;
+  const spaceRoomSet = activeSpace ? new Set(activeSpace.descendantRoomIds ?? activeSpace.childIds) : undefined;
   const matchingRooms = roomList.filter((room) => {
     if (view === "group" && room.direct) return false;
     if (view === "direct" && !room.direct) return false;
@@ -6953,6 +7095,7 @@ async function forgetSession() {
   }
   await writeQueue.catch(() => {});
   clearMediaCache();
+  detachPersistentMediaCache();
   await platform.forgetSession();
 }
 

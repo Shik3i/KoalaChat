@@ -222,6 +222,7 @@ export class ProfileVault {
     const id = relative(this.root, resolve(path));
     if (!id || id.startsWith("..") || id === protectionName ||
         (dirname(path) !== this.root && dirname(path) !== join(this.root, "attachments") &&
+          dirname(path) !== join(this.root, "media-cache") &&
           dirname(path) !== join(this.root, "transcript-spool") && dirname(path) !== join(this.root, "transcript-audio"))) {
       throw new Error("Invalid vault record path");
     }

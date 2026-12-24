@@ -409,6 +409,8 @@ async function open() {
   const vault = protectedVault.root;
   const attachmentVault = join(vault, "attachments");
   mkdirSync(attachmentVault, { recursive: true, mode: 0o700 });
+  const mediaCacheVault = join(vault, "media-cache");
+  mkdirSync(mediaCacheVault, { recursive: true, mode: 0o700 });
   let attachmentWritePath: string | undefined;
   let vaultMigrating = false;
   function validateSender(event: IpcMainInvokeEvent, allowLocked = false) {
@@ -1465,6 +1467,121 @@ async function open() {
     if (attachmentWritePath === path) throw new Error("Attachment vault write in progress");
     unlinkIfPresent(path);
   });
+  const mediaCacheMaxEntries = 128;
+  const mediaCacheMaxBytes = 64 * 1024 * 1024;
+  const mediaCacheMaxItemBytes = 10 * 1024 * 1024;
+  const mediaCacheMagic = Buffer.from("KOALAMEDIA1\n", "utf8");
+  const mediaCacheMimePattern = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/iu;
+  let mediaCacheWrites: Promise<void> = Promise.resolve();
+  function mediaCachePath(event: IpcMainInvokeEvent, key: unknown): string {
+    validateSender(event);
+    if (!active || loggingIn || vaultMigrating) throw new Error("No active profile");
+    if (typeof key !== "string" || !key || key.length > 1024) throw new Error("Invalid media cache key");
+    requireSecureStorage();
+    const digest = createHash("sha256").update(key).digest("hex");
+    return join(mediaCacheVault, `${active.keys.state}-${digest}`);
+  }
+  async function mediaCacheProfileEntries(prefix: string) {
+    const names = await readdir(mediaCacheVault);
+    const entries: Array<{ path: string; size: number; mtimeMs: number }> = [];
+    for (const name of names) {
+      if (!name.startsWith(prefix) || name.endsWith(".tmp")) continue;
+      const full = join(mediaCacheVault, name);
+      try {
+        const info = await stat(full);
+        if (info.isFile()) entries.push({ path: full, size: info.size, mtimeMs: info.mtimeMs });
+      } catch { /* ignore concurrent removal */ }
+    }
+    return entries;
+  }
+  ipcMain.handle("media-cache:put", async (event, key: unknown, mime: unknown, bytes: unknown) => {
+    const path = mediaCachePath(event, key);
+    if (typeof mime !== "string" || !mime || mime.length > 128 || !mediaCacheMimePattern.test(mime)) {
+      throw new Error("Invalid media mime type");
+    }
+    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > mediaCacheMaxItemBytes) {
+      throw new Error("Invalid media cache data");
+    }
+    const signal = profileAbort.signal;
+    const prefix = active!.keys.state + "-";
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const header = Buffer.from(JSON.stringify({ mime, sha256 }) + "\n", "utf8");
+    const envelope = Buffer.concat([mediaCacheMagic, header, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)]);
+    const encrypted = await protectedVault.encodeAttachment(path, envelope);
+    signal.throwIfAborted();
+    if (encrypted.length > mediaCacheMaxBytes) throw new Error("Media cache item exceeds limit");
+    const runWrite = async () => {
+      signal.throwIfAborted();
+      const existing = (await mediaCacheProfileEntries(prefix)).filter((item) => item.path !== path);
+      existing.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      let totalBytes = existing.reduce((sum, item) => sum + item.size, encrypted.length);
+      let count = existing.length;
+      for (const oldest of existing) {
+        if (count < mediaCacheMaxEntries && totalBytes <= mediaCacheMaxBytes) break;
+        unlinkIfPresent(oldest.path);
+        totalBytes -= oldest.size;
+        count--;
+      }
+      const temp = path + "." + randomUUID() + ".tmp";
+      try {
+        await writeFile(temp, encrypted, { mode: 0o600, flag: "wx", flush: true, signal });
+        signal.throwIfAborted();
+        await rename(temp, path);
+      } finally {
+        unlinkIfPresent(temp);
+      }
+    };
+    const next = mediaCacheWrites.then(runWrite, runWrite);
+    mediaCacheWrites = next.catch(() => {});
+    await next;
+  });
+  ipcMain.handle("media-cache:get", async (event, key: unknown) => {
+    const path = mediaCachePath(event, key);
+    const signal = profileAbort.signal;
+    try {
+      const envelope = Buffer.from(await protectedVault.readAttachment(path));
+      if (signal.aborted) { envelope.fill(0); signal.throwIfAborted(); }
+      if (envelope.length < mediaCacheMagic.length + 2 || !envelope.subarray(0, mediaCacheMagic.length).equals(mediaCacheMagic)) {
+        unlinkIfPresent(path);
+        return null;
+      }
+      const rest = envelope.subarray(mediaCacheMagic.length);
+      const newline = rest.indexOf(0x0a);
+      if (newline <= 0) {
+        unlinkIfPresent(path);
+        return null;
+      }
+      const meta = JSON.parse(rest.subarray(0, newline).toString("utf8")) as { mime?: unknown; sha256?: unknown };
+      const payload = rest.subarray(newline + 1);
+      if (typeof meta.mime !== "string" || !mediaCacheMimePattern.test(meta.mime) ||
+          typeof meta.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(meta.sha256) || !payload.byteLength) {
+        unlinkIfPresent(path);
+        return null;
+      }
+      const actualHash = createHash("sha256").update(payload).digest("hex");
+      if (actualHash !== meta.sha256) {
+        unlinkIfPresent(path);
+        return null;
+      }
+      return { mime: meta.mime, bytes: new Uint8Array(payload) };
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle("media-cache:clear", async (event) => {
+    validateSender(event);
+    if (!active || loggingIn || vaultMigrating) return;
+    requireSecureStorage();
+    const prefix = active.keys.state + "-";
+    for (const entry of await mediaCacheProfileEntries(prefix)) unlinkIfPresent(entry.path);
+  });
+  ipcMain.handle("media-cache:stats", async (event) => {
+    validateSender(event);
+    if (!active || loggingIn || vaultMigrating) return { count: 0, bytes: 0, limitBytes: mediaCacheMaxBytes };
+    requireSecureStorage();
+    const entries = await mediaCacheProfileEntries(active.keys.state + "-");
+    return { count: entries.length, bytes: entries.reduce((sum, item) => sum + item.size, 0), limitBytes: mediaCacheMaxBytes };
+  });
   ipcMain.handle("platform:copy", (event, value: unknown) => {
     validateSender(event);
     if (typeof value !== "string" || Buffer.byteLength(value) > 5 * 1024 * 1024) {
@@ -2080,6 +2197,9 @@ async function open() {
     }
     for (const name of readdirSync(attachmentVault)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(attachmentVault, name));
+    }
+    for (const name of readdirSync(mediaCacheVault)) {
+      if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(mediaCacheVault, name));
     }
     for (const name of readdirSync(transcriptSpool)) {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(transcriptSpool, name));

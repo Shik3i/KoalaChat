@@ -1,7 +1,25 @@
 import { attachmentLimit } from "./connector";
+import type { Platform } from "./platform";
 import { checkImageDimensions } from "./qr-image-size";
 
 const maxCompressEdge = 1920;
+const maxPersistentItemBytes = 10 * 1024 * 1024;
+let persistentPlatform: Platform | undefined;
+let persistentScope = "";
+
+export function attachPersistentMediaCache(platform: Platform | undefined, scope: string) {
+  persistentPlatform = platform?.mediaCacheGet && platform?.mediaCachePut ? platform : undefined;
+  persistentScope = persistentPlatform ? scope : "";
+}
+
+export function detachPersistentMediaCache() {
+  persistentPlatform = undefined;
+  persistentScope = "";
+}
+
+function scopedPersistentKey(key: string): string {
+  return `${persistentScope}:${key}`;
+}
 
 /**
  * Two pools (P-04): pictures, voice and video of messages share 48 entries up to the attachment
@@ -45,6 +63,11 @@ export function clearMediaCache() {
   }
   pending.clear();
   failed.clear();
+}
+
+export async function clearPersistentMediaCache(): Promise<void> {
+  clearMediaCache();
+  await persistentPlatform?.mediaCacheClear?.().catch(() => {});
 }
 
 export function mediaCacheStats(roomId?: string): { count: number; bytes: number } {
@@ -102,13 +125,33 @@ async function loadCachedUrl(
   const active = pending.get(key);
   if (active) return active;
   const started = generation;
+  const persist = persistentPlatform;
+  const persistKey = persist ? scopedPersistentKey(key) : "";
   const promise = Promise.resolve().then(async () => {
     try {
       const pool = poolFor(key);
-      const loaded = await loader();
+      let loaded: { bytes: Uint8Array; mime: string } | undefined;
+      let fromPersistent = false;
+      if (persist && persist.mediaCacheGet) {
+        try {
+          const hit = await persist.mediaCacheGet(persistKey);
+          if (started !== generation) return undefined;
+          if (hit && hit.bytes.byteLength && hit.bytes.byteLength <= pool.maxBytes) {
+            loaded = hit;
+            fromPersistent = true;
+          }
+        } catch { /* fall through to loader; never fall back to plaintext */ }
+      }
+      if (started !== generation) return undefined;
+      if (!loaded) {
+        loaded = await loader();
+      }
       if (started !== generation || !loaded || !loaded.bytes.byteLength || loaded.bytes.byteLength > pool.maxBytes) return undefined;
       if (checkDimensions) checkImageDimensions(loaded.bytes);
       const { bytes, mime } = loaded;
+      if (!fromPersistent && persist?.mediaCachePut && bytes.byteLength <= maxPersistentItemBytes) {
+        void persist.mediaCachePut(persistKey, mime, bytes).catch(() => {});
+      }
       const blobBytes = bytes.buffer instanceof ArrayBuffer
         ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         : new Uint8Array(bytes);

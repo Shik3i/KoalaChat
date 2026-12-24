@@ -99,6 +99,7 @@ export function renderWorkspaceTemplate(): string {
         <button id="directory-search" type="submit" data-i18n="common.search" hidden>${t("common.search")}</button>
       </form>
       <div id="space-filter" class="space-filter" role="group" data-i18n-aria-label="sidebar.spaces" aria-label="${t("sidebar.spaces")}" hidden></div>
+      <div id="space-nav" class="space-nav" role="navigation" data-i18n-aria-label="sidebar.spaceNavigation" aria-label="${t("sidebar.spaceNavigation")}" hidden></div>
       <select id="folder-filter" class="folder-filter" data-i18n-aria-label="sidebar.folderFilter" aria-label="${t("sidebar.folderFilter")}" hidden></select>
       <div id="search-scope" class="search-scope" hidden>
         <button id="search-scope-all" type="button" aria-pressed="true" data-i18n="sidebar.allRooms">${t("sidebar.allRooms")}</button>
@@ -305,7 +306,7 @@ export function renderWorkspaceTemplate(): string {
           <video id="call-screen-video" autoplay muted playsinline></video>
           <figcaption id="call-screen-label" class="call-tile-name"></figcaption>
           <div class="call-screen-tools" role="toolbar" data-i18n-aria-label="calls.screenToolsAria" aria-label="${t("calls.screenToolsAria")}">
-            <button id="call-screen-zoom-reset" type="button" class="call-head-btn" data-i18n-title="calls.screenZoomReset" title="${t("calls.screenZoomReset")}" hidden></button>
+            <button id="call-screen-zoom-reset" type="button" class="call-head-btn" data-i18n-aria-label="calls.screenZoomReset" data-i18n-title="calls.screenZoomReset" aria-label="${t("calls.screenZoomReset")}" title="${t("calls.screenZoomReset")}" hidden></button>
             <button id="call-screen-pip" type="button" class="call-head-btn" data-i18n-aria-label="calls.screenPip" data-i18n-title="calls.screenPip" aria-label="${t("calls.screenPip")}" title="${t("calls.screenPip")}">${icon("pip")}</button>
             <button id="call-screen-fullscreen" type="button" class="call-head-btn" data-i18n-aria-label="calls.screenFullscreen" data-i18n-title="calls.screenFullscreen" aria-label="${t("calls.screenFullscreen")}" title="${t("calls.screenFullscreen")}">${icon("fullscreen")}</button>
           </div>
