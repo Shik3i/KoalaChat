@@ -69,6 +69,7 @@ import { bindDeviceVerification, renderVerificationTemplate } from "./device-ver
 import { openStatistics, renderStatisticsTemplate } from "./room-stats-view";
 import { createTrustChip, type TrustChip } from "./trust-chip";
 import { bindPersonPage, renderPersonPageTemplate, type ContactSounds, type PersonPage } from "./person-page";
+import { bindUnreadOverview, renderUnreadOverviewTemplate, type InboxRow, type UnreadOverview } from "./unread-overview";
 import { bindFormatBar } from "./composer-format";
 import { showToast, type ToastKind } from "./toast";
 import { bindSidebarLayout } from "./sidebar-layout";
@@ -137,6 +138,7 @@ const formattedCache = new Map<string, { raw: string; clean: string }>();
 const notificationTracker = new NotificationTracker();
 let trustChip: TrustChip | undefined;
 let personPage: PersonPage | undefined;
+let unreadOverview: UnreadOverview | undefined;
 let connector: MatrixConnector;
 let registry: ProviderRegistry;
 let attachmentQueue: AttachmentQueue;
@@ -865,7 +867,7 @@ async function open(session: Session) {
   }, { once: true });
   // Ready before the first call, so its phone clips are loaded when it rings.
   upgradeKoala(element("call-koala").querySelector<HTMLElement>(".koala")!);
-  app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate());
+  app.querySelector(".conversation")!.insertAdjacentHTML("beforeend", renderPersonPageTemplate() + renderUnreadOverviewTemplate());
   onLocaleChange((nextLocale) => {
     translateDom(app);
     sidebarRevision = "";
@@ -1068,6 +1070,19 @@ async function open(session: Session) {
     },
     status,
   });
+  unreadOverview = bindUnreadOverview({
+    rooms: () => roomList,
+    account: (room) => registry.connectorForRoom(room.id, room.accountId).account,
+    muted: (room) => roomMuted(room),
+    inbox: () => inboxRows(""),
+    openInboxItem: (row) => openInboxItem(row),
+    dismissInboxItem: (key) => dismissInboxItem(key),
+    select: (roomId, accountId) => select(roomId, accountId),
+    markRead: (room) => markRoomRead(room),
+    loadAvatar: (url) => loadAvatar(url),
+    status,
+    toggled: () => { chipSubviewsKey = ""; renderSidebar(); },
+  });
   personPage = bindPersonPage({
     rooms: () => roomList,
     connector: (accountId) => registry.connectorForAccount(accountId),
@@ -1244,6 +1259,7 @@ async function open(session: Session) {
         : []),
       ...extensionHost.commands(),
       { id: "cmd:llm-cfg", label: t("commands.manageAiEndpoints"), hint: t("commands.aiPresetsHint"), keywords: "api key", run: () => llmUi.openSettingsDialog() },
+      { id: "cmd:unread", label: t("unreadOverview.title"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.unread), keywords: "unread ungelesen inbox eingang übersicht overview", run: () => unreadOverview?.open() },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
       { id: "cmd:diagnostics", label: t("diagnostics.save"), hint: t("diagnostics.saveHint"), keywords: "diagnose diagnostics log bug fehler", run: () => void saveDiagnostics() },
       { id: "cmd:settings", label: t("commands.openSettings"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.settings), run: () => element("open-settings").click() },
@@ -2716,6 +2732,9 @@ function bindWorkspace() {
       renderSidebar();
       search.focus();
       search.select();
+    } else if (combo === shortcuts.unread) {
+      event.preventDefault();
+      unreadOverview?.open();
     } else if (combo === shortcuts.sidebar) {
       event.preventDefault();
       updatePreferences({ sidebarCollapsed: !state.preferences?.sidebarCollapsed });
@@ -2879,6 +2898,7 @@ function chipSubviews(): Array<{ key: string; label: string; pressed: boolean; r
   if (chip === "unread") return [
     { key: "unread", label: t("sidebar.chips.unreadChats"), pressed: activityFilter === "unread", run: () => { activityFilter = "unread"; renderSidebar(); } },
     { key: "inbox", label: t("sidebar.inbox"), pressed: activityFilter === "inbox", run: () => { activityFilter = "inbox"; renderSidebar(); } },
+    { key: "overview", label: t("unreadOverview.short"), pressed: Boolean(unreadOverview?.isOpen()), run: () => unreadOverview?.toggle() },
   ];
   if (chip === "direct") return [
     { key: "direct", label: t("sidebar.chips.directChats"), pressed: view === "direct", run: () => changeView("direct") },
@@ -3653,16 +3673,60 @@ function requestSemanticSearch(term: string, key: string, filters: { roomId?: st
   }, 450);
 }
 
-function renderInbox(term: string) {
+function inboxRows(term: string): InboxRow[] {
   const dismissed = new Set(state.dismissedInbox ?? []);
   const now = Date.now();
-  const rows = roomList.flatMap((room) => (room.inbox ?? []).flatMap((item) => {
+  return roomList.flatMap((room) => (room.inbox ?? []).flatMap((item) => {
     const key = JSON.stringify([room.accountId, room.id, item.id]);
     const sender = room.members?.find((member) => member.userId === item.sender)?.displayName ?? item.sender;
     if (dismissed.has(key) || (item.expiresAt !== undefined && item.expiresAt <= now) ||
         !foldCase([room.name, sender, item.body].join(" ")).includes(term)) return [];
     return [{ room, item, sender, key }];
   })).sort((a, b) => b.item.timestamp - a.item.timestamp).slice(0, 100);
+}
+
+function openInboxItem({ room, item }: InboxRow) {
+  if (room.accountId && registry.hasAccount(room.accountId) &&
+      roomList.some((other) => other.id === room.id && other.accountId !== room.accountId)) {
+    registry.accountFilter = room.accountId;
+    render();
+  }
+  void select(room.id, room.accountId).then(() => {
+    if (state.selected !== room.id) return;
+    if (item.threadRootId) {
+      openThread(room.id, { ...item, body: item.body ?? "" });
+    } else if (item.kind !== "missedCall") return jumpToMessage(item.id);
+  }).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+}
+
+function dismissInboxItem(key: string) {
+  const previous = state.dismissedInbox;
+  const next = [...(previous ?? []), key].slice(-512);
+  state.dismissedInbox = next;
+  renderSidebar();
+  unreadOverview?.refresh();
+  void persist().catch(() => {
+    if (state.dismissedInbox === next) state.dismissedInbox = previous;
+    renderSidebar();
+    unreadOverview?.refresh();
+    status(t("common.actionFailed"), "error");
+  });
+}
+
+/** Marks a chat read from outside it, with the receipt kind chosen for opening chats. */
+async function markRoomRead(room: Conversation) {
+  const owner = registry.connectorForRoom(room.id, room.accountId);
+  const visibility = state.preferences?.readOnOpen === "private" ? "private" : "public";
+  const target = visibility === "private" ? room.privateReadTarget : room.readTarget;
+  if (!target && !room.markedUnread) throw new Error(t("errors.readReceiptUnavailable"));
+  if (target) await owner.markRead(room.id, target, visibility);
+  if (room.readPositionTarget) await owner.saveReadPosition(room.id, room.readPositionTarget).catch(() => undefined);
+  if (room.markedUnread) await setUnread(room, false);
+  render();
+}
+
+function renderInbox(term: string) {
+  const rows = inboxRows(term);
   element("rooms").hidden = element("contact-list").hidden = element("rooms-label").hidden = true;
   const empty = element("sidebar-empty");
   empty.hidden = rows.length > 0;
@@ -3671,7 +3735,8 @@ function renderInbox(term: string) {
   if (sidebarRevision === signature) return;
   sidebarRevision = signature;
   const list = element("history-search-results");
-  list.replaceChildren(...rows.map(({ room, item, sender, key }) => {
+  list.replaceChildren(...rows.map((entry) => {
+    const { room, item, sender, key } = entry;
     const row = document.createElement("div");
     row.className = "inbox-row";
     const open = document.createElement("button");
@@ -3684,34 +3749,14 @@ function renderInbox(term: string) {
     detail.className = "result-preview";
     detail.textContent = item.body ? `${sender} · ${item.body}` : sender;
     open.append(title, detail);
-    open.onclick = () => {
-      if (room.accountId && registry.hasAccount(room.accountId) &&
-          roomList.some((other) => other.id === room.id && other.accountId !== room.accountId)) {
-        registry.accountFilter = room.accountId;
-        render();
-      }
-      void select(room.id, room.accountId).then(() => {
-        if (state.selected !== room.id) return;
-        if (item.threadRootId) {
-          openThread(room.id, { ...item, body: item.body ?? "" });
-        } else if (item.kind !== "missedCall") return jumpToMessage(item.id);
-      }).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
-    };
+    open.onclick = () => openInboxItem(entry);
     const done = document.createElement("button");
     done.type = "button";
     done.textContent = "✓";
     done.setAttribute("aria-label", `${t("sidebar.inboxDismiss")} · ${room.name}`);
     done.onclick = () => {
-      const previous = state.dismissedInbox;
-      const next = [...(previous ?? []), key].slice(-512);
-      state.dismissedInbox = next;
-      renderSidebar();
+      dismissInboxItem(key);
       element("filter").focus();
-      void persist().catch(() => {
-        if (state.dismissedInbox === next) state.dismissedInbox = previous;
-        renderSidebar();
-        status(t("common.actionFailed"), "error");
-      });
     };
     row.append(open, done);
     return row;
@@ -4022,6 +4067,7 @@ function focusComposerIfReady() {
 async function select(room: string, accountId?: string) {
   // Opening a chat from anywhere (sidebar, palette, notification) leaves the person page.
   personPage?.close(false);
+  unreadOverview?.close(false);
   const owner = registry.connectorForRoom(room, accountId);
   const opening = room !== state.selected || owner.account !== state.selectedAccount;
   if (opening) {
@@ -4593,6 +4639,7 @@ function render() {
     heading.removeAttribute("title");
   }
   personPage?.refresh();
+  unreadOverview?.refresh();
   renderBotHeader();
   renderThreadOverview();
   const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");

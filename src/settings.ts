@@ -26,6 +26,7 @@ const shortcutLabels = {
   settings: "settings.shortcutSettings",
   lock: "settings.shortcutLock",
   sidebar: "settings.shortcutSidebar",
+  unread: "settings.shortcutUnread",
 } as const;
 
 const choices = {
