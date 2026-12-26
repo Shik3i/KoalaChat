@@ -6535,7 +6535,8 @@ function updateControls() {
     : current?.pending ? t("controls.why.pending") : t("controls.why.emptyDraft"), t("composer.send"));
   element("send-label").textContent = current?.editing ? t("composer.saveEdit") : offlineQueueable ? t("composer.enqueue") : room?.unencrypted ? t("composer.sendPlaintext") : t("composer.send");
   element<HTMLButtonElement>("retry").disabled = sending || !room?.canSend;
-  element("retry").hidden = !current?.pending;
+  // Only show Retry after a failure, never flash the composer actions row during a normal send.
+  element("retry").hidden = sending || !current?.pending;
   renderPendingSend(current?.pending, sending);
   element<HTMLButtonElement>("send-split").disabled = sending || !room?.canSend || Boolean(current?.pending);
   element("send-split").hidden = !allowFile;

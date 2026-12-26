@@ -540,6 +540,7 @@ test("SendFlightController: reserves slot, flies from draft, hands off seamlessl
     await expect(page.locator("#encryption")).toHaveText("Unverschlüsselt · Klartext freigegeben");
 
     const beforeHeight = await page.locator("#timeline").evaluate((el) => el.scrollHeight);
+    const composerBefore = await page.locator("#composer").boundingBox();
 
     // 1. Send with delayed server: slot + flying bubble appear immediately before server replies.
     const draft = page.locator("#draft");
@@ -549,6 +550,11 @@ test("SendFlightController: reserves slot, flies from draft, hands off seamlessl
     await expect(page.locator("#timeline .send-flight-slot")).toHaveCount(1);
     await expect(page.locator(".send-flight-bubble")).toHaveCount(1);
     await expect(page.locator("#pending-send")).toBeHidden();
+    // Normal in-flight text sends must never reveal #retry or jump #composer height/position.
+    await expect(page.locator("#retry")).toBeHidden();
+    const composerDuring = await page.locator("#composer").boundingBox();
+    expect(composerDuring?.height).toBe(composerBefore?.height);
+    expect(composerDuring?.y).toBe(composerBefore?.y);
     const midState = await page.evaluate(() => {
       const bubble = document.querySelector<HTMLElement>(".send-flight-bubble");
       const slot = document.querySelector<HTMLElement>("#timeline .send-flight-slot");
