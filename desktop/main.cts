@@ -1492,17 +1492,17 @@ async function open() {
     return join(mediaCacheVault, `${active.keys.state}-${digest}`);
   }
   async function mediaCacheProfileEntries(prefix: string) {
-    const names = await readdir(mediaCacheVault);
-    const entries: Array<{ path: string; size: number; mtimeMs: number }> = [];
-    for (const name of names) {
-      if (!name.startsWith(prefix) || name.endsWith(".tmp")) continue;
+    const names = (await readdir(mediaCacheVault)).filter((name) => name.startsWith(prefix) && !name.endsWith(".tmp"));
+    const results = await Promise.all(names.map(async (name) => {
       const full = join(mediaCacheVault, name);
       try {
         const info = await stat(full);
-        if (info.isFile()) entries.push({ path: full, size: info.size, mtimeMs: info.mtimeMs });
-      } catch { /* ignore concurrent removal */ }
-    }
-    return entries;
+        return info.isFile() ? { path: full, size: info.size, mtimeMs: info.mtimeMs } : undefined;
+      } catch {
+        return undefined;
+      }
+    }));
+    return results.filter((item): item is { path: string; size: number; mtimeMs: number } => Boolean(item));
   }
   ipcMain.handle("media-cache:put", async (event, key: unknown, mime: unknown, bytes: unknown) => {
     const path = mediaCachePath(event, key);
@@ -1665,7 +1665,7 @@ async function open() {
     const isMediaPath = (url: URL) => !url.username && !url.password && mediaPrefixes.some((prefix) =>
       url.pathname.startsWith(prefix) && /^[^/]+\/[^/]+$/u.test(url.pathname.slice(prefix.length)));
     if (!isMediaPath(current)) throw new Error("Invalid media URL");
-    while (activeMediaReads.size >= 3) {
+    while (activeMediaReads.size >= 8) {
       signal.throwIfAborted();
       let onAbort!: () => void;
       const abortWait = new Promise<never>((_, reject) => {

@@ -1270,6 +1270,38 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
   pointer-events: none;
 }
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-loading="true"] #attachment-status {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .5rem 1rem;
+  opacity: 1;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-loading="true"]:has(#attachment-image:not([hidden])) #attachment-status {
+  top: 1rem;
+  transform: translateX(-50%);
+  padding: .38rem .85rem;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-loading="true"] #attachment-status::before {
+  content: "";
+  width: .9rem;
+  height: .9rem;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.25);
+  border-top-color: #fff;
+  animation: video-spin .7s linear infinite;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head .icon-button:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions:not(:has(> :not([hidden]))) { display: none; }
+#attachment[data-mode="image"] #attachment-image[data-preview="true"] {
+  filter: blur(2px);
+}
 #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] #attachment-status,
 #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within #attachment-status {
   opacity: 1;

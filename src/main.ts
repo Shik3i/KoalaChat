@@ -8,7 +8,7 @@ import { matchingMentions } from "./mentions";
 import { format, htmlToPlainText, safeHtml } from "./format";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
-import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
+import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, getCachedMediaBlob, getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
 import { clearLinkPreviews } from "./link-preview";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
@@ -4646,7 +4646,11 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     id: message.id, roomId: room, body: message.missingKeys ? "" : message.body,
     ...(message.attachment?.imageType && !message.missingKeys ? { image: {
       name: message.attachment.name, mime: message.attachment.imageType,
-      load: () => owner.download(room, message.id, "original"),
+      load: async () => {
+        const cached = getCachedMediaBlob(`orig:${room}:${message.id}`);
+        if (cached) return new Uint8Array(await cached.arrayBuffer());
+        return owner.download(room, message.id, "original");
+      },
     } } : {}),
   };
   for (const action of extensionHost.messageActions(extensionMessage)) items.push(action);
@@ -6962,6 +6966,25 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     excerpt,
     decorateCode,
     showAttachment,
+    prefetchAttachment: (targetRoom, msg) => {
+      const att = msg.attachment;
+      if (!att || (att.size ?? 0) > attachmentLimit) return;
+      const targetOwner = owner(targetRoom);
+      if (!targetOwner.ready) return;
+      if (att.videoType) {
+        const mime = att.videoType;
+        void loadCachedAudioUrl(`video:${targetRoom}:${msg.id}`, async () => ({
+          bytes: await targetOwner.download(targetRoom, msg.id, "original"),
+          mime,
+        })).catch(() => {});
+      } else if (att.imageType) {
+        const mime = att.imageType;
+        void loadCachedImageUrl(`orig:${targetRoom}:${msg.id}`, async () => ({
+          bytes: await targetOwner.download(targetRoom, msg.id, "original"),
+          mime,
+        })).catch(() => {});
+      }
+    },
     jumpToMessage,
     reply,
     beginEdit,
@@ -6988,7 +7011,10 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
       container.hidden = false;
       container.textContent = t("timeline.transcribing");
       try {
-        const bytes = await owner(targetRoom).download(targetRoom, msg.id, "original");
+        const cachedAudio = getCachedMediaBlob(`audio:${targetRoom}:${msg.id}`);
+        const bytes = cachedAudio
+          ? new Uint8Array(await cachedAudio.arrayBuffer())
+          : await owner(targetRoom).download(targetRoom, msg.id, "original");
         if (!isCurrent()) return;
         const wav = mode === "local" ? await toSpeechWav(bytes) : undefined;
         if (!isCurrent()) return;
@@ -7049,6 +7075,7 @@ async function jumpToMessage(id: string, threadRootId?: string) {
 
 let mediaRequest = 0;
 let mediaUrl: string | undefined;
+let ownsMediaUrl = false;
 let pdfView: PdfView | undefined;
 let lightboxIdleTimer: number | undefined;
 let activeOcrJob: AbortController | undefined;
@@ -7076,7 +7103,8 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     if (dialog.dataset.chrome !== "visible") dialog.dataset.chrome = "visible";
     if (lightboxIdleTimer !== undefined) window.clearTimeout(lightboxIdleTimer);
     lightboxIdleTimer = window.setTimeout(() => {
-      if (isFrameless() && dialog.dataset.mode !== "text" && !element("attachment-text").textContent?.trim()) {
+      if (isFrameless() && dialog.dataset.loading !== "true" && dialog.dataset.mode !== "text" &&
+          !element("attachment-text").textContent?.trim()) {
         dialog.dataset.chrome = "idle";
       }
     }, 2_200);
@@ -7148,6 +7176,8 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     imageFitWidth = 0;
     delete dialog.dataset.mode;
     delete dialog.dataset.chrome;
+    delete dialog.dataset.loading;
+    delete image.dataset.preview;
     ocrButton.hidden = true;
     ocrButton.disabled = false;
     ocrButton.onclick = null;
@@ -7167,12 +7197,23 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     dialog.classList.remove("with-pdf");
     applyZoom(1);
     zoomBar.hidden = true;
-    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+    if (mediaUrl && ownsMediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl = undefined;
+    ownsMediaUrl = false;
     image.hidden = video.hidden = download.hidden = copy.hidden = true;
     element("attachment-text").textContent = "";
   };
   clear();
+  const mime = kind === "preview" ? attachment.previewType : attachment.imageType;
+  const isPdf = kind === "original" && /\.pdf$/iu.test(attachment.name);
+  const isVideo = kind === "original" && Boolean(attachment.videoType);
+  const isText = kind === "original" && Boolean(attachment.text);
+  const initialMode = mime ? "image" : isVideo ? "video" : isPdf ? "pdf" : isText ? "text" : undefined;
+  if (initialMode) {
+    dialog.dataset.mode = initialMode;
+    dialog.dataset.chrome = "visible";
+    dialog.dataset.loading = "true";
+  }
   element("attachment-name").textContent = attachment.name;
   const status = element("attachment-status");
   status.textContent = kind === "preview" ? t("panels.attachmentLoadingPreview") : t("panels.attachmentLoadingOriginal");
@@ -7186,11 +7227,23 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     original.onclick = null;
     dialog.onpointermove = dialog.onpointerenter = dialog.onscroll = pdfHost.onscroll = dialog.onclick = null;
   };
+  if (mime && kind === "original") {
+    // Show already-decoded timeline thumbnail instantly (0 ms) while the full-res original loads.
+    const quickPreview = getCachedMediaUrl(`preview:${room}:${message.id}`);
+    if (quickPreview) {
+      image.alt = attachment.name + t("panels.attachmentPreviewTitleSuffix");
+      image.dataset.preview = "true";
+      image.src = quickPreview;
+      image.hidden = false;
+    }
+  }
   if (!dialog.open) dialog.showModal();
   const owner = selectedRoomOwner(room);
   const canStream = kind === "original" && typeof owner.saveAttachment === "function" && typeof platform.saveMedia === "function";
   const offerStreamSave = () => {
     // E-02: too large for the window; saved straight to disk in the main process.
+    delete dialog.dataset.loading;
+    delete dialog.dataset.mode;
     status.textContent = t("panels.attachmentLargeSave");
     download.hidden = false;
     download.onclick = async () => {
@@ -7208,76 +7261,146 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   // The size comes from the sender; a missing or wrong one falls back below when the download hits the limit.
   if (canStream && (attachment.size ?? 0) > attachmentLimit) return offerStreamSave();
   try {
-    const bytes = await owner.download(room, message.id, kind);
+    const cacheKey = kind === "preview"
+      ? `preview:${room}:${message.id}`
+      : isVideo ? `video:${room}:${message.id}` : `orig:${room}:${message.id}`;
+    const cacheMime = mime || attachment.videoType || (isPdf ? "application/pdf" : isText ? "text/plain" : "application/octet-stream");
+    let rawBytes: Uint8Array | undefined;
+    let loadError: unknown;
+    const loadFresh = async () => {
+      try {
+        const bytes = await owner.download(room, message.id, kind);
+        rawBytes = bytes;
+        return { bytes, mime: cacheMime };
+      } catch (err) {
+        loadError = err;
+        throw err;
+      }
+    };
+    const resolveBytes = async (): Promise<Uint8Array> => {
+      if (rawBytes) return rawBytes;
+      const blob = getCachedMediaBlob(cacheKey);
+      if (blob) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        rawBytes = bytes;
+        return bytes;
+      }
+      const bytes = await owner.download(room, message.id, kind);
+      rawBytes = bytes;
+      return bytes;
+    };
+    // Instant hit from RAM pool or encrypted persistent disk cache.
+    let cachedUrl = getCachedMediaUrl(cacheKey);
+    if (!cachedUrl) {
+      cachedUrl = mime
+        ? await loadCachedImageUrl(cacheKey, loadFresh)
+        : await loadCachedAudioUrl(cacheKey, loadFresh);
+    }
     if (!dialog.open || request !== mediaRequest) return;
+    if (!cachedUrl) {
+      if (loadError) throw loadError;
+      const fallback = await owner.download(room, message.id, kind);
+      if (!dialog.open || request !== mediaRequest) return;
+      rawBytes = fallback;
+    }
     if (kind === "original") {
-      download.onclick = () => void platform.download(attachment.name, bytes).catch(() => {
-        if (request === mediaRequest) status.textContent = t("panels.attachmentSaveFailed");
-      });
+      download.onclick = () => void resolveBytes()
+        .then((bytes) => platform.download(attachment.name, bytes))
+        .catch(() => {
+          if (request === mediaRequest) status.textContent = t("panels.attachmentSaveFailed");
+        });
       download.hidden = false;
     }
-    const mime = kind === "preview" ? attachment.previewType : attachment.imageType;
     if (mime) {
-      try { checkImageDimensions(bytes); }
-      catch {
-        status.textContent = t("panels.attachmentTooLargeDisplay");
-        return;
+      if (!cachedUrl && rawBytes) {
+        try { checkImageDimensions(rawBytes); }
+        catch {
+          delete dialog.dataset.loading;
+          status.textContent = t("panels.attachmentTooLargeDisplay");
+          return;
+        }
+        mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(rawBytes)], { type: mime }));
+        ownsMediaUrl = true;
+      } else {
+        mediaUrl = cachedUrl;
+        ownsMediaUrl = false;
       }
-      mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
-      image.alt = kind === "preview" ? attachment.name + t("panels.attachmentPreviewTitleSuffix") : attachment.name;
+      const targetUrl = mediaUrl!;
       image.onload = () => {
+        if (request !== mediaRequest) return;
+        delete dialog.dataset.loading;
+        delete image.dataset.preview;
         dialog.dataset.mode = "image";
+        image.alt = kind === "preview" ? attachment.name + t("panels.attachmentPreviewTitleSuffix") : attachment.name;
         image.hidden = false;
         zoomBar.hidden = false;
         status.textContent = "";
-        wakeChrome();
+        wakeChrome(true);
       };
       image.onerror = () => {
+        if (request !== mediaRequest) return;
+        delete dialog.dataset.loading;
+        delete image.dataset.preview;
         delete dialog.dataset.mode;
         status.textContent = kind === "preview" ? t("panels.attachmentPreviewUnsupported") :
           t("panels.attachmentImageUnsupported");
       };
-      image.src = mediaUrl;
+      if (image.getAttribute("src") !== targetUrl) image.src = targetUrl;
+      else if (image.complete && image.naturalWidth) image.onload(new Event("load"));
       if (kind === "original" && platform.ocrStatus) {
         void platform.ocrStatus().then(({ installed, enabled, version }) => {
           if (!installed || !enabled || !dialog.open || request !== mediaRequest) return;
           ocrButton.hidden = false;
           ocrButton.onclick = async () => {
             ocrButton.disabled = true;
+            dialog.dataset.loading = "true";
             status.textContent = t("extensions.ocrWorking");
-            wakeChrome();
+            wakeChrome(true);
             try {
+              const bytes = await resolveBytes();
               const { runOcr } = await import("./ocr-tools");
               const text = await runOcr(new Blob([new Uint8Array(bytes)], { type: mime }), version, ocrJob.signal);
               if (!dialog.open || request !== mediaRequest) return;
+              delete dialog.dataset.loading;
               element("attachment-text").textContent = text;
               status.textContent = text ? "" : t("extensions.ocrEmpty");
               copy.hidden = !text;
               copy.onclick = () => void platform.copy(text).catch(() => {
                 if (request === mediaRequest) status.textContent = t("chat.copyFailed");
               });
-              wakeChrome();
+              wakeChrome(true);
             } catch {
-              if (request === mediaRequest) status.textContent = t("extensions.ocrFailed");
+              if (request === mediaRequest) {
+                delete dialog.dataset.loading;
+                status.textContent = t("extensions.ocrFailed");
+              }
             } finally { if (request === mediaRequest) ocrButton.disabled = false; }
           };
         }).catch(() => {});
       }
       return;
     }
-    if (kind === "original" && attachment.videoType) {
-      mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: attachment.videoType }));
+    if (isVideo) {
+      if (cachedUrl) {
+        mediaUrl = cachedUrl;
+        ownsMediaUrl = false;
+      } else if (rawBytes) {
+        mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(rawBytes)], { type: attachment.videoType! }));
+        ownsMediaUrl = true;
+      }
       video.setAttribute("aria-label", attachment.name);
-      video.src = mediaUrl;
+      video.src = mediaUrl!;
       video.hidden = false;
+      delete dialog.dataset.loading;
       dialog.dataset.mode = "video";
       status.textContent = "";
-      wakeChrome();
+      wakeChrome(true);
       void video.play().catch(() => {});
       return;
     }
-    if (kind === "original" && /\.pdf$/iu.test(attachment.name)) {
+    if (isPdf) {
       status.textContent = t("pdf.opening");
+      const bytes = await resolveBytes();
       const { isPasswordProtected, looksLikePdf, openPdf } = await import("./pdf-view");
       if (!dialog.open || request !== mediaRequest) return;
       try {
@@ -7290,31 +7413,40 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         if (!dialog.open || request !== mediaRequest) return view.close();
         pdfView = view;
         zoomBar.hidden = false;
+        delete dialog.dataset.loading;
         status.textContent = tp("pdf.pages", view.pages);
-        wakeChrome();
+        wakeChrome(true);
       } catch (error) {
         if (!dialog.open || request !== mediaRequest) return;
         pdfHost.hidden = true;
         dialog.classList.remove("with-pdf");
+        delete dialog.dataset.loading;
         delete dialog.dataset.mode;
         status.textContent = t(isPasswordProtected(error) ? "pdf.protected" : "pdf.failed");
       }
       return;
     }
-    if (attachment.text && kind === "original") {
+    if (isText) {
+      const bytes = await resolveBytes();
       const text = new TextDecoder().decode(bytes);
       element("attachment-text").textContent = text;
+      delete dialog.dataset.loading;
       dialog.dataset.mode = "text";
       copy.hidden = false;
       copy.onclick = () => void platform.copy(text).catch(() => {
         element("attachment-status").textContent = t("chat.copyFailed");
       });
-      wakeChrome();
+      wakeChrome(true);
     }
+    delete dialog.dataset.loading;
     status.textContent = "";
   } catch (error) {
     if (!dialog.open || request !== mediaRequest) return;
+    delete dialog.dataset.loading;
     if (canStream && error instanceof Error && error.message.includes(t("desktop.attachmentExceeds25Mib"))) return offerStreamSave();
+    delete image.dataset.preview;
+    image.hidden = true;
+    delete dialog.dataset.mode;
     status.textContent = error instanceof AttachmentAccessError
       ? error.reason === "keys" ? t("panels.attachmentMissingKeys") : t("panels.attachmentDecryptFailed")
       : kind === "preview" ? t("panels.attachmentPreviewLoadFailed") : t("panels.attachmentDownloadFailed");

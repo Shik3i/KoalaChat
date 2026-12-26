@@ -23,6 +23,8 @@ export type TimelineItemContext = {
   excerpt(message?: Message): string;
   decorateCode(parent: HTMLElement): void;
   showAttachment(room: string, message: Message, kind?: "original" | "preview"): Promise<void>;
+  /** Optional speculative prefetch (e.g. on pointerdown) so opening a lightbox feels instant. */
+  prefetchAttachment?(room: string, message: Message): void;
   jumpToMessage(id: string): void;
   reply(room: string, message: Message): void;
   beginEdit(room: string, message: Message): void;
@@ -322,6 +324,7 @@ export function createMessageArticle(
       box.className = "inline-preview-box";
       const img = document.createElement("img");
       img.className = "inline-preview-image";
+      img.decoding = "async";
       img.alt = "";
       const label = document.createElement("span");
       label.className = "inline-image-label";
@@ -372,6 +375,7 @@ export function createMessageArticle(
       if (cachedUrl) preview.classList.add("has-thumbnail");
       box.append(img);
       preview.append(box, label);
+      preview.onpointerdown = () => context.prefetchAttachment?.(room, message);
       preview.onclick = () => void context.showAttachment(room, message);
       attachmentsRow.append(preview);
     }
@@ -633,6 +637,7 @@ function renderVideo(context: TimelineItemContext, connector: Connector, room: s
   expand.title = t("timeline.openOrSaveAttachment");
   expand.setAttribute("aria-label", `${t("timeline.openOrSaveAttachment")}: ${attachment.name}`);
   expand.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+  expand.onpointerdown = () => context.prefetchAttachment?.(room, message);
   expand.onclick = (event) => {
     event.stopPropagation();
     video.pause();

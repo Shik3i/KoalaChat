@@ -27,8 +27,10 @@ function scopedPersistentKey(key: string): string {
  * pool and no longer push each other out while the room list scrolls.
  */
 type Pool = { maxEntries: number; maxBytes: number; entries: Map<string, Entry>; bytes: number };
-type Entry = { url: string; size: number };
+type Entry = { url: string; blob: Blob; size: number };
 const mediaPool: Pool = { maxEntries: 48, maxBytes: attachmentLimit, entries: new Map(), bytes: 0 };
+/** Dedicated pool for full-resolution opened attachments so opening screenshots never evicts timeline thumbnails. */
+const origPool: Pool = { maxEntries: 24, maxBytes: 32 * 1024 * 1024, entries: new Map(), bytes: 0 };
 const smallPool: Pool = { maxEntries: 384, maxBytes: 24 * 1024 * 1024, entries: new Map(), bytes: 0 };
 const maxTotalBytes = attachmentLimit;
 const pending = new Map<string, Promise<string | undefined>>();
@@ -37,7 +39,9 @@ const failed = new Map<string, { until: number; attempts: number }>();
 let generation = 0;
 
 function poolFor(key: string): Pool {
-  return /^(?:avatar|tile|link):/u.test(key) ? smallPool : mediaPool;
+  if (/^(?:avatar|tile|link):/u.test(key)) return smallPool;
+  if (key.startsWith("orig:")) return origPool;
+  return mediaPool;
 }
 
 function evictOverflow(pool: Pool) {
@@ -51,12 +55,12 @@ function evictOverflow(pool: Pool) {
 }
 
 function* allEntries(): Generator<[string, Entry, Pool]> {
-  for (const pool of [mediaPool, smallPool]) for (const [key, entry] of pool.entries) yield [key, entry, pool];
+  for (const pool of [mediaPool, origPool, smallPool]) for (const [key, entry] of pool.entries) yield [key, entry, pool];
 }
 
 export function clearMediaCache() {
   generation++;
-  for (const pool of [mediaPool, smallPool]) {
+  for (const pool of [mediaPool, origPool, smallPool]) {
     for (const entry of pool.entries.values()) URL.revokeObjectURL(entry.url);
     pool.entries.clear();
     pool.bytes = 0;
@@ -97,6 +101,16 @@ export function getCachedMediaUrl(key: string): string | undefined {
   pool.entries.delete(key);
   pool.entries.set(key, hit);
   return hit.url;
+}
+
+/** Returns the cached Blob directly (avoids `fetch(blob:)` which renderer CSP blocks). */
+export function getCachedMediaBlob(key: string): Blob | undefined {
+  const pool = poolFor(key);
+  const hit = pool.entries.get(key);
+  if (!hit) return undefined;
+  pool.entries.delete(key);
+  pool.entries.set(key, hit);
+  return hit.blob;
 }
 
 export async function loadCachedImageUrl(
@@ -155,8 +169,9 @@ async function loadCachedUrl(
       const blobBytes = bytes.buffer instanceof ArrayBuffer
         ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
         : new Uint8Array(bytes);
-      const url = URL.createObjectURL(new Blob([blobBytes], { type: mime }));
-      pool.entries.set(key, { url, size: loaded.bytes.byteLength });
+      const blob = new Blob([blobBytes], { type: mime });
+      const url = URL.createObjectURL(blob);
+      pool.entries.set(key, { url, blob, size: loaded.bytes.byteLength });
       pool.bytes += loaded.bytes.byteLength;
       failed.delete(key);
       evictOverflow(pool);
