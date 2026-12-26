@@ -931,6 +931,7 @@ async function open() {
     llmStreams.clear();
     for (const ctrl of llmQuickAborts.values()) ctrl.abort();
     llmQuickAborts.clear();
+    miniLlm.stop();
     for (const note of visibleNotifications) note.close();
     visibleNotifications.clear();
     active = undefined;
@@ -2115,16 +2116,31 @@ async function open() {
       requireLocal?: unknown;
     };
     const channel = typeof opts.channel === "string" && /^[a-z0-9_-]{1,32}$/iu.test(opts.channel) ? opts.channel : "default";
-    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
-    if (!profile || !profile.model || !Array.isArray(opts.messages)) {
-      throw new Error(mt("ai.incompleteProfile"));
+    const embedded = opts.profileId === "__embedded_mini_llm__";
+    let baseUrl: string;
+    let apiKey: string;
+    let model: string;
+    if (embedded) {
+      const ep = await miniLlm.start();
+      baseUrl = ep.baseUrl;
+      apiKey = ep.apiKey;
+      model = ep.model;
+    } else {
+      const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+      if (!profile || !profile.model || !Array.isArray(opts.messages)) {
+        throw new Error(mt("ai.incompleteProfile"));
+      }
+      const requireLocal = opts.requireLocal !== false;
+      if (requireLocal) {
+        if (!isLocalLlmEndpoint(profile.baseUrl)) throw new Error(mt("ai.embeddingLocalOnly"));
+        // Background/automatic quick jobs must never invoke an agent endpoint with tools or persistent memory.
+        if (profile.kind === "agent") throw new Error(mt("ai.invalidStreamRequest"));
+      }
+      baseUrl = profile.baseUrl;
+      apiKey = profile.apiKey;
+      model = profile.model;
     }
-    const requireLocal = opts.requireLocal !== false;
-    if (requireLocal) {
-      if (!isLocalLlmEndpoint(profile.baseUrl)) throw new Error(mt("ai.embeddingLocalOnly"));
-      // Background/automatic quick jobs must never invoke an agent endpoint with tools or persistent memory.
-      if (profile.kind === "agent") throw new Error(mt("ai.invalidStreamRequest"));
-    }
+    if (!Array.isArray(opts.messages)) throw new Error(mt("ai.invalidStreamRequest"));
     const messages: LlmChatMessage[] = [];
     for (const msg of opts.messages.slice(-24)) {
       if (!msg || typeof msg !== "object") continue;
@@ -2141,9 +2157,9 @@ async function open() {
     llmQuickAborts.set(channel, controller);
     try {
       return await completeLlmQuick({
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        model: profile.model,
+        baseUrl,
+        apiKey,
+        model,
         messages,
         temperature: typeof opts.temperature === "number" && Number.isFinite(opts.temperature) ? opts.temperature : 0.2,
         maxTokens: typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens) ? opts.maxTokens : 120,
@@ -2177,6 +2193,29 @@ async function open() {
   });
   ipcMain.handle("extensions:mini-llm-status", (event) => {
     validateSender(event);
+    return miniLlm.status();
+  });
+  ipcMain.handle("extensions:mini-llm-install", async (event) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    const controller = new AbortController();
+    await miniLlm.install(AbortSignal.any([controller.signal, profileAbort.signal, AbortSignal.timeout(900_000)]));
+    return miniLlm.status();
+  });
+  ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {
+    validateSender(event);
+    await miniLlm.uninstall();
+    return miniLlm.status();
+  });
+  ipcMain.handle("extensions:mini-llm-start", async (event) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    await miniLlm.start();
+    return miniLlm.status();
+  });
+  ipcMain.handle("extensions:mini-llm-stop", (event) => {
+    validateSender(event);
+    miniLlm.stop();
     return miniLlm.status();
   });
   ipcMain.handle("platform:is-on-battery", (event) => {

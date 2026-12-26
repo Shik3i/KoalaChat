@@ -1,9 +1,15 @@
-import { createHash } from "node:crypto";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { createServer } from "node:net";
 import { cpus, freemem } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { downloadAsset } from "./extension-download.cjs";
 import type { ExtensionAsset, MiniLlmManifest } from "./extension-catalog.cjs";
+
+const extractArchive = promisify(execFile);
 
 /**
  * GBNF grammars for constrained JSON output when the embedded llama.cpp server runs locally.
@@ -28,6 +34,13 @@ export type MiniLlmStatus = {
   size: number;
   running: boolean;
   lowMemory: boolean;
+  modelName: string;
+};
+
+export type MiniLlmEndpoint = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
 };
 
 export type MiniLlmLifecycleConfig = {
@@ -42,6 +55,7 @@ export type MiniLlmLifecycleConfig = {
 const defaultIdleUnloadMs = 10 * 60_000;
 const defaultMinFreeBytes = 1.5 * 1024 * 1024 * 1024;
 const defaultContextSize = 2048;
+const maxRestarts = 2;
 
 async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -67,6 +81,19 @@ async function verifyAsset(directory: string, asset: ExtensionAsset, stampCache?
     stampCache?.delete(path);
     return false;
   }
+}
+
+async function freeLoopbackPort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.unref();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = address && typeof address === "object" ? address.port : 0;
+      probe.close(() => (port > 0 ? resolve(port) : reject(new Error("Could not allocate loopback port"))));
+    });
+  });
 }
 
 /**
@@ -116,17 +143,26 @@ export function buildMiniLlmServerArgs(opts: {
 
 /**
  * Manages the optional, signed embedded mini-LLM package (`llama.cpp` + small GGUF model).
- * Remains inert when no verified manifest is bundled in the extension catalog.
  * Verifies full SHA-256 on first start/install and uses stat-stamp caching afterwards so repeated
- * quick requests do not re-hash hundreds of megabytes.
+ * quick requests do not re-hash >1 GiB of model weights.
+ *
+ * Security boundary:
+ * - Binds strictly to 127.0.0.1 with an ephemeral random API key per process start.
+ * - No Web UI (--no-webui), bounded threads, RAM guard, idle-unload timer, and clean termination on app exit.
+ * - On macOS, additionally confined via `sandbox-exec` (no external network, no user-folder reads, no writes).
  */
 export class MiniLlmExtension {
   private readonly parent: string;
   private readonly path: string;
   private readonly verifiedStamps = new Map<string, string>();
   private verifiedOnce = false;
+  private installing = false;
+  private starting?: Promise<MiniLlmEndpoint>;
+  private child?: ChildProcess;
+  private currentEndpoint?: MiniLlmEndpoint;
   private idleTimer?: NodeJS.Timeout;
   private lastUsedAt = 0;
+  private crashes = 0;
   private onUnload?: () => void;
   private active = false;
 
@@ -156,12 +192,56 @@ export class MiniLlmExtension {
       size: manifest ? manifest.runtime.size + manifest.model.size + (manifest.embeddingModel?.size ?? 0) : 0,
       running: this.active,
       lowMemory: this.freeBytes < minFree,
+      modelName: manifest?.model.name ?? "",
     };
+  }
+
+  endpoint(): MiniLlmEndpoint | undefined {
+    return this.active ? this.currentEndpoint : undefined;
   }
 
   canStart(): boolean {
     const s = this.status();
-    return s.installed && !s.lowMemory;
+    return s.installed && !s.lowMemory && this.crashes <= maxRestarts;
+  }
+
+  async install(signal: AbortSignal, progress?: (received: number) => void): Promise<void> {
+    const manifest = this.manifest;
+    if (!manifest || !this.status().supported || this.installing) throw new Error("Mini-LLM package unavailable");
+    this.installing = true;
+    let staging: string | undefined;
+    try {
+      if (await this.verified()) return;
+      await mkdir(this.parent, { recursive: true, mode: 0o700 });
+      staging = await mkdtemp(join(this.parent, ".mini-llm-"));
+      const archive = join(staging, manifest.runtime.name);
+      await downloadAsset(manifest.runtime, manifest.runtime.url,
+        "https://release-assets.githubusercontent.com", staging, signal, progress);
+      if (manifest.platform === "darwin-arm64") {
+        await extractArchive("/usr/bin/tar", ["-xzf", archive, "-C", staging, "--strip-components", "1",
+          ...manifest.files.map(({ name }) => name)], { signal });
+        await chmod(join(staging, "llama-server"), 0o755);
+      } else {
+        await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+          ["-xf", archive, "-C", staging, ...manifest.files.map(({ name }) => name)],
+          { windowsHide: true, signal });
+      }
+      await unlink(archive);
+      const runtimeOk = (await Promise.all(manifest.files.map((file) => verifyAsset(staging!, file)))).every(Boolean);
+      if (!runtimeOk) throw new Error("Mini-LLM runtime integrity check failed");
+      await downloadAsset(manifest.model, manifest.modelUrl, "https://us.aws.cdn.hf.co", staging, signal,
+        (received) => progress?.(manifest.runtime.size + received));
+      signal.throwIfAborted();
+      if (existsSync(this.path)) await this.removeDir(this.path);
+      await rename(staging, this.path);
+      staging = undefined;
+      this.verifiedStamps.clear();
+      this.verifiedOnce = false;
+      this.crashes = 0;
+    } finally {
+      this.installing = false;
+      if (staging) await this.removeDir(staging).catch(() => {});
+    }
   }
 
   async verified(forceFullHash = false): Promise<boolean> {
@@ -185,6 +265,70 @@ export class MiniLlmExtension {
       return ok;
     } catch {
       return false;
+    }
+  }
+
+  async start(): Promise<MiniLlmEndpoint> {
+    if (this.active && this.currentEndpoint) {
+      this.touch();
+      return this.currentEndpoint;
+    }
+    if (this.starting) return this.starting;
+    if (!this.manifest || !this.canStart()) throw new Error("Embedded mini-LLM cannot start");
+    this.starting = (async () => {
+      if (!await this.verified()) throw new Error("Mini-LLM integrity check failed");
+      const port = await freeLoopbackPort();
+      const apiKey = randomBytes(24).toString("base64url");
+      const modelPath = join(this.path, this.manifest!.model.name);
+      const serverArgs = buildMiniLlmServerArgs({
+        modelPath,
+        port,
+        apiKey,
+        contextSize: this.lifecycle.contextSize ?? defaultContextSize,
+      });
+      const child = this.manifest!.platform === "darwin-arm64"
+        ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", miniLlmMacProfile(this.path, true),
+          join(this.path, "llama-server"), ...serverArgs],
+        { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin" } })
+        : spawn(join(this.path, "llama-server.exe"), serverArgs,
+        { cwd: this.path, windowsHide: true, stdio: "ignore" });
+      this.child = child;
+      child.once("exit", () => {
+        if (this.child === child) {
+          this.child = undefined;
+          if (this.active) this.crashes++;
+          this.currentEndpoint = undefined;
+          this.markStopped();
+        }
+      });
+      const baseUrl = `http://127.0.0.1:${port}/v1`;
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        if (this.child !== child) throw new Error("Embedded mini-LLM exited during startup");
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) });
+          if (res.ok) break;
+        } catch { /* still warming up */ }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      const endpoint: MiniLlmEndpoint = { baseUrl, apiKey, model: this.manifest!.model.name };
+      this.currentEndpoint = endpoint;
+      this.crashes = 0;
+      this.touch(() => { this.stop(); });
+      return endpoint;
+    })().finally(() => {
+      this.starting = undefined;
+    });
+    return this.starting;
+  }
+
+  stop() {
+    const child = this.child;
+    this.child = undefined;
+    this.currentEndpoint = undefined;
+    this.markStopped();
+    if (child && !child.killed) {
+      try { child.kill(); } catch { /* already exited */ }
     }
   }
 
@@ -220,21 +364,25 @@ export class MiniLlmExtension {
     this.idleTimer.unref?.();
   }
 
+  private async removeDir(dir: string) {
+    if ((await lstat(dir)).isSymbolicLink()) throw new Error("Mini-LLM directory cannot be a symlink");
+    for (const name of await readdir(dir)) {
+      await unlink(join(dir, name)).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== "ENOENT") throw err;
+      });
+    }
+    await rmdir(dir).catch(() => {});
+  }
+
   async uninstall(): Promise<void> {
-    this.markStopped();
+    this.stop();
     this.verifiedStamps.clear();
     this.verifiedOnce = false;
+    this.crashes = 0;
     if (!existsSync(this.parent)) return;
     for (const entry of await readdir(this.parent, { withFileTypes: true })) {
       if (!entry.isDirectory() || !/^mini-llm-\d+\.\d+\.\d+$/u.test(entry.name)) continue;
-      const dir = join(this.parent, entry.name);
-      if ((await lstat(dir)).isSymbolicLink()) continue;
-      for (const name of await readdir(dir)) {
-        await unlink(join(dir, name)).catch((err: NodeJS.ErrnoException) => {
-          if (err.code !== "ENOENT") throw err;
-        });
-      }
-      await rmdir(dir).catch(() => {});
+      await this.removeDir(join(this.parent, entry.name));
     }
   }
 }

@@ -236,7 +236,11 @@ export interface Platform {
   /** Embeddings from a local endpoint only; the main process refuses remote endpoints. */
   llmEmbed?(opts: { profileId: string; inputs: string[]; priority?: "high" | "background" }): Promise<number[][]>;
   /** Status of the optional embedded mini-LLM extension package. */
-  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean }>;
+  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
+  miniLlmInstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
+  miniLlmUninstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
+  miniLlmStart?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
+  miniLlmStop?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
   /** True when the desktop device is currently running on battery power. */
   isOnBattery?(): Promise<boolean>;
   llmTranscribe?(opts: { profileId: string; audioBytes: Uint8Array; mimeType: string; fileName: string }): Promise<{ text: string }>;

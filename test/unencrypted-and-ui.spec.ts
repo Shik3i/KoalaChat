@@ -147,6 +147,8 @@ test("Single-sidebar UI, HTML sanitization, unencrypted warning opt-in, Enter se
     await expect(page.locator("#send-split")).toBeVisible();
     await page.locator("#send-split").click();
     await expect.poll(() => sentMessages.length).toBeGreaterThan(2);
+    // Wait until the split-send finishes before re-locking so #draft is no longer readonly.
+    await expect(draft).toBeEditable();
 
     // 7. Re-lock room restores strict block
     await page.locator("#lock-plaintext").click();

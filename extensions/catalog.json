@@ -149,5 +149,139 @@
         "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
       }
     ]
+  },
+  "miniLlm": {
+    "id": "mini-llm",
+    "version": "1.0.0",
+    "platform": "win32-x64",
+    "runtime": {
+      "name": "llama-b13718-bin-win-cpu-x64.zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-win-cpu-x64.zip",
+      "size": 27791604,
+      "sha256": "ca89c205048e38ec40f2408b8b9d1b5092db20c12e1ad4c71596c2c6f96a5c78"
+    },
+    "modelUrl": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf",
+    "model": {
+      "name": "Qwen3-1.7B-Q4_K_M.gguf",
+      "size": 1107409472,
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    },
+    "files": [
+      {
+        "name": "ggml-base.dll",
+        "size": 892416,
+        "sha256": "2f17d13d4e324ec2f93eee954273ad90ae72b1aef7e54666dc1f00ce79b0a8d3"
+      },
+      {
+        "name": "ggml-cpu-alderlake.dll",
+        "size": 1547264,
+        "sha256": "22a00d8357fe08fc7d997072da44db0b1eb22e030ecffbb37de552eaff5fad9a"
+      },
+      {
+        "name": "ggml-cpu-cannonlake.dll",
+        "size": 1784832,
+        "sha256": "f06fe8f07282e7814238bd1af3db2b2c406ed4db7558edefe267bd158f716c04"
+      },
+      {
+        "name": "ggml-cpu-cascadelake.dll",
+        "size": 1752576,
+        "sha256": "ac78f9145957a500bcdd8b65c7b8c029b780b5b1a246cbfd1b76ee802c781ce2"
+      },
+      {
+        "name": "ggml-cpu-cooperlake.dll",
+        "size": 1761280,
+        "sha256": "9ea5a0a09b1d1771c12fd8930052db5800f464b90389d83dce59df806e879477"
+      },
+      {
+        "name": "ggml-cpu-haswell.dll",
+        "size": 1555968,
+        "sha256": "023df273001fe4e62f36cc486c7b6cd85a1352f6b40cbf74348ce33ba14e5908"
+      },
+      {
+        "name": "ggml-cpu-icelake.dll",
+        "size": 1762816,
+        "sha256": "28faf549a0fdaf7331ac4268493dced4d021885356eba14579494609081a794a"
+      },
+      {
+        "name": "ggml-cpu-ivybridge.dll",
+        "size": 1421824,
+        "sha256": "4d60287b7f68cf1524d7a735c3a0a57e082a8fe56ae534f73768c476c8ec3af7"
+      },
+      {
+        "name": "ggml-cpu-piledriver.dll",
+        "size": 1417216,
+        "sha256": "ca20e0f0720a3f71ae9fa2db8e085680b675293bb8ddefcffb66561e3c435f4c"
+      },
+      {
+        "name": "ggml-cpu-sandybridge.dll",
+        "size": 1393664,
+        "sha256": "253e98f3a9db0020d00b27f8bd39a0e33c121e4c1cdec470766913fec7388856"
+      },
+      {
+        "name": "ggml-cpu-sapphirerapids.dll",
+        "size": 2041344,
+        "sha256": "8354947633c7f2a51feb6faf49a692e58965be3b986f359f9f269d14b37cf43b"
+      },
+      {
+        "name": "ggml-cpu-skylakex.dll",
+        "size": 1776128,
+        "sha256": "060ea6f925803bed834bda53bef72dde8aa9ef7641da08d56a115fd1e39cab0b"
+      },
+      {
+        "name": "ggml-cpu-sse42.dll",
+        "size": 1015808,
+        "sha256": "797abce7ae1426c7ca5bcafe44b9c2dee8d6213c3a8bd7b7ecdd5f67e03fdac8"
+      },
+      {
+        "name": "ggml-cpu-x64.dll",
+        "size": 1003520,
+        "sha256": "738067694ef6f7c8669af299632f259eee666887a0fad4ea4825de83a7c26e3d"
+      },
+      {
+        "name": "ggml-cpu-zen4.dll",
+        "size": 1772032,
+        "sha256": "8d2d1d2a4a22bfa139c609cc542b56397c616374bac12a819cbd5036f279ff17"
+      },
+      {
+        "name": "ggml-rpc.dll",
+        "size": 253952,
+        "sha256": "45c603e43a18eb47bbf29bdb31e602d8df21bfb7e6be55a11c95c2483bba59a6"
+      },
+      {
+        "name": "ggml.dll",
+        "size": 78848,
+        "sha256": "c950d91e1414f738dae87c190962d8db57bc81e7197d1690a6c6450aeaadaa76"
+      },
+      {
+        "name": "libomp.dll",
+        "size": 856064,
+        "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40"
+      },
+      {
+        "name": "llama-common.dll",
+        "size": 8960000,
+        "sha256": "746304c971830a6f4c2fb567d1007147479f64f59d3db0691e9bb260c4a9b441"
+      },
+      {
+        "name": "llama-server-impl.dll",
+        "size": 10701312,
+        "sha256": "40f4fc5542c7f6f04dbd2adf71d62f91623e93b94a9fc350e0a373be9d87be4f"
+      },
+      {
+        "name": "llama-server.exe",
+        "size": 10240,
+        "sha256": "4e9fd91ced9e509b87d959bba3fdd79a5fde87be50f2358ce87eeeb0130d5f31"
+      },
+      {
+        "name": "llama.dll",
+        "size": 4723200,
+        "sha256": "7b5d5b5d889ae792ab220a27d17722f10b8406c490026f2a572f4563b3eccc85"
+      },
+      {
+        "name": "mtmd.dll",
+        "size": 3519488,
+        "sha256": "7ee779d7ee86540f6979ae35d54e5d958e8cfe55c0cb5ddf7465341846d488f4"
+      }
+    ]
   }
 }
