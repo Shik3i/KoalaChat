@@ -160,6 +160,9 @@ let semanticSearchTimer: ReturnType<typeof setTimeout> | undefined;
 let state: State = { drafts: {} };
 let stateKey: string;
 let busy = false;
+type QueuedSend = { operation: Operation; flight?: ReturnType<SendFlightController["launch"]> };
+let activeSendOp: Operation | undefined;
+const pendingSendQueue: QueuedSend[] = [];
 let writeQueue: Promise<void> = Promise.resolve();
 let draftTimer: number | undefined;
 let draftRevision = 0;
@@ -1034,6 +1037,8 @@ async function open(session: Session) {
   sessionSignal.addEventListener("abort", () => {
     sendFlight?.dispose();
     sendFlight = undefined;
+    activeSendOp = undefined;
+    pendingSendQueue.length = 0;
   }, { once: true });
   element("timeline").addEventListener("scroll", scheduleVisibleReceipt, { passive: true });
   async function restartLogin(keepDrafts: boolean) {
@@ -6497,8 +6502,11 @@ function updateControls() {
   element("composer").hidden = view === "ai" || !state.selected || Boolean(room?.invited || (!room && ownerReady));
   element("open-koala-party").hidden = !draftYouTubeUrl();
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));
-  element<HTMLTextAreaElement>("draft").readOnly = sending || Boolean(current?.pending);
-  element<HTMLInputElement>("markdown").disabled = sending || Boolean(current?.pending);
+  const failedPending = Boolean(!sending && current?.pending);
+  const blockingSend = sending && (!activeSendOp || Boolean(activeSendOp.editOf || activeSendOp.asFile));
+  const draftLocked = blockingSend || failedPending;
+  element<HTMLTextAreaElement>("draft").readOnly = draftLocked;
+  element<HTMLInputElement>("markdown").disabled = draftLocked;
   const scheduleActive = !element<HTMLInputElement>("schedule-at").hidden;
   const offlineQueueable = scheduleActive && !ownerReady && Boolean(room && !room.invited && !room.unencrypted);
   const whyNot = sending ? t("controls.why.sending")
@@ -6510,13 +6518,15 @@ function updateControls() {
   element<HTMLButtonElement>("open-checklist").disabled = Boolean(whyNot);
   explainDisabled(element("open-checklist"), whyNot, t("composer.createChecklist"));
   const polishBtn = element<HTMLButtonElement>("ai-polish-draft");
-  polishBtn.hidden = !llmUi?.hasProfiles() || Boolean(current?.pending);
-  polishBtn.disabled = sending || !active?.text.trim() || !room?.canSend;
+  polishBtn.hidden = !llmUi?.hasProfiles() || failedPending;
+  polishBtn.disabled = draftLocked || !active?.text.trim() || !room?.canSend;
   element("export-chat").hidden = !room?.messages.length;
   element<HTMLButtonElement>("record-voice").disabled = Boolean(whyNot);
   explainDisabled(element("record-voice"), whyNot, t("composer.recordVoice"));
   const sendButton = element<HTMLButtonElement>("send");
-  const sendDisabled = sending || (!room?.canSend && !offlineQueueable) || (!active?.text.trim() && !attachmentQueue?.waitingCount()) || Boolean(current?.pending);
+  const canQueueFollowUp = Boolean(sending && activeSendOp && !activeSendOp.editOf && !activeSendOp.asFile &&
+    !current?.editing && room?.canSend && active?.text.trim());
+  const sendDisabled = (!canQueueFollowUp && sending) || (!room?.canSend && !offlineQueueable) || (!active?.text.trim() && !attachmentQueue?.waitingCount()) || failedPending;
   if (sendButton.disabled && !sendDisabled) replay(sendButton, "ready-pulse");
   sendButton.disabled = sendDisabled;
   explainDisabled(sendButton, !sendDisabled ? undefined
@@ -6562,13 +6572,48 @@ function updateMessageActions() {
 }
 
 /** `fromAssistant`: text the owner sends from the AI panel; it is sent verbatim, never parsed as a command. */
-async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) {
-  await attachmentQueue?.settled();
-  const current = draft();
-  const room = state.selected;
+async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, queuedItem?: QueuedSend) {
+  if (!queuedItem && attachmentQueue?.storingFiles) await attachmentQueue.settled();
+  const current = queuedItem ? (state.drafts[queuedItem.operation.room] ??= { text: "", markdown: true }) : draft();
+  const room = queuedItem ? queuedItem.operation.room : state.selected;
   const active = current?.editing ?? current;
-  const waitingFiles = !current?.editing && !current?.pending && !asFile && !fromAssistant ? attachmentQueue.waitingCount() : 0;
-  if (!current || !active || !room || busy || attachmentQueue.busy || (!current.pending && !active.text.trim() && !waitingFiles)) return;
+  const waitingFiles = !queuedItem && !current?.editing && !current?.pending && !asFile && !fromAssistant ? attachmentQueue.waitingCount() : 0;
+  if (busy && !queuedItem) {
+    // Allow rapid consecutive plain-text sends without dropping keystrokes or swallowing Enter.
+    const canQueue = Boolean(!asFile && !split && !fromAssistant && !current?.editing && !waitingFiles &&
+      activeSendOp && !activeSendOp.editOf && !activeSendOp.asFile && active?.text.trim() && room &&
+      selected?.id === room && selected.canSend);
+    if (canQueue && current && active && room) {
+      const owner = selectedRoomOwner(room);
+      const trimmed = active.text.trim();
+      const configuredAliases = llmUi?.aliases() ?? [];
+      const assistant = parseAssistantCommand(trimmed, configuredAliases);
+      if (!assistant && !trimmed.startsWith("/")) {
+        const ttl = state.preferences?.defaultMessageTtl ?? 0;
+        const followOp: Operation = {
+          id: crypto.randomUUID(), room, accountId: owner.account, text: active.text, markdown: active.markdown,
+          asFile: false, replyTo: current.replyTo, expiresAt: ttl > 0 ? Date.now() + ttl : undefined,
+        };
+        current.text = "";
+        delete current.replyTo;
+        delete current.fileCaption;
+        loadComposer(current);
+        const followFlight = sendFlight?.launch({
+          id: followOp.id, room, sender: owner.account, body: followOp.text, renderIcon: sendStateIcon,
+        });
+        if (followFlight) {
+          timeline.expectOutgoing(owner.account, followOp.text);
+          replay(element("composer"), "composer-sent");
+        }
+        pendingSendQueue.push({ operation: followOp, flight: followFlight });
+        updateControls();
+        renderSidebar();
+      }
+    }
+    return;
+  }
+  if (!current || !active || !room) return;
+  if (!queuedItem && (attachmentQueue.busy || (!current.pending && !active.text.trim() && !waitingFiles))) return;
   if (waitingFiles) {
     // Files lying ready go out with Enter; what is typed becomes their caption.
     const caption = active.text.trim();
@@ -6581,8 +6626,10 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     updateControls();
     return;
   }
-  const owner = selectedRoomOwner(room);
-  if (!current.pending && !asFile && !current.editing && !fromAssistant) {
+  const owner = queuedItem
+    ? registry.connectorForRoom(queuedItem.operation.room, queuedItem.operation.accountId)
+    : selectedRoomOwner(room);
+  if (!queuedItem && !current.pending && !asFile && !current.editing && !fromAssistant) {
     const trimmed = active.text.trim();
     // "@ki …" or "@<alias> …" is a private question to the owner's own assistant: it never goes to
     // the room. This composer path is the only trigger; messages from the network never start the AI.
@@ -6757,49 +6804,59 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       return;
     }
   }
-  const operation = current.pending ?? {
-    id: crypto.randomUUID(), room, accountId: owner.account, text: active.text, markdown: active.markdown, asFile: Boolean(asFile),
-    replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
-    caption: asFile ? current.fileCaption : undefined, expiresAt,
+  const operation = queuedItem?.operation ?? current!.pending ?? {
+    id: crypto.randomUUID(), room: room!, accountId: owner.account, text: active!.text, markdown: active!.markdown, asFile: Boolean(asFile),
+    replyTo: current!.editing ? undefined : current!.replyTo, editOf: current!.editing?.event,
+    caption: asFile ? current!.fileCaption : undefined, expiresAt,
   };
+  const isNormalText = Boolean(!operation.editOf && !operation.asFile && !split && (queuedItem || !current!.pending));
   const flightController = !operation.editOf && !operation.asFile && state.selected === room
     ? sendFlight : undefined;
-  const flight = flightController?.launch({
+  const flight = queuedItem?.flight ?? flightController?.launch({
     id: operation.id,
-    room,
+    room: room!,
     sender: owner.account,
     body: operation.text,
     renderIcon: sendStateIcon,
   });
-  if (flight) {
+  if (flight && !queuedItem) {
     timeline.expectOutgoing(owner.account, operation.text);
     replay(element("composer"), "composer-sent");
   }
   busy = true;
-  current.pending = operation;
+  activeSendOp = operation;
+  current!.pending = operation;
+  if (isNormalText && !queuedItem) {
+    // Clear the draft up front so follow-up keystrokes right after Enter are never locked out or wiped.
+    current!.text = "";
+    delete current!.replyTo;
+    delete current!.fileCaption;
+    if (state.selected === room) loadComposer(current!);
+  }
   updateControls();
+  let sendFailed = false;
   try {
     await persist();
     await owner.send(operation, persist);
     if (!operation.editOf) koalaActivity?.react("happy");
-    const before = { ...current };
-    if (operation.editOf) delete current.editing;
-    else {
-      current.text = "";
-      delete current.replyTo;
-      delete current.fileCaption;
+    const before = { ...current! };
+    if (operation.editOf) delete current!.editing;
+    else if (!isNormalText) {
+      current!.text = "";
+      delete current!.replyTo;
+      delete current!.fileCaption;
     }
-    delete current.pending;
+    delete current!.pending;
     try {
       await persist();
     } catch {
-      Object.assign(current, before);
+      Object.assign(current!, before);
       throw new Error(t("composer.sendStatusSaveFailed"));
     }
     if (state.selected === room) {
       if (unreadDivider?.room === room) unreadDivider = undefined;
       allowFile = false;
-      loadComposer(current);
+      if (!isNormalText) loadComposer(current!);
       if (!operation.editOf && !flight) {
         timeline.glideToEnd();
         replay(element("composer"), "composer-sent");
@@ -6807,19 +6864,29 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       status("");
     }
   } catch (error) {
+    sendFailed = true;
     flight?.cancel();
+    for (const queued of pendingSendQueue) {
+      if (queued.operation.room === room) queued.flight?.cancel();
+      queued.flight = undefined;
+    }
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
-      delete current.pending;
+      delete current!.pending;
+      if (isNormalText && !current!.text) {
+        current!.text = operation.text;
+        if (operation.replyTo) current!.replyTo = operation.replyTo;
+      }
       try {
         await persist();
         if (state.selected === room) {
+          if (isNormalText && current!.text === operation.text) loadComposer(current!);
           allowFile = error instanceof TooLarge && !operation.editOf;
           status(allowFile ? t("composer.tooLargeHint") : error instanceof TooLarge ?
             t("composer.editTooLarge") : operation.editOf ?
               t("composer.cannotEditAnymore") : t("composer.relationMissing"), "error");
         }
       } catch {
-        current.pending = operation;
+        current!.pending = operation;
         if (state.selected === room) status(t("composer.draftSaveFailed"), "error");
       }
     } else if (state.selected === room) {
@@ -6827,8 +6894,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     }
   } finally {
     busy = false;
-    updateControls();
-    renderSidebar();
+    activeSendOp = undefined;
+    if (!sendFailed && pendingSendQueue.length > 0) {
+      const nextItem = pendingSendQueue.shift()!;
+      void submit(false, false, false, nextItem);
+    } else {
+      updateControls();
+      renderSidebar();
+    }
   }
 }
 
@@ -7138,7 +7211,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     }, 2_200);
   };
   let imageFitWidth = 0;
-  const applyZoom = (next: number) => {
+  const applyZoom = (next: number, pointer?: { clientX: number; clientY: number }) => {
     imageZoom = Math.max(0.5, Math.min(4, Number(next.toFixed(2))));
     pdfView?.zoom(imageZoom);
     if (dialog.dataset.mode === "image" && image.naturalWidth) {
@@ -7148,13 +7221,33 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         image.style.maxWidth = "";
         image.style.maxHeight = "";
         image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
+        image.style.animation = "";
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
       } else {
+        const wasFit = !imageFitWidth;
+        const stageRect = stage.getBoundingClientRect();
+        const useCursor = (state.preferences?.imageZoomAnchor ?? "center") === "cursor" && Boolean(pointer);
+        image.style.animation = "none";
+        const anchorX = useCursor && pointer ? pointer.clientX : stageRect.left + stage.clientWidth / 2;
+        const anchorY = useCursor && pointer ? pointer.clientY : stageRect.top + stage.clientHeight / 2;
+        const prevRect = image.getBoundingClientRect();
+        const relX = !useCursor && wasFit ? 0.5 : (prevRect.width > 0 ? Math.min(1, Math.max(0, (anchorX - prevRect.left) / prevRect.width)) : 0.5);
+        const relY = !useCursor && wasFit ? 0.5 : (prevRect.height > 0 ? Math.min(1, Math.max(0, (anchorY - prevRect.top) / prevRect.height)) : 0.5);
         // Resize layout box when zooming in so native scrollbars can pan to every corner.
-        if (!imageFitWidth) imageFitWidth = image.getBoundingClientRect().width || image.naturalWidth;
+        if (!imageFitWidth) imageFitWidth = prevRect.width || image.naturalWidth;
         image.style.transform = "";
         image.style.maxWidth = "none";
         image.style.maxHeight = "none";
         image.style.width = `${Math.round(imageFitWidth * imageZoom)}px`;
+        if (!useCursor && wasFit) {
+          stage.scrollLeft = Math.max(0, (stage.scrollWidth - stage.clientWidth) / 2);
+          stage.scrollTop = Math.max(0, (stage.scrollHeight - stage.clientHeight) / 2);
+        } else {
+          const nextRect = image.getBoundingClientRect();
+          stage.scrollLeft += (nextRect.left + relX * nextRect.width) - anchorX;
+          stage.scrollTop += (nextRect.top + relY * nextRect.height) - anchorY;
+        }
       }
     } else {
       image.style.width = "";
@@ -7170,14 +7263,14 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   element("attachment-zoom-in").onclick = () => applyZoom(imageZoom + 0.25);
   element("attachment-zoom-out").onclick = () => applyZoom(imageZoom - 0.25);
   zoomReset.onclick = () => applyZoom(1);
-  image.ondblclick = () => {
+  image.ondblclick = (ev) => {
     if (dialog.dataset.mode !== "image") return;
-    applyZoom(imageZoom > 1.05 ? 1 : 2);
+    applyZoom(imageZoom > 1.05 ? 1 : 2, { clientX: ev.clientX, clientY: ev.clientY });
   };
   image.onwheel = (ev) => {
     if (dialog.dataset.mode !== "image" && !ev.ctrlKey) return;
     ev.preventDefault();
-    applyZoom(imageZoom + (ev.deltaY < 0 ? 0.2 : -0.2));
+    applyZoom(imageZoom + (ev.deltaY < 0 ? 0.2 : -0.2), { clientX: ev.clientX, clientY: ev.clientY });
   };
   const onWake = () => wakeChrome(false);
   dialog.onpointermove = onWake;

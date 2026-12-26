@@ -1209,14 +1209,14 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   height: 100%;
   padding: 3.25rem 3vw 4.5rem;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   overflow: auto;
   overscroll-behavior: contain;
 }
 #attachment[data-mode="image"] #attachment-image {
   max-width: 94vw;
   max-height: 90vh;
-  margin: 0;
+  margin: auto;
   border-radius: var(--radius-md);
   box-shadow: 0 24px 80px rgb(0 0 0 / 0.45);
   transition: transform var(--dur-med) var(--ease-out);

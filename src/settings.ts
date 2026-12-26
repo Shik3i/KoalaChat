@@ -405,6 +405,12 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
+          <label class="setting-field"><span data-i18n="settings.imageZoomAnchor">${t("settings.imageZoomAnchor")}</span>
+            <select id="pref-image-zoom-anchor">
+              <option value="center" data-i18n="settings.imageZoomCenter">${t("settings.imageZoomCenter")}</option>
+              <option value="cursor" data-i18n="settings.imageZoomCursor">${t("settings.imageZoomCursor")}</option>
+            </select>
+          </label>
           <label class="setting-checkbox"><input id="pref-send-typing" type="checkbox" checked> <span data-i18n="settings.sendTyping">${t("settings.sendTyping")}</span></label>
           <label class="setting-field"><span data-i18n="settings.keywordHighlights">${t("settings.keywordHighlights")}</span>
             <input id="pref-keywords" type="text" maxlength="500" data-i18n-placeholder="settings.keywordPlaceholder" placeholder="${t("settings.keywordPlaceholder")}">
@@ -1018,6 +1024,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
   const compressImages = $<HTMLInputElement>("#pref-compress-images");
+  const imageZoomAnchor = $<HTMLSelectElement>("#pref-image-zoom-anchor");
   const sendTyping = $<HTMLInputElement>("#pref-send-typing");
   const allowUnverified = $<HTMLInputElement>("#pref-allow-unverified");
   const profileName = $<HTMLInputElement>("#profile-displayname");
@@ -1429,6 +1436,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     refreshDynamicText();
     autoLoadImages.checked = prefs.autoLoadImages;
     compressImages.checked = prefs.compressImages;
+    imageZoomAnchor.value = prefs.imageZoomAnchor;
     sendTyping.checked = prefs.sendTyping;
     allowUnverified.checked = prefs.allowUnverifiedDevices;
     applyAppearance(value);
@@ -1534,6 +1542,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       autoLockMinutes: Number(autoLockMinutes.value),
       autoLoadImages: autoLoadImages.checked,
       compressImages: compressImages.checked,
+      imageZoomAnchor: imageZoomAnchor.value === "cursor" ? "cursor" : "center",
       sendTyping: sendTyping.checked,
       allowUnverifiedDevices: allowUnverified.checked,
     });
@@ -1609,7 +1618,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
-      quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, sendTyping,
+      quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, imageZoomAnchor, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => preview(draft, readPrefs());
   }

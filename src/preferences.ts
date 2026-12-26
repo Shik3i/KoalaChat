@@ -12,6 +12,7 @@ import { defaultShortcuts, parseShortcuts, type Shortcuts, defaultGlobalShortcut
 
 export type SendKey = "enter" | "ctrl-enter";
 export type LongMessageMode = "ask" | "split" | "file";
+export type ImageZoomAnchor = "center" | "cursor";
 export type ChatStyle = "bubbles" | "flat" | "irc";
 /** Which side own messages sit on, in bubbles and in the flat style. */
 export type OwnSide = "right" | "left";
@@ -86,6 +87,7 @@ export type Preferences = {
   dismissedUpdate: string;
   autoLoadImages: boolean;
   compressImages: boolean;
+  imageZoomAnchor: ImageZoomAnchor;
   sendTyping: boolean;
   closeToTray: boolean;
   launchAtLogin: boolean;
@@ -216,6 +218,7 @@ export const defaultPreferences: Preferences = {
   dismissedUpdate: "",
   autoLoadImages: true,
   compressImages: false,
+  imageZoomAnchor: "center",
   sendTyping: true,
   closeToTray: true,
   launchAtLogin: false,
@@ -404,6 +407,7 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.autoLoadImages : defaultPreferences.autoLoadImages,
     compressImages: typeof input.compressImages === "boolean"
       ? input.compressImages : defaultPreferences.compressImages,
+    imageZoomAnchor: oneOf(input.imageZoomAnchor, ["center", "cursor"], defaultPreferences.imageZoomAnchor),
     sendTyping: typeof input.sendTyping === "boolean"
       ? input.sendTyping : defaultPreferences.sendTyping,
     closeToTray: typeof input.closeToTray === "boolean"
