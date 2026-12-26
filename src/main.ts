@@ -6978,8 +6978,12 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
           mime,
         })).catch(() => {});
       } else if (att.imageType) {
+        if (att.previewIsOriginal && att.previewType && getCachedMediaUrl(`preview:${targetRoom}:${msg.id}`)) return;
         const mime = att.imageType;
-        void loadCachedImageUrl(`orig:${targetRoom}:${msg.id}`, async () => ({
+        const key = att.previewIsOriginal && att.previewType
+          ? `preview:${targetRoom}:${msg.id}`
+          : `orig:${targetRoom}:${msg.id}`;
+        void loadCachedImageUrl(key, async () => ({
           bytes: await targetOwner.download(targetRoom, msg.id, "original"),
           mime,
         })).catch(() => {});
@@ -7208,15 +7212,22 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   const isPdf = kind === "original" && /\.pdf$/iu.test(attachment.name);
   const isVideo = kind === "original" && Boolean(attachment.videoType);
   const isText = kind === "original" && Boolean(attachment.text);
+  // Without a distinct thumbnail_file, `preview:` already contains the full original image.
+  const reusePreview = kind === "original" && Boolean(mime && attachment.previewIsOriginal && attachment.previewType);
+  const cacheKey = kind === "preview" || reusePreview
+    ? `preview:${room}:${message.id}`
+    : isVideo ? `video:${room}:${message.id}` : `orig:${room}:${message.id}`;
   const initialMode = mime ? "image" : isVideo ? "video" : isPdf ? "pdf" : isText ? "text" : undefined;
+  const instantFullUrl = getCachedMediaUrl(cacheKey);
   if (initialMode) {
     dialog.dataset.mode = initialMode;
     dialog.dataset.chrome = "visible";
-    dialog.dataset.loading = "true";
+    if (!instantFullUrl || !mime) dialog.dataset.loading = "true";
   }
   element("attachment-name").textContent = attachment.name;
   const status = element("attachment-status");
-  status.textContent = kind === "preview" ? t("panels.attachmentLoadingPreview") : t("panels.attachmentLoadingOriginal");
+  status.textContent = instantFullUrl && mime ? ""
+    : kind === "preview" ? t("panels.attachmentLoadingPreview") : t("panels.attachmentLoadingOriginal");
   original.hidden = kind === "original";
   original.onclick = () => void showAttachment(room, message);
   dialog.onclose = () => {
@@ -7227,9 +7238,10 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     original.onclick = null;
     dialog.onpointermove = dialog.onpointerenter = dialog.onscroll = pdfHost.onscroll = dialog.onclick = null;
   };
-  if (mime && kind === "original") {
-    // Show already-decoded timeline thumbnail instantly (0 ms) while the full-res original loads.
-    const quickPreview = getCachedMediaUrl(`preview:${room}:${message.id}`);
+  let quickPreview: string | undefined;
+  if (mime && kind === "original" && !instantFullUrl) {
+    // Show the sharp timeline thumbnail instantly while the full-res original loads.
+    quickPreview = getCachedMediaUrl(`preview:${room}:${message.id}`);
     if (quickPreview) {
       image.alt = attachment.name + t("panels.attachmentPreviewTitleSuffix");
       image.dataset.preview = "true";
@@ -7261,15 +7273,12 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   // The size comes from the sender; a missing or wrong one falls back below when the download hits the limit.
   if (canStream && (attachment.size ?? 0) > attachmentLimit) return offerStreamSave();
   try {
-    const cacheKey = kind === "preview"
-      ? `preview:${room}:${message.id}`
-      : isVideo ? `video:${room}:${message.id}` : `orig:${room}:${message.id}`;
     const cacheMime = mime || attachment.videoType || (isPdf ? "application/pdf" : isText ? "text/plain" : "application/octet-stream");
     let rawBytes: Uint8Array | undefined;
     let loadError: unknown;
     const loadFresh = async () => {
       try {
-        const bytes = await owner.download(room, message.id, kind);
+        const bytes = await owner.download(room, message.id, kind, "high");
         rawBytes = bytes;
         return { bytes, mime: cacheMime };
       } catch (err) {
@@ -7285,12 +7294,12 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         rawBytes = bytes;
         return bytes;
       }
-      const bytes = await owner.download(room, message.id, kind);
+      const bytes = await owner.download(room, message.id, kind, "high");
       rawBytes = bytes;
       return bytes;
     };
     // Instant hit from RAM pool or encrypted persistent disk cache.
-    let cachedUrl = getCachedMediaUrl(cacheKey);
+    let cachedUrl = instantFullUrl;
     if (!cachedUrl) {
       cachedUrl = mime
         ? await loadCachedImageUrl(cacheKey, loadFresh)
@@ -7299,7 +7308,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     if (!dialog.open || request !== mediaRequest) return;
     if (!cachedUrl) {
       if (loadError) throw loadError;
-      const fallback = await owner.download(room, message.id, kind);
+      const fallback = await owner.download(room, message.id, kind, "high");
       if (!dialog.open || request !== mediaRequest) return;
       rawBytes = fallback;
     }
@@ -7326,7 +7335,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         ownsMediaUrl = false;
       }
       const targetUrl = mediaUrl!;
-      image.onload = () => {
+      const showLoaded = () => {
         if (request !== mediaRequest) return;
         delete dialog.dataset.loading;
         delete image.dataset.preview;
@@ -7337,6 +7346,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         status.textContent = "";
         wakeChrome(true);
       };
+      image.onload = showLoaded;
       image.onerror = () => {
         if (request !== mediaRequest) return;
         delete dialog.dataset.loading;
@@ -7345,8 +7355,25 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         status.textContent = kind === "preview" ? t("panels.attachmentPreviewUnsupported") :
           t("panels.attachmentImageUnsupported");
       };
-      if (image.getAttribute("src") !== targetUrl) image.src = targetUrl;
-      else if (image.complete && image.naturalWidth) image.onload(new Event("load"));
+      if (quickPreview && targetUrl !== quickPreview) {
+        // Keep the sharp preview on screen while the full-res image decodes to prevent a blank flash.
+        const decoded = new Image();
+        decoded.src = targetUrl;
+        decoded.decode().then(() => {
+          if (!dialog.open || request !== mediaRequest) return;
+          image.src = targetUrl;
+          if (image.complete && image.naturalWidth) showLoaded();
+        }, () => {
+          if (!dialog.open || request !== mediaRequest) return;
+          image.src = targetUrl;
+          if (image.complete && image.naturalWidth) showLoaded();
+        });
+      } else if (image.getAttribute("src") !== targetUrl) {
+        image.src = targetUrl;
+        if (instantFullUrl && image.complete && image.naturalWidth) showLoaded();
+      } else if (image.complete && image.naturalWidth) {
+        showLoaded();
+      }
       if (kind === "original" && platform.ocrStatus) {
         void platform.ocrStatus().then(({ installed, enabled, version }) => {
           if (!installed || !enabled || !dialog.open || request !== mediaRequest) return;

@@ -1551,6 +1551,7 @@ async function open() {
     try {
       const envelope = Buffer.from(await protectedVault.readAttachment(path));
       if (signal.aborted) { envelope.fill(0); signal.throwIfAborted(); }
+      if (!envelope.length) return null;
       if (envelope.length < mediaCacheMagic.length + 2 || !envelope.subarray(0, mediaCacheMagic.length).equals(mediaCacheMagic)) {
         unlinkIfPresent(path);
         return null;
@@ -1648,10 +1649,10 @@ async function open() {
   const activeMediaReads = new Set<Promise<void>>();
   /**
    * Opens a media response of one of the signed-in accounts: own homeserver media paths only,
-   * at most three at once, redirects followed to the same server or a public host. The caller
-   * reads the body and must call `release`.
+   * background reads share 6 slots while interactive ("high") reads may use 2 extra express slots,
+   * redirects followed to the same server or a public host. The caller reads the body and must call `release`.
    */
-  const openMedia = async (value: unknown, userId: unknown, deviceId: unknown, signal: AbortSignal) => {
+  const openMedia = async (value: unknown, userId: unknown, deviceId: unknown, signal: AbortSignal, highPriority = false) => {
     if (!active || typeof value !== "string" || value.length > 8192) throw new Error("Invalid media URL");
     let current = new URL(value);
     const ownerSession = [active.session, ...extraSessions].find((item) =>
@@ -1665,7 +1666,8 @@ async function open() {
     const isMediaPath = (url: URL) => !url.username && !url.password && mediaPrefixes.some((prefix) =>
       url.pathname.startsWith(prefix) && /^[^/]+\/[^/]+$/u.test(url.pathname.slice(prefix.length)));
     if (!isMediaPath(current)) throw new Error("Invalid media URL");
-    while (activeMediaReads.size >= 8) {
+    const limitSlots = highPriority ? 10 : 6;
+    while (activeMediaReads.size >= limitSlots) {
       signal.throwIfAborted();
       let onAbort!: () => void;
       const abortWait = new Promise<never>((_, reject) => {
@@ -1714,12 +1716,12 @@ async function open() {
       throw error;
     }
   };
-  ipcMain.handle("session:download-media", async (event, value: unknown, userId: unknown, deviceId: unknown) => {
+  ipcMain.handle("session:download-media", async (event, value: unknown, userId: unknown, deviceId: unknown, priority?: unknown) => {
     validateSender(event);
     // E-02: a stalled transfer ends after 30 s without data, a slow but steady one is not cut off.
     const idle = idleSignal(30_000);
     const signal = AbortSignal.any([profileAbort.signal, idle.signal]);
-    const opened = await openMedia(value, userId, deviceId, signal).catch((error) => { idle.stop(); throw error; });
+    const opened = await openMedia(value, userId, deviceId, signal, priority === "high").catch((error) => { idle.stop(); throw error; });
     const { body, declared, release } = opened;
     try {
       const limit = 25 * 1024 * 1024;

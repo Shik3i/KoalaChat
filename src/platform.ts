@@ -153,7 +153,7 @@ export interface Platform {
   readClipboardImage?(): Promise<Uint8Array | null>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
-  downloadMedia?(url: string, userId: string, deviceId: string): Promise<Uint8Array>;
+  downloadMedia?(url: string, userId: string, deviceId: string, priority?: "high"): Promise<Uint8Array>;
   /** Streams an encrypted attachment into a file picked in a save dialog; false when cancelled. */
   saveMedia?(url: string, userId: string, deviceId: string, name: string,
     file: { key: string; iv: string; sha256: string }, limit: number): Promise<boolean>;

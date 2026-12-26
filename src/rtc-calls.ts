@@ -15,6 +15,7 @@ import type { ActiveCallState } from "./connector";
 import { t } from "./i18n";
 import { rtcOverride, type CallServer } from "./rtc-override";
 import { webRtcReady } from "./webrtc-warmup";
+import { withCallTimeout } from "./call-timeout";
 import { captureScreen } from "./screen-share";
 import { statEntries, type MediaSource, type StatEntry, type StatsSource } from "./call-stats";
 import type { CallVoiceTrack } from "./koala/call-activity";
@@ -23,16 +24,6 @@ const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.m
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
 const maxRingMs = 2 * 60_000;
 const outgoingRingMs = 60_000;
-const membershipTimeoutMs = 10_000;
-const tokenTimeoutMs = 15_000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(errorMessage)), ms); }),
-  ]).finally(() => clearTimeout(timer));
-}
 
 export type RtcTokenFetcher = (request: { roomId: string; memberId: string; transport: Record<string, unknown> }) =>
   Promise<{ url: string; jwt: string; release?: () => void }>;
@@ -68,6 +59,9 @@ type RtcSession = {
   release?: () => void;
 };
 
+/** A join whose session does not exist yet; it is already shown as a call and can be hung up. */
+type Opening = { state: ActiveCallState; step: string };
+
 type Ringing = { state: ActiveCallState; sender: string; expiresAt: number; since: number; timer: ReturnType<typeof setTimeout> };
 
 function intentKind(intent: unknown): "audio" | "video" {
@@ -85,7 +79,8 @@ function joinTimes(items: Iterable<{ userId: string; joinedAt?: number }>): Reco
 
 export class RtcCallManager {
   private session?: RtcSession;
-  private opening = false;
+  private opening?: Opening;
+  private leaving?: Promise<unknown>;
   private generation = 0;
   private ringing?: Ringing;
   private transports?: Promise<{ source: CallServer["source"]; list: Transport[] }>;
@@ -109,7 +104,9 @@ export class RtcCallManager {
     client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionEnded, changed);
   }
 
-  isOpening(): boolean { return this.opening; }
+  isOpening(): boolean { return Boolean(this.opening); }
+
+  setupStep(): string | undefined { return this.opening?.step; }
 
   private roomSession(roomId: string): MatrixRTCSession | undefined {
     const room = this.client.getRoom(roomId);
@@ -128,7 +125,7 @@ export class RtcCallManager {
 
   private announced() {
     return this.transports ??= (async () => {
-      const own = await this.client.getRTCTransports().catch(() => undefined);
+      const own = await withCallTimeout("transports", this.client.getRTCTransports(), 10_000).catch(() => undefined);
       if (own?.length) return { source: "homeserver" as const, list: own };
       const published = await this.wellKnown?.().catch(() => []) ?? [];
       // A failed request is asked again next time; a homeserver that answers "none" is believed.
@@ -165,7 +162,10 @@ export class RtcCallManager {
 
   activeCall(): ActiveCallState | undefined {
     const session = this.session;
-    if (!session) return this.ringing ? { ...this.ringing.state } : undefined;
+    if (!session) {
+      const waiting = this.opening ?? this.ringing;
+      return waiting ? { ...waiting.state } : undefined;
+    }
     const local = session.livekit.localParticipant;
     const mic = local.getTrackPublication(Track.Source.Microphone);
     const camera = local.getTrackPublication(Track.Source.Camera);
@@ -281,10 +281,16 @@ export class RtcCallManager {
     if (room?.getMyMembership() !== "join") throw new Error(t("calls.roomUnavailable"));
     if (!room.currentState.getStateEvents(EventType.RoomEncryption, "")) throw new Error(t("calls.encryptedOnly"));
     if (!this.mayJoin(roomId)) throw new Error(t("calls.rtcNoPermission"));
-    this.opening = true;
     const gen = ++this.generation;
     const ringing = this.ringing;
     this.stopRinging();
+    const opening: Opening = { step: "memberships", state: {
+      roomId, callId: "rtc:" + roomId, direction: ringing ? "incoming" : "outgoing", kind, phase: "connecting", rtc: true,
+      group: ringing?.state.group ?? room.getJoinedMemberCount() > 2, participants: [this.account],
+      mutedAudio: false, mutedVideo: kind !== "video", screenSharing: false,
+    } };
+    this.opening = opening;
+    this.update();
     let local: MediaStream | undefined;
     let livekit: LiveKitRoom | undefined;
     let worker: Worker | undefined;
@@ -292,7 +298,10 @@ export class RtcCallManager {
     let activeSession: RtcSession | undefined;
     try {
       const rtc = this.client.matrixRTC.getRoomSession(room);
-      await withTimeout(rtc.initialMembershipCalculated, membershipTimeoutMs, t("calls.callFailed"));
+      // The SDK ignores a join while it still leaves the previous call of this room.
+      await this.leaving;
+      if (this.generation !== gen) return;
+      await withCallTimeout("memberships", rtc.initialMembershipCalculated, 15_000);
       if (this.generation !== gen) return;
       // Everyone meets on the SFU of the oldest membership; a new call uses our server's SFU.
       const oldest = this.othersIn(rtc)[0];
@@ -302,13 +311,13 @@ export class RtcCallManager {
       if (!transport) throw new Error(t("calls.rtcUnavailable"));
       const deviceId = this.client.getDeviceId()!;
       const memberId = `${this.account}:${deviceId}`;
-      const sfu = await withTimeout(
-        this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> }),
-        tokenTimeoutMs,
-        t("calls.callFailed"),
-      );
+      opening.step = "token";
+      // No hard timeout here because an interactive confirmation dialog for a foreign SFU may be open;
+      // the call is already visible as "connecting" and can be cancelled by hanging up.
+      const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
       release = sfu.release;
       if (this.generation !== gen) { release?.(); release = undefined; return; }
+      opening.step = "media";
       local = await this.acquire(kind === "video");
       if (this.generation !== gen) {
         for (const track of local.getTracks()) track.stop();
@@ -316,9 +325,11 @@ export class RtcCallManager {
         release = undefined;
         return;
       }
+      opening.step = "encryption";
       const keys = new MatrixKeyProvider();
       // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
-      const { default: E2EEWorker } = await import("livekit-client/e2ee-worker?worker");
+      const { default: E2EEWorker } = await withCallTimeout("worker",
+        import("livekit-client/e2ee-worker?worker"), 15_000);
       if (this.generation !== gen) {
         for (const track of local.getTracks()) track.stop();
         release?.();
@@ -327,7 +338,7 @@ export class RtcCallManager {
       }
       worker = new E2EEWorker();
       livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
-      await livekit.setE2EEEnabled(true);
+      await withCallTimeout("encryption", livekit.setE2EEEnabled(true), 15_000);
       if (this.generation !== gen) {
         for (const track of local.getTracks()) track.stop();
         await livekit.disconnect().catch(() => {});
@@ -344,6 +355,7 @@ export class RtcCallManager {
       };
       this.session = session;
       activeSession = session;
+      opening.step = "connect";
       release = undefined;
       worker = undefined;
       livekit = undefined;
@@ -380,9 +392,11 @@ export class RtcCallManager {
         worker?.terminate();
         release?.();
       }
+      // Hung up before the call existed: whatever failed afterwards no longer concerns anyone.
+      if (!activeSession && this.generation !== gen) return;
       throw error;
     } finally {
-      if (this.generation === gen) this.opening = false;
+      if (this.opening === opening) this.opening = undefined;
       this.update();
     }
   }
@@ -508,14 +522,22 @@ export class RtcCallManager {
 
   async leave() {
     this.generation++;
-    this.opening = false;
     const session = this.session;
-    if (!session) { this.update(); return; }
+    if (this.opening) {
+      this.opening = undefined;
+      if (!session) this.update();
+    }
+    if (!session) return;
     this.session = undefined;
     clearTimeout(session.timer);
     for (const fn of session.cleanup) fn();
     for (const track of [...session.local.getTracks(), ...(session.screen?.getTracks() ?? [])]) track.stop();
-    await Promise.allSettled([session.rtc.leave(5000), session.livekit.disconnect()]);
+    // The panel closes now, not once the server confirmed the departure.
+    this.update();
+    const left = session.rtc.leave(5000).catch(() => {});
+    this.leaving = left;
+    await Promise.allSettled([left, session.livekit.disconnect()]);
+    if (this.leaving === left) this.leaving = undefined;
     session.release?.();
     session.worker?.terminate();
     this.update();
@@ -633,7 +655,7 @@ export class RtcCallManager {
     if (declineTypes.has(type)) return;
     if (!notificationTypes.has(type) || event.getSender() === this.account || event.isDecryptionFailure()) return;
     const id = event.getId();
-    if (!id || this.declined.has(id) || this.session || busy || this.ringing?.state.callId === id) return;
+    if (!id || this.declined.has(id) || this.session || this.opening || busy || this.ringing?.state.callId === id) return;
     const content = event.getContent() as Record<string, unknown>;
     const kindOfNotice = content.notification_type ?? content.notify_type;
     if (kindOfNotice !== "ring") return;

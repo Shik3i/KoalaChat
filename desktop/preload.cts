@@ -132,8 +132,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   readClipboardImage: () => ipcRenderer.invoke("platform:read-clipboard-image"),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
-  downloadMedia: (url: string, userId: string, deviceId: string) =>
-    ipcRenderer.invoke("session:download-media", url, userId, deviceId),
+  downloadMedia: (url: string, userId: string, deviceId: string, priority?: "high") =>
+    ipcRenderer.invoke("session:download-media", url, userId, deviceId, priority === "high" ? "high" : undefined),
   saveMedia: (url: string, userId: string, deviceId: string, name: string,
     file: { key: string; iv: string; sha256: string }, limit: number) =>
     ipcRenderer.invoke("session:save-media", url, userId, deviceId, name, file, limit),

@@ -92,6 +92,8 @@ export type Message = {
   confirm?: { token: string; prompt?: string; confirmKey: string; cancelKey: string };
   attachment?: {
     name: string; text: boolean; imageType?: string; previewType?: string;
+    /** true when the message has no distinct thumbnail_file, so `preview:` already holds the full original image. */
+    previewIsOriginal?: boolean;
     audioType?: string; videoType?: string; durationMs?: number; size?: number;
     /** Encrypted still frame of a video, when the sender provided one. */
     posterType?: string;
@@ -213,6 +215,7 @@ export type Operation = {
   uploaded?: MediaUpload;
   thumbnail?: {
     uploaded: MediaUpload; width: number; height: number; originalWidth: number; originalHeight: number; size: number;
+    mime?: "image/png" | "image/jpeg";
   };
 };
 
@@ -295,7 +298,7 @@ export interface Connector {
   saveReadPosition(room: string, event: string): Promise<void>;
   send(operation: Operation, checkpoint: () => Promise<void>, transfer?: AttachmentTransfer): Promise<void>;
   removeMessage(room: string, event: string, transaction: string): Promise<void>;
-  download(room: string, event: string, kind?: "original" | "preview"): Promise<Uint8Array>;
+  download(room: string, event: string, kind?: "original" | "preview", priority?: "high"): Promise<Uint8Array>;
   /**
    * Saves an attachment straight to a file chosen in a save dialog, without loading it into the
    * window (E-02). Only offered where the platform can stream; resolves false when cancelled.

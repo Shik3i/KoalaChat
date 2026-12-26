@@ -6,6 +6,7 @@ export type ImageThumbnail = {
   height: number;
   originalWidth: number;
   originalHeight: number;
+  mime?: "image/png" | "image/jpeg";
 };
 
 export async function makeThumbnail(bytes: Uint8Array, mime: string): Promise<ImageThumbnail | undefined> {
@@ -14,16 +15,17 @@ export async function makeThumbnail(bytes: Uint8Array, mime: string): Promise<Im
   try { bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: mime })); }
   catch { return; }
   try {
-    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d");
     if (!context) return;
     context.drawImage(bitmap, 0, 0, width, height);
-    const png = await canvas.convertToBlob({ type: "image/png" });
-    return { bytes: new Uint8Array(await png.arrayBuffer()), width, height,
-      originalWidth: bitmap.width, originalHeight: bitmap.height };
+    const outMime: "image/png" | "image/jpeg" = mime === "image/jpeg" ? "image/jpeg" : "image/png";
+    const encoded = await canvas.convertToBlob(outMime === "image/jpeg" ? { type: outMime, quality: 0.85 } : { type: outMime });
+    return { bytes: new Uint8Array(await encoded.arrayBuffer()), width, height,
+      originalWidth: bitmap.width, originalHeight: bitmap.height, mime: outMime };
   } catch {
     return;
   } finally {

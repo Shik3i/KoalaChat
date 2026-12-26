@@ -644,6 +644,7 @@ export class MatrixConnector implements ChatProvider {
       keyBackupActive: Boolean(backup),
       cryptoVersion: crypto?.getVersion(),
       activeCall: Boolean(this.calls.activeCall()),
+      callSetupStep: this.calls.setupStep(),
     };
   }
 
@@ -1131,14 +1132,17 @@ export class MatrixConnector implements ChatProvider {
             const voice = audioType && (content as Record<string, unknown>)["org.matrix.msc3245.voice"] !== undefined ? true : undefined;
             const waveform = audioType && extensibleAudio && typeof extensibleAudio === "object"
               ? fromMatrixWaveform((extensibleAudio as Record<string, unknown>).waveform) : undefined;
+            const imageType = content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined;
+            const previewType = content.msgtype === MsgType.Image
+              ? (info.thumbnail_file ? supportedImageType(thumbnail)
+                : typeof info.size === "number" && info.size > 12 * 1024 * 1024 ? undefined : supportedImageType(info.mimetype))
+              : undefined;
             message.attachment = {
               name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
-              imageType: content.msgtype === MsgType.Image ? supportedImageType(info.mimetype) : undefined,
+              imageType,
               // Senders without a thumbnail (pasted pictures, other clients) still get a preview: the picture itself.
-              previewType: content.msgtype === MsgType.Image
-                ? (info.thumbnail_file ? supportedImageType(thumbnail)
-                  : typeof info.size === "number" && info.size > 12 * 1024 * 1024 ? undefined : supportedImageType(info.mimetype))
-                : undefined,
+              previewType,
+              ...(!info.thumbnail_file && previewType ? { previewIsOriginal: true } : {}),
               audioType,
               videoType,
               size: typeof info.size === "number" && info.size > 0 ? info.size : undefined,
@@ -1798,7 +1802,7 @@ export class MatrixConnector implements ChatProvider {
         ...(thumbnail ? {
           w: thumbnail.originalWidth, h: thumbnail.originalHeight,
           thumbnail_file: this.mediaFile(thumbnail.uploaded),
-          thumbnail_info: { w: thumbnail.width, h: thumbnail.height, size: thumbnail.size, mimetype: "image/png" },
+          thumbnail_info: { w: thumbnail.width, h: thumbnail.height, size: thumbnail.size, mimetype: thumbnail.mime ?? "image/png" },
         } : {}),
       };
       const media = {
@@ -1921,10 +1925,10 @@ export class MatrixConnector implements ChatProvider {
       { key: key.k, iv: file.iv, sha256: hashes.sha256 }, this.serverUploadSize);
   }
 
-  async download(room: string, id: string, kind: "original" | "preview" = "original"): Promise<Uint8Array> {
+  async download(room: string, id: string, kind: "original" | "preview" = "original", priority?: "high"): Promise<Uint8Array> {
     const { file, url } = this.encryptedSource(room, id, kind);
     const bytes = this.platform?.downloadMedia
-      ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId) : await this.fetchMedia(url);
+      ? await this.platform.downloadMedia(url, this.session.userId, this.session.deviceId, priority) : await this.fetchMedia(url);
     const { url: _url, ...metadata } = file;
     try {
       const encrypted = new EncryptedAttachment(bytes, JSON.stringify(metadata));

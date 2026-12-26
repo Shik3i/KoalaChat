@@ -112,6 +112,25 @@ test("Settings backdrop controls update live CSS variables and image lightbox is
       expect(results[mode].headOpacity).toBe("1");
     }
 
+    // Verify the loading preview is never artificially blurred behind the lightbox.
+    const previewFilter = await page.evaluate(() => {
+      const dlg = document.getElementById("attachment") as HTMLDialogElement;
+      const img = document.getElementById("attachment-image") as HTMLImageElement;
+      dlg.dataset.mode = "image";
+      dlg.dataset.loading = "true";
+      img.dataset.preview = "true";
+      img.hidden = false;
+      dlg.showModal();
+      const filter = getComputedStyle(img).filter;
+      dlg.close();
+      delete dlg.dataset.mode;
+      delete dlg.dataset.loading;
+      delete img.dataset.preview;
+      img.hidden = true;
+      return filter;
+    });
+    expect(previewFilter).toBe("none");
+
     // Verify media bubbles hug their image tightly with the timestamp directly underneath, flush right.
     const bubbleMetrics = await page.evaluate(() => {
       document.documentElement.dataset.chatStyle = "bubbles";

@@ -375,8 +375,28 @@ export function createMessageArticle(
       if (cachedUrl) preview.classList.add("has-thumbnail");
       box.append(img);
       preview.append(box, label);
-      preview.onpointerdown = () => context.prefetchAttachment?.(room, message);
-      preview.onclick = () => void context.showAttachment(room, message);
+      let hoverPrefetch: number | undefined;
+      const clearHoverPrefetch = () => {
+        if (hoverPrefetch !== undefined) { window.clearTimeout(hoverPrefetch); hoverPrefetch = undefined; }
+      };
+      preview.onpointerenter = () => {
+        if (!connector.ready || !context.autoLoadImages() || attachment.previewIsOriginal ||
+            (attachment.size ?? 0) > 10 * 1024 * 1024 || getCachedMediaUrl(`orig:${room}:${message.id}`)) return;
+        clearHoverPrefetch();
+        hoverPrefetch = window.setTimeout(() => {
+          hoverPrefetch = undefined;
+          if (preview.isConnected) context.prefetchAttachment?.(room, message);
+        }, 100);
+      };
+      preview.onpointerleave = clearHoverPrefetch;
+      preview.onpointerdown = () => {
+        clearHoverPrefetch();
+        context.prefetchAttachment?.(room, message);
+      };
+      preview.onclick = () => {
+        clearHoverPrefetch();
+        void context.showAttachment(room, message);
+      };
       attachmentsRow.append(preview);
     }
     if (attachment.audioType) {
