@@ -40,7 +40,8 @@ export class GroupCallManager {
   private session?: GroupSession;
   private ringing?: ActiveCallState;
   private ringTimer?: ReturnType<typeof setTimeout>;
-  private opening = false;
+  /** A join whose session does not exist yet; it is already shown as a call and can be hung up. */
+  private opening?: ActiveCallState;
   private generation = 0;
 
   constructor(
@@ -51,11 +52,11 @@ export class GroupCallManager {
     private readonly iceServers: () => Promise<RTCIceServer[]>,
   ) {}
 
-  isOpening(): boolean { return this.opening; }
+  isOpening(): boolean { return Boolean(this.opening); }
 
   activeCall(): ActiveCallState | undefined {
     const session = this.session;
-    if (!session) return this.ringing;
+    if (!session) return this.opening ?? this.ringing;
     return {
       roomId: session.announcement.roomId, callId: session.announcement.callId, direction: "outgoing",
       kind: session.kind, phase: [...session.peers.values()].some((peer) => peer.connection.connectionState === "connected")
@@ -161,8 +162,13 @@ export class GroupCallManager {
     }
     const existing = this.available(roomId) ? this.announcements.get(roomId) : undefined;
     const announcement = existing ?? { roomId, callId: crypto.randomUUID(), kind, expiresAt: Date.now() + leaseMs };
-    this.opening = true;
+    const opening: ActiveCallState = {
+      roomId, callId: announcement.callId, direction: "outgoing", kind, phase: "connecting", group: true,
+      participants: [this.account], mutedAudio: false, mutedVideo: kind !== "video", screenSharing: false,
+    };
+    this.opening = opening;
     const generation = ++this.generation;
+    this.update();
     try {
       const [iceServers] = await Promise.all([this.iceServers(), webRtcReady()]);
       if (generation !== this.generation) return;
@@ -197,7 +203,8 @@ export class GroupCallManager {
       this.leave();
       throw error;
     } finally {
-      this.opening = false;
+      if (this.opening === opening) this.opening = undefined;
+      this.update();
     }
   }
 
@@ -216,6 +223,7 @@ export class GroupCallManager {
 
   leave() {
     this.generation++;
+    this.opening = undefined;
     const session = this.session;
     if (session) {
       this.session = undefined;
@@ -433,7 +441,7 @@ export class GroupCallManager {
     const session = this.session;
     if (action === "invite" || action === "presence" || action === "join") {
       this.remember(announcement);
-      if (action === "invite" && !session && !this.ringing && !anotherCallActive) {
+      if (action === "invite" && !session && !this.opening && !this.ringing && !anotherCallActive) {
         this.ringing = {
           roomId: room.roomId, callId, direction: "incoming", kind, phase: "ringing", group: true,
           peerName: room.getMember(userId)?.name || userId, participants: [userId],

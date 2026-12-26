@@ -4,6 +4,7 @@ import type { Conversation } from "../src/connector";
 import { NotificationTracker } from "../src/notifications";
 import { defaultPreferences } from "../src/preferences";
 import { MatrixCallManager } from "../src/calls";
+import { withCallTimeout } from "../src/call-timeout";
 import { createKeyQueryGuard, type MatrixConnector, type Session } from "../src/matrix";
 import { ProviderRegistry } from "../src/provider-registry";
 import { createLlmController } from "../src/llm-ui";
@@ -231,4 +232,84 @@ test("only a repeated identical device-key query is slowed down", async () => {
   const pending = guard(same, aborted.signal);
   aborted.abort(new Error("cancelled"));
   await expect(pending).rejects.toThrow("cancelled");
+});
+
+/** A room on a homeserver that offers MatrixRTC; `joined` members decide between a 1:1 and a group call. */
+function rtcFixture(joined: number, token: () => Promise<{ url: string; jwt: string; release?: () => void }>) {
+  const local = "@local:example.test";
+  const roomId = "!local:example.test";
+  const room = {
+    roomId, getMyMembership: () => "join", getJoinedMemberCount: () => joined,
+    currentState: { getStateEvents: () => ({}), maySendStateEvent: () => true },
+  };
+  const session = { memberships: [], initialMembershipCalculated: Promise.resolve() };
+  const matrix = {
+    getRoom: () => room, getDeviceId: () => "DEVICE",
+    getRTCTransports: async () => [{ type: "livekit", livekit_service_url: "https://jwt.example.test" }],
+    matrixRTC: { on() {}, removeAllListeners() {}, getRoomSession: () => session },
+  } as unknown as MatrixClient;
+  return { roomId, manager: new MatrixCallManager(matrix, local, () => {}, token) };
+}
+
+for (const joined of [2, 3]) {
+  test(`a MatrixRTC call that hangs while it is set up is shown and can be hung up (${joined} members)`, async () => {
+    const tokens: PromiseWithResolvers<{ url: string; jwt: string; release: () => void }>[] = [];
+    let released = 0;
+    const { roomId, manager } = rtcFixture(joined, () => {
+      tokens.push(Promise.withResolvers());
+      return tokens.at(-1)!.promise;
+    });
+    const start = () => joined > 2 ? manager.joinGroup(roomId, "audio") : manager.startCall(roomId, "audio");
+    try {
+      const first = start();
+      await expect.poll(() => tokens.length).toBe(1);
+      expect(manager.activeCall()).toMatchObject({ roomId, phase: "connecting", direction: "outgoing", group: joined > 2 });
+      expect(manager.setupStep()).toBe("token");
+      await expect(start()).rejects.toThrow();
+      await manager.hangupCall();
+      expect(manager.activeCall()).toBeUndefined();
+      // The next call starts although the first one still waits, and the late answer does not disturb it.
+      const second = start();
+      await expect.poll(() => tokens.length).toBe(2);
+      tokens[0].resolve({ url: "wss://sfu.example.test", jwt: "late", release: () => { released++; } });
+      await first;
+      expect(released).toBe(1);
+      expect(manager.activeCall()?.phase).toBe("connecting");
+      tokens[1].reject(new Error("token refused"));
+      await expect(second).rejects.toThrow("token refused");
+      expect(manager.activeCall()).toBeUndefined();
+      expect(manager.setupStep()).toBeUndefined();
+    } finally { manager.stop(); }
+  });
+}
+
+test("a KoalaChat group call that hangs while it is set up can be hung up", async () => {
+  const roomId = "!local:example.test";
+  const turn = Promise.withResolvers<object>();
+  let asked = 0;
+  const matrix = {
+    getRoom: () => ({
+      getMyMembership: () => "join", getInvitedAndJoinedMemberCount: () => 3, currentState: { getStateEvents: () => ({}) },
+    }),
+    turnServer: () => { asked++; return turn.promise; },
+  } as unknown as MatrixClient;
+  const manager = new MatrixCallManager(matrix, "@local:example.test", () => {});
+  try {
+    const first = manager.joinGroup(roomId, "audio");
+    await expect.poll(() => asked).toBe(1);
+    expect(manager.activeCall()).toMatchObject({ phase: "connecting", group: true });
+    await manager.hangupCall();
+    expect(manager.activeCall()).toBeUndefined();
+    const second = manager.joinGroup(roomId, "audio");
+    await expect.poll(() => asked).toBe(2);
+    await manager.hangupCall();
+    turn.resolve({});
+    await Promise.all([first, second]);
+    expect(manager.activeCall()).toBeUndefined();
+  } finally { manager.stop(); }
+});
+
+test("a call setup step gives up instead of waiting forever", async () => {
+  await expect(withCallTimeout("fixture", new Promise(() => {}), 20, "no answer")).rejects.toThrow("no answer");
+  expect(await withCallTimeout("fixture", Promise.resolve("answer"), 20)).toBe("answer");
 });

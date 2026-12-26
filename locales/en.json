@@ -1415,6 +1415,7 @@
     "outputFailed": "The chosen speaker cannot be used ({reason}). Sound plays on the default device. Pick it again in Settings under Language & video.",
     "mediaPending": "Microphone access is still in progress. Wait a moment or decline the call.",
     "mediaTimeout": "The microphone does not answer. Check the microphone permission for KoalaChat in system settings.",
+    "setupTimeout": "The call could not be set up because the server does not answer. Try again.",
     "mediaWaiting": "Releasing the microphone …",
     "noLongerRinging": "This call is no longer ringing.",
     "rtcNoPermission": "You may not join calls in this room. A room admin has to allow calls for members.",

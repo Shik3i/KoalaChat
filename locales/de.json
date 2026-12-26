@@ -1415,6 +1415,7 @@
     "outputFailed": "Der gewählte Lautsprecher lässt sich nicht verwenden ({reason}). Der Ton läuft über das Standardgerät. Wähle ihn in den Einstellungen unter Sprache & Video neu aus.",
     "mediaPending": "Der Mikrofonzugriff läuft noch. Bitte kurz warten oder den Anruf ablehnen.",
     "mediaTimeout": "Das Mikrofon antwortet nicht. Prüfe die Mikrofon-Freigabe in den Systemeinstellungen für KoalaChat.",
+    "setupTimeout": "Der Anruf kam nicht zustande, weil der Server nicht antwortet. Versuche es noch einmal.",
     "mediaWaiting": "Mikrofon wird freigegeben …",
     "noLongerRinging": "Dieser Anruf klingelt nicht mehr.",
     "rtcNoPermission": "Du darfst in diesem Raum keinem Anruf beitreten. Ein Raumadmin muss Mitgliedern Anrufe erlauben.",

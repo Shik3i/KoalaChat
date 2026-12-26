@@ -6,6 +6,7 @@ import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
 import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
+import { withCallTimeout } from "./call-timeout";
 import { captureScreen } from "./screen-share";
 import { statEntries, type StatsSource } from "./call-stats";
 
@@ -118,6 +119,11 @@ export class MatrixCallManager {
 
   callServer() { return this.rtc.callServer(); }
 
+  /** The setup step a call is waiting on, for the diagnostics export. */
+  setupStep(): string | undefined {
+    return this.rtc.setupStep() ?? (this.group.isOpening() ? "group" : this.mediaRequest ? "media" : undefined);
+  }
+
   /** F-52: raw WebRTC statistics of every connection of the running call; only polled while the panel is open. */
   async stats(): Promise<StatsSource[]> {
     if (this.rtc.activeCall()) return this.rtc.stats();
@@ -162,7 +168,7 @@ export class MatrixCallManager {
 
   private async fetchIceServers(): Promise<RTCIceServer[]> {
     try {
-      const turn = await this.client.turnServer();
+      const turn = await withCallTimeout("turn", this.client.turnServer(), 10_000);
       const uris = Array.isArray(turn?.uris) ? turn.uris.filter((u): u is string => typeof u === "string" && u.length > 0) : [];
       if (!uris.length) return [];
       return [{ urls: uris, username: turn.username, credential: turn.password }];
@@ -266,7 +272,18 @@ export class MatrixCallManager {
     }
   }
 
+  /** A system permission prompt that never gets an answer must not leave the call buttons dead. */
   private async acquireMedia(video: boolean): Promise<MediaStream> {
+    let expired = false;
+    const media = this.requestMedia(video).then((stream) => {
+      if (expired) for (const track of stream.getTracks()) track.stop();
+      return stream;
+    });
+    return withCallTimeout("media", media, 20_000, t("calls.mediaTimeout"))
+      .catch((error: unknown) => { expired = true; throw error; });
+  }
+
+  private async requestMedia(video: boolean): Promise<MediaStream> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error(t("calls.mediaUnsupported"));
     }
@@ -314,19 +331,7 @@ export class MatrixCallManager {
     const request = {};
     this.mediaRequest = request;
     try {
-      // A system permission prompt that never gets an answer must not leave the buttons dead.
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let raceSettled = false;
-      const mediaPromise = this.acquireMedia(video).then((s) => {
-        if (raceSettled && this.mediaRequest !== request) {
-          for (const track of s.getTracks()) track.stop();
-        }
-        return s;
-      });
-      const stream = await Promise.race([
-        mediaPromise,
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(t("calls.mediaTimeout"))), 20_000); }),
-      ]).finally(() => { raceSettled = true; clearTimeout(timer); });
+      const stream = await this.acquireMedia(video);
       if (this.mediaRequest === request) return stream;
       for (const track of stream.getTracks()) track.stop();
     } catch (error) {
