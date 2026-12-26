@@ -43,7 +43,7 @@ export class SearchIndex {
   private roomKeys = new Map<string, Set<string>>();
   private ingestedSnapshots = new WeakSet<Conversation>();
   private approxBytes = 64;
-  private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string }>();
+  private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string; roomLower: string; senderLower: string }>();
   private timer?: ReturnType<typeof setTimeout>;
   private writes = Promise.resolve();
   private revision = 0;
@@ -241,22 +241,23 @@ export class SearchIndex {
       if (filters.mediaOnly && !doc.hasAttachment) continue;
       if (filters.dateFrom !== undefined && doc.timestamp < filters.dateFrom) continue;
       if (filters.dateTo !== undefined && doc.timestamp > filters.dateTo) continue;
-      if (senderFilter &&
-          !senderName.toLocaleLowerCase("de").includes(senderFilter) &&
-          !doc.sender.toLocaleLowerCase("de").includes(senderFilter)) {
-        continue;
-      }
       let prepared = this.searchableText.get(doc);
       if (!prepared) {
         const combined = (doc.attachmentName ? `${doc.body} ${doc.attachmentName}` : doc.body).replace(/\s+/gu, " ").trim();
-        prepared = { combined, lower: combined.toLocaleLowerCase("de") };
+        prepared = {
+          combined,
+          lower: combined.toLocaleLowerCase("de"),
+          roomLower: doc.roomName.toLocaleLowerCase("de"),
+          senderLower: senderName.toLocaleLowerCase("de"),
+        };
         this.searchableText.set(doc, prepared);
+      }
+      if (senderFilter && !prepared.senderLower.includes(senderFilter) && !doc.sender.toLocaleLowerCase("de").includes(senderFilter)) {
+        continue;
       }
       const { combined, lower } = prepared;
       const hitIndex = term ? lower.indexOf(term) : 0;
-      if (term && hitIndex < 0 &&
-          !doc.roomName.toLocaleLowerCase("de").includes(term) &&
-          !senderName.toLocaleLowerCase("de").includes(term)) {
+      if (term && hitIndex < 0 && !prepared.roomLower.includes(term) && !prepared.senderLower.includes(term)) {
         continue;
       }
       matches.push({ doc, senderName, combined, hitIndex });

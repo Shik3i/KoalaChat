@@ -165,6 +165,7 @@ export class MiniLlmExtension {
   private crashes = 0;
   private onUnload?: () => void;
   private active = false;
+  private startGeneration = 0;
 
   constructor(
     userData: string,
@@ -275,9 +276,12 @@ export class MiniLlmExtension {
     }
     if (this.starting) return this.starting;
     if (!this.manifest || !this.canStart()) throw new Error("Embedded mini-LLM cannot start");
+    const generation = this.startGeneration;
     this.starting = (async () => {
       if (!await this.verified()) throw new Error("Mini-LLM integrity check failed");
+      if (this.startGeneration !== generation) throw new Error("Embedded mini-LLM startup cancelled");
       const port = await freeLoopbackPort();
+      if (this.startGeneration !== generation) throw new Error("Embedded mini-LLM startup cancelled");
       const apiKey = randomBytes(24).toString("base64url");
       const modelPath = join(this.path, this.manifest!.model.name);
       const serverArgs = buildMiniLlmServerArgs({
@@ -303,13 +307,25 @@ export class MiniLlmExtension {
       });
       const baseUrl = `http://127.0.0.1:${port}/v1`;
       const deadline = Date.now() + 30_000;
+      let healthy = false;
       while (Date.now() < deadline) {
-        if (this.child !== child) throw new Error("Embedded mini-LLM exited during startup");
+        if (this.child !== child || this.startGeneration !== generation) {
+          if (this.child === child) this.stop();
+          throw new Error("Embedded mini-LLM exited during startup");
+        }
         try {
           const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) });
-          if (res.ok) break;
+          if (res.ok) { healthy = true; break; }
         } catch { /* still warming up */ }
         await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!healthy) {
+        if (this.child === child) this.stop();
+        throw new Error("Embedded mini-LLM startup timed out");
+      }
+      if (this.child !== child || this.startGeneration !== generation) {
+        if (this.child === child) this.stop();
+        throw new Error("Embedded mini-LLM exited during startup");
       }
       const endpoint: MiniLlmEndpoint = { baseUrl, apiKey, model: this.manifest!.model.name };
       this.currentEndpoint = endpoint;
@@ -323,6 +339,7 @@ export class MiniLlmExtension {
   }
 
   stop() {
+    this.startGeneration++;
     const child = this.child;
     this.child = undefined;
     this.currentEndpoint = undefined;

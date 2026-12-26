@@ -178,6 +178,14 @@ export function createMessageArticle(
       context.formattedCache.set(cacheKey, { raw: message.html, clean });
     }
     body.innerHTML = clean;
+    for (const node of body.querySelectorAll<HTMLElement>("[data-mx-color], font[color]")) {
+      const value = node.getAttribute("data-mx-color") ?? node.getAttribute("color") ?? "";
+      if (/^#[0-9a-f]{6}$/iu.test(value)) node.style.color = value;
+    }
+    for (const node of body.querySelectorAll<HTMLElement>("[data-mx-bg-color]")) {
+      const value = node.getAttribute("data-mx-bg-color") ?? "";
+      if (/^#[0-9a-f]{6}$/iu.test(value)) node.style.backgroundColor = value;
+    }
     for (const image of body.querySelectorAll<HTMLImageElement>("img[data-mxc]")) {
       void context.loadAvatar?.(image.dataset.mxc!).then((url) => { if (url) image.src = url; });
     }

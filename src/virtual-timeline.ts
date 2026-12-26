@@ -56,7 +56,8 @@ export class VirtualTimeline {
 
   constructor(private readonly scroller: HTMLElement,
     private readonly renderMessage: (room: string, message: Message, quoted?: Message, grouped?: boolean) => HTMLElement,
-    private readonly updated: () => void, private readonly loadEarlier: () => void) {
+    private readonly updated: () => void, private readonly loadEarlier: () => void,
+    private readonly onOutgoingLanded?: (room: string, sender: string, body: string) => void) {
     scroller.append(this.before, this.after);
     this.glide = new EndGlide(scroller);
     this.observer = new ResizeObserver((entries) => {
@@ -141,7 +142,11 @@ export class VirtualTimeline {
       for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
       this.measureOffsets();
     }
-    if (follow && !sameItems) this.noteArrivals(follow);
+    if (follow && !sameItems) {
+      this.noteArrivals(follow);
+    } else if (sameRoom && !sameItems && this.animatedOutgoing.size > 0) {
+      this.matchExpectedOutgoing(items);
+    }
     if (visibleBefore === undefined) {
       this.restore(anchor);
       return;
@@ -187,10 +192,31 @@ export class VirtualTimeline {
     return node ? node.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top : undefined;
   }
 
+  /** Marks an outgoing message whose flight animation is already playing so sync handoff does not re-animate it. */
+  expectOutgoing(sender: string, body: string) {
+    const fp = `${sender}\u0000${body}`;
+    this.animatedOutgoing.set(fp, performance.now());
+  }
+
+  private matchExpectedOutgoing(items: Message[]) {
+    const now = performance.now();
+    for (const [fp, at] of this.animatedOutgoing) if (now - at > 10_000) this.animatedOutgoing.delete(fp);
+    for (let i = items.length - 1; i >= 0 && this.animatedOutgoing.size > 0; i--) {
+      const message = items[i];
+      if (message.id.startsWith("~")) continue;
+      const fp = `${message.sender}\u0000${message.body}`;
+      const seen = this.animatedOutgoing.get(fp);
+      if (seen !== undefined && now - seen < 10_000) {
+        this.animatedOutgoing.delete(fp);
+        if (this.room) this.onOutgoingLanded?.(this.room, message.sender, message.body);
+      }
+    }
+  }
+
   private noteArrivals(follow: string) {
     const now = performance.now();
     for (const [id, at] of this.arrivals) if (now - at > 3000) this.arrivals.delete(id);
-    for (const [fp, at] of this.animatedOutgoing) if (now - at > 5000) this.animatedOutgoing.delete(fp);
+    for (const [fp, at] of this.animatedOutgoing) if (now - at > 10_000) this.animatedOutgoing.delete(fp);
     const fresh = this.messages.slice((this.indices.get(follow) ?? this.messages.length) + 1);
     if (fresh.length > maxArrivals) return;
     for (const message of fresh) {
@@ -200,7 +226,11 @@ export class VirtualTimeline {
         this.animatedOutgoing.set(fp, now);
       } else {
         const seen = this.animatedOutgoing.get(fp);
-        if (seen !== undefined && now - seen < 5000) continue;
+        if (seen !== undefined && now - seen < 10_000) {
+          this.animatedOutgoing.delete(fp);
+          if (this.room) this.onOutgoingLanded?.(this.room, message.sender, message.body);
+          continue;
+        }
       }
       this.arrivals.set(message.id, now);
     }

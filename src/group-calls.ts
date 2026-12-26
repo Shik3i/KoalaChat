@@ -477,9 +477,12 @@ export class GroupCallManager {
     const { connection } = peer;
     if (typeof sdp !== "string" || sdp.length > 32_000) return;
     await connection.setRemoteDescription({ type: action === "offer" ? "offer" : "answer", sdp });
+    if (this.session !== session || session.peers.get(peer.participant.memberId) !== peer) return;
     if (action === "offer") {
       await this.attachMedia(session, connection);
+      if (this.session !== session || session.peers.get(peer.participant.memberId) !== peer) return;
       const answer = await this.localDescription(connection, await connection.createAnswer());
+      if (this.session !== session || session.peers.get(peer.participant.memberId) !== peer) return;
       await this.send(session, "answer", { target: peer.participant.memberId, sdp: answer });
     }
   }

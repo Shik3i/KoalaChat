@@ -4,6 +4,8 @@
  * from external config files.
  */
 
+import { readBoundedText } from "./llm.cjs";
+
 export type DiscoveredLlmKind = "ollama" | "hermesAgent" | "lmstudio" | "llamacpp" | "jan" | "local";
 
 export type DiscoveredLlmEndpoint = {
@@ -68,8 +70,9 @@ async function probeJson(url: string, timeoutMs: number): Promise<{ status: numb
     await response.body?.cancel().catch(() => {});
     return { status: response.status };
   }
-  const text = await response.text();
-  if (text.length > 512_000) return { status: response.status };
+  let text: string;
+  try { text = await readBoundedText(response, 512_000); }
+  catch { return { status: response.status }; }
   try { return { status: response.status, json: JSON.parse(text) }; }
   catch { return { status: response.status }; }
 }

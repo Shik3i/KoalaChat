@@ -27,8 +27,10 @@ export function transcriptProfileTag(stateKey: string): string {
   return createHash("sha256").update("koalachat-transcripts\0" + stateKey).digest("hex").slice(0, 16);
 }
 
+const reservedWindowsName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
+
 export function validTranscriptName(name: unknown): name is string {
-  return typeof name === "string" && namePattern.test(name) && !name.includes("..");
+  return typeof name === "string" && namePattern.test(name) && !name.includes("..") && !reservedWindowsName.test(name);
 }
 
 /** True when the start of a file carries the front matter KoalaChat writes. */

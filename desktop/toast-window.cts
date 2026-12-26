@@ -137,6 +137,8 @@ export function setupToastWindow({ window, restoreWindow, origin, preload, confi
       roomId: typeof payload.roomId === "string" && payload.roomId.length > 0 && payload.roomId.length <= 256
         ? payload.roomId : undefined,
       kind: payload.kind === "update" ? "update" : "message",
+      ...(typeof payload.avatar === "string" ? { avatar: payload.avatar } : {}),
+      ...(typeof payload.initials === "string" ? { initials: payload.initials } : {}),
     };
     open(clean);
   };

@@ -94,12 +94,6 @@ export function richFragment(html: string): DocumentFragment {
     image.removeAttribute("src");
     if (src) image.setAttribute("data-mxc", src);
   }
-  for (const node of template.content.querySelectorAll<HTMLElement>("[data-mx-color], font[color]")) {
-    node.style.color = node.getAttribute("data-mx-color") ?? node.getAttribute("color") ?? "";
-  }
-  for (const node of template.content.querySelectorAll<HTMLElement>("[data-mx-bg-color]")) {
-    node.style.backgroundColor = node.getAttribute("data-mx-bg-color") ?? "";
-  }
   return template.content;
 }
 

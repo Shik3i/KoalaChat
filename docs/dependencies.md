@@ -1,11 +1,11 @@
 # Laufzeit und Labor
 
-Abgleich der stabilen Versionen (Stand 21. Dezember 2026). Der lokale Build verwendet Node.js `24.24.0` LTS (Security-Release) mit npm `11.21.3` und `@types/node@24.19.5`. Node 26 ist eine eigene LTS-Linie. Dieses Labor pinnt Node 24 für einen reproduzierbaren Build und dieselbe Version im Pre-Push-Hook. [Node.js 24.24.0](https://nodejs.org/en/blog/release/v24.24.0)
+Abgleich der stabilen Versionen (Stand 26. Dezember 2026). Host-Build, Tests und CI-Workflows verwenden Node.js `26.15.1` Active LTS (*Lithium*) mit npm `11.21.3`. Die ausgelieferte Desktop-App läuft in Electron `45.8.2` weiterhin auf dem eingebetteten Node.js `24.24.0` (V8 `15.6`, Chromium `156`); `@types/node` bleibt daher bewusst auf `24.19.5`, damit `tsc` keine Node-26-only-APIs in `desktop/*.cts` zulässt. [Node.js 26.15.1](https://nodejs.org/en/blog/release/v26.15.1)
 
 | Paket | Gepinnt | Entscheidung |
 | --- | --- | --- |
 | `matrix-js-sdk` | `45.4.0` | Aktueller stabiler SDK-Release. Seine Abhängigkeit verlangt exakt `@matrix-org/matrix-sdk-crypto-wasm@19.3.1`, das gemeinsam mit dem SDK aktualisiert wurde. |
-| `electron`, `vite`, `@playwright/test` | `45.8.2`, `8.4.5`, `1.66.1` | Installation, Desktop-Build und Laborsuite laufen unter Node 24. |
+| `electron`, `vite`, `@playwright/test` | `45.8.2`, `8.4.5`, `1.66.1` | Host-Build/Tests auf Node `26.15.1` (`.node-version`); Electron `45.8.2` bündelt Node `24.24.0` (Node `26.15.1` folgt stabil mit Electron `46`). |
 | `typescript` | `7.1.2` | Renderer-Typecheck und Desktop-Emit verwenden den nativen Compiler mit `rootDir: "desktop"`. |
 | `dompurify`, `highlight.js`, `markdown-it` | `3.5.2`, `11.13.0`, `15.2.0` | `highlight.js` `11.13.0` enthält ReDoS-Fixes in mehreren Grammatiken. `markdown-it` exportiert eigene `.d.mts`- und `.d.cts`-Dateien. Das separate Typenpaket entfällt. |
 | `livekit-client`, `pdfjs-dist` | `2.26.3`, `6.5.438` | MatrixRTC-/Element-Call-Anrufe (`livekit-client`) und lokale PDF-Vorschau im Renderer (`pdfjs-dist`). |

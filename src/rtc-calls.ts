@@ -2,10 +2,10 @@
 // The SDK's MatrixRTCSession keeps the call membership and exchanges per-device media keys
 // over encrypted to-device messages; this manager connects the media and maps those keys
 // into LiveKit's end-to-end encryption.
-import {
-  BaseKeyProvider, ConnectionState, createKeyMaterialFromBuffer, Room as LiveKitRoom, RoomEvent, Track,
-  type LocalTrackPublication, type Participant, type RemoteTrack,
+import type {
+  LocalTrackPublication, Participant, RemoteTrack, Room as LiveKitRoom, Track,
 } from "livekit-client";
+type LiveKitSdk = typeof import("livekit-client");
 import { EventType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import {
   MatrixRTCSessionEvent, MatrixRTCSessionManagerEvents, selectLivekitTransport,
@@ -28,13 +28,20 @@ const outgoingRingMs = 60_000;
 export type RtcTokenFetcher = (request: { roomId: string; memberId: string; transport: Record<string, unknown> }) =>
   Promise<{ url: string; jwt: string; release?: () => void }>;
 
+type MatrixKeyProvider = {
+  setKey(key: Uint8Array, index: number, identity: string): Promise<void>;
+} & InstanceType<LiveKitSdk["BaseKeyProvider"]>;
+
 /** LiveKit keys per participant, fed from MatrixRTC's to-device key exchange (as Element Call does). */
-class MatrixKeyProvider extends BaseKeyProvider {
-  constructor() { super({ ratchetWindowSize: 10, keyringSize: 256 }); }
-  async setKey(key: Uint8Array, index: number, identity: string) {
-    const raw = key.buffer.slice(key.byteOffset, key.byteOffset + key.byteLength) as ArrayBuffer;
-    this.onSetEncryptionKey(await createKeyMaterialFromBuffer(raw), identity, index);
+function createMatrixKeyProvider(sdk: LiveKitSdk): MatrixKeyProvider {
+  class MatrixKeyProviderImpl extends sdk.BaseKeyProvider {
+    constructor() { super({ ratchetWindowSize: 10, keyringSize: 256 }); }
+    async setKey(key: Uint8Array, index: number, identity: string) {
+      const raw = key.buffer.slice(key.byteOffset, key.byteOffset + key.byteLength) as ArrayBuffer;
+      this.onSetEncryptionKey(await sdk.createKeyMaterialFromBuffer(raw), identity, index);
+    }
   }
+  return new MatrixKeyProviderImpl();
 }
 
 type RtcSession = {
@@ -78,6 +85,8 @@ function joinTimes(items: Iterable<{ userId: string; joinedAt?: number }>): Reco
 }
 
 export class RtcCallManager {
+  private livekitSdk?: LiveKitSdk;
+  private livekitSdkPromise?: Promise<LiveKitSdk>;
   private session?: RtcSession;
   private opening?: Opening;
   private leaving?: Promise<unknown>;
@@ -162,13 +171,14 @@ export class RtcCallManager {
 
   activeCall(): ActiveCallState | undefined {
     const session = this.session;
-    if (!session) {
+    const sdk = this.livekitSdk;
+    if (!session || !sdk) {
       const waiting = this.opening ?? this.ringing;
       return waiting ? { ...waiting.state } : undefined;
     }
     const local = session.livekit.localParticipant;
-    const mic = local.getTrackPublication(Track.Source.Microphone);
-    const camera = local.getTrackPublication(Track.Source.Camera);
+    const mic = local.getTrackPublication(sdk.Track.Source.Microphone);
+    const camera = local.getTrackPublication(sdk.Track.Source.Camera);
     const peerId = session.direct ? Array.from(session.remote.values())[0]?.userId : undefined;
     return {
       roomId: session.roomId, callId: "rtc:" + session.roomId, direction: session.direction, kind: session.kind,
@@ -188,14 +198,15 @@ export class RtcCallManager {
   /** MatrixRTC reports server transports separately from the participants' subscribed media. */
   async stats(): Promise<StatsSource[]> {
     const session = this.session;
-    if (!session) return [];
+    const sdk = this.livekitSdk;
+    if (!session || !sdk) return [];
     const { livekit } = session;
     const state = String(livekit.state);
     async function readTracks(publications: Participant["trackPublications"]): Promise<{ tracks: MediaSource[]; entries: StatEntry[] }> {
       const tracks: MediaSource[] = [];
       const reports = await Promise.all(Array.from(publications.values(), async ({ source, track }) => {
         if (!track || track.mediaStreamTrack.readyState !== "live") return [];
-        const media = source === Track.Source.Unknown ? undefined : source;
+        const media = source === sdk!.Track.Source.Unknown ? undefined : source;
         if (media) tracks.push(media);
         const trackId = track.mediaStreamTrack.id;
         const report = await track.getRTCStatsReport().catch(() => undefined);
@@ -232,7 +243,7 @@ export class RtcCallManager {
       };
     }
     const remote = Array.from(session.remote, ([id, item]) => {
-      const camera = session.livekit.remoteParticipants.get(id)?.getTrackPublication(Track.Source.Camera);
+      const camera = session.livekit.remoteParticipants.get(id)?.getTrackPublication(this.livekitSdk!.Track.Source.Camera);
       return { id, userId: item.userId, stream: item.stream, screenStream: item.screenStream,
         cameraActive: Boolean(camera?.track && !camera.isMuted) };
     });
@@ -249,9 +260,10 @@ export class RtcCallManager {
 
   transcriptionMicrophones(): { track: MediaStreamTrack; userId: string; participantId: string }[] {
     const session = this.session;
-    if (!session) return [];
+    const sdk = this.livekitSdk;
+    if (!session || !sdk) return [];
     return [...session.livekit.remoteParticipants.values()].flatMap((participant) => {
-      const track = participant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+      const track = participant.getTrackPublication(sdk.Track.Source.Microphone)?.track?.mediaStreamTrack;
       const userId = session.remote.get(participant.identity)?.userId;
       return track?.readyState === "live" && userId
         ? [{ track, userId, participantId: participant.sid }]
@@ -261,9 +273,10 @@ export class RtcCallManager {
 
   voiceTracks(includeMuted = false): CallVoiceTrack[] {
     const session = this.session;
-    if (!session || (!includeMuted && session.livekit.state !== ConnectionState.Connected)) return [];
+    const sdk = this.livekitSdk;
+    if (!session || !sdk || (!includeMuted && session.livekit.state !== sdk.ConnectionState.Connected)) return [];
     const mic = (participant: Participant, id: string) => {
-      const publication = participant.getTrackPublication(Track.Source.Microphone);
+      const publication = participant.getTrackPublication(sdk.Track.Source.Microphone);
       const track = publication?.track?.mediaStreamTrack;
       return publication && (includeMuted || !publication.isMuted) && track ? [{ id, track }] : [];
     };
@@ -326,7 +339,16 @@ export class RtcCallManager {
         return;
       }
       opening.step = "encryption";
-      const keys = new MatrixKeyProvider();
+      const sdk = this.livekitSdk ?? await withCallTimeout("livekit",
+        this.livekitSdkPromise ??= import("livekit-client"), 15_000);
+      this.livekitSdk = sdk;
+      if (this.generation !== gen) {
+        for (const track of local.getTracks()) track.stop();
+        release?.();
+        release = undefined;
+        return;
+      }
+      const keys = createMatrixKeyProvider(sdk);
       // Loaded on demand: the Vite worker import only resolves in the app bundle, not in plain Node test runs.
       const { default: E2EEWorker } = await withCallTimeout("worker",
         import("livekit-client/e2ee-worker?worker"), 15_000);
@@ -337,7 +359,7 @@ export class RtcCallManager {
         return;
       }
       worker = new E2EEWorker();
-      livekit = new LiveKitRoom({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
+      livekit = new sdk.Room({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
       await withCallTimeout("encryption", livekit.setE2EEEnabled(true), 15_000);
       if (this.generation !== gen) {
         for (const track of local.getTracks()) track.stop();
@@ -373,7 +395,7 @@ export class RtcCallManager {
       if (this.session !== session) return;
       for (const track of session.local.getTracks()) {
         await session.livekit.localParticipant.publishTrack(track, {
-          source: track.kind === "audio" ? Track.Source.Microphone : Track.Source.Camera,
+          source: track.kind === "audio" ? sdk.Track.Source.Microphone : sdk.Track.Source.Camera,
         });
       }
       // Never revert an accepted incoming call back to "ringing": otherwise the receiver keeps hearing the ringtone.
@@ -402,9 +424,15 @@ export class RtcCallManager {
   }
 
   private wire(session: RtcSession) {
+    const sdk = this.livekitSdk!;
+    const { RoomEvent, Track, ConnectionState } = sdk;
     const { rtc, livekit } = session;
     const onKey = (key: Uint8Array, index: number, _member: unknown, identity: string) => {
-      void session.keys.setKey(key, index, identity);
+      void session.keys.setKey(key, index, identity).catch(() => {
+        if (this.session !== session) return;
+        session.error = t("calls.rtcEncryptionError");
+        this.update();
+      });
     };
     const onMembers = () => {
       if (this.session !== session) return;
@@ -561,7 +589,9 @@ export class RtcCallManager {
   }
 
   async toggleAudio(): Promise<boolean> {
-    const mic = this.publication(Track.Source.Microphone);
+    const sdk = this.livekitSdk;
+    if (!sdk) return true;
+    const mic = this.publication(sdk.Track.Source.Microphone);
     if (!mic?.track) return true;
     if (mic.isMuted) await mic.unmute(); else await mic.mute();
     this.update();
@@ -570,8 +600,9 @@ export class RtcCallManager {
 
   async toggleVideo(): Promise<boolean> {
     const session = this.session;
-    if (!session) return true;
-    const camera = this.publication(Track.Source.Camera);
+    const sdk = this.livekitSdk;
+    if (!session || !sdk) return true;
+    const camera = this.publication(sdk.Track.Source.Camera);
     if (camera?.track) {
       if (camera.isMuted) await camera.unmute(); else await camera.mute();
       this.update();
@@ -583,7 +614,7 @@ export class RtcCallManager {
     if (!video || this.session !== session) { video?.stop(); return true; }
     session.local.addTrack(video);
     try {
-      await session.livekit.localParticipant.publishTrack(video, { source: Track.Source.Camera });
+      await session.livekit.localParticipant.publishTrack(video, { source: sdk.Track.Source.Camera });
     } catch (error) {
       session.local.removeTrack(video);
       video.stop();
@@ -594,7 +625,9 @@ export class RtcCallManager {
   }
 
   async selectAudioInput(constraints: MediaTrackConstraints) {
-    const mic = this.publication(Track.Source.Microphone);
+    const sdk = this.livekitSdk;
+    if (!sdk) return;
+    const mic = this.publication(sdk.Track.Source.Microphone);
     const session = this.session;
     if (!mic?.track || !session) return;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
@@ -616,9 +649,10 @@ export class RtcCallManager {
 
   async toggleScreenShare(): Promise<boolean> {
     const session = this.session;
-    if (!session) return false;
+    const sdk = this.livekitSdk;
+    if (!session || !sdk) return false;
     if (session.screen) {
-      for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+      for (const source of [sdk.Track.Source.ScreenShare, sdk.Track.Source.ScreenShareAudio]) {
         const shared = this.publication(source);
         if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track);
       }
@@ -632,12 +666,12 @@ export class RtcCallManager {
     const track = display.getVideoTracks()[0];
     if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
     session.screen = display;
-    track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare(); };
+    track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare().catch(() => {}); };
     try {
-      await session.livekit.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
+      await session.livekit.localParticipant.publishTrack(track, { source: sdk.Track.Source.ScreenShare });
       const sound = display.getAudioTracks()[0];
       if (sound && sound.readyState === "live" && session.screen === display) {
-        await session.livekit.localParticipant.publishTrack(sound, { source: Track.Source.ScreenShareAudio })
+        await session.livekit.localParticipant.publishTrack(sound, { source: sdk.Track.Source.ScreenShareAudio })
           .catch(() => sound.stop());
       }
     } catch (error) {

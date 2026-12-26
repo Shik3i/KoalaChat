@@ -196,6 +196,7 @@ export class MatrixConnector implements ChatProvider {
     directorySearch: true, deviceVerification: true, keyBackup: true,
   };
   private synced = false;
+  private readonly unreadListeners = new Map<Room, () => void>();
   private readonly roomSnapshots = new Map<string, Conversation>();
   private readonly messageSnapshots = new WeakMap<MatrixEvent, { inputs: unknown[]; message: Message }>();
   private readonly pushActionCache = new WeakMap<MatrixEvent, { revision: number; notify?: boolean; highlight?: boolean }>();
@@ -372,7 +373,11 @@ export class MatrixConnector implements ChatProvider {
       update();
     };
     client.on(ClientEvent.Room, (room) => {
-      room.on(RoomEvent.UnreadNotifications, () => updateVolatileRoomMeta(room, "unread"));
+      if (!connector.unreadListeners.has(room)) {
+        const listener = () => updateVolatileRoomMeta(room, "unread");
+        connector.unreadListeners.set(room, listener);
+        room.on(RoomEvent.UnreadNotifications, listener);
+      }
       roomChanged(room);
     });
     client.on(ClientEvent.AccountData, (event) => {
@@ -428,6 +433,8 @@ export class MatrixConnector implements ChatProvider {
     this.tokens?.stop();
     this.calls.stop();
     this.client.removeAllListeners();
+    for (const [room, listener] of this.unreadListeners) room.off(RoomEvent.UnreadNotifications, listener);
+    this.unreadListeners.clear();
     this.client.stopClient();
     for (const bytes of this.recoveryKeys.values()) bytes.fill(0);
     this.recoveryKeys.clear();
@@ -1087,7 +1094,7 @@ export class MatrixConnector implements ChatProvider {
               key, count: bucket.senders.size, ownEventId: bucket.ownEventId,
               senders: Array.from(bucket.senders.keys()).sort(),
             })) : undefined;
-          const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}`).join("\u0001");
+          const reactionSignature = reactions?.map((item) => `${item.key}:${item.count}:${item.ownEventId ?? ""}:${item.senders.join(",")}`).join("\u0001");
           const inputs = [id, content, sender, senderName, replyTo, event.isEncrypted(), missingKeys, failure, canReply, canEdit, canRemove,
             Boolean(replacement), read, readBy?.join("\u0000"), reactionSignature, threadCount, pollSig, checklistSig, geoUri, expiresAt, notify, highlight];
           const previous = this.messageSnapshots.get(event);

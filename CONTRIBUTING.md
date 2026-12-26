@@ -2,7 +2,7 @@
 
 ## Voraussetzungen
 
-- Git und Node.js `24.24.0` gemäß [`.node-version`](.node-version). Die Node-Distribution enthält npm `11.21.3`. Installation mit `npm ci` aus [`package-lock.json`](package-lock.json).
+- Git und Node.js `26.15.1` gemäß [`.node-version`](.node-version). Die Node-Distribution enthält npm `11.21.3`. Installation mit `npm ci` aus [`package-lock.json`](package-lock.json).
 - Windows x64 für den primären Desktop-Pfad. [Der native Build-Schritt](scripts/build-desktop-native.mjs) erwartet `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. Unter Linux braucht Electron einen entsperrten Secret Service oder KWallet für den Profil-Tresor.
 - Laufende Docker-Engine mit Linux-Containern und Compose v2. [`compose.yaml`](compose.yaml) pinnt Synapse auf `ghcr.io/element-hq/synapse:v1.167.0`. Weitere Pins stehen unter [Laufzeit und Labor](docs/dependencies.md).
 

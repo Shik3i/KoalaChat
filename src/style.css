@@ -3150,6 +3150,31 @@ article.keyword-match {
   width: min(100%, var(--reading)); margin: 0 auto; padding: 0 clamp(.8rem, 2.6vw, 2rem) 6px;
   box-sizing: border-box;
 }
+.send-flight-slot {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  width: min(100%, var(--reading));
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.send-flight-bubble {
+  max-width: var(--bubble-max-width, min(88%, 520px));
+  padding: calc(10px * var(--density)) 14px;
+  border: 1px solid transparent;
+  border-radius: var(--round);
+  background: var(--own-bubble, var(--bubble-own));
+  color: var(--bubble-own-ink);
+  --ink: var(--bubble-own-ink);
+  --muted: color-mix(in srgb, var(--bubble-own-ink) 72%, transparent);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow-color) 45%, transparent);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.send-flight-bubble .pending-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.send-flight-bubble .message-foot { float: right; position: relative; top: 5px; margin-left: 10px; }
+:root[data-own-side="left"]:not([data-chat-style="irc"]) .send-flight-slot { justify-content: flex-start; }
 .pending-bubble {
   max-width: min(88%, 520px); padding: 10px 14px; border: 1px solid transparent; border-radius: var(--round);
   animation: bubble-in var(--dur-med) var(--ease-out);

@@ -106,6 +106,12 @@ export function createSmartCompose(deps: SmartComposeDeps) {
   const similarCache = new Map<string, string[]>();
   const smartCache = new Map<string, SmartReplyResult>();
   const failedAt = new Map<string, number>();
+  const cacheLimit = 200;
+  const setBounded = <V>(map: Map<string, V>, key: string, value: V) => {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= cacheLimit) map.delete(map.keys().next().value!);
+    map.set(key, value);
+  };
   const quickPending = new Set<string>();
   let answered: { question: IndexedDoc; answer?: IndexedDoc } | undefined;
   let answeredTimer: ReturnType<typeof setTimeout> | undefined;
@@ -317,7 +323,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
           if (reply && !replies.includes(reply.body.trim())) replies.push(reply.body.trim());
           if (replies.length >= 2) break;
         }
-        similarCache.set(incoming.id, replies);
+        setBounded(similarCache, incoming.id, replies);
       }
     }
     const lastFailure = failedAt.get(incoming.id) ?? 0;
@@ -333,10 +339,10 @@ export function createSmartCompose(deps: SmartComposeDeps) {
           .then((legacy) => (legacy ? { replies: [legacy.yes, legacy.no] } : undefined)).catch(() => undefined);
       quickPending.delete(incoming.id);
       if (result?.replies.length) {
-        smartCache.set(incoming.id, result);
+        setBounded(smartCache, incoming.id, result);
         failedAt.delete(incoming.id);
       } else {
-        failedAt.set(incoming.id, Date.now());
+        setBounded(failedAt, incoming.id, Date.now());
       }
     }
     if (run === generation) render();

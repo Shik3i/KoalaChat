@@ -2,8 +2,8 @@ import type { Conversation, Message } from "./connector";
 import type { Platform } from "./platform";
 
 const budget = 4 * 1024 * 1024;
+const maxSerializedBytes = 8 * 1024 * 1024;
 const messagesPerRoom = 100;
-const encoder = new TextEncoder();
 
 function isValidMessage(value: unknown): value is Message {
   if (!value || typeof value !== "object") return false;
@@ -30,8 +30,16 @@ function readOnly(room: Conversation): Conversation {
     readTarget: undefined, privateReadTarget: undefined, readPositionTarget: undefined };
 }
 
-function estimateMessageSize(bodyLength: number): number {
-  return 260 + bodyLength * 2;
+function estimateMessageSize(message: Message): number {
+  let size = 260 + ((message.body?.length ?? 0) + (message.html?.length ?? 0)) * 2;
+  if (message.replyTo) size += message.replyTo.length * 2 + 16;
+  if (message.attachment) size += (message.attachment.name?.length ?? 0) * 2 + 240;
+  if (message.reactions?.length) {
+    for (const reaction of message.reactions) size += reaction.key.length * 2 + reaction.senders.length * 48 + 32;
+  }
+  if (message.poll) size += 256 + message.poll.options.length * 128;
+  if (message.checklist) size += 256 + message.checklist.items.length * 128;
+  return size;
 }
 
 function snapshot(rooms: Conversation[]): Conversation[] {
@@ -44,7 +52,7 @@ function snapshot(rooms: Conversation[]): Conversation[] {
     remaining -= roomSize;
     for (let index = room.messages.length - 1; index >= Math.max(0, room.messages.length - messagesPerRoom); index--) {
       const message = room.messages[index];
-      const size = estimateMessageSize((message.body?.length ?? 0) + (message.html?.length ?? 0));
+      const size = estimateMessageSize(message);
       if (size > remaining) break;
       cached.messages.unshift(message);
       remaining -= size;
@@ -65,7 +73,22 @@ export class TimelineCache {
   private pendingSignature = "";
 
   private signatureOf(rooms: readonly Conversation[]): string {
-    return rooms.length + ":" + rooms.map((r) => r.id + "=" + r.messages.length + "=" + (r.messages[r.messages.length - 1]?.id ?? "") + "=" + r.unread).join(",");
+    return rooms.length + ":" + rooms.map((r) => {
+      let hash = 2166136261;
+      const mix = (value: string) => {
+        for (let i = 0; i < value.length; i++) {
+          hash ^= value.charCodeAt(i);
+          hash = Math.imul(hash, 16777619);
+        }
+      };
+      mix(r.name);
+      if (r.topic) mix("\u0001" + r.topic);
+      for (const m of r.messages) {
+        mix(`\u0002${m.id}:${m.edited ? 1 : 0}:${m.body.length}:${m.html?.length ?? 0}:${m.reactions?.length ?? 0}`);
+        if (m.edited || m.body.length <= 256) mix(m.body);
+      }
+      return `${r.id}=${r.messages.length}=${r.messages[r.messages.length - 1]?.id ?? ""}=${r.unread}=${(hash >>> 0).toString(36)}`;
+    }).join(",");
   }
 
   constructor(private readonly platform: Platform, private readonly key: string) {}
@@ -137,8 +160,23 @@ export class TimelineCache {
     this.staged = undefined;
     const signature = this.signatureOf(rooms);
     if (this.pendingSignature === signature) return;
-    this.pendingSignature = signature;
     const value = JSON.stringify({ version: 1, rooms });
+    if (value.length * 2 > maxSerializedBytes) {
+      let trimmed = rooms;
+      while (trimmed.length > 0 && new TextEncoder().encode(JSON.stringify({ version: 1, rooms: trimmed })).byteLength > maxSerializedBytes) {
+        trimmed = trimmed.slice(0, trimmed.length - 1);
+      }
+      const trimmedValue = JSON.stringify({ version: 1, rooms: trimmed });
+      this.pendingSignature = signature;
+      this.writes = this.writes.then(async () => {
+        await this.platform.save(this.key, trimmedValue);
+        this.lastSignature = signature;
+      }).catch(() => {
+        if (this.pendingSignature === signature) this.pendingSignature = this.lastSignature;
+      });
+      return;
+    }
+    this.pendingSignature = signature;
     this.writes = this.writes.then(async () => {
       await this.platform.save(this.key, value);
       this.lastSignature = signature;

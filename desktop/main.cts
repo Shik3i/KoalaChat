@@ -356,6 +356,9 @@ async function open() {
           throw new Error(mt("extensions.integrityFailed"));
         }
       }
+      if (release.catalog.macWhisper && !next.catalog.macWhisper) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
       if (next.catalog.macWhisper && release.catalog.macWhisper) {
         const cmp = compareSemver(next.catalog.macWhisper.version, release.catalog.macWhisper.version);
         if (cmp < 0 || (cmp === 0 && JSON.stringify(next.catalog.macWhisper) !== JSON.stringify(release.catalog.macWhisper))) {
@@ -499,6 +502,12 @@ async function open() {
   let whisperJob: AbortController | undefined;
   let transcriptJob: AbortController | undefined;
   let transcriptRefineJob: AbortController | undefined;
+  app.on("will-quit", () => {
+    miniLlm.stop();
+    whisperJob?.abort();
+    transcriptJob?.abort();
+    transcriptRefineJob?.abort();
+  });
   let whisperTail: Promise<unknown> = Promise.resolve();
   /** One Whisper process at a time: voice messages and call transcript sections take turns. */
   function withWhisper<T>(run: () => Promise<T>): Promise<T> {
@@ -823,8 +832,11 @@ async function open() {
         const path = join(transcriptAudio, name);
         const data = await protectedVault.readAsync(path + ".info").catch(() => null);
         if (!data) continue;
-        const { at, speaker, source } = JSON.parse(data);
-        if (!Number.isSafeInteger(at) || typeof speaker !== "string" || speaker.length > 512) continue;
+        let parsed: { at?: unknown; speaker?: unknown; source?: unknown };
+        try { parsed = JSON.parse(data) as { at?: unknown; speaker?: unknown; source?: unknown }; }
+        catch { continue; }
+        const { at, speaker, source } = parsed;
+        if (typeof at !== "number" || !Number.isSafeInteger(at) || typeof speaker !== "string" || speaker.length > 512) continue;
         sections.push({ path, at, speaker, source: typeof source === "string" ? source : name });
         if (sections.length > 2_000) throw new Error(mt("transcripts.spoolFull"));
       }
@@ -1584,7 +1596,12 @@ async function open() {
     if (!active || loggingIn || vaultMigrating) return;
     requireSecureStorage();
     const prefix = active.keys.state + "-";
-    for (const entry of await mediaCacheProfileEntries(prefix)) unlinkIfPresent(entry.path);
+    const runClear = async () => {
+      for (const entry of await mediaCacheProfileEntries(prefix)) unlinkIfPresent(entry.path);
+    };
+    const next = mediaCacheWrites.then(runClear, runClear);
+    mediaCacheWrites = next.catch(() => {});
+    await next;
   });
   ipcMain.handle("media-cache:stats", async (event) => {
     validateSender(event);
@@ -2366,10 +2383,19 @@ async function open() {
     validateSender(event);
     forgetSession();
   });
-  ipcMain.handle("vault:remove-profile", (event) => {
+  ipcMain.handle("vault:remove-profile", async (event) => {
     validateSender(event);
-    if (!active || loggingIn || vaultMigrating || attachmentWritePath) throw new Error("Cannot remove profile right now");
+    if (!active || loggingIn || vaultMigrating || attachmentWritePath ||
+        transcriptFolderChanging || transcriptMetaWrites > 0 || whisperJob || transcriptJob || transcriptRefineJob) {
+      throw new Error("Cannot remove profile right now");
+    }
     const keys = active.keys;
+    await mediaCacheWrites;
+    validateSender(event);
+    if (!active || active.keys.state !== keys.state || loggingIn || vaultMigrating || attachmentWritePath ||
+        transcriptFolderChanging || transcriptMetaWrites > 0 || whisperJob || transcriptJob || transcriptRefineJob) {
+      throw new Error("Cannot remove profile right now");
+    }
     unlinkIfPresent(whisperPreference());
     unlinkIfPresent(ocrPreference());
     for (const key of Object.values(keys)) {

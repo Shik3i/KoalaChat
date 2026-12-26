@@ -24,6 +24,7 @@ export class VoiceRecorder {
   private analyser?: AnalyserNode;
   private sampleBuffer?: Float32Array<ArrayBuffer>;
   private levels: number[] = [];
+  private generation = 0;
 
   get status(): VoiceRecorderState {
     return this.state;
@@ -42,6 +43,7 @@ export class VoiceRecorder {
 
   async start(): Promise<void> {
     this.cancel();
+    const run = ++this.generation;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       throw new Error(t("voice.unsupported"));
     }
@@ -49,7 +51,14 @@ export class VoiceRecorder {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      if (run !== this.generation) return;
       throw new Error(t("voice.micDenied"));
+    }
+    if (run !== this.generation) {
+      for (const track of stream.getTracks()) {
+        try { track.stop(); } catch {}
+      }
+      return;
     }
     const candidates = [
       { full: "audio/webm;codecs=opus", base: "audio/webm" },
@@ -153,6 +162,7 @@ export class VoiceRecorder {
   }
 
   cancel() {
+    this.generation++;
     if (this.recorder && this.recorder.state !== "inactive") {
       try { this.recorder.stop(); } catch {}
     }

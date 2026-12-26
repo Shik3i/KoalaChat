@@ -58,3 +58,4 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Mitschrift im Release-Kandidaten](mitschrift-release-kandidat-2026-12-20.md) | 20. Dezember 2026 | Umsetzung der P0-Befunde, Live-Mitschrift, echte Sprach-Fixtures und verbundenes MatrixRTC-Labor |
 | [Voice-Avatare und Whisper-Qualität](voice-avatare-2026-12-20.md) | 20. Dezember 2026 | Mikrofonzuordnung, Sprechrahmen, Koala-Auswahl und Verbesserungsoptionen für die Transkription |
 | [Whisper-Qualität in 0.11](whisper-qualitaet-0.11.md) | 20. Dezember 2026 | Live-Audioaufbereitung, Modelle, zweiter Durchlauf und Wortfehlermessung |
+| [Performance-, Bug- und Security-Audit](audit-2026-12-26.md) | 26. Dezember 2026 | Lesendes Gesamtaudit (`0.13.3` / `3fee778`): IPC/CSP/SSRF, Lifecycle, Cache, `livekit`-Preload, Benchmarks und Umsetzungsplan |

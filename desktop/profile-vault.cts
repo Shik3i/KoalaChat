@@ -119,6 +119,7 @@ export class ProfileVault {
   private readonly previous: string;
   private _configured: boolean;
   private key?: Buffer;
+  private cryptoKey?: webcrypto.CryptoKey;
   private busy = false;
   private nextAttempt = 0;
   private readonly pendingWrites = new Map<string, { value: string; flush: boolean; waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }> }>();
@@ -153,6 +154,16 @@ export class ProfileVault {
   lock() {
     this.key?.fill(0);
     this.key = undefined;
+    this.cryptoKey = undefined;
+  }
+
+  private async importAesKey(key: Buffer): Promise<webcrypto.CryptoKey> {
+    const raw = new Uint8Array(key);
+    try {
+      return await webcrypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+    } finally {
+      raw.fill(0);
+    }
   }
 
   async enable(passphrase: string, recoveryCode: string) {
@@ -185,6 +196,7 @@ export class ProfileVault {
       await removeTreeAsync(this.previous);
       this._configured = true;
       this.key = Buffer.from(key);
+      this.cryptoKey = await this.importAesKey(this.key);
     } finally {
       derived?.fill(0);
       recovery.fill(0);
@@ -208,6 +220,7 @@ export class ProfileVault {
         wrapping, viaRecovery ? "recovery" : "passphrase");
       if (key.length !== keyBytes) { key.fill(0); throw new Error("Invalid vault key"); }
       this.key = key;
+      this.cryptoKey = await this.importAesKey(key);
       return true;
     } catch {
       this.nextAttempt = Date.now() + 1000;
@@ -245,10 +258,12 @@ export class ProfileVault {
     if (!this.configured) return this.legacy.encryptString(Buffer.from(bytes).toString("base64"));
     const key = this.key;
     if (!key) throw new Error("Vault is locked");
+    const cryptoKey = this.cryptoKey ?? (this.cryptoKey = await this.importAesKey(key));
+    if (this.key !== key) throw new Error("Vault is locked");
     const nonce = new Uint8Array(randomBytes(nonceBytes));
     const encoded = await webcrypto.subtle.encrypt({
       name: "AES-GCM", iv: nonce, additionalData: new TextEncoder().encode("binary:" + context),
-    }, await webcrypto.subtle.importKey("raw", new Uint8Array(key), "AES-GCM", false, ["encrypt"]),
+    }, cryptoKey,
     bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes));
     if (this.key !== key) throw new Error("Vault is locked");
     return Buffer.concat([binaryMarker, nonce, Buffer.from(encoded)]);
@@ -272,10 +287,12 @@ export class ProfileVault {
       finally { clear.fill(0); }
     }
     const header = binaryMarker.length + nonceBytes;
+    const cryptoKey = this.cryptoKey ?? (this.cryptoKey = await this.importAesKey(key));
+    if (this.key !== key) throw new Error("Vault is locked");
     const bytes = new Uint8Array(await webcrypto.subtle.decrypt({
       name: "AES-GCM", iv: new Uint8Array(stored.subarray(binaryMarker.length, header)),
       additionalData: new TextEncoder().encode("binary:" + context),
-    }, await webcrypto.subtle.importKey("raw", new Uint8Array(key), "AES-GCM", false, ["decrypt"]),
+    }, cryptoKey,
     new Uint8Array(stored.buffer, stored.byteOffset + header, stored.byteLength - header)));
     if (this.key !== key) {
       bytes.fill(0);

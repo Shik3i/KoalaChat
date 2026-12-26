@@ -41,7 +41,7 @@ export function isDisallowedDiscoveryHost(hostname: string): boolean {
 export function homeserver(value: unknown): URL {
   if (typeof value !== "string" || value.length > 8192) throw new Error("Invalid homeserver URL");
   const url = new URL(value);
-  const isLab = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  const isLab = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if ((url.protocol !== "https:" && !isLab) || url.username || url.password || url.search || url.hash) {
     throw new Error("Invalid homeserver URL");
   }

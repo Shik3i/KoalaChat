@@ -1,5 +1,6 @@
 import { setCallServerProvider } from "./settings-extras";
 import { EndGlide, scrollIntoNearest } from "./scroll";
+import { SendFlightController } from "./send-flight";
 import "./style.css";
 import hljs from "highlight.js/lib/common";
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
@@ -165,6 +166,7 @@ let draftRevision = 0;
 let persistedDraftRevision = 0;
 let visibleRoom: string | undefined;
 let timeline: VirtualTimeline;
+let sendFlight: SendFlightController | undefined;
 let allowFile = false;
 let selected: Conversation | undefined;
 let unreadDivider: { room: string; firstUnreadId: string } | undefined;
@@ -1025,7 +1027,14 @@ async function open(session: Session) {
   }, () => { app.inert = false; });
   timeline = new VirtualTimeline(element("timeline"), renderMessage, updateMessageActions, () => {
     if (selected?.canLoadOlder) element<HTMLButtonElement>("load-older").click();
+  }, (roomId, sender, body) => {
+    sendFlight?.completeMatch(roomId, sender, body);
   });
+  sendFlight = new SendFlightController(element("timeline"), element<HTMLTextAreaElement>("draft"), () => updateControls());
+  sessionSignal.addEventListener("abort", () => {
+    sendFlight?.dispose();
+    sendFlight = undefined;
+  }, { once: true });
   element("timeline").addEventListener("scroll", scheduleVisibleReceipt, { passive: true });
   async function restartLogin(keepDrafts: boolean) {
     const drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, room]) => room.text.trim()).map(
@@ -4186,6 +4195,7 @@ async function select(room: string, accountId?: string) {
   const owner = registry.connectorForRoom(room, accountId);
   const opening = room !== state.selected || owner.account !== state.selectedAccount;
   if (opening) {
+    sendFlight?.cancelRoom();
     activeThread = undefined;
     const previous = recentlyVisitedRooms.indexOf(room);
     if (previous >= 0) recentlyVisitedRooms.splice(previous, 1);
@@ -6752,6 +6762,19 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     replyTo: current.editing ? undefined : current.replyTo, editOf: current.editing?.event,
     caption: asFile ? current.fileCaption : undefined, expiresAt,
   };
+  const flightController = !operation.editOf && !operation.asFile && state.selected === room
+    ? sendFlight : undefined;
+  const flight = flightController?.launch({
+    id: operation.id,
+    room,
+    sender: owner.account,
+    body: operation.text,
+    renderIcon: sendStateIcon,
+  });
+  if (flight) {
+    timeline.expectOutgoing(owner.account, operation.text);
+    replay(element("composer"), "composer-sent");
+  }
   busy = true;
   current.pending = operation;
   updateControls();
@@ -6777,13 +6800,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
       if (unreadDivider?.room === room) unreadDivider = undefined;
       allowFile = false;
       loadComposer(current);
-      if (!operation.editOf) {
+      if (!operation.editOf && !flight) {
         timeline.glideToEnd();
         replay(element("composer"), "composer-sent");
       }
       status("");
     }
   } catch (error) {
+    flight?.cancel();
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
       delete current.pending;
       try {
@@ -6814,7 +6838,8 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
  */
 function renderPendingSend(pending: Operation | undefined, sending: boolean) {
   const node = element("pending-send");
-  const show = Boolean(pending && !pending.editOf);
+  const flightActive = Boolean(sending && pending && sendFlight?.hasForRoom(pending.room));
+  const show = Boolean(pending && !pending.editOf && !flightActive);
   node.hidden = !show;
   if (!pending || !show) {
     node.replaceChildren();
@@ -6863,9 +6888,6 @@ function decorateCode(parent: HTMLElement) {
     const lineCount = source ? source.replace(/\r?\n$/u, "").split("\n").length : 0;
     const withinHighlightLimit = source.length <= 32_768 && lineCount <= 500;
     const language = Array.from(code.classList).find((name) => name.startsWith("language-"))?.slice(9);
-    if (withinHighlightLimit && language && hljs.getLanguage(language)) {
-      code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
-    }
     if (withinHighlightLimit && language?.toLowerCase() === "diff" && source) {
       const linesHtml = source.split("\n").map((line) => {
         const cls = line.startsWith("+") ? ' class="code-line-add"' : line.startsWith("-") ? ' class="code-line-del"' : "";
@@ -6873,6 +6895,8 @@ function decorateCode(parent: HTMLElement) {
         return cls ? `<span${cls}>${escaped}</span>` : escaped;
       });
       code.innerHTML = linesHtml.join("\n");
+    } else if (withinHighlightLimit && language && hljs.getLanguage(language)) {
+      code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
     }
     // Markdown ends every block with a line break that is not a line of its own.
     const wrapper = document.createElement("div");

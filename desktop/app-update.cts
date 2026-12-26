@@ -98,7 +98,26 @@ export function createAppUpdater(options: Options) {
       if (!newest || compareSemver(version, newest.version) > 0) newest = { version, manifest };
     }
     if (!newest || compareSemver(newest.version, options.current) <= 0) return;
-    const json = await (await get(newest.manifest, AbortSignal.timeout(requestTimeout), "application/octet-stream")).text();
+    const manifestResponse = await get(newest.manifest, AbortSignal.timeout(requestTimeout), "application/octet-stream");
+    let json = "";
+    if (manifestResponse.body) {
+      const reader = manifestResponse.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > 16_384) {
+            await reader.cancel().catch(() => {});
+            throw new Error("Manifest too large");
+          }
+          chunks.push(value);
+        }
+      } finally { await reader.cancel().catch(() => {}); }
+      json = Buffer.concat(chunks).toString("utf8");
+    }
     const manifest = verifySignedUpdateManifest(json, options.keys, options.current);
     if (manifest.version !== newest.version || !manifest.url.startsWith(releaseDownloads)) {
       throw new Error("Update manifest does not belong to this release");
@@ -138,7 +157,7 @@ export function createAppUpdater(options: Options) {
       const total = Number(response.headers.get("content-length")) || 0;
       if (!response.body || total > archiveLimit) throw new Error("Invalid update archive");
       const hash = createHash("sha512");
-      const handle = await open(partial, "w");
+      const handle = await open(partial, "wx", 0o600);
       try {
         let received = 0;
         let shown = 0;

@@ -456,13 +456,18 @@ export class SemanticIndex {
     if (cached !== undefined) return cached ?? undefined;
     const entry = this.entries.get(key);
     if (!entry || this.entries.size < 12) return undefined;
+    let chatCount = 0;
+    for (const item of this.entries.values()) {
+      if (!item.eventId.startsWith(transcriptPrefix)) chatCount++;
+    }
+    if (chatCount < 12) return undefined;
     const threshold = muteThresholds[this.sensitivity];
     let label: string | null = null;
-    const chatEntries = Array.from(this.entries.values()).filter((item) => !item.eventId.startsWith(transcriptPrefix));
-    if (chatEntries.length < 12) return undefined;
+    let chatEntries: Entry[] | undefined;
     for (const topic of this.topics) {
       // Pool statistics drift as messages are added; refresh them when the pool grew by a tenth.
-      if (topic.basis < 0 || Math.abs(chatEntries.length - topic.basis) > topic.basis * 0.1) {
+      if (topic.basis < 0 || Math.abs(chatCount - topic.basis) > topic.basis * 0.1) {
+        chatEntries ??= Array.from(this.entries.values()).filter((item) => !item.eventId.startsWith(transcriptPrefix));
         Object.assign(topic, stats(chatEntries.map((item) => cosineInt8(topic, item))), { basis: chatEntries.length });
       }
       if ((cosineInt8(topic, entry) - topic.mean) / topic.sd >= threshold) {
@@ -616,6 +621,8 @@ export class SemanticIndex {
     if (this.entries.size <= limit) return;
     const newest = Array.from(this.entries.entries()).sort((a, b) => b[1].timestamp - a[1].timestamp).slice(0, limit);
     this.entries = new Map(newest);
+    for (const key of this.senders.keys()) if (!this.entries.has(key)) this.senders.delete(key);
+    for (const key of this.muteCache.keys()) if (!this.entries.has(key)) this.muteCache.delete(key);
   }
 
   private serialize(): string {
@@ -644,7 +651,7 @@ export class SemanticIndex {
       this.saveTimer = undefined;
       if (generation !== this.generation) return;
       const payload = this.serialize();
-      this.saveWrites = this.saveWrites.catch(() => {}).then(() => this.platform.save(this.key, payload));
+      this.saveWrites = this.saveWrites.catch(() => {}).then(() => this.platform.save(this.key, payload)).catch(() => {});
     }, 5_000);
   }
 

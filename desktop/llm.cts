@@ -80,7 +80,7 @@ const maxNonStreamCompletionBytes = 2 * 1024 * 1024;
 const maxSseLineBufferChars = 256_000;
 const maxStreamTotalChars = 512_000;
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
