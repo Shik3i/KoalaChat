@@ -6889,8 +6889,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
         current!.pending = operation;
         if (state.selected === room) status(t("composer.draftSaveFailed"), "error");
       }
-    } else if (state.selected === room) {
-      status(t("composer.failedKeepDraft"), "error");
+    } else {
+      if (isNormalText && !current!.text) {
+        current!.text = operation.text;
+        if (operation.replyTo) current!.replyTo = operation.replyTo;
+        await persist().catch(() => {});
+        if (state.selected === room) loadComposer(current!);
+      }
+      if (state.selected === room) status(t("composer.failedKeepDraft"), "error");
     }
   } finally {
     busy = false;
