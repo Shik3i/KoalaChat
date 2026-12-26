@@ -1617,6 +1617,16 @@
     "exportText": "Save as TXT",
     "whisperSource": "“Download” contacts GitHub (ggml-org/whisper.cpp) for the engine and Hugging Face for the speech model, once. Afterwards Whisper transcribes locally without network access.",
     "ocrSource": "“Download” contacts GitHub (tesseract-ocr/tessdata_fast) once for the language models. Text recognition then runs locally.",
+    "miniLlmTitle": "Mini-LLM (embedded)",
+    "miniLlmSource": "“Download” contacts GitHub (ggml-org/llama.cpp b13718) once for the engine and Hugging Face for the Apache-2.0 model Qwen3-1.7B-Q4_K_M.gguf (~1.13 GB). Afterwards the model runs locally on 127.0.0.1 with a random token, no external network, and unloads after 10 min idle.",
+    "miniLlmUnsupported": "Not yet available on this platform.",
+    "miniLlmLowMemory": "Installed — not enough free memory right now (< 1.5 GiB).",
+    "miniLlmRunning": "Running locally (127.0.0.1, unloads after 10 min idle).",
+    "miniLlmReady": "Installed and ready (starts automatically on demand).",
+    "miniLlmStarting": "Starting local Mini-LLM …",
+    "miniLlmStart": "Start",
+    "miniLlmStop": "Stop",
+    "miniLlmEmbeddedOption": "Embedded Mini-LLM ({model})",
     "updateSource": "Fetches the signed release list from the KoalaChat repository on GitHub. KoalaChat never checks this on its own.",
     "bundledTitle": "Bundled extensions",
     "bundledHint": "Small add-ons that ship with KoalaChat and run locally. No third-party code is loaded.",
@@ -1686,6 +1696,10 @@
       "ocr": {
         "short": "Read text from images · German, English",
         "description": "Reads text from images and screenshots with Tesseract. Language data for German and English."
+      },
+      "miniLlm": {
+        "short": "Local fast model without Ollama · Qwen3-1.7B",
+        "description": "Embedded llama.cpp engine with Qwen3-1.7B (Q4_K_M, Apache-2.0) for smart replies, quick rewrite, digest, translation, and live chips — completely local without third-party software."
       },
       "snippets": {
         "name": "Text snippets",

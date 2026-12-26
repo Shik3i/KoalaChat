@@ -1617,6 +1617,16 @@
     "exportText": "Als TXT speichern",
     "whisperSource": "„Herunterladen“ verbindet sich einmalig mit GitHub (ggml-org/whisper.cpp) für die Engine und mit Hugging Face für das Sprachmodell. Danach transkribiert Whisper lokal ohne Netzwerk.",
     "ocrSource": "„Herunterladen“ verbindet sich einmalig mit GitHub (tesseract-ocr/tessdata_fast) für die Sprachmodelle. Die Texterkennung läuft danach lokal.",
+    "miniLlmTitle": "Mini-LLM (eingebettet)",
+    "miniLlmSource": "„Herunterladen“ verbindet sich einmalig mit GitHub (ggml-org/llama.cpp b13718) für die Engine und mit Hugging Face für das Apache-2.0-Modell Qwen3-1.7B-Q4_K_M.gguf (~1,13 GB). Danach läuft das Modell lokal auf 127.0.0.1 mit zufälligem Token, ohne externes Netz und entlädt sich nach 10 Min. Leerlauf.",
+    "miniLlmUnsupported": "Auf diesem System noch nicht verfügbar.",
+    "miniLlmLowMemory": "Installiert — aktuell zu wenig freier Arbeitsspeicher (< 1,5 GiB).",
+    "miniLlmRunning": "Läuft lokal (127.0.0.1, entlädt nach 10 Min. Leerlauf).",
+    "miniLlmReady": "Installiert und startbereit (startet bei Bedarf automatisch).",
+    "miniLlmStarting": "Startet lokales Mini-LLM …",
+    "miniLlmStart": "Starten",
+    "miniLlmStop": "Stoppen",
+    "miniLlmEmbeddedOption": "Eingebettetes Mini-LLM ({model})",
     "updateSource": "Fragt die signierte Freigabeliste im KoalaChat-Repository auf GitHub ab. KoalaChat prüft das nie von selbst.",
     "bundledTitle": "Mitgelieferte Erweiterungen",
     "bundledHint": "Kleine Zusatzfunktionen, die mit KoalaChat ausgeliefert werden und lokal laufen. Fremder Code wird nicht geladen.",
@@ -1686,6 +1696,10 @@
       "ocr": {
         "short": "Text aus Bildern lesen · Deutsch, Englisch",
         "description": "Liest Text aus Bildern und Screenshots mit Tesseract. Sprachdaten für Deutsch und Englisch."
+      },
+      "miniLlm": {
+        "short": "Lokales Schnellmodell ohne Ollama · Qwen3-1.7B",
+        "description": "Eingebettete llama.cpp-Engine mit Qwen3-1.7B (Q4_K_M, Apache-2.0) für Antwortvorschläge, Quick-Rewrite, Digest, Übersetzung und Live-Chips — komplett lokal ohne Drittsoftware."
       },
       "snippets": {
         "name": "Textbausteine",

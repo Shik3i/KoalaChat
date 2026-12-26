@@ -121,8 +121,8 @@ export interface Platform {
   uninstallOcr?(): Promise<void>;
   canUpdateExtensions?(): Promise<boolean>;
   updateExtensions?(): Promise<boolean>;
-  cancelExtensionInstall?(id: "whisper" | "ocr"): Promise<void>;
-  onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr", received: number, total: number) => void): void;
+  cancelExtensionInstall?(id: "whisper" | "ocr" | "mini-llm"): Promise<void>;
+  onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr" | "mini-llm", received: number, total: number) => void): void;
   profileProtectionStatus?(): Promise<{ enabled: boolean; locked: boolean }>;
   enableProfileProtection?(passphrase: string, recoveryCode: string): Promise<void>;
   unlockProfile?(credential: string, recovery: boolean): Promise<boolean>;

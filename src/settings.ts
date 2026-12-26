@@ -595,6 +595,20 @@ export function renderSettingsTemplate(): string {
               </div>
             </section>
             </div>
+            <div class="ext-detail" data-ext-detail="mini-llm" hidden>
+            <section id="mini-llm-extension" hidden>
+              <p id="mini-llm-status" role="status"></p>
+              <p class="setting-hint" data-i18n="extensions.miniLlmSource">${t("extensions.miniLlmSource")}</p>
+              <button type="button" id="mini-llm-install" data-i18n="extensions.install">${t("extensions.install")}</button>
+              <button type="button" id="mini-llm-cancel-install" data-i18n="common.cancel" hidden>${t("common.cancel")}</button>
+              <progress id="mini-llm-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
+              <button type="button" id="mini-llm-start" data-i18n="extensions.miniLlmStart" hidden>${t("extensions.miniLlmStart")}</button>
+              <button type="button" id="mini-llm-stop" data-i18n="extensions.miniLlmStop" hidden>${t("extensions.miniLlmStop")}</button>
+              <button type="button" id="mini-llm-test" data-i18n="smart.fastModelProbe" hidden>${t("smart.fastModelProbe")}</button>
+              <button type="button" id="mini-llm-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <p id="mini-llm-test-status" class="setting-hint" role="status"></p>
+            </section>
+            </div>
             <div class="ext-detail" data-ext-detail="snippets" hidden>
             <h3 data-i18n="settings.builtinSlashTitle">${t("settings.builtinSlashTitle")}</h3>
             <ul id="builtin-slash-list" class="builtin-commands">

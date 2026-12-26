@@ -43,6 +43,7 @@ const svg = (body: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="curr
 const icons: Record<string, string> = {
   "qr-code": svg('<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2M14 18v2M18 18h2v2"/>'),
   whisper: svg('<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>'),
+  "mini-llm": svg('<rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11h.01M15 11h.01M9 15h6M12 3v3"/>'),
   ocr: svg('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5"/>'),
   snippets: svg('<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>'),
   ai: svg('<path d="M12 3c.4 3.6 2.4 5.6 6 6-3.6.4-5.6 2.4-6 6-.4-3.6-2.4-5.6-6-6 3.6-.4 5.6-2.4 6-6zM18.5 15c.2 1.7 1 2.5 2.5 2.7-1.5.2-2.3 1-2.5 2.6-.2-1.6-1-2.4-2.5-2.6 1.5-.2 2.3-1 2.5-2.7z"/>'),
@@ -52,6 +53,17 @@ const icons: Record<string, string> = {
 };
 
 const entries = (catalog as { extensions: CatalogEntry[] }).extensions;
+const miniLlmCatalogEntry = (catalog as {
+  miniLlm?: {
+    id: string;
+    version: string;
+    platform: string;
+    runtime: { name: string; url: string; size: number; sha256: string };
+    modelUrl: string;
+    model: { name: string; size: number; sha256: string };
+    files: CatalogFile[];
+  };
+}).miniLlm;
 const entry = (id: string) => entries.find((item) => item.id === id);
 
 function mib(bytes: number) {
@@ -168,6 +180,50 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
           ...ocrEntry.files.map(hash),
         ],
         ...ocr,
+      });
+    }
+    const miniRoot = document.getElementById("mini-llm-extension");
+    if (miniRoot && !miniRoot.hidden && miniLlmCatalogEntry) {
+      const miniInstall = get<HTMLButtonElement>("mini-llm-install");
+      const miniStart = get<HTMLButtonElement>("mini-llm-start");
+      const miniStop = get<HTMLButtonElement>("mini-llm-stop");
+      const miniUninstall = get<HTMLButtonElement>("mini-llm-uninstall");
+      const miniProgress = get<HTMLProgressElement>("mini-llm-download-progress");
+      const miniCancel = get<HTMLButtonElement>("mini-llm-cancel-install");
+      const miniInstalled = !miniUninstall.hidden;
+      const miniRunning = !miniStop.hidden;
+      result.push({
+        id: "mini-llm",
+        kind: "official",
+        icon: icons["mini-llm"],
+        name: t("extensions.miniLlmTitle"),
+        short: t("extensions.cards.miniLlm.short"),
+        description: t("extensions.cards.miniLlm.description"),
+        meta: [
+          t("extensions.kindOfficial"),
+          t("extensions.version", { version: miniLlmCatalogEntry.version }),
+          t("extensions.platformWindows"),
+        ].join(" · "),
+        rights: [
+          t("extensions.rights.local"),
+          t("extensions.rights.no-network-after-install"),
+          t("extensions.rights.no-send"),
+        ],
+        facts: [
+          { label: t("extensions.facts.runtime"), value: `llama.cpp ${/download\/([^/]+)\//u.exec(miniLlmCatalogEntry.runtime.url)?.[1] ?? ""} (${repositoryOf(miniLlmCatalogEntry.runtime.url)})`.trim() },
+          { label: t("extensions.facts.modelPart"), value: `${miniLlmCatalogEntry.model.name} (Apache-2.0)` },
+          { label: t("extensions.facts.size"), value: `${t("extensions.facts.runtimePart")} ${mib(miniLlmCatalogEntry.runtime.size)} · ${t("extensions.facts.modelPart")} ${mib(miniLlmCatalogEntry.model.size)}` },
+          { label: t("extensions.facts.check"), value: t("extensions.facts.checkBeforeInstall") },
+          hash(miniLlmCatalogEntry.runtime),
+          hash(miniLlmCatalogEntry.model),
+          { label: t("extensions.facts.platform"), value: t("extensions.platformWindows") },
+        ],
+        installed: miniInstalled,
+        installing: !miniCancel.hidden || !miniProgress.hidden,
+        progress: miniProgress.hasAttribute("value") && miniProgress.max ? miniProgress.value / miniProgress.max : undefined,
+        enabled: miniInstalled ? miniRunning : undefined,
+        toggle: miniInstalled ? () => (miniRunning ? miniStop.click() : miniStart.click()) : undefined,
+        install: miniInstall.hidden ? undefined : () => miniInstall.click(),
       });
     }
     result.push({
@@ -377,8 +433,9 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
     queued = true;
     requestAnimationFrame(() => { queued = false; if (list.isConnected) render(); });
   });
-  for (const id of ["whisper-extension", "ocr-extension"]) {
-    observer.observe(get(id), { attributes: true, attributeFilter: ["hidden", "value", "max", "disabled"], subtree: true, childList: true, characterData: true });
+  for (const id of ["whisper-extension", "ocr-extension", "mini-llm-extension"]) {
+    const el = document.getElementById(id);
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ["hidden", "value", "max", "disabled"], subtree: true, childList: true, characterData: true });
   }
   unsubLocale = onLocaleChange(() => {
     if (!list.isConnected) { observer.disconnect(); unsubLocale?.(); return; }

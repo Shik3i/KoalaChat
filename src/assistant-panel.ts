@@ -85,13 +85,15 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     const fastSelect = document.getElementById("ai-panel-fast-profile") as HTMLSelectElement | null;
     if (fastSelect) {
       const localModels = profiles.filter((p) => isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
+      const embedded = llm.embeddedMiniLlm?.();
       const activeFast = llm.fastProfile();
       fastSelect.replaceChildren(
         new Option(t("smart.fastModelAuto"), ""),
+        ...(embedded?.installed ? [new Option(t("extensions.miniLlmEmbeddedOption", { model: embedded.modelName || "Qwen3-1.7B" }), "__embedded_mini_llm__")] : []),
         ...localModels.map((p) => new Option(`${p.name} · ${p.model}`, p.id)),
       );
       fastSelect.value = activeFast?.id ?? "";
-      fastSelect.disabled = !localModels.length;
+      fastSelect.disabled = !localModels.length && !embedded?.installed;
       fastSelect.onchange = () => { void llm.setFastProfile(fastSelect.value).then(render); };
     }
     const probeBtn = document.getElementById("ai-panel-probe-fast") as HTMLButtonElement | null;
@@ -102,6 +104,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       unloadBtn.hidden = !activeFast;
       unloadBtn.onclick = () => {
         for (const ch of ["smart-reply", "live-chips", "rewrite", "digest", "ghost", "translate", "ocr"]) llm.abortQuick?.(ch);
+        void llm.stopEmbeddedMiniLlm?.();
         if (probeStatus) probeStatus.textContent = t("smart.fastModelUnloaded");
       };
     }

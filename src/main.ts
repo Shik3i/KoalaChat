@@ -1543,6 +1543,16 @@ async function open(session: Session) {
     render();
     if (enabled) void transcriptUi.resumeLeftovers().catch(() => {});
   });
+  if (platform.miniLlmStatus) {
+    void import("./mini-llm-tools").then(({ bindMiniLlmTools }) => bindMiniLlmTools(platform, sessionSignal, (state) => {
+      llmUi.setEmbeddedMiniLlm?.({
+        installed: state.installed,
+        modelName: state.modelName ?? "",
+        running: state.running,
+      });
+      assistantPanel?.render();
+    }));
+  }
   if (platform.ocrStatus) {
     void import("./ocr-tools").then(({ bindOcrTools }) => bindOcrTools(platform, sessionSignal, {
       canRunQuick: () => Boolean(llmUi.fastProfile() && llmUi.quickRun),

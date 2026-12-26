@@ -11,7 +11,7 @@ let petEnabledHandler: ((enabled: boolean) => void) | undefined;
 ipcRenderer.on("pet:enabled", (_event, enabled: unknown) => {
   if (typeof enabled === "boolean") petEnabledHandler?.(enabled);
 });
-let downloadProgress: ((id: "whisper" | "ocr", received: number, total: number) => void) | undefined;
+let downloadProgress: ((id: "whisper" | "ocr" | "mini-llm", received: number, total: number) => void) | undefined;
 ipcRenderer.on("drafts:close-request", (_event, id: number) => {
   void Promise.resolve().then(() => flushDrafts?.() ?? true).catch(() => false)
     .then((saved) => ipcRenderer.invoke("drafts:close-result", id, saved)).catch(() => {});
@@ -28,7 +28,7 @@ ipcRenderer.on("llm:stream-event", (_event, payload: unknown) => {
   llmStreamHandler?.(payload);
 });
 ipcRenderer.on("extensions:download-progress", (_event, id, received, total) => {
-  if ((id === "whisper" || id === "ocr") && Number.isFinite(received) && Number.isFinite(total)) {
+  if ((id === "whisper" || id === "ocr" || id === "mini-llm") && Number.isFinite(received) && Number.isFinite(total)) {
     downloadProgress?.(id, received, total);
   }
 });
@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   uninstallOcr: () => ipcRenderer.invoke("extensions:ocr-uninstall"),
   canUpdateExtensions: () => ipcRenderer.invoke("extensions:update-available"),
   updateExtensions: () => ipcRenderer.invoke("extensions:update"),
-  cancelExtensionInstall: (id: "whisper" | "ocr") => ipcRenderer.invoke("extensions:cancel-install", id),
+  cancelExtensionInstall: (id: "whisper" | "ocr" | "mini-llm") => ipcRenderer.invoke("extensions:cancel-install", id),
   onExtensionDownloadProgress: (handler: typeof downloadProgress) => { downloadProgress = handler; },
   profileProtectionStatus: () => ipcRenderer.invoke("profile-protection:status"),
   enableProfileProtection: (passphrase: string, recoveryCode: string) =>

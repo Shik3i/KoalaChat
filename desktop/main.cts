@@ -302,7 +302,7 @@ async function open() {
   let checkingExtensionUpdates = false;
   let installingExtensions = 0;
   const extensionDownloads = new Map<string, AbortController>();
-  async function installExtension(id: "whisper" | "ocr", timeout: number, install: (signal: AbortSignal) => Promise<void>) {
+  async function installExtension(id: "whisper" | "ocr" | "mini-llm", timeout: number, install: (signal: AbortSignal) => Promise<void>) {
     if (checkingExtensionUpdates || extensionDownloads.has(id)) throw new Error(mt("extensions.busy"));
     const download = new AbortController();
     extensionDownloads.set(id, download);
@@ -316,7 +316,7 @@ async function open() {
       installingExtensions--;
     }
   }
-  function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "ocr", total: number) {
+  function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "ocr" | "mini-llm", total: number) {
     const profileSignal = profileAbort.signal;
     return (received: number) => {
       if (!event.sender.isDestroyed() && !profileSignal.aborted) {
@@ -326,7 +326,7 @@ async function open() {
   }
   ipcMain.handle("extensions:cancel-install", (event, id: unknown) => {
     validateSender(event);
-    if (id === "whisper" || id === "ocr") extensionDownloads.get(id)?.abort();
+    if (id === "whisper" || id === "ocr" || id === "mini-llm") extensionDownloads.get(id)?.abort();
   });
   ipcMain.handle("extensions:update-available", (event) => {
     validateSender(event);
@@ -2182,6 +2182,15 @@ async function open() {
       throw new Error(mt("ai.invalidModelRequest"));
     }
     const opts = rawOpts as { profileId?: unknown };
+    if (opts.profileId === "__embedded_mini_llm__") {
+      const ep = await miniLlm.start();
+      return probeLlmEndpoint({
+        baseUrl: ep.baseUrl,
+        apiKey: ep.apiKey,
+        model: ep.model,
+        signal: profileAbort.signal,
+      });
+    }
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
     if (!profile || !profile.model) throw new Error(mt("ai.incompleteProfile"));
     return probeLlmEndpoint({
@@ -2198,12 +2207,13 @@ async function open() {
   ipcMain.handle("extensions:mini-llm-install", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
-    const controller = new AbortController();
-    await miniLlm.install(AbortSignal.any([controller.signal, profileAbort.signal, AbortSignal.timeout(900_000)]));
+    await installExtension("mini-llm", 900_000, (signal) => miniLlm.install(signal,
+      reportDownload(event, "mini-llm", miniLlm.status().size)));
     return miniLlm.status();
   });
   ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {
     validateSender(event);
+    if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     await miniLlm.uninstall();
     return miniLlm.status();
   });

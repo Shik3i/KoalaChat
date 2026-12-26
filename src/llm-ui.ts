@@ -62,6 +62,10 @@ export type LlmController = {
   /** Dedicated local non-agent fast/mini model for smart replies, live chips, rewrites, digest and triage. */
   fastProfile(): PublicLlmProfile | undefined;
   setFastProfile(profileId: string): Promise<void>;
+  /** Updates the synthetic embedded mini-LLM entry when extension status changes. */
+  setEmbeddedMiniLlm?(state: { installed: boolean; modelName: string; running: boolean }): void;
+  embeddedMiniLlm?(): { installed: boolean; modelName: string; running: boolean } | undefined;
+  stopEmbeddedMiniLlm?(): Promise<void>;
   ghostTextEnabled(): boolean;
   setGhostTextEnabled(value: boolean): Promise<void>;
   probeProfile(profileId: string): Promise<{ ok: boolean; local: boolean; latencyMs: number; jsonOk: boolean; fastEnough: boolean; error?: string }>;
@@ -703,10 +707,30 @@ export function createLlmController(opts: {
     };
   };
 
+    let embeddedMiniLlm: { installed: boolean; modelName: string; running: boolean } | undefined;
+    const embeddedProfile = (): PublicLlmProfile | undefined => {
+      if (!embeddedMiniLlm?.installed) return undefined;
+      return {
+        id: "__embedded_mini_llm__",
+        name: t("extensions.miniLlmTitle"),
+        baseUrl: "http://127.0.0.1/v1",
+        model: embeddedMiniLlm.modelName || "Qwen3-1.7B-Q4_K_M.gguf",
+        transcriptionModel: "",
+        systemPrompt: "",
+        temperature: 0.3,
+        maxTokens: 256,
+        alias: "",
+        kind: "model",
+        embeddingModel: "",
+        hasApiKey: false,
+      };
+    };
     const getHostConfig = (roomId: string, accountId?: string) =>
       vaultData.hostRooms[roomHostKey(roomId, accountId)] ?? vaultData.hostRooms[roomId];
     const resolveFastProfile = (roomId?: string, accountId?: string): PublicLlmProfile | undefined => {
       const localModels = profiles.filter((p) => p.model && isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
+      const embedded = embeddedProfile();
+      if (vaultData.fastProfileId === "__embedded_mini_llm__" && embedded) return embedded;
       if (vaultData.fastProfileId) {
         const picked = localModels.find((p) => p.id === vaultData.fastProfileId);
         if (picked) return picked;
@@ -716,7 +740,7 @@ export function createLlmController(opts: {
         const roomModel = localModels.find((p) => p.id === roomCfg?.profileId);
         if (roomModel) return roomModel;
       }
-      return localModels[0];
+      return embedded ?? localModels[0];
     };
     const quickRunImpl = async (optsQuick: {
       channel?: string;
@@ -847,6 +871,13 @@ export function createLlmController(opts: {
     async setFastProfile(profileId: string) {
       vaultData.fastProfileId = profileId || undefined;
       await persistVault();
+    },
+    setEmbeddedMiniLlm(state) {
+      embeddedMiniLlm = state;
+    },
+    embeddedMiniLlm: () => embeddedMiniLlm,
+    async stopEmbeddedMiniLlm() {
+      await opts.platform.miniLlmStop?.();
     },
     ghostTextEnabled: () => vaultData.ghostTextEnabled === true,
     async setGhostTextEnabled(value: boolean) {
