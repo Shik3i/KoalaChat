@@ -43,6 +43,7 @@ export function applyThemeV2(prefs: Preferences) {
   const root = document.documentElement;
   const style = root.style;
   root.dataset.wallpaper = prefs.chatWallpaper;
+  root.dataset.modalBackdrop = prefs.modalBackdropStyle;
   root.dataset.fontFamily = prefs.fontFamily;
   root.dataset.codeFont = prefs.codeFont;
   root.dataset.reduceMotion = String(prefs.reduceMotion);
@@ -52,6 +53,15 @@ export function applyThemeV2(prefs: Preferences) {
   setOrRemove(style, "--custom-page", prefs.customBg);
   setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
   style.setProperty("--wallpaper-dim", String(Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100));
+  const backdropBlur = Math.max(0, Math.min(32, prefs.modalBackdropBlur));
+  const backdropAlpha = Math.max(0, Math.min(90, prefs.modalBackdropDim)) / 100;
+  style.setProperty("--modal-backdrop-alpha", backdropAlpha.toFixed(2));
+  const backdropFilter = prefs.modalBackdropStyle === "dim" || backdropBlur === 0
+    ? "none"
+    : prefs.modalBackdropStyle === "frost"
+      ? `blur(${backdropBlur}px) saturate(145%)`
+      : `blur(${backdropBlur}px)`;
+  style.setProperty("--modal-backdrop-filter", backdropFilter);
   if (prefs.bubbleRadius >= 4) style.setProperty("--round", `${prefs.bubbleRadius}px`);
   else style.removeProperty("--round");
 
@@ -73,7 +83,7 @@ export type ThemePack = {
 const visualPreferenceKeys = [
   "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
-  "wallpaperDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
+  "wallpaperDim", "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
   "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "customCssVars",
 ] as const satisfies ReadonlyArray<keyof Preferences>;
 

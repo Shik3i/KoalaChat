@@ -57,8 +57,8 @@ export class MatrixCallManager {
     rtcWellKnown?: () => Promise<{ type: "livekit"; livekit_service_url: string }[]>,
   ) {
     this.group = new GroupCallManager(client, account, onUpdate,
-      (video) => this.acquireMedia(video), () => this.fetchIceServers());
-    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMedia(video), rtcToken, rtcWellKnown);
+      (video) => this.acquireMediaWithTimeout(video), () => this.fetchIceServers());
+    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMediaWithTimeout(video), rtcToken, rtcWellKnown);
   }
 
   activeCall(): ActiveCallState | undefined {
@@ -139,7 +139,7 @@ export class MatrixCallManager {
   }
 
   async joinGroup(roomId: string, kind: "audio" | "video"): Promise<void> {
-    if (this.mediaRequest || this.rtc.isOpening() || (this.state && this.state.phase !== "ended")) {
+    if (this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (this.state && this.state.phase !== "ended")) {
       throw new Error(t("calls.alreadyActive"));
     }
     // MatrixRTC (Element Call, Element X) when a call runs there or our server has an SFU.
@@ -277,8 +277,10 @@ export class MatrixCallManager {
           ? { deviceId: { exact: this.devicePreferences.callCamera } } : video,
       });
     } catch (error) {
-      if ((this.selectedAudioDeviceId || (video && this.devicePreferences.callCamera)) && error instanceof DOMException &&
-          (error.name === "NotFoundError" || error.name === "OverconstrainedError")) {
+      const denied = error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "PermissionDeniedError" || error.name === "SecurityError");
+      if (!denied && (this.selectedAudioDeviceId || (video && this.devicePreferences.callCamera))) {
+        // Auto-recover when a saved/virtual audio or camera device fails (e.g. disconnected or stalled on macOS).
         return navigator.mediaDevices.getUserMedia({ audio: this.audioInputConstraints(false), video })
           .catch(() => { throw new Error(t("calls.permissionDenied")); });
       }
@@ -306,6 +308,26 @@ export class MatrixCallManager {
   configureDevices(preferences: Preferences): void {
     this.devicePreferences = preferences;
     this.selectedAudioDeviceId = preferences.callAudioInput || undefined;
+  }
+
+  private async acquireMediaWithTimeout(video: boolean): Promise<MediaStream> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const mediaPromise = this.acquireMedia(video).then((stream) => {
+      if (timedOut) {
+        for (const track of stream.getTracks()) track.stop();
+      }
+      return stream;
+    });
+    return Promise.race([
+      mediaPromise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(t("calls.mediaTimeout")));
+        }, 20_000);
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   private async acquireCallMedia(video: boolean): Promise<MediaStream | undefined> {
@@ -338,7 +360,9 @@ export class MatrixCallManager {
 
   async startCall(roomId: string, kind: "audio" | "video"): Promise<void> {
     const active = this.activeCall();
-    if (this.group.isOpening() || this.rtc.isOpening() || (active && active.phase !== "ended")) throw new Error(t("calls.alreadyActive"));
+    if (this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (active && active.phase !== "ended")) {
+      throw new Error(t("calls.alreadyActive"));
+    }
     this.assertEncryptedRoom(roomId);
     if (await this.rtc.usable(roomId)) {
       await this.rtc.join(roomId, kind, { ring: !this.rtc.available(roomId) });
@@ -451,7 +475,8 @@ export class MatrixCallManager {
 
   async rejectCall(): Promise<void> {
     this.mediaRequest = undefined;
-    if (this.rtc.activeCall()?.direction === "incoming") { this.rtc.dismiss(); return; }
+    const rtcCall = this.rtc.activeCall();
+    if (rtcCall?.direction === "incoming" && rtcCall.phase === "ringing") { this.rtc.dismiss(); return; }
     if (this.group.activeCall()) { this.group.dismiss(); return; }
     if (!this.state) { this.mediaRequest = undefined; return; }
     const { roomId, callId } = this.state;
@@ -460,7 +485,8 @@ export class MatrixCallManager {
   }
 
   async hangupCall(): Promise<void> {
-    if (this.rtc.activeCall()?.direction === "incoming") this.rtc.dismiss();
+    const rtcCall = this.rtc.activeCall();
+    if (rtcCall?.direction === "incoming" && rtcCall.phase === "ringing") this.rtc.dismiss();
     await this.rtc.leave();
     this.group.leave();
     if (!this.state) { this.mediaRequest = undefined; return; }

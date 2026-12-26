@@ -75,6 +75,19 @@ export type TranscriptListing = {
 /** F-46: one section waiting in the spool; `info` holds speaker and time, written before the audio. */
 export type TranscriptSpoolEntry = { session: string; meta: string | null; chunks: { seq: number; info: string }[]; audio: number[] };
 
+export type DiscoveredLlmEndpoint = {
+  id: "ollama" | "hermesAgent" | "lmstudio" | "llamacpp" | "jan" | "local";
+  name: string;
+  baseUrl: string;
+  kind: LlmProfileKind;
+  alias: string;
+  models: string[];
+  recommendedModel: string;
+  recommendedEmbeddingModel: string;
+  needsApiKey: boolean;
+  authRequired: boolean;
+};
+
 export interface Platform {
   whisperStatus?(): Promise<{ id: string; version: string; size: number; supported: boolean; installed: boolean; enabled: boolean }>;
   installWhisper?(): Promise<void>;
@@ -206,6 +219,8 @@ export interface Platform {
   registration?(server: string, step: RegistrationStep): Promise<RegistrationReply>;
   exportDiagnostics?(): Promise<string>;
   llmListProfiles?(): Promise<PublicLlmProfile[]>;
+  /** Probes strictly local loopback endpoints (Ollama, Hermes Agent, LM Studio, llama.cpp, Jan). */
+  llmDiscover?(): Promise<DiscoveredLlmEndpoint[]>;
   llmSaveProfile?(input: SaveLlmProfileInput): Promise<PublicLlmProfile[]>;
   llmDeleteProfile?(id: string): Promise<PublicLlmProfile[]>;
   llmFetchModels?(opts: { profileId?: string; baseUrl?: string; apiKey?: string }): Promise<string[]>;

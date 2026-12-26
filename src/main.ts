@@ -370,7 +370,7 @@ function bindZoomGesture() {
     if (!event.ctrlKey && !event.metaKey) return;
     if (event.altKey || event.shiftKey) return;
     // The attachment viewer zooms the picture with the same gesture.
-    if (event.target instanceof Element && event.target.closest("#attachment-image, #attachment-pdf")) return;
+    if (event.target instanceof Element && event.target.closest("#attachment-image, #attachment-video, #attachment-pdf")) return;
     event.preventDefault();
     const result = wheelZoom(current(), event.deltaY, carry);
     carry = result.carry;
@@ -937,6 +937,11 @@ async function open(session: Session) {
     copy: (text) => platform.copy(text),
     decorateCode,
     status,
+    openMiniLlmSettings: () => {
+      element("open-settings").click();
+      document.querySelector<HTMLButtonElement>('[data-settings-page="extensions"]')?.click();
+    },
+    openManualSettings: () => llmUi.openSettingsDialog(),
     onToggle: (open) => {
       if (!open) return;
       element("member-panel").hidden = true;
@@ -2010,28 +2015,33 @@ async function open(session: Session) {
   heading.onkeydown = (event) => {
     if ((event.key === "Enter" || event.key === " ") && selected?.direct) { event.preventDefault(); openPersonFromHead(); }
   };
-  element("start-audio-call").onclick = () => {
-    if (!selected) return;
+  let callStartPending = false;
+  function launchCall(kind: "audio" | "video", group: boolean) {
+    if (!selected || callStartPending) return;
     const owner = registry.connectorForRoom(selected.id, selected.accountId);
     owner.configureCallDevices(state.preferences ?? defaultPreferences);
-    void (selected.memberCount > 2
-      ? owner.joinGroupCall(selected.id, "audio") : owner.startCall(selected.id, "audio"))
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
+    const buttons = [
+      element<HTMLButtonElement>("start-audio-call"),
+      element<HTMLButtonElement>("start-video-call"),
+      element<HTMLButtonElement>("join-group-call"),
+    ];
+    callStartPending = true;
+    for (const btn of buttons) btn.disabled = true;
+    void (group ? owner.joinGroupCall(selected.id, kind) : owner.startCall(selected.id, kind))
+      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"))
+      .finally(() => {
+        callStartPending = false;
+        for (const btn of buttons) btn.disabled = false;
+      });
+  }
+  element("start-audio-call").onclick = () => {
+    if (selected) launchCall("audio", selected.memberCount > 2);
   };
   element("start-video-call").onclick = () => {
-    if (!selected) return;
-    const owner = registry.connectorForRoom(selected.id, selected.accountId);
-    owner.configureCallDevices(state.preferences ?? defaultPreferences);
-    void (selected.memberCount > 2
-      ? owner.joinGroupCall(selected.id, "video") : owner.startCall(selected.id, "video"))
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
+    if (selected) launchCall("video", selected.memberCount > 2);
   };
   function joinGroupCall(kind: "audio" | "video") {
-    if (!selected) return;
-    const owner = registry.connectorForRoom(selected.id, selected.accountId);
-    owner.configureCallDevices(state.preferences ?? defaultPreferences);
-    void owner.joinGroupCall(selected.id, kind)
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"));
+    launchCall(kind, true);
   }
   element("join-group-call").onclick = () => joinGroupCall("audio");
   const answerButtons = () => [element<HTMLButtonElement>("call-accept"), element<HTMLButtonElement>("call-reject")];
@@ -2039,12 +2049,18 @@ async function open(session: Session) {
     const callOwner = registry.activeCallConnector();
     if (!callOwner) { status(t("calls.noLongerRinging"), "error"); return; }
     callOwner.configureCallDevices(state.preferences ?? defaultPreferences);
+    const acceptingCallId = callOwner.activeCall()?.callId ?? "";
+    acceptedLocallyCallId = acceptingCallId;
+    stopRinging();
     // While the microphone is being released the buttons say why they wait, instead of just doing nothing.
     const [accept, reject] = answerButtons();
     accept.disabled = true;
     accept.title = t("calls.mediaWaiting");
     void callOwner.acceptCall()
-      .catch((error) => status(error instanceof Error ? error.message : t("calls.callFailed"), "error"))
+      .catch((error) => {
+        if (acceptedLocallyCallId === acceptingCallId) acceptedLocallyCallId = "";
+        status(error instanceof Error ? error.message : t("calls.callFailed"), "error");
+      })
       .finally(() => { accept.disabled = false; accept.title = t("calls.accept"); reject.disabled = false; });
   };
   element("call-reject").onclick = () => {
@@ -5133,6 +5149,8 @@ function renderCallPanel(fresh: boolean) {
     callMembersSeen = undefined;
     lastAudioDevicesCallId = "";
     lastCallViewId = "";
+    acceptedLocallyCallId = "";
+    outputFailed = "";
     if (connectedCallId && lastEndedCallId !== connectedCallId) {
       lastEndedCallId = connectedCallId;
       connectedCallId = "";
@@ -5165,6 +5183,7 @@ function renderCallPanel(fresh: boolean) {
     const localVid = element<HTMLVideoElement>("call-local-video");
     const screenVid = element<HTMLVideoElement>("call-screen-video");
     remoteAudio.srcObject = null;
+    remoteAudio.dataset.trackCount = "0";
     remoteVid.srcObject = null;
     localVid.srcObject = null;
     screenVid.srcObject = null;
@@ -5209,7 +5228,8 @@ function renderCallPanel(fresh: boolean) {
     }
   }
   // The ring repeats while it rings, for incoming calls and as a ringback tone for outgoing ones.
-  const ringNow = (incomingRinging && ringAllowed) || (call.direction === "outgoing" && call.phase === "ringing" && callPreferences.callRing);
+  const ringNow = call.callId !== acceptedLocallyCallId &&
+    ((incomingRinging && ringAllowed) || (call.direction === "outgoing" && call.phase === "ringing" && callPreferences.callRing));
   if (ringNow && !ringTimer) {
     const play = () => {
       const choice = callPreferences.sounds.call;
@@ -5239,6 +5259,7 @@ function renderCallPanel(fresh: boolean) {
   }
   if (call.phase === "ended" && lastEndedCallId !== call.callId) {
     lastEndedCallId = call.callId;
+    if (acceptedLocallyCallId === call.callId) acceptedLocallyCallId = "";
     if (connectedCallId === call.callId) {
       connectedCallId = "";
       outgoingRingingCallId = "";
@@ -5388,13 +5409,20 @@ function renderCallPanel(fresh: boolean) {
     void remoteAudio.setSinkId(outputId).then(() => { outputFailed = ""; }).catch((error) => {
       if (outputFailed !== outputId) {
         outputFailed = outputId;
+        // Auto-recover to the system default speaker when a saved/virtual output device fails.
+        if (outputId) void remoteAudio.setSinkId("").catch(() => {});
         status(t("calls.outputFailed", { reason: error instanceof Error ? error.name : "?" }), "error");
       }
     }).finally(() => { if (outputRequest === outputId) outputRequest = undefined; });
   }
   if (streams.remote?.getAudioTracks().length) {
+    const trackCount = String(streams.remote.getAudioTracks().length);
+    const tracksChanged = remoteAudio.dataset.trackCount !== trackCount;
     if (remoteAudio.srcObject !== streams.remote) remoteAudio.srcObject = streams.remote;
-    if (remoteAudio.paused) void remoteAudio.play().catch(() => {});
+    remoteAudio.dataset.trackCount = trackCount;
+    if (tracksChanged || remoteAudio.paused) void remoteAudio.play().catch(() => {});
+  } else {
+    remoteAudio.dataset.trackCount = "0";
   }
   if (streams.local && localVid.srcObject !== streams.local) localVid.srcObject = streams.local;
   // The koala stands in whenever no real picture arrives: audio calls, ringing, remote camera off.
@@ -6344,6 +6372,7 @@ let outputFailed = "";
 let ringTimer: number | undefined;
 let ringSound: AbortController | undefined;
 let ringAllowed = false;
+let acceptedLocallyCallId = "";
 function stopRinging() {
   if (ringTimer !== undefined) window.clearInterval(ringTimer);
   ringTimer = undefined;
@@ -6543,17 +6572,53 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false) 
     const trimmed = active.text.trim();
     // "@ki …" or "@<alias> …" is a private question to the owner's own assistant: it never goes to
     // the room. This composer path is the only trigger; messages from the network never start the AI.
-    const assistant = parseAssistantCommand(trimmed, llmUi?.aliases() ?? []);
+    const configuredAliases = llmUi?.aliases() ?? [];
+    const hasHermesProfile = Boolean(llmUi?.profileForAlias("hermes"));
+    const hermesIsMember = Boolean(selected?.members?.some((m) =>
+      m.displayName?.toLowerCase() === "hermes" || m.userId.toLowerCase().startsWith("@hermes:")));
+    const aliases = !hasHermesProfile && !hermesIsMember
+      ? [...configuredAliases, "hermes"] : configuredAliases;
+    const assistant = parseAssistantCommand(trimmed, aliases);
     if (assistant && selected?.id === room) {
-      if (!llmUi?.hasProfiles()) {
-        status(t("ai.noEndpointModelError"), "error");
+      const targetRoom = selected;
+      const missingHermes = assistant.alias === "hermes" && !hasHermesProfile;
+      if (!llmUi?.hasProfiles() || missingHermes) {
+        const scopeSignal = sessionScope.signal;
+        current.text = "";
+        await persist().catch(() => {});
+        loadComposer(current);
+        renderSidebar();
+        const found = await llmUi.discoverLocal();
+        if (scopeSignal.aborted) return;
+        if (missingHermes) {
+          void assistantPanel?.showDiscovery(targetRoom, assistant.question, found);
+          return;
+        }
+        // Safe automatic setup only for local non-agent models without auth requirements.
+        const autoLocal = found.find((item) =>
+          item.kind === "model" && !item.needsApiKey && !item.authRequired && Boolean(item.recommendedModel || item.models[0]));
+        if (autoLocal) {
+          status(t("ai.autoSetupRunning", { name: autoLocal.name }));
+          const saved = await llmUi.setupDiscovered(autoLocal).catch(() => undefined);
+          if (scopeSignal.aborted) return;
+          if (saved) {
+            status(t("ai.discoverAdded", { name: saved.name }), "success");
+            askRoomAssistant(targetRoom, assistant.question, { profileId: saved.id });
+            return;
+          }
+        }
+        if (llmUi.embeddedMiniLlm?.()?.installed) {
+          askRoomAssistant(targetRoom, assistant.question, { profileId: "__embedded_mini_llm__" });
+          return;
+        }
+        void assistantPanel?.showDiscovery(targetRoom, assistant.question, found);
         return;
       }
       current.text = "";
       await persist().catch(() => {});
       loadComposer(current);
       renderSidebar();
-      askRoomAssistant(selected, assistant.question, { profileId: assistant.alias ? llmUi.profileForAlias(assistant.alias)?.id : undefined });
+      askRoomAssistant(targetRoom, assistant.question, { profileId: assistant.alias ? llmUi.profileForAlias(assistant.alias)?.id : undefined });
       return;
     }
     // Commands of the bot in this chat go to it as typed, also where KoalaChat has one of that name.
@@ -6985,6 +7050,9 @@ async function jumpToMessage(id: string, threadRootId?: string) {
 let mediaRequest = 0;
 let mediaUrl: string | undefined;
 let pdfView: PdfView | undefined;
+let lightboxIdleTimer: number | undefined;
+let activeOcrJob: AbortController | undefined;
+let lastChromeWakeAt = 0;
 
 async function showAttachment(room: string, message: Message, kind: "original" | "preview" = "original") {
   const dialog = element<HTMLDialogElement>("attachment");
@@ -6994,27 +7062,92 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   const ocrButton = element<HTMLButtonElement>("attachment-ocr");
   const original = element("attachment-original");
   const image = element<HTMLImageElement>("attachment-image");
+  const video = element<HTMLVideoElement>("attachment-video");
+  const stage = element("attachment-stage");
   const zoomBar = element("attachment-zoom-bar");
   const zoomReset = element("attachment-zoom-reset");
   const pdfHost = element("attachment-pdf");
+  const isFrameless = () => ["image", "video", "pdf", "text"].includes(dialog.dataset.mode ?? "");
+  const wakeChrome = (force = false) => {
+    if (!isFrameless()) return;
+    const now = performance.now();
+    if (!force && dialog.dataset.chrome === "visible" && now - lastChromeWakeAt < 250) return;
+    lastChromeWakeAt = now;
+    if (dialog.dataset.chrome !== "visible") dialog.dataset.chrome = "visible";
+    if (lightboxIdleTimer !== undefined) window.clearTimeout(lightboxIdleTimer);
+    lightboxIdleTimer = window.setTimeout(() => {
+      if (isFrameless() && dialog.dataset.mode !== "text" && !element("attachment-text").textContent?.trim()) {
+        dialog.dataset.chrome = "idle";
+      }
+    }, 2_200);
+  };
+  let imageFitWidth = 0;
   const applyZoom = (next: number) => {
     imageZoom = Math.max(0.5, Math.min(4, Number(next.toFixed(2))));
     pdfView?.zoom(imageZoom);
-    image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
-    image.style.transformOrigin = "center top";
+    if (dialog.dataset.mode === "image" && image.naturalWidth) {
+      if (imageZoom <= 1) {
+        imageFitWidth = 0;
+        image.style.width = "";
+        image.style.maxWidth = "";
+        image.style.maxHeight = "";
+        image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
+      } else {
+        // Resize layout box when zooming in so native scrollbars can pan to every corner.
+        if (!imageFitWidth) imageFitWidth = image.getBoundingClientRect().width || image.naturalWidth;
+        image.style.transform = "";
+        image.style.maxWidth = "none";
+        image.style.maxHeight = "none";
+        image.style.width = `${Math.round(imageFitWidth * imageZoom)}px`;
+      }
+    } else {
+      image.style.width = "";
+      image.style.maxWidth = "";
+      image.style.maxHeight = "";
+      image.style.transform = imageZoom === 1 ? "" : `scale(${imageZoom})`;
+    }
+    image.style.transformOrigin = dialog.dataset.mode === "image" ? "center center" : "center top";
+    image.dataset.zoomed = String(imageZoom > 1.05);
     zoomReset.textContent = `${Math.round(imageZoom * 100)}%`;
+    wakeChrome(true);
   };
   element("attachment-zoom-in").onclick = () => applyZoom(imageZoom + 0.25);
   element("attachment-zoom-out").onclick = () => applyZoom(imageZoom - 0.25);
   zoomReset.onclick = () => applyZoom(1);
+  image.ondblclick = () => {
+    if (dialog.dataset.mode !== "image") return;
+    applyZoom(imageZoom > 1.05 ? 1 : 2);
+  };
   image.onwheel = (ev) => {
-    if (!ev.ctrlKey) return;
+    if (dialog.dataset.mode !== "image" && !ev.ctrlKey) return;
     ev.preventDefault();
     applyZoom(imageZoom + (ev.deltaY < 0 ? 0.2 : -0.2));
   };
+  const onWake = () => wakeChrome(false);
+  dialog.onpointermove = onWake;
+  dialog.onpointerenter = onWake;
+  dialog.onscroll = onWake;
+  pdfHost.onscroll = onWake;
+  dialog.onclick = (ev) => {
+    if (!isFrameless()) return;
+    const target = ev.target;
+    if (target !== dialog && target !== stage && target !== pdfHost) return;
+    // Ignore clicks on scrollbars so scrolling a PDF or zoomed image never closes the viewer.
+    if (target instanceof HTMLElement && (target === stage || target === pdfHost)) {
+      if (ev.offsetX >= target.clientWidth || ev.offsetY >= target.clientHeight) return;
+    }
+    dialog.close();
+  };
+  activeOcrJob?.abort();
   const request = ++mediaRequest;
   const ocrJob = new AbortController();
+  activeOcrJob = ocrJob;
   const clear = () => {
+    if (lightboxIdleTimer !== undefined) { window.clearTimeout(lightboxIdleTimer); lightboxIdleTimer = undefined; }
+    lastChromeWakeAt = 0;
+    imageFitWidth = 0;
+    delete dialog.dataset.mode;
+    delete dialog.dataset.chrome;
     ocrButton.hidden = true;
     ocrButton.disabled = false;
     ocrButton.onclick = null;
@@ -7022,6 +7155,12 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     copy.onclick = null;
     image.onload = image.onerror = null;
     image.removeAttribute("src");
+    image.style.width = "";
+    image.style.maxWidth = "";
+    image.style.maxHeight = "";
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
     pdfView?.close();
     pdfView = undefined;
     pdfHost.hidden = true;
@@ -7030,7 +7169,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     zoomBar.hidden = true;
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl = undefined;
-    image.hidden = download.hidden = copy.hidden = true;
+    image.hidden = video.hidden = download.hidden = copy.hidden = true;
     element("attachment-text").textContent = "";
   };
   clear();
@@ -7039,7 +7178,14 @@ async function showAttachment(room: string, message: Message, kind: "original" |
   status.textContent = kind === "preview" ? t("panels.attachmentLoadingPreview") : t("panels.attachmentLoadingOriginal");
   original.hidden = kind === "original";
   original.onclick = () => void showAttachment(room, message);
-  dialog.onclose = () => { ocrJob.abort(); mediaRequest++; clear(); original.onclick = null; };
+  dialog.onclose = () => {
+    ocrJob.abort();
+    if (activeOcrJob === ocrJob) activeOcrJob = undefined;
+    mediaRequest++;
+    clear();
+    original.onclick = null;
+    dialog.onpointermove = dialog.onpointerenter = dialog.onscroll = pdfHost.onscroll = dialog.onclick = null;
+  };
   if (!dialog.open) dialog.showModal();
   const owner = selectedRoomOwner(room);
   const canStream = kind === "original" && typeof owner.saveAttachment === "function" && typeof platform.saveMedia === "function";
@@ -7079,8 +7225,15 @@ async function showAttachment(room: string, message: Message, kind: "original" |
       }
       mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
       image.alt = kind === "preview" ? attachment.name + t("panels.attachmentPreviewTitleSuffix") : attachment.name;
-      image.onload = () => { image.hidden = false; zoomBar.hidden = false; status.textContent = ""; };
+      image.onload = () => {
+        dialog.dataset.mode = "image";
+        image.hidden = false;
+        zoomBar.hidden = false;
+        status.textContent = "";
+        wakeChrome();
+      };
       image.onerror = () => {
+        delete dialog.dataset.mode;
         status.textContent = kind === "preview" ? t("panels.attachmentPreviewUnsupported") :
           t("panels.attachmentImageUnsupported");
       };
@@ -7092,6 +7245,7 @@ async function showAttachment(room: string, message: Message, kind: "original" |
           ocrButton.onclick = async () => {
             ocrButton.disabled = true;
             status.textContent = t("extensions.ocrWorking");
+            wakeChrome();
             try {
               const { runOcr } = await import("./ocr-tools");
               const text = await runOcr(new Blob([new Uint8Array(bytes)], { type: mime }), version, ocrJob.signal);
@@ -7102,12 +7256,24 @@ async function showAttachment(room: string, message: Message, kind: "original" |
               copy.onclick = () => void platform.copy(text).catch(() => {
                 if (request === mediaRequest) status.textContent = t("chat.copyFailed");
               });
+              wakeChrome();
             } catch {
               if (request === mediaRequest) status.textContent = t("extensions.ocrFailed");
             } finally { if (request === mediaRequest) ocrButton.disabled = false; }
           };
         }).catch(() => {});
       }
+      return;
+    }
+    if (kind === "original" && attachment.videoType) {
+      mediaUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: attachment.videoType }));
+      video.setAttribute("aria-label", attachment.name);
+      video.src = mediaUrl;
+      video.hidden = false;
+      dialog.dataset.mode = "video";
+      status.textContent = "";
+      wakeChrome();
+      void video.play().catch(() => {});
       return;
     }
     if (kind === "original" && /\.pdf$/iu.test(attachment.name)) {
@@ -7118,16 +7284,19 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         if (!looksLikePdf(bytes)) throw new Error("Not a PDF");
         // The viewer measures its host, so the dialog takes its final size first.
         dialog.classList.add("with-pdf");
+        dialog.dataset.mode = "pdf";
         pdfHost.hidden = false;
         const view = await openPdf(pdfHost, bytes, (page, total) => t("pdf.page", { page, total }));
         if (!dialog.open || request !== mediaRequest) return view.close();
         pdfView = view;
         zoomBar.hidden = false;
         status.textContent = tp("pdf.pages", view.pages);
+        wakeChrome();
       } catch (error) {
         if (!dialog.open || request !== mediaRequest) return;
         pdfHost.hidden = true;
         dialog.classList.remove("with-pdf");
+        delete dialog.dataset.mode;
         status.textContent = t(isPasswordProtected(error) ? "pdf.protected" : "pdf.failed");
       }
       return;
@@ -7135,10 +7304,12 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     if (attachment.text && kind === "original") {
       const text = new TextDecoder().decode(bytes);
       element("attachment-text").textContent = text;
+      dialog.dataset.mode = "text";
       copy.hidden = false;
       copy.onclick = () => void platform.copy(text).catch(() => {
         element("attachment-status").textContent = t("chat.copyFailed");
       });
+      wakeChrome();
     }
     status.textContent = "";
   } catch (error) {
@@ -7258,6 +7429,7 @@ async function forgetSession() {
   clearLinkPreviews();
   formattedCache.clear();
   stopRinging();
+  acceptedLocallyCallId = "";
   notificationTracker.reset();
   llmUi?.reset();
   appLocked = false;

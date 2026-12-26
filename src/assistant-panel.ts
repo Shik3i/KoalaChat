@@ -4,6 +4,7 @@ import { format } from "./format";
 import { t } from "./i18n";
 import { isLocalEndpoint, type AssistantContextScope, type RoomTranscriptLine } from "./llm";
 import type { AssistantContextInfo, LlmController } from "./llm-ui";
+import type { DiscoveredLlmEndpoint } from "./platform";
 import type { MuteSensitivity, SemanticIndex, SmartFeature } from "./semantic-index";
 
 /**
@@ -38,6 +39,8 @@ export type AssistantPanelDeps = {
   decorateCode: (parent: HTMLElement) => void;
   status: (message: string, kind?: ToastKind) => void;
   onToggle: (open: boolean) => void;
+  openMiniLlmSettings?: () => void;
+  openManualSettings?: () => void;
 };
 
 const maxEntriesPerRoom = 20;
@@ -48,6 +51,12 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
   const shown = new Set<string>();
   const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   let generation = 0;
+  let discoveryState: {
+    scanning: boolean;
+    items: DiscoveredLlmEndpoint[];
+    pendingQuestion?: string;
+    roomKey?: string;
+  } | undefined;
 
   const panel = () => byId("ai-panel");
   const isOpen = () => !panel().hidden;
@@ -237,10 +246,137 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     }));
   };
 
+  const buildDiscoveryCard = (room: Conversation) => {
+    const llm = deps.llm();
+    const card = document.createElement("article");
+    card.className = "ai-panel-entry ai-panel-discover";
+    const title = document.createElement("p");
+    title.className = "ai-panel-question";
+    title.textContent = t("ai.discoverTitle");
+    const activeDiscovery = discoveryState?.roomKey === deps.roomKey(room);
+    const statusLine = document.createElement("p");
+    statusLine.className = "setting-hint";
+    statusLine.textContent = activeDiscovery && discoveryState?.scanning
+      ? t("ai.discoverScanning")
+      : activeDiscovery && discoveryState?.items.length
+        ? t("ai.discoverFound", { count: discoveryState.items.length })
+        : t("ai.discoverNone");
+    card.append(title, statusLine);
+
+    if (activeDiscovery && discoveryState?.items.length) {
+      const list = document.createElement("ul");
+      list.className = "snippet-list";
+      for (const item of discoveryState.items) {
+        const li = document.createElement("li");
+        li.className = "llm-discover-item";
+        const info = document.createElement("div");
+        info.className = "llm-discover-info";
+        const name = document.createElement("strong");
+        name.textContent = [item.name, item.kind === "agent" ? t("ai.kindAgent") : "", t("ai.localBadge")].filter(Boolean).join(" · ");
+        const meta = document.createElement("span");
+        meta.className = "setting-hint";
+        meta.textContent = [item.baseUrl, item.recommendedModel || item.models[0] || t("ai.noModelLabel")].filter(Boolean).join(" · ");
+        info.append(name, meta);
+
+        const actions = document.createElement("div");
+        actions.className = "member-actions";
+        if (llm.isDiscoveredConfigured(item)) {
+          const badge = document.createElement("span");
+          badge.className = "setting-hint";
+          badge.textContent = t("ai.discoverConfigured");
+          actions.append(badge);
+        } else {
+          let keyField: HTMLInputElement | undefined;
+          if (item.needsApiKey || item.authRequired) {
+            keyField = document.createElement("input");
+            keyField.type = "password";
+            keyField.autocomplete = "off";
+            keyField.className = "llm-discover-key";
+            keyField.placeholder = item.authRequired ? t("ai.discoverNeedsKey") : t("ai.discoverKeyPlaceholder");
+            actions.append(keyField);
+          }
+          const setupBtn = document.createElement("button");
+          setupBtn.type = "button";
+          setupBtn.className = "primary";
+          setupBtn.textContent = t("ai.discoverSetup");
+          setupBtn.disabled = !item.recommendedModel && !item.models[0];
+          setupBtn.onclick = async () => {
+            if (item.authRequired && !keyField?.value.trim()) {
+              keyField?.focus();
+              deps.status(t("ai.discoverNeedsKey"), "error");
+              return;
+            }
+            setupBtn.disabled = true;
+            try {
+              const saved = await llm.setupDiscovered(item, keyField?.value);
+              if (saved) {
+                const pending = discoveryState?.roomKey === deps.roomKey(room) ? discoveryState.pendingQuestion : undefined;
+                discoveryState = undefined;
+                deps.status(t("ai.discoverAdded", { name: saved.name }), "success");
+                if (pending) void ask(room, pending, { profileId: saved.id });
+                else render();
+              }
+            } finally {
+              setupBtn.disabled = false;
+            }
+          };
+          actions.append(setupBtn);
+        }
+        li.append(info, actions);
+        list.append(li);
+      }
+      card.append(list);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "ai-panel-actions";
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.textContent = t("ai.discoverRefresh");
+    refreshBtn.disabled = Boolean(discoveryState?.scanning);
+    refreshBtn.onclick = () => { void scanAndShow(room, discoveryState?.pendingQuestion); };
+    actions.append(refreshBtn);
+    if (deps.openMiniLlmSettings) {
+      const miniBtn = document.createElement("button");
+      miniBtn.type = "button";
+      miniBtn.className = "primary";
+      miniBtn.textContent = t("ai.discoverMiniLlm");
+      miniBtn.onclick = deps.openMiniLlmSettings;
+      actions.append(miniBtn);
+    }
+    if (deps.openManualSettings) {
+      const manualBtn = document.createElement("button");
+      manualBtn.type = "button";
+      manualBtn.textContent = t("ai.discoverManual");
+      manualBtn.onclick = deps.openManualSettings;
+      actions.append(manualBtn);
+    }
+    card.append(actions);
+    return card;
+  };
+
+  const scanAndShow = async (room: Conversation, pendingQuestion?: string, preloaded?: DiscoveredLlmEndpoint[]) => {
+    const runGeneration = generation;
+    const key = deps.roomKey(room);
+    if (preloaded) {
+      discoveryState = { scanning: false, items: preloaded, pendingQuestion, roomKey: key };
+      open();
+      return;
+    }
+    discoveryState = { scanning: true, items: [], pendingQuestion, roomKey: key };
+    open();
+    const found = await deps.llm().discoverLocal().catch(() => []);
+    if (runGeneration !== generation) return;
+    discoveryState = { scanning: false, items: found, pendingQuestion, roomKey: key };
+    if (deps.selected()?.id === room.id) render();
+  };
+
   const renderEntries = (room: Conversation) => {
     const list = byId("ai-panel-entries");
     const items = roomEntries(room);
-    if (!items.length) {
+    const activeDiscovery = discoveryState?.roomKey === deps.roomKey(room);
+    const showDiscoveryCard = activeDiscovery || (!items.length && !deps.llm().hasProfiles());
+    if (!items.length && !showDiscoveryCard) {
       const empty = document.createElement("p");
       empty.className = "setting-hint";
       empty.textContent = t("assistant.empty");
@@ -248,7 +384,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       return;
     }
     const canSend = Boolean(room.canSend);
-    list.replaceChildren(...items.map((entry) => {
+    const nodes: HTMLElement[] = items.map((entry) => {
       const card = document.createElement("article");
       card.className = "ai-panel-entry";
       card.dataset.entry = entry.id;
@@ -297,7 +433,9 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
         card.append(actions);
       }
       return card;
-    }));
+    });
+    if (showDiscoveryCard) nodes.push(buildDiscoveryCard(room));
+    list.replaceChildren(...nodes);
     list.scrollTop = list.scrollHeight;
   };
 
@@ -370,7 +508,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     const related = !options.transcript && llm.contextScope() === "related" ? await deps.related(room, question).catch(() => []) : [];
     if (runGeneration !== generation) return;
     const started = await llm.askRoom({
-      roomId: room.id, roomName: room.name, question, transcript: options.transcript ?? deps.transcript(room), related, profileId: options.profileId,
+      roomId: room.id, accountId: room.accountId, roomName: room.name, question, transcript: options.transcript ?? deps.transcript(room), related, profileId: options.profileId,
     }, (text, done, error) => {
       if (runGeneration !== generation) return;
       entry.answer = text;
@@ -402,7 +540,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
   };
   byId("ai-panel-stop").onclick = () => {
     const room = deps.selected();
-    if (room) deps.llm().abortRoom(room.id);
+    if (room) deps.llm().abortRoom(room.id, room.accountId);
   };
 
   return {
@@ -411,6 +549,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     close,
     ask,
     render,
+    showDiscovery: scanAndShow,
     /** Hides the panel without touching other panels (room switch keeps per-room answers in memory). */
     hide() {
       panel().hidden = true;
@@ -418,6 +557,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     },
     reset() {
       generation++;
+      discoveryState = undefined;
       entries.clear();
       shown.clear();
       panel().hidden = true;

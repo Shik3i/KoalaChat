@@ -158,6 +158,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   registration: (server: string, step: unknown) => ipcRenderer.invoke("session:register", server, step),
   exportDiagnostics: () => ipcRenderer.invoke("platform:diagnostics"),
   llmListProfiles: () => ipcRenderer.invoke("llm:list-profiles"),
+  llmDiscover: () => ipcRenderer.invoke("llm:discover"),
   llmSaveProfile: (input: unknown) => ipcRenderer.invoke("llm:save-profile", input),
   llmDeleteProfile: (id: unknown) => ipcRenderer.invoke("llm:delete-profile", id),
   llmFetchModels: (opts: unknown) => ipcRenderer.invoke("llm:models", opts),

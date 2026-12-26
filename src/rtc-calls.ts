@@ -23,6 +23,16 @@ const notificationTypes = new Set(["org.matrix.msc4075.rtc.notification", "org.m
 const declineTypes = new Set(["org.matrix.msc4310.rtc.decline"]);
 const maxRingMs = 2 * 60_000;
 const outgoingRingMs = 60_000;
+const membershipTimeoutMs = 10_000;
+const tokenTimeoutMs = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(errorMessage)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 export type RtcTokenFetcher = (request: { roomId: string; memberId: string; transport: Record<string, unknown> }) =>
   Promise<{ url: string; jwt: string; release?: () => void }>;
@@ -38,6 +48,7 @@ class MatrixKeyProvider extends BaseKeyProvider {
 
 type RtcSession = {
   roomId: string;
+  direction: "incoming" | "outgoing";
   kind: "audio" | "video";
   direct: boolean;
   rtc: MatrixRTCSession;
@@ -160,7 +171,7 @@ export class RtcCallManager {
     const camera = local.getTrackPublication(Track.Source.Camera);
     const peerId = session.direct ? Array.from(session.remote.values())[0]?.userId : undefined;
     return {
-      roomId: session.roomId, callId: "rtc:" + session.roomId, direction: "outgoing", kind: session.kind,
+      roomId: session.roomId, callId: "rtc:" + session.roomId, direction: session.direction, kind: session.kind,
       phase: session.phase, group: !session.direct, rtc: true,
       peerName: peerId ? this.client.getRoom(session.roomId)?.getMember(peerId)?.name || peerId : undefined,
       participants: [this.account, ...new Set(Array.from(session.remote.values(), (item) => item.userId))],
@@ -281,7 +292,7 @@ export class RtcCallManager {
     let activeSession: RtcSession | undefined;
     try {
       const rtc = this.client.matrixRTC.getRoomSession(room);
-      await rtc.initialMembershipCalculated;
+      await withTimeout(rtc.initialMembershipCalculated, membershipTimeoutMs, t("calls.callFailed"));
       if (this.generation !== gen) return;
       // Everyone meets on the SFU of the oldest membership; a new call uses our server's SFU.
       const oldest = this.othersIn(rtc)[0];
@@ -291,7 +302,11 @@ export class RtcCallManager {
       if (!transport) throw new Error(t("calls.rtcUnavailable"));
       const deviceId = this.client.getDeviceId()!;
       const memberId = `${this.account}:${deviceId}`;
-      const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
+      const sfu = await withTimeout(
+        this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> }),
+        tokenTimeoutMs,
+        t("calls.callFailed"),
+      );
       release = sfu.release;
       if (this.generation !== gen) { release?.(); release = undefined; return; }
       local = await this.acquire(kind === "video");
@@ -322,8 +337,9 @@ export class RtcCallManager {
         return;
       }
       const direct = ringing?.state.group === false || (!oldest && room.getJoinedMemberCount() <= 2);
+      const direction: "incoming" | "outgoing" = ringing ? "incoming" : "outgoing";
       const session: RtcSession = {
-        roomId, kind, direct, rtc, livekit, worker, keys, local, audio: new MediaStream(), remote: new Map(),
+        roomId, direction, kind, direct, rtc, livekit, worker, keys, local, audio: new MediaStream(), remote: new Map(),
         phase: "connecting", sawRemote: false, cleanup: [], release: sfu.release,
       };
       this.session = session;
@@ -348,8 +364,9 @@ export class RtcCallManager {
           source: track.kind === "audio" ? Track.Source.Microphone : Track.Source.Camera,
         });
       }
-      session.phase = direct && !session.sawRemote ? "ringing" : "connected";
-      if (direct && !session.sawRemote) {
+      // Never revert an accepted incoming call back to "ringing": otherwise the receiver keeps hearing the ringtone.
+      session.phase = session.direction === "outgoing" && direct && !session.sawRemote ? "ringing" : "connected";
+      if (session.direction === "outgoing" && direct && !session.sawRemote) {
         session.timer = setTimeout(() => {
           if (this.session === session && !session.sawRemote) void this.leave();
         }, outgoingRingMs);
@@ -365,7 +382,7 @@ export class RtcCallManager {
       }
       throw error;
     } finally {
-      this.opening = false;
+      if (this.generation === gen) this.opening = false;
       this.update();
     }
   }
@@ -418,7 +435,7 @@ export class RtcCallManager {
     livekit.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, publication, participant) => {
       if (this.session !== session) return;
       const media = track.mediaStreamTrack;
-      if (media.kind === "video") {
+      if (media.kind === "video" || media.kind === "audio") {
         media.addEventListener("mute", updateTrackState, { signal: trackEvents.signal });
         media.addEventListener("unmute", updateTrackState, { signal: trackEvents.signal });
       }
@@ -428,7 +445,9 @@ export class RtcCallManager {
         target.screenStream.addTrack(media);
       } else {
         target.stream.addTrack(media);
-        if (media.kind === "audio") session.audio.addTrack(media);
+        if (media.kind === "audio" && !session.audio.getTracks().includes(media)) {
+          session.audio.addTrack(media);
+        }
       }
       this.update();
     });
@@ -481,7 +500,7 @@ export class RtcCallManager {
       if (this.session !== session) return;
       if (state === ConnectionState.Reconnecting) session.phase = "connecting";
       else if (state === ConnectionState.Connected && session.phase === "connecting") {
-        session.phase = session.direct && !session.sawRemote ? "ringing" : "connected";
+        session.phase = session.direction === "outgoing" && session.direct && !session.sawRemote ? "ringing" : "connected";
       }
       this.update();
     });
@@ -489,8 +508,9 @@ export class RtcCallManager {
 
   async leave() {
     this.generation++;
+    this.opening = false;
     const session = this.session;
-    if (!session) return;
+    if (!session) { this.update(); return; }
     this.session = undefined;
     clearTimeout(session.timer);
     for (const fn of session.cleanup) fn();
@@ -651,6 +671,7 @@ export class RtcCallManager {
     const rtc = this.roomSession(ringing.state.roomId);
     if (Date.now() - ringing.since > 5_000 && !rtc?.memberships.some((member) => member.sender === ringing.sender)) {
       this.stopRinging();
+      this.update();
     }
   }
 

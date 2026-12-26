@@ -23,6 +23,7 @@ export type NotificationMode = "all" | "mentions" | "off";
 /** Corner of the monitor where a desktop notification appears. */
 export type ToastCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
+export type ModalBackdropStyle = "frost" | "blur" | "dim";
 export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
 export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
 
@@ -99,6 +100,9 @@ export type Preferences = {
   customBg: string;
   chatWallpaper: ChatWallpaper;
   wallpaperDim: number;
+  modalBackdropStyle: ModalBackdropStyle;
+  modalBackdropBlur: number;
+  modalBackdropDim: number;
   fontFamily: FontFamilyChoice;
   codeFont: CodeFontChoice;
   bubbleRadius: number;
@@ -226,6 +230,9 @@ export const defaultPreferences: Preferences = {
   customBg: "",
   chatWallpaper: "none",
   wallpaperDim: 0,
+  modalBackdropStyle: "frost",
+  modalBackdropBlur: 12,
+  modalBackdropDim: 52,
   fontFamily: "default",
   codeFont: "mono-system",
   bubbleRadius: 0,
@@ -286,6 +293,7 @@ const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
 const toastCornerChoices: readonly ToastCorner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
 const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh"]);
+const modalBackdropStyles = new Set<ModalBackdropStyle>(["frost", "blur", "dim"]);
 const fontFamilies = new Set<FontFamilyChoice>(["default", "system", "rounded", "humanist", "serif", "verdana", "mono"]);
 const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "consolas", "courier", "fira", "jetbrains"]);
 
@@ -421,6 +429,12 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.chatWallpaper as ChatWallpaper : defaultPreferences.chatWallpaper,
     wallpaperDim: typeof input.wallpaperDim === "number" && Number.isFinite(input.wallpaperDim)
       ? Math.max(0, Math.min(80, Math.round(input.wallpaperDim))) : defaultPreferences.wallpaperDim,
+    modalBackdropStyle: modalBackdropStyles.has(input.modalBackdropStyle as ModalBackdropStyle)
+      ? input.modalBackdropStyle as ModalBackdropStyle : defaultPreferences.modalBackdropStyle,
+    modalBackdropBlur: typeof input.modalBackdropBlur === "number" && Number.isFinite(input.modalBackdropBlur)
+      ? Math.max(0, Math.min(32, Math.round(input.modalBackdropBlur))) : defaultPreferences.modalBackdropBlur,
+    modalBackdropDim: typeof input.modalBackdropDim === "number" && Number.isFinite(input.modalBackdropDim)
+      ? Math.max(0, Math.min(90, Math.round(input.modalBackdropDim))) : defaultPreferences.modalBackdropDim,
     fontFamily: fontFamilies.has(input.fontFamily as FontFamilyChoice)
       ? input.fontFamily as FontFamilyChoice : defaultPreferences.fontFamily,
     codeFont: codeFonts.has(input.codeFont as CodeFontChoice)

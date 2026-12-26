@@ -197,7 +197,7 @@ export class GroupCallManager {
       this.leave();
       throw error;
     } finally {
-      this.opening = false;
+      if (generation === this.generation) this.opening = false;
     }
   }
 

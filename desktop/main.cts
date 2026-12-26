@@ -19,6 +19,7 @@ import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq,
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import { MiniLlmExtension } from "./mini-llm-extension.cjs";
+import { discoverLocalLlmEndpoints } from "./llm-discover.cjs";
 import {
   completeLlmQuick,
   embedLlmTexts,
@@ -1954,6 +1955,11 @@ async function open() {
     validateSender(event);
     return active ? llmProfiles.map(toPublicLlmProfile) : [];
   });
+  ipcMain.handle("llm:discover", async (event) => {
+    validateSender(event);
+    if (!active) return [];
+    return discoverLocalLlmEndpoints(700);
+  });
   function sameUrlOrigin(a: string | undefined, b: string | undefined): boolean {
     if (!a || !b) return false;
     try { return new URL(a).origin === new URL(b).origin; }
@@ -2020,7 +2026,7 @@ async function open() {
         ? existing.apiKey : "";
     return fetchLlmModels(baseUrl, apiKey);
   });
-  ipcMain.handle("llm:stream", (event, rawOpts: unknown) => {
+  ipcMain.handle("llm:stream", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
       throw new Error(mt("ai.invalidStreamRequest"));
@@ -2030,13 +2036,52 @@ async function open() {
       expectedTarget?: { baseUrl?: unknown; model?: unknown };
     };
     const requestId = typeof opts.requestId === "string" && opts.requestId ? opts.requestId.slice(0, 80) : "";
-    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
-    if (!requestId || !profile || !profile.model || !Array.isArray(opts.messages)) {
+    if (!requestId || !Array.isArray(opts.messages)) {
       throw new Error(mt("ai.incompleteProfile"));
     }
-    if (opts.expectedTarget !== undefined &&
-        (opts.expectedTarget?.baseUrl !== profile.baseUrl || opts.expectedTarget?.model !== profile.model)) {
-      throw new Error(mt("transcripts.summaryTargetChanged"));
+    const controller = new AbortController();
+    if (!llmStreams.has(requestId) && llmStreams.size >= 4) {
+      throw new Error(mt("ai.tooManyStreams"));
+    }
+    // Register before any async startup (e.g. miniLlm.start) so llm:abort / logout cancels cleanly.
+    llmStreams.get(requestId)?.abort();
+    llmStreams.set(requestId, controller);
+    const cleanupStream = () => {
+      if (llmStreams.get(requestId) === controller) llmStreams.delete(requestId);
+    };
+    const embedded = opts.profileId === "__embedded_mini_llm__";
+    let baseUrl: string;
+    let apiKey: string;
+    let model: string;
+    let defaultTemp = 0.7;
+    let defaultMaxTokens = 2048;
+    try {
+      if (embedded) {
+        const ep = await miniLlm.start();
+        if (controller.signal.aborted || !active) { cleanupStream(); return; }
+        baseUrl = ep.baseUrl;
+        apiKey = ep.apiKey;
+        model = ep.model;
+        defaultTemp = 0.3;
+        defaultMaxTokens = 1024;
+      } else {
+        const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+        if (!profile || !profile.model) {
+          throw new Error(mt("ai.incompleteProfile"));
+        }
+        if (opts.expectedTarget !== undefined &&
+            (opts.expectedTarget?.baseUrl !== profile.baseUrl || opts.expectedTarget?.model !== profile.model)) {
+          throw new Error(mt("transcripts.summaryTargetChanged"));
+        }
+        baseUrl = profile.baseUrl;
+        apiKey = profile.apiKey;
+        model = profile.model;
+        defaultTemp = profile.temperature;
+        defaultMaxTokens = profile.maxTokens;
+      }
+    } catch (err) {
+      cleanupStream();
+      throw err;
     }
     const messages: LlmChatMessage[] = [];
     for (const msg of opts.messages.slice(-100)) {
@@ -2047,16 +2092,10 @@ async function open() {
         messages.push({ role, content: content.slice(0, 128_000) });
       }
     }
-    const controller = new AbortController();
-    if (!llmStreams.has(requestId) && llmStreams.size >= 4) {
-      throw new Error(mt("ai.tooManyStreams"));
-    }
-    llmStreams.get(requestId)?.abort();
-    llmStreams.set(requestId, controller);
     const temperature = typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
-      ? Math.max(0, Math.min(2, opts.temperature)) : profile.temperature;
+      ? Math.max(0, Math.min(2, opts.temperature)) : defaultTemp;
     const maxTokens = typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens)
-      ? Math.max(1, Math.min(32768, Math.round(opts.maxTokens))) : profile.maxTokens;
+      ? Math.max(1, Math.min(32768, Math.round(opts.maxTokens))) : defaultMaxTokens;
     let deltaBuffer = "";
     let deltaTimer: NodeJS.Timeout | undefined;
     const flushDeltas = () => {
@@ -2067,9 +2106,9 @@ async function open() {
       deltaBuffer = "";
     };
     void streamLlmCompletion({
-      baseUrl: profile.baseUrl,
-      apiKey: profile.apiKey,
-      model: profile.model,
+      baseUrl,
+      apiKey,
+      model,
       messages,
       temperature,
       maxTokens,
@@ -2096,7 +2135,7 @@ async function open() {
       }
     }).finally(() => {
       if (deltaTimer) clearTimeout(deltaTimer);
-      if (llmStreams.get(requestId) === controller) llmStreams.delete(requestId);
+      cleanupStream();
     });
   });
   ipcMain.handle("llm:quick", async (event, rawOpts: unknown) => {

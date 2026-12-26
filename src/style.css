@@ -666,6 +666,12 @@ summary::-webkit-details-marker { display: none; }
   background: var(--surface);
   font-size: .82rem;
 }
+#llm-discover-box { display: grid; gap: var(--space-2); padding: .65rem .75rem; margin-bottom: .75rem; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.llm-discover-item { flex-wrap: wrap; align-items: center; }
+.llm-discover-info { display: grid; gap: 2px; min-width: 0; flex: 1 1 10rem; }
+.llm-discover-info .setting-hint { overflow-wrap: anywhere; }
+.llm-discover-key { min-width: 9rem; max-width: 13rem; padding: .28rem .45rem; font-size: .8rem; }
+.ai-panel-discover .snippet-list { margin: .25rem 0; }
 .conversation[data-drop-target]::after {
   content: attr(data-drop-target);
   position: absolute;
@@ -845,6 +851,28 @@ details[open] > .room-action-list {
 :is(#timeline, #thread-messages) article:focus-within .message-actions { opacity: 1; }
 .message-action { padding: .14rem .34rem; border-color: transparent; background: transparent; color: var(--muted); font-size: .74rem; }
 .message-attachments { display: grid; gap: var(--space-1); margin-top: .45rem; }
+/* Keep media/attachment bubbles tightly sized to their content with the timestamp directly underneath, flush right. */
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .message-attachments) {
+  flex-direction: column;
+  align-items: stretch;
+  padding: calc(.42rem * var(--density)) .48rem;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .message-attachments) > :not(.message-body):not(.message-foot):not(.message-actions):not(.read-receipt) {
+  flex: none;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .message-attachments) > :is(.message-meta, .message-body, .reaction-bar) {
+  padding-inline: .22rem;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .message-attachments) > .message-attachments {
+  margin-top: .26rem;
+  width: fit-content;
+  max-width: 100%;
+}
+:root:not([data-chat-style="irc"]):not([data-chat-style="flat"]) :is(#timeline, #thread-messages, .chat-preview-timeline) article:has(> .message-attachments) > .message-foot {
+  align-self: flex-end;
+  margin: .2rem .18rem 0 auto;
+  padding: 0;
+}
 .inline-image-card {
   display: grid;
   gap: var(--space-1);
@@ -1104,8 +1132,28 @@ dialog[open] {
   transform: none;
   @starting-style { opacity: 0; transform: translateY(8px) scale(0.975); }
 }
-dialog::backdrop { background: #080915b0; opacity: 0; transition: opacity var(--dur-med) var(--ease-out); }
+dialog::backdrop {
+  background: rgb(14 18 30 / var(--modal-backdrop-alpha, 0.52));
+  -webkit-backdrop-filter: var(--modal-backdrop-filter, blur(12px) saturate(145%));
+  backdrop-filter: var(--modal-backdrop-filter, blur(12px) saturate(145%));
+  opacity: 0;
+  transition: opacity var(--dur-med) var(--ease-out);
+}
+:root[data-mode="light"][data-modal-backdrop="frost"] dialog::backdrop {
+  background: rgb(240 243 250 / var(--modal-backdrop-alpha, 0.52));
+}
+:root[data-modal-backdrop="dim"] dialog::backdrop {
+  background: rgb(5 7 14 / var(--modal-backdrop-alpha, 0.62));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-modal-backdrop="blur"] dialog::backdrop {
+  background: rgb(8 10 18 / var(--modal-backdrop-alpha, 0.48));
+}
 dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
+.range-row { display: flex; align-items: center; gap: var(--space-2); }
+.range-row input[type="range"] { flex: 1; min-width: 6rem; }
+.setting-value { min-width: 3.1rem; text-align: right; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .verification-dialog { width: min(32rem, 94vw); padding: 0; overflow: hidden; background: var(--popover); box-shadow: var(--shadow-popover); }
 .verification-dialog[open] { display: flex; flex-direction: column; }
 .verification-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -1128,17 +1176,263 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 .segmented button { flex: 1; background: transparent; border-color: transparent; }
 .segmented button[aria-pressed="true"] { color: var(--accent); background: var(--panel); border-color: var(--line); }
 #attachment { width: min(52rem, 88vw); }
+.attachment-stage { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+.attachment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: .5rem; }
+.attachment-actions #attachment-zoom-bar { margin-right: auto; }
 #attachment-text { max-height: 55vh; }
-#attachment-text:empty, #attachment-queue-status:empty { display: none; }
+#attachment-text:empty, #attachment-queue-status:empty, #attachment-status:empty { display: none; }
 #attachment-image { display: block; max-width: 100%; max-height: 55vh; margin: .35rem auto .6rem; object-fit: contain; }
-/* PDF viewer inside the attachment dialog (src/pdf-view.ts). */
-#attachment.with-pdf { width: min(64rem, 96vw); height: 92vh; max-height: 92vh; }
-#attachment.with-pdf[open] { display: flex; flex-direction: column; }
+
+/* Frameless minimalist lightbox for images, GIFs, videos, PDFs, and text previews. */
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) {
+  width: 100vw;
+  height: 100vh;
+  max-width: 100vw;
+  max-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  transform: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[open] {
+  display: grid;
+  grid-template: 1fr / 1fr;
+  place-items: center;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-stage {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  padding: 3.25rem 3vw 4.5rem;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#attachment[data-mode="image"] #attachment-image {
+  max-width: 94vw;
+  max-height: 90vh;
+  margin: 0;
+  border-radius: var(--radius-md);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.45);
+  transition: transform var(--dur-med) var(--ease-out);
+  cursor: zoom-in;
+}
+#attachment[data-mode="video"] #attachment-video {
+  display: block;
+  max-width: 94vw;
+  max-height: 86vh;
+  border-radius: var(--radius-md);
+  background: #000;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.55);
+}
+#attachment[data-mode="video"] #attachment-video[hidden] { display: none; }
+#attachment[data-mode="pdf"] .attachment-stage {
+  padding: 0;
+  overflow: hidden;
+  place-items: stretch;
+}
+#attachment[data-mode="pdf"] #attachment-pdf {
+  width: min(58rem, 92vw);
+  height: 100%;
+  margin: 0 auto;
+  padding: 4.1rem 1rem 5.2rem;
+  background: transparent;
+  border-radius: 0;
+  overscroll-behavior: contain;
+}
+#attachment[data-mode="pdf"] .pdf-page {
+  margin-bottom: 1.25rem;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 18px 54px rgb(0 0 0 / 0.38);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) #attachment-status {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translate(-50%, -6px);
+  z-index: 4;
+  margin: 0;
+  padding: .38rem .85rem;
+  border-radius: 999px;
+  font-size: .8rem;
+  color: #f5f6fa;
+  background: rgb(16 18 28 / 0.56);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  opacity: 0;
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  pointer-events: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] #attachment-status,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within #attachment-status {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+#attachment[data-mode="image"] #attachment-text {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 4.5rem;
+  z-index: 3;
+  width: min(28rem, calc(100vw - 2.5rem));
+  max-height: 45vh;
+  margin: 0;
+  padding: .8rem .95rem;
+  border-radius: var(--radius-lg);
+  color: #f5f6fa;
+  background: rgb(14 17 28 / 0.78);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.4);
+  overflow: auto;
+}
+#attachment[data-mode="text"] #attachment-text {
+  width: min(56rem, 92vw);
+  max-height: 78vh;
+  margin: 0;
+  padding: 1.25rem 1.4rem;
+  border-radius: var(--radius-xl);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, rgb(255 255 255 / 0.16));
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.35);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:root[data-reduce-motion="true"] #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) :is(.attachment-head, .attachment-actions, #attachment-status, #attachment-image) {
+  transition: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions {
+  position: fixed;
+  z-index: 4;
+  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+  opacity: 0;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head {
+  top: 1rem;
+  left: 1rem;
+  right: 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transform: translateY(-6px);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head > * { pointer-events: auto; }
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) #attachment-name {
+  max-width: min(60vw, 28rem);
+  padding: .38rem .85rem;
+  border-radius: 999px;
+  font-size: .84rem;
+  font-weight: 500;
+  color: #f5f6fa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgb(16 18 28 / 0.56);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head .icon-button {
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 999px;
+  color: #f5f6fa;
+  background: rgb(16 18 28 / 0.56);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions {
+  bottom: 1.25rem;
+  left: 50%;
+  margin: 0;
+  padding: .32rem .42rem;
+  gap: .28rem;
+  flex-wrap: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  border-radius: 999px;
+  background: rgb(16 18 28 / 0.62);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.35);
+  transform: translate(-50%, 8px);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions #attachment-zoom-bar {
+  margin: 0;
+  gap: .15rem;
+  padding-right: .3rem;
+  border-right: 1px solid rgb(255 255 255 / 0.14);
+  animation: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) #attachment-zoom-bar[hidden] { display: none; }
+#attachment[data-mode="image"] #attachment-image[data-zoomed="true"] { cursor: zoom-out; }
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions button {
+  min-height: 2rem;
+  padding: .25rem .65rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: #f5f6fa;
+  font-size: .82rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.14);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions button.primary {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  color: #fff;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions button.primary:hover:not(:disabled) {
+  background: var(--accent);
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] .attachment-head,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] .attachment-actions,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within .attachment-head,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within .attachment-actions,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head:hover,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions:hover {
+  opacity: 1;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] .attachment-head,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within .attachment-head,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head:hover {
+  transform: none;
+}
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"])[data-chrome="visible"] .attachment-actions,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]):focus-within .attachment-actions,
+#attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions:hover {
+  transform: translateX(-50%);
+}
+
+/* Fallback PDF viewer layout before frameless mode activates (e.g. error state). */
+#attachment.with-pdf:not([data-mode="pdf"]) { width: min(64rem, 96vw); height: 92vh; max-height: 92vh; }
+#attachment.with-pdf:not([data-mode="pdf"])[open] { display: flex; flex-direction: column; }
+#attachment.with-pdf:not([data-mode="pdf"]) .attachment-stage { flex: 1; min-height: 0; }
 #attachment-pdf { flex: 1; min-height: 0; overflow: auto; padding: 12px; background: var(--surface); border-radius: var(--radius-sm); }
 #attachment-pdf[hidden] { display: none; }
-#attachment.with-pdf #attachment-zoom-bar { margin: 0; }
-#attachment.with-pdf #attachment-status { margin: 6px 0; font-size: .8rem; color: var(--muted); }
-#attachment.with-pdf #attachment-download { align-self: flex-end; margin-top: 10px; }
+#attachment.with-pdf:not([data-mode="pdf"]) #attachment-zoom-bar { margin: 0; }
+#attachment.with-pdf:not([data-mode="pdf"]) #attachment-status { margin: 6px 0; font-size: .8rem; color: var(--muted); }
+#attachment.with-pdf:not([data-mode="pdf"]) .attachment-actions { justify-content: flex-end; margin-top: 10px; }
 .pdf-page { position: relative; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 0.25); }
 .pdf-page canvas { display: block; width: 100%; height: 100%; }
 .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; forced-color-adjust: none; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
@@ -1952,6 +2246,29 @@ article.keyword-match {
 .video-play:hover:not(:disabled)::before { scale: 1.08; }
 .video-player-card.loading .video-play::after { translate: -50% -50%; width: 1.4rem; height: 1.4rem; border: 3px solid rgb(255 255 255 / 35%); border-top-color: #fff; border-radius: 50%; animation: video-spin .8s linear infinite; }
 .video-player-card.playing .video-play { display: none; }
+.video-player-card .video-expand {
+  position: absolute;
+  top: .45rem;
+  right: .45rem;
+  width: 2rem;
+  height: 2rem;
+  padding: .35rem;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  background: rgb(16 18 28 / 0.62);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  cursor: pointer;
+}
+.video-player-card .video-expand svg { width: 1rem; height: 1rem; }
+.video-player-card:hover .video-expand,
+.video-player-card:focus-within .video-expand { opacity: 1; }
+.video-player-card .video-expand:hover:not(:disabled) { background: rgb(16 18 28 / 0.85); }
 @keyframes video-spin { to { rotate: 360deg; } }
 
 /* AI Workspace & Shared Room Host */
@@ -2186,7 +2503,7 @@ article.keyword-match {
 
 /* Message actions float above the bubble instead of reserving an empty row. */
 :is(#timeline, #thread-messages) article .message-actions {
-  position: absolute; z-index: 2; top: -.95rem; left: .55rem; width: max-content; margin: 0; padding: .16rem;
+  position: absolute; z-index: 2; bottom: calc(100% - 2px); top: auto; left: .55rem; width: max-content; margin: 0; padding: .16rem;
   flex-wrap: nowrap; gap: .1rem; border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--panel); box-shadow: 0 6px 18px #0003; opacity: 0;
   transform: translateY(3px) scale(.98);

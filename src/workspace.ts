@@ -675,37 +675,49 @@ export function renderWorkspaceTemplate(): string {
   </dialog>
   <dialog id="llm-settings-dialog" aria-labelledby="llm-settings-title">
     <header class="dialog-head"><h2 id="llm-settings-title" data-i18n="ai.settingsTitle">${t("ai.settingsTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
-    <p class="setting-hint" data-i18n="ai.presetIntro">${t("ai.presetIntro")}</p>
-    <div id="llm-presets" class="preset-list"></div>
+    <section id="llm-discover-box" class="settings-card">
+      <div class="accent-picker-row">
+        <strong data-i18n="ai.discoverTitle">${t("ai.discoverTitle")}</strong>
+        <button id="llm-discover-refresh" type="button" data-i18n="ai.discoverRefresh">${t("ai.discoverRefresh")}</button>
+        <button id="llm-discover-all" type="button" class="primary" data-i18n="ai.discoverSetupAll" hidden>${t("ai.discoverSetupAll")}</button>
+      </div>
+      <p id="llm-discover-status" class="setting-hint" role="status"></p>
+      <ul id="llm-discover-list" class="snippet-list"></ul>
+    </section>
     <ul id="llm-profile-list" class="snippet-list"></ul>
-    <form id="llm-profile-form" class="dialog-form">
-      <input id="llm-id" type="hidden">
-      <label><span data-i18n="ai.profileName">${t("ai.profileName")}</span><input id="llm-name" required maxlength="80" data-i18n-placeholder="ai.profileNamePlaceholder" placeholder="${t("ai.profileNamePlaceholder")}"></label>
-      <label><span data-i18n="ai.endpointUrl">${t("ai.endpointUrl")}</span><input id="llm-url" type="url" required data-i18n-placeholder="ai.endpointUrlPlaceholder" placeholder="${t("ai.endpointUrlPlaceholder")}"></label>
-      <div class="accent-picker-row">
-        <label><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
-        <button id="llm-clear-key" type="button" data-i18n="ai.clearKey" hidden>${t("ai.clearKey")}</button>
-      </div>
-      <div class="accent-picker-row">
-        <label><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
-        <button id="llm-fetch-models" type="button" data-i18n="ai.fetchModels">${t("ai.fetchModels")}</button>
-      </div>
-      <select id="llm-model-select" data-i18n-aria-label="ai.loadedModelsAria" aria-label="${t("ai.loadedModelsAria")}" hidden></select>
-      <div class="custom-appearance-grid">
-        <label><span data-i18n="ai.whisperModel">${t("ai.whisperModel")}</span><input id="llm-whisper-model" maxlength="120" data-i18n-placeholder="ai.whisperPlaceholder" placeholder="${t("ai.whisperPlaceholder")}"></label>
-        <label><span data-i18n="ai.temperature">${t("ai.temperature")}</span><input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
-      </div>
-      <div class="custom-appearance-grid">
-        <label><span data-i18n="ai.aliasLabel">${t("ai.aliasLabel")}</span><input id="llm-alias" maxlength="25" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.aliasPlaceholder" placeholder="${t("ai.aliasPlaceholder")}"></label>
-        <label><span data-i18n="ai.kindLabel">${t("ai.kindLabel")}</span><select id="llm-kind"><option value="model" data-i18n="ai.kindModelOption">${t("ai.kindModelOption")}</option><option value="agent" data-i18n="ai.kindAgentOption">${t("ai.kindAgentOption")}</option></select></label>
-      </div>
-      <p class="setting-hint" data-i18n="ai.aliasHint">${t("ai.aliasHint")}</p>
-      <label><span data-i18n="ai.embeddingModelLabel">${t("ai.embeddingModelLabel")}</span><input id="llm-embedding-model" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.embeddingModelPlaceholder" placeholder="${t("ai.embeddingModelPlaceholder")}"></label>
-      <p class="setting-hint" data-i18n="ai.embeddingModelHint">${t("ai.embeddingModelHint")}</p>
-      <label><span data-i18n="ai.maxTokens">${t("ai.maxTokens")}</span><input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
-      <label><span data-i18n="ai.systemPrompt">${t("ai.systemPrompt")}</span><textarea id="llm-system-prompt" rows="2" maxlength="8000" data-i18n-placeholder="ai.systemPromptPlaceholder" placeholder="${t("ai.systemPromptPlaceholder")}"></textarea></label>
-      <button class="primary" data-i18n="ai.saveEndpoint">${t("ai.saveEndpoint")}</button>
-    </form>
+    <details id="llm-manual-details" class="ai-panel-more" open>
+      <summary data-i18n="ai.manualSetupSummary">${t("ai.manualSetupSummary")}</summary>
+      <p class="setting-hint" data-i18n="ai.presetIntro">${t("ai.presetIntro")}</p>
+      <div id="llm-presets" class="preset-list"></div>
+      <form id="llm-profile-form" class="dialog-form">
+        <input id="llm-id" type="hidden">
+        <label><span data-i18n="ai.profileName">${t("ai.profileName")}</span><input id="llm-name" required maxlength="80" data-i18n-placeholder="ai.profileNamePlaceholder" placeholder="${t("ai.profileNamePlaceholder")}"></label>
+        <label><span data-i18n="ai.endpointUrl">${t("ai.endpointUrl")}</span><input id="llm-url" type="url" required data-i18n-placeholder="ai.endpointUrlPlaceholder" placeholder="${t("ai.endpointUrlPlaceholder")}"></label>
+        <div class="accent-picker-row">
+          <label><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
+          <button id="llm-clear-key" type="button" data-i18n="ai.clearKey" hidden>${t("ai.clearKey")}</button>
+        </div>
+        <div class="accent-picker-row">
+          <label><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
+          <button id="llm-fetch-models" type="button" data-i18n="ai.fetchModels">${t("ai.fetchModels")}</button>
+        </div>
+        <select id="llm-model-select" data-i18n-aria-label="ai.loadedModelsAria" aria-label="${t("ai.loadedModelsAria")}" hidden></select>
+        <div class="custom-appearance-grid">
+          <label><span data-i18n="ai.whisperModel">${t("ai.whisperModel")}</span><input id="llm-whisper-model" maxlength="120" data-i18n-placeholder="ai.whisperPlaceholder" placeholder="${t("ai.whisperPlaceholder")}"></label>
+          <label><span data-i18n="ai.temperature">${t("ai.temperature")}</span><input id="llm-temp" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+        </div>
+        <div class="custom-appearance-grid">
+          <label><span data-i18n="ai.aliasLabel">${t("ai.aliasLabel")}</span><input id="llm-alias" maxlength="25" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.aliasPlaceholder" placeholder="${t("ai.aliasPlaceholder")}"></label>
+          <label><span data-i18n="ai.kindLabel">${t("ai.kindLabel")}</span><select id="llm-kind"><option value="model" data-i18n="ai.kindModelOption">${t("ai.kindModelOption")}</option><option value="agent" data-i18n="ai.kindAgentOption">${t("ai.kindAgentOption")}</option></select></label>
+        </div>
+        <p class="setting-hint" data-i18n="ai.aliasHint">${t("ai.aliasHint")}</p>
+        <label><span data-i18n="ai.embeddingModelLabel">${t("ai.embeddingModelLabel")}</span><input id="llm-embedding-model" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="ai.embeddingModelPlaceholder" placeholder="${t("ai.embeddingModelPlaceholder")}"></label>
+        <p class="setting-hint" data-i18n="ai.embeddingModelHint">${t("ai.embeddingModelHint")}</p>
+        <label><span data-i18n="ai.maxTokens">${t("ai.maxTokens")}</span><input id="llm-max-tokens" type="number" min="64" max="32768" step="64" value="2048"></label>
+        <label><span data-i18n="ai.systemPrompt">${t("ai.systemPrompt")}</span><textarea id="llm-system-prompt" rows="2" maxlength="8000" data-i18n-placeholder="ai.systemPromptPlaceholder" placeholder="${t("ai.systemPromptPlaceholder")}"></textarea></label>
+        <button class="primary" data-i18n="ai.saveEndpoint">${t("ai.saveEndpoint")}</button>
+      </form>
+    </details>
     <p id="llm-settings-status" class="setting-hint" role="status"></p>
   </dialog>
   <dialog id="call-history" aria-labelledby="call-history-title">
@@ -779,16 +791,25 @@ export function renderWorkspaceTemplate(): string {
     <p id="create-status" role="status"></p>
   </dialog>
   <dialog id="attachment" aria-labelledby="attachment-name">
-    <header class="dialog-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
-    <div id="attachment-zoom-bar" class="accent-picker-row" hidden>
-      <button id="attachment-zoom-out" type="button" data-i18n-aria-label="panels.attachmentZoomOut" aria-label="${t("panels.attachmentZoomOut")}">−</button>
-      <button id="attachment-zoom-reset" type="button">100%</button>
-      <button id="attachment-zoom-in" type="button" data-i18n-aria-label="panels.attachmentZoomIn" aria-label="${t("panels.attachmentZoomIn")}">+</button>
+    <header class="dialog-head attachment-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <div id="attachment-stage" class="attachment-stage">
+      <p role="status" id="attachment-status"></p>
+      <img id="attachment-image" alt="" hidden>
+      <video id="attachment-video" controls playsinline hidden></video>
+      <div id="attachment-pdf" tabindex="0" data-i18n-aria-label="pdf.aria" aria-label="${t("pdf.aria")}" hidden></div>
+      <pre id="attachment-text"></pre>
     </div>
-    <p role="status" id="attachment-status"></p><img id="attachment-image" alt="" hidden><div id="attachment-pdf" tabindex="0" data-i18n-aria-label="pdf.aria" aria-label="${t("pdf.aria")}" hidden></div><pre id="attachment-text"></pre>
-    <button id="attachment-original" class="primary" data-i18n="panels.attachmentOpenOriginal" hidden>${t("panels.attachmentOpenOriginal")}</button>
-    <button id="attachment-ocr" type="button" data-i18n="extensions.ocrStart" hidden>${t("extensions.ocrStart")}</button>
-    <button id="attachment-copy" data-i18n="common.copy" hidden>${t("common.copy")}</button><button id="attachment-download" class="primary" data-i18n="panels.attachmentDownload" hidden>${t("panels.attachmentDownload")}</button>
+    <div class="attachment-actions">
+      <div id="attachment-zoom-bar" class="accent-picker-row" hidden>
+        <button id="attachment-zoom-out" type="button" data-i18n-aria-label="panels.attachmentZoomOut" aria-label="${t("panels.attachmentZoomOut")}">−</button>
+        <button id="attachment-zoom-reset" type="button">100%</button>
+        <button id="attachment-zoom-in" type="button" data-i18n-aria-label="panels.attachmentZoomIn" aria-label="${t("panels.attachmentZoomIn")}">+</button>
+      </div>
+      <button id="attachment-original" class="primary" data-i18n="panels.attachmentOpenOriginal" hidden>${t("panels.attachmentOpenOriginal")}</button>
+      <button id="attachment-ocr" type="button" data-i18n="extensions.ocrStart" hidden>${t("extensions.ocrStart")}</button>
+      <button id="attachment-copy" data-i18n="common.copy" hidden>${t("common.copy")}</button>
+      <button id="attachment-download" class="primary" data-i18n="panels.attachmentDownload" hidden>${t("panels.attachmentDownload")}</button>
+    </div>
   </dialog>`;
 }
 

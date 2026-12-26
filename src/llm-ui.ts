@@ -5,7 +5,7 @@ import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
 import { buildQuickReplyMessages, buildRoomAssistRequest, buildSmartReplyMessages, formatContextNow, forkLlmThread, parseQuickReplies, parseSmartReplies, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, roomHostKey, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine, type SmartReplyResult } from "./llm";
 import { llmPresets } from "./llm-presets";
-import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
+import type { DiscoveredLlmEndpoint, LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
 type StreamTarget = {
   onDelta: (fullText: string, chunk: string) => void;
@@ -26,6 +26,7 @@ export type AssistantContextInfo = {
 
 export type RoomAssistRequest = {
   roomId: string;
+  accountId?: string;
   roomName: string;
   question: string;
   transcript: RoomTranscriptLine[];
@@ -59,6 +60,14 @@ export type LlmController = {
   profileForAlias(alias: string): PublicLlmProfile | undefined;
   /** First profile on this machine with an embedding model; used for local semantic search. */
   embeddingProfile(): PublicLlmProfile | undefined;
+  /** Probes strictly local 127.0.0.1 OpenAI-compatible AI servers (Ollama, Hermes, LM Studio, llama.cpp, ...). */
+  discoverLocal(): Promise<DiscoveredLlmEndpoint[]>;
+  /** Returns true when a matching endpoint profile is already configured. */
+  isDiscoveredConfigured(item: DiscoveredLlmEndpoint): boolean;
+  /** Creates a saved profile from a discovered local endpoint and updates defaults when appropriate. */
+  setupDiscovered(item: DiscoveredLlmEndpoint, apiKey?: string): Promise<PublicLlmProfile | undefined>;
+  /** Configures all unconfigured auth-free local model endpoints (never agents). */
+  setupAllDiscovered(items: readonly DiscoveredLlmEndpoint[]): Promise<number>;
   /** Dedicated local non-agent fast/mini model for smart replies, live chips, rewrites, digest and triage. */
   fastProfile(): PublicLlmProfile | undefined;
   setFastProfile(profileId: string): Promise<void>;
@@ -79,7 +88,7 @@ export type LlmController = {
     onUpdate: (text: string, done: boolean, error?: string) => void,
     onContext?: (info: AssistantContextInfo) => void,
   ): Promise<boolean>;
-  abortRoom(roomId: string): void;
+  abortRoom(roomId: string, accountId?: string): void;
   /** Non-streaming call to the local fast/mini model (no stream events, never hits agents or remote hosts). */
   quickRun?(opts: {
     channel?: string;
@@ -180,7 +189,70 @@ export function createLlmController(opts: {
     return thread;
   };
 
+  const sameEndpoint = (a: string, b: string) => {
+    try {
+      const ua = new URL(a);
+      const ub = new URL(b);
+      return ua.origin === ub.origin && ua.pathname.replace(/\/+$/u, "") === ub.pathname.replace(/\/+$/u, "");
+    } catch {
+      return a.trim().replace(/\/+$/u, "").toLowerCase() === b.trim().replace(/\/+$/u, "").toLowerCase();
+    }
+  };
+
+  const isDiscoveredConfigured = (item: DiscoveredLlmEndpoint) =>
+    profiles.some((p) => Boolean(p.model) && sameEndpoint(p.baseUrl, item.baseUrl));
+
+  const discoverLocal = async (): Promise<DiscoveredLlmEndpoint[]> => {
+    if (!opts.platform.llmDiscover) return [];
+    return opts.platform.llmDiscover().catch(() => []);
+  };
+
+  const setupDiscovered = async (item: DiscoveredLlmEndpoint, apiKey?: string): Promise<PublicLlmProfile | undefined> => {
+    if (!opts.platform.llmSaveProfile) return undefined;
+    const model = (item.recommendedModel || item.models[0] || "").trim();
+    if (!model) return undefined;
+    const key = apiKey?.trim() || undefined;
+    if (item.authRequired && !key) return undefined;
+    const alias = item.alias && !profiles.some((p) => p.alias === item.alias) ? item.alias : "";
+    profiles = await opts.platform.llmSaveProfile({
+      name: item.name,
+      baseUrl: item.baseUrl,
+      model,
+      transcriptionModel: "",
+      systemPrompt: "",
+      temperature: item.kind === "agent" ? 0.4 : 0.7,
+      maxTokens: 2048,
+      alias,
+      kind: item.kind,
+      embeddingModel: item.recommendedEmbeddingModel || "",
+      apiKey: key,
+    });
+    const saved = profiles.find((p) => sameEndpoint(p.baseUrl, item.baseUrl) && p.model === model) ?? profiles.at(-1);
+    if (saved) {
+      if (!vaultData.activeProfileId || !profiles.some((p) => p.id === vaultData.activeProfileId)) {
+        vaultData.activeProfileId = saved.id;
+      }
+      if (!vaultData.fastProfileId && item.kind === "model" && isLocalEndpoint(saved.baseUrl)) {
+        vaultData.fastProfileId = saved.id;
+      }
+      await persistVault();
+      renderWorkspace();
+    }
+    return saved;
+  };
+
+  const setupAllDiscovered = async (items: readonly DiscoveredLlmEndpoint[]): Promise<number> => {
+    let added = 0;
+    for (const item of items) {
+      if (isDiscoveredConfigured(item) || item.kind !== "model" || item.needsApiKey || item.authRequired) continue;
+      if (!(item.recommendedModel || item.models[0])) continue;
+      if (await setupDiscovered(item)) added++;
+    }
+    return added;
+  };
+
   const resolveProfile = (preferredId?: string): PublicLlmProfile | undefined => {
+    if (preferredId === "__embedded_mini_llm__") return embeddedProfile();
     return profiles.find((p) => p.id === preferredId) ??
       profiles.find((p) => p.id === vaultData.activeProfileId) ??
       profiles[0];
@@ -306,6 +378,26 @@ export function createLlmController(opts: {
     const embeddingInput = document.getElementById("llm-embedding-model") as HTMLInputElement;
     const presetList = document.getElementById("llm-presets")!;
     const statusEl = document.getElementById("llm-settings-status")!;
+    const discoverBox = document.getElementById("llm-discover-box");
+    const discoverRefresh = document.getElementById("llm-discover-refresh") as HTMLButtonElement | null;
+    const discoverAll = document.getElementById("llm-discover-all") as HTMLButtonElement | null;
+    const discoverStatus = document.getElementById("llm-discover-status");
+    const discoverList = document.getElementById("llm-discover-list");
+    const manualDetails = document.getElementById("llm-manual-details") as HTMLDetailsElement | null;
+    let discoveredItems: DiscoveredLlmEndpoint[] = [];
+    let scanGeneration = 0;
+    let userTouchedManual = false;
+    const dialogEvents = new AbortController();
+    dialog.addEventListener("close", () => {
+      scanGeneration++;
+      dialogEvents.abort();
+    }, { once: true });
+    if (manualDetails) {
+      const markTouched = () => { userTouchedManual = true; };
+      manualDetails.addEventListener("focusin", markTouched, { signal: dialogEvents.signal });
+      manualDetails.addEventListener("pointerdown", markTouched, { signal: dialogEvents.signal });
+      manualDetails.addEventListener("input", markTouched, { signal: dialogEvents.signal });
+    }
 
     let editingProfileId = "";
     const fillForm = (p?: PublicLlmProfile) => {
@@ -352,7 +444,10 @@ export function createLlmController(opts: {
         const edit = document.createElement("button");
         edit.type = "button";
         edit.textContent = t("common.edit");
-        edit.onclick = () => fillForm(p);
+        edit.onclick = () => {
+          fillForm(p);
+          if (manualDetails) manualDetails.open = true;
+        };
         const del = document.createElement("button");
         del.type = "button";
         del.className = "danger";
@@ -450,10 +545,135 @@ export function createLlmController(opts: {
       }
     };
 
+    const renderDiscovered = () => {
+      if (!discoverList || !discoverStatus || !discoverAll) return;
+      const autoReady = discoveredItems.filter((item) =>
+        !isDiscoveredConfigured(item) && item.kind === "model" && !item.needsApiKey && !item.authRequired &&
+        Boolean(item.recommendedModel || item.models[0]));
+      discoverAll.hidden = autoReady.length === 0;
+      if (!discoveredItems.length) {
+        discoverStatus.textContent = t("ai.discoverNone");
+        discoverList.replaceChildren();
+        return;
+      }
+      discoverStatus.textContent = t("ai.discoverFound", { count: discoveredItems.length });
+      discoverList.replaceChildren(...discoveredItems.map((item) => {
+        const li = document.createElement("li");
+        li.className = "llm-discover-item";
+        const info = document.createElement("div");
+        info.className = "llm-discover-info";
+        const title = document.createElement("strong");
+        title.textContent = [
+          item.name,
+          item.kind === "agent" ? t("ai.kindAgent") : "",
+          t("ai.localBadge"),
+        ].filter(Boolean).join(" · ");
+        const meta = document.createElement("span");
+        meta.className = "setting-hint";
+        const modelText = item.recommendedModel || item.models[0] || t("ai.noModelLabel");
+        meta.textContent = [item.baseUrl, modelText, item.alias ? `@${item.alias}` : ""].filter(Boolean).join(" · ");
+        info.append(title, meta);
+
+        const actions = document.createElement("div");
+        actions.className = "member-actions";
+        const configured = isDiscoveredConfigured(item);
+        if (configured) {
+          const badge = document.createElement("span");
+          badge.className = "setting-hint";
+          badge.textContent = t("ai.discoverConfigured");
+          actions.append(badge);
+        } else {
+          let keyField: HTMLInputElement | undefined;
+          if (item.needsApiKey || item.authRequired) {
+            keyField = document.createElement("input");
+            keyField.type = "password";
+            keyField.autocomplete = "off";
+            keyField.className = "llm-discover-key";
+            keyField.placeholder = item.authRequired ? t("ai.discoverNeedsKey") : t("ai.discoverKeyPlaceholder");
+            actions.append(keyField);
+          }
+          const setupBtn = document.createElement("button");
+          setupBtn.type = "button";
+          setupBtn.className = "primary";
+          setupBtn.textContent = t("ai.discoverSetup");
+          setupBtn.disabled = !item.recommendedModel && !item.models[0];
+          setupBtn.onclick = async () => {
+            if (item.authRequired && !keyField?.value.trim()) {
+              keyField?.focus();
+              statusEl.textContent = t("ai.discoverNeedsKey");
+              return;
+            }
+            setupBtn.disabled = true;
+            try {
+              const saved = await setupDiscovered(item, keyField?.value);
+              if (saved) {
+                renderProfileList();
+                renderDiscovered();
+                statusEl.textContent = t("ai.discoverAdded", { name: saved.name });
+                opts.status(t("ai.discoverAdded", { name: saved.name }), "success");
+              } else {
+                statusEl.textContent = t("ai.endpointSaveFailed");
+              }
+            } catch (err) {
+              statusEl.textContent = err instanceof Error ? err.message : t("ai.endpointSaveFailed");
+            } finally {
+              setupBtn.disabled = false;
+            }
+          };
+          actions.append(setupBtn);
+        }
+        li.append(info, actions);
+        return li;
+      }));
+    };
+
+    const scanLocal = async () => {
+      if (!discoverBox || !discoverStatus || !discoverRefresh) return;
+      const run = ++scanGeneration;
+      discoverBox.hidden = !opts.platform.llmDiscover;
+      if (!opts.platform.llmDiscover) return;
+      discoverRefresh.disabled = true;
+      if (discoverAll) discoverAll.hidden = true;
+      discoverStatus.textContent = t("ai.discoverScanning");
+      try {
+        const found = await discoverLocal();
+        if (run !== scanGeneration || !dialog.open) return;
+        discoveredItems = found;
+        renderDiscovered();
+        if (manualDetails && run === 1 && !userTouchedManual && !manualDetails.contains(document.activeElement) &&
+            (profiles.length > 0 || discoveredItems.some((item) => !isDiscoveredConfigured(item)))) {
+          manualDetails.open = false;
+        }
+      } finally {
+        if (run === scanGeneration) discoverRefresh.disabled = false;
+      }
+    };
+
+    if (discoverRefresh) discoverRefresh.onclick = () => void scanLocal();
+    if (discoverAll) {
+      discoverAll.onclick = async () => {
+        discoverAll.disabled = true;
+        try {
+          const added = await setupAllDiscovered(discoveredItems);
+          renderProfileList();
+          renderDiscovered();
+          if (added > 0) {
+            const msg = t("ai.discoverAddedCount", { count: added });
+            statusEl.textContent = msg;
+            opts.status(msg, "success");
+          }
+        } finally {
+          discoverAll.disabled = false;
+        }
+      };
+    }
+
     statusEl.textContent = "";
     renderProfileList();
     fillForm(resolveProfile());
+    if (manualDetails) manualDetails.open = profiles.length === 0;
     dialog.showModal();
+    void scanLocal();
   };
 
   let sidebarSignature = "";
@@ -867,6 +1087,10 @@ export function createLlmController(opts: {
     aliases: () => profiles.filter((p) => p.alias && p.model).map((p) => p.alias),
     profileForAlias: (alias: string) => profiles.find((p) => p.alias === alias && p.model),
     embeddingProfile: () => profiles.find((p) => p.embeddingModel && isLocalEndpoint(p.baseUrl)),
+    discoverLocal,
+    isDiscoveredConfigured,
+    setupDiscovered,
+    setupAllDiscovered,
     fastProfile: () => resolveFastProfile(),
     async setFastProfile(profileId: string) {
       vaultData.fastProfileId = profileId || undefined;
@@ -901,14 +1125,15 @@ export function createLlmController(opts: {
       await persistVault();
     },
     async askRoom(request, onUpdate, onContext) {
-      const cfg = vaultData.hostRooms[request.roomId];
+      const hostKey = roomHostKey(request.roomId, request.accountId);
+      const cfg = getHostConfig(request.roomId, request.accountId);
       const profile = resolveProfile(request.profileId ?? cfg?.profileId);
       if (!profile || !profile.model) {
         onUpdate("", true, t("ai.noEndpointModelError"));
         openSettingsDialog();
         return false;
       }
-      if (roomAsksInFlight.has(request.roomId)) {
+      if (roomAsksInFlight.has(hostKey)) {
         onUpdate("", true, t("ai.assistantCooldown"));
         return false;
       }
@@ -924,9 +1149,9 @@ export function createLlmController(opts: {
           if (!await confirmAction(t(key, { origin, name: profile.name }), {
             confirmLabel: t("ai.confirmRoomContextAllow"), danger: true,
           })) return false;
-          const latest = vaultData.hostRooms[request.roomId];
+          const latest = getHostConfig(request.roomId, request.accountId);
           const consentOrigins = Array.from(new Set([...(latest?.consentOrigins ?? []), origin])).slice(-8);
-          vaultData.hostRooms[request.roomId] = {
+          vaultData.hostRooms[hostKey] = {
             enabled: false, profileId: latest?.profileId ?? profile.id,
             cooldownSec: latest?.cooldownSec ?? 5, consentOrigin: consentOrigins[0], consentOrigins,
           };
@@ -941,7 +1166,7 @@ export function createLlmController(opts: {
         profile, origin, local, recentCount: built.recentCount, relatedCount: built.relatedCount,
         chars: built.messages.reduce((sum, message) => sum + message.content.length, 0),
       });
-      const finish = () => roomAsksInFlight.delete(request.roomId);
+      const finish = () => roomAsksInFlight.delete(hostKey);
       // Answers from chat history should be factual: low temperature. Reasoning models think before
       // answering, so the budget leaves room for that; an answer lost to reasoning is reported, not blank.
       const requestId = streamProfile(profile, built.messages, {
@@ -954,7 +1179,7 @@ export function createLlmController(opts: {
         },
         onError: (err) => { finish(); onUpdate("", true, err); },
       }, { maxTokens: Math.min(Math.max(profile.maxTokens, 2048), 4096), temperature: Math.min(profile.temperature, 0.3) });
-      if (requestId) roomAsksInFlight.set(request.roomId, requestId);
+      if (requestId) roomAsksInFlight.set(hostKey, requestId);
       return Boolean(requestId);
     },
     quickRun: (optsQuick) => quickRunImpl(optsQuick),
@@ -1035,8 +1260,9 @@ export function createLlmController(opts: {
         signal?.addEventListener("abort", abort, { once: true });
       });
     },
-    abortRoom(roomId: string) {
-      const requestId = roomAsksInFlight.get(roomId);
+    abortRoom(roomId: string, accountId?: string) {
+      const hostKey = roomHostKey(roomId, accountId);
+      const requestId = roomAsksInFlight.get(hostKey) ?? roomAsksInFlight.get(roomId);
       if (requestId) void opts.platform.llmAbort?.(requestId);
     },
     reset() {

@@ -242,6 +242,30 @@ export function renderSettingsTemplate(): string {
         <div class="settings-card">
           <form id="appearance-form">${renderAppearanceFields()}</form>
         </div>
+        <h3 data-i18n="settings.modalBackdropSection">${t("settings.modalBackdropSection")}</h3>
+        <div class="settings-card">
+          <div class="setting-list">
+            <label class="setting-field"><span data-i18n="settings.modalBackdropStyle">${t("settings.modalBackdropStyle")}</span>
+              <select id="pref-modal-backdrop-style">
+                <option value="frost" data-i18n="settings.modalBackdropFrost">${t("settings.modalBackdropFrost")}</option>
+                <option value="blur" data-i18n="settings.modalBackdropBlurStyle">${t("settings.modalBackdropBlurStyle")}</option>
+                <option value="dim" data-i18n="settings.modalBackdropDimStyle">${t("settings.modalBackdropDimStyle")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.modalBackdropBlur">${t("settings.modalBackdropBlur")}</span>
+              <div class="range-row">
+                <input id="pref-modal-backdrop-blur" type="range" min="0" max="32" step="1" value="12">
+                <span id="modal-backdrop-blur-value" class="setting-value">12 px</span>
+              </div>
+            </label>
+            <label class="setting-field"><span data-i18n="settings.modalBackdropDim">${t("settings.modalBackdropDim")}</span>
+              <div class="range-row">
+                <input id="pref-modal-backdrop-dim" type="range" min="0" max="90" step="5" value="52">
+                <span id="modal-backdrop-dim-value" class="setting-value">52 %</span>
+              </div>
+            </label>
+          </div>
+        </div>
         <details id="appearance-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedAppearance">${t("settings.advancedAppearance")}</summary>
         <div class="custom-appearance-grid">
@@ -911,6 +935,16 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const clearThemeColors = $<HTMLButtonElement>("#pref-clear-theme-colors");
   const wallpaper = $<HTMLSelectElement>("#pref-wallpaper");
   const wallpaperDim = $<HTMLInputElement>("#pref-wallpaper-dim");
+  const modalBackdropStyle = $<HTMLSelectElement>("#pref-modal-backdrop-style");
+  const modalBackdropBlur = $<HTMLInputElement>("#pref-modal-backdrop-blur");
+  const modalBackdropDim = $<HTMLInputElement>("#pref-modal-backdrop-dim");
+  const modalBackdropBlurValue = $<HTMLElement>("#modal-backdrop-blur-value");
+  const modalBackdropDimValue = $<HTMLElement>("#modal-backdrop-dim-value");
+  const syncBackdropLabels = () => {
+    modalBackdropBlur.disabled = modalBackdropStyle.value === "dim";
+    modalBackdropBlurValue.textContent = `${modalBackdropBlur.value} px`;
+    modalBackdropDimValue.textContent = `${modalBackdropDim.value} %`;
+  };
   const bubbleRadius = $<HTMLInputElement>("#pref-bubble-radius");
   const reduceMotion = $<HTMLInputElement>("#pref-reduce-motion");
   const koalaPet = $<HTMLInputElement>("#pref-koala-pet");
@@ -1355,6 +1389,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     clearThemeColors.disabled = !prefs.customBg && !prefs.customOwnBubble && !prefs.customOtherBubble;
     wallpaper.value = prefs.chatWallpaper;
     wallpaperDim.value = String(prefs.wallpaperDim);
+    modalBackdropStyle.value = prefs.modalBackdropStyle;
+    modalBackdropBlur.value = String(prefs.modalBackdropBlur);
+    modalBackdropDim.value = String(prefs.modalBackdropDim);
+    syncBackdropLabels();
     bubbleRadius.value = String(prefs.bubbleRadius);
     reduceMotion.checked = prefs.reduceMotion;
     koalaPet.checked = prefs.koalaPet;
@@ -1459,6 +1497,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       customOtherBubble: prefDraft.customOtherBubble,
       chatWallpaper: wallpaper.value,
       wallpaperDim: Number(wallpaperDim.value),
+      modalBackdropStyle: modalBackdropStyle.value as Preferences["modalBackdropStyle"],
+      modalBackdropBlur: Number(modalBackdropBlur.value),
+      modalBackdropDim: Number(modalBackdropDim.value),
       bubbleRadius: Number(bubbleRadius.value),
       reduceMotion: reduceMotion.checked,
       koalaPet: koalaPet.checked,
@@ -1593,6 +1634,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     };
   }
   wallpaperDim.oninput = () => preview(draft, readPrefs());
+  modalBackdropStyle.onchange = () => { syncBackdropLabels(); preview(draft, readPrefs()); };
+  modalBackdropBlur.oninput = modalBackdropDim.oninput = () => { syncBackdropLabels(); preview(draft, readPrefs()); };
   toastSeconds.oninput = () => preview(draft, readPrefs());
   callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
   $("#reset-call-playback").onclick = () => {
