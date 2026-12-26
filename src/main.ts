@@ -2512,7 +2512,20 @@ async function open(session: Session) {
   };
   element("schedule-at").addEventListener("input", updateControls);
   element("bot-stop").onclick = () => void stopBotRun();
+  const dock = element("composer-dock");
+  const conversation = dock.parentElement!;
+  const updateClearance = () => {
+    const composerVisible = !element("composer").hidden;
+    const clearance = composerVisible ? Math.max(88, Math.ceil(dock.getBoundingClientRect().height) + 16) : 24;
+    // The room below the last message grows with the composer; at the end the view stays at the end.
+    const apply = () => conversation.style.setProperty("--composer-clearance", clearance + "px");
+    if (timeline) timeline.keepEnd(apply);
+    else apply();
+  };
+  new ResizeObserver(updateClearance).observe(dock);
+  updateClearance();
   element("jump-bottom").onclick = () => {
+    updateClearance();
     timeline.glideToEnd();
     updateJumpBottom();
   };
@@ -2620,18 +2633,6 @@ function bindWorkspace() {
     showTtlChips(true);
     ttlChips.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
-  const dock = element("composer-dock");
-  const conversation = dock.parentElement!;
-  const updateClearance = () => {
-    const composerVisible = !element("composer").hidden;
-    const clearance = composerVisible ? Math.max(88, dock.offsetHeight + 16) : 24;
-    // The room below the last message grows with the composer; at the end the view stays at the end.
-    const apply = () => conversation.style.setProperty("--composer-clearance", clearance + "px");
-    if (timeline) timeline.keepEnd(apply);
-    else apply();
-  };
-  new ResizeObserver(updateClearance).observe(dock);
-  updateClearance();
   element("filter").closest(".search")?.addEventListener("click", () => {
     if (document.documentElement.hasAttribute("data-sidebar-rail")) {
       updatePreferences({ sidebarRail: false });

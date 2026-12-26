@@ -215,3 +215,84 @@ test("image lightbox zooms to center by default and tracks cursor when configure
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test("jump-bottom scrolls past a tall multiline composer dock in a virtualized room", async () => {
+  const me = "@me:koalachat.test";
+  const peer = "@peer:koalachat.test";
+  const room = "!jump:koalachat.test";
+  const now = Date.now();
+  const cors = {
+    "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "content-type": "application/json",
+  };
+  let batch = 1;
+  const server = createServer((request, response) => {
+    const url = new URL(request.url!, "http://127.0.0.1");
+    request.resume();
+    const reply = (body: unknown, status = 200) => {
+      if (!response.destroyed) response.writeHead(status, cors).end(body === null ? "" : JSON.stringify(body));
+    };
+    if (request.method === "OPTIONS") return reply(null, 204);
+    if (url.pathname.endsWith("/login")) return reply({ user_id: me, device_id: "JUMP", access_token: "token" });
+    if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
+    if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
+    if (url.pathname.includes("/pushrules")) return reply({ global: {} });
+    if (url.pathname.includes("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
+    if (url.pathname.includes("/keys/query")) return reply({ device_keys: {}, failures: {} });
+    if (url.pathname.endsWith("/sync")) {
+      if (!url.searchParams.get("since")) {
+        return reply({ next_batch: "b1", rooms: { join: { [room]: {
+          state: { events: [
+            { event_id: "$c1", type: "m.room.create", state_key: "", sender: me, origin_server_ts: 1, content: { creator: me } },
+            { event_id: "$m1", type: "m.room.member", state_key: me, sender: me, origin_server_ts: 2, content: { membership: "join", displayname: "Me" } },
+            { event_id: "$p1", type: "m.room.member", state_key: peer, sender: peer, origin_server_ts: 2, content: { membership: "join", displayname: "Peer" } },
+            { event_id: "$n1", type: "m.room.name", state_key: "", sender: me, origin_server_ts: 3, content: { name: "Jump Test" } },
+          ] },
+          timeline: { events: Array.from({ length: 120 }, (_, i) => ({
+            event_id: `$j${i}`, type: "m.room.message", sender: peer, origin_server_ts: now - 600_000 + i * 2_000,
+            room_id: room, content: { msgtype: "m.text", body: `Nachricht ${i}` },
+          })) },
+        } } } });
+      }
+      const timer = setTimeout(() => reply({ next_batch: `b${++batch}` }), 10_000);
+      response.on("close", () => clearTimeout(timer));
+      return;
+    }
+    reply({ errcode: "M_NOT_FOUND", error: "not found" }, 404);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("server failed");
+  const profile = await mkdtemp(join(tmpdir(), "koala-jump-bottom-"));
+  const desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+  try {
+    const page = await desktop.firstWindow();
+    await page.getByLabel("Homeserver").fill(`http://127.0.0.1:${address.port}`);
+    await page.getByLabel("Benutzername").fill("me");
+    await page.getByLabel("Passwort").fill("secret");
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+    await page.locator(`#rooms [data-room-id="${room}"]`).click();
+    await expect(page.locator("#timeline article", { hasText: "Nachricht 119" })).toBeVisible();
+
+    // Scroll far up and grow the composer dock with a tall multiline draft.
+    await page.locator("#timeline").evaluate((el) => { el.scrollTop = 0; });
+    await expect(page.locator("#jump-bottom")).toBeVisible();
+    await page.locator("#draft").fill("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7");
+    await page.locator("#jump-bottom").click();
+
+    await expect.poll(async () => {
+      return page.evaluate(() => {
+        const last = [...document.querySelectorAll<HTMLElement>("#timeline article")].find((el) => el.textContent?.includes("Nachricht 119"));
+        const dock = document.getElementById("composer-dock");
+        if (!last || !dock) return 9999;
+        return last.getBoundingClientRect().bottom - dock.getBoundingClientRect().top;
+      });
+    }, { timeout: 5_000 }).toBeLessThanOrEqual(0);
+  } finally {
+    await desktop.close();
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

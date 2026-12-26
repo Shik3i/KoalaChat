@@ -53,14 +53,23 @@ export function playNotificationChime(volume = 1) {
 export type NotifyStyle = "off" | "badge" | "popup" | "sound" | "preview";
 export const notifyStyles: NotifyStyle[] = ["off", "badge", "popup", "sound", "preview"];
 
+const realEpochMs = 1_600_000_000_000;
+const startBacklogGraceMs = 30_000;
+
 export class NotificationTracker {
   private seenIncoming = new Set<string>();
+  private primedRooms = new Set<string>();
+  private roomWatermark = new Map<string, number>();
   private primed = false;
+  private primedAt = 0;
   private lastBadge = -1;
 
   reset() {
     this.seenIncoming.clear();
+    this.primedRooms.clear();
+    this.roomWatermark.clear();
     this.primed = false;
+    this.primedAt = 0;
     this.lastBadge = -1;
   }
 
@@ -96,11 +105,20 @@ export class NotificationTracker {
       this.lastBadge = unreadTotal;
       void platform.setBadge?.(unreadTotal);
     }
+    const keyOf = (room: Conversation) => `${room.accountId ?? ""}\u0000${room.id}`;
     if (!this.primed) {
-      for (const room of roomList) {
-        for (const message of room.messages) if (message.id) this.seenIncoming.add(message.id);
-      }
       this.primed = true;
+      this.primedAt = now.getTime();
+      for (const room of roomList) {
+        const key = keyOf(room);
+        this.primedRooms.add(key);
+        let maxTs = 0;
+        for (const message of room.messages) {
+          if (message.id) this.seenIncoming.add(message.id);
+          if (message.timestamp > maxTs) maxTs = message.timestamp;
+        }
+        this.roomWatermark.set(key, maxTs);
+      }
       return;
     }
     const shortAccounts = Array.from(accounts, (id) => id.split(":")[0]);
@@ -108,12 +126,33 @@ export class NotificationTracker {
     const quiet = prefs.quietHoursEnabled && isWithinQuietHours(nowMinutes, prefs.quietHoursStart, prefs.quietHoursEnd);
     let chimed = false;
     for (const room of roomList) {
+      const key = keyOf(room);
+      // Late-synced rooms (e.g. a second account finishing initial sync after startup) prime silently.
+      if (!this.primedRooms.has(key)) {
+        this.primedRooms.add(key);
+        let maxTs = 0;
+        for (const message of room.messages) {
+          if (message.id) this.seenIncoming.add(message.id);
+          if (message.timestamp > maxTs) maxTs = message.timestamp;
+        }
+        this.roomWatermark.set(key, maxTs);
+        continue;
+      }
+      let watermark = this.roomWatermark.get(key) ?? 0;
       const mode = modeFor(room.id, room.accountId);
       const rule = rules[room.id];
       for (const message of room.messages) {
         if (!message.id || this.seenIncoming.has(message.id)) continue;
         this.seenIncoming.add(message.id);
         if (this.seenIncoming.size > 4000) this.seenIncoming.delete(this.seenIncoming.values().next().value!);
+        const olderThanWatermark = message.timestamp > 0 && watermark > 0 && message.timestamp < watermark;
+        const preStartBacklog = message.timestamp >= realEpochMs && this.primedAt >= realEpochMs &&
+          message.timestamp < this.primedAt - startBacklogGraceMs;
+        if (message.timestamp > watermark) {
+          watermark = message.timestamp;
+          this.roomWatermark.set(key, watermark);
+        }
+        if (olderThanWatermark || preStartBacklog) continue;
         if (!locked && !room.invited && !accounts.has(message.sender) &&
             Math.abs(now.getTime() - message.timestamp) < 30_000) onFreshIncoming?.();
         const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);

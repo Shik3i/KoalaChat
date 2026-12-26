@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isWithinQuietHours, roomNotificationMode } from "../src/notifications";
+import { isWithinQuietHours, NotificationTracker, roomNotificationMode } from "../src/notifications";
+import { defaultPreferences } from "../src/preferences";
 
 test("isWithinQuietHours handles overnight and daytime quiet schedules", () => {
   expect(isWithinQuietHours(22 * 60, "22:00", "07:00")).toBe(true);
@@ -275,4 +276,58 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     await new Promise<void>((done) => server.close(() => done()));
     await rm(profile, { force: true, recursive: true });
   }
+});
+
+test("NotificationTracker suppresses late-synced rooms, older history, and pre-start backlog after restart", () => {
+  const tracker = new NotificationTracker();
+  const notified: string[] = [];
+  const platform = {
+    notify: async (_title: string, body: string) => { notified.push(body); },
+    setBadge: () => {},
+  } as never;
+  const prefs = { ...defaultPreferences, desktopNotifications: "all" as const, notificationSound: false };
+  const accounts = new Set(["@me:example.org"]);
+  const nowMs = Date.now();
+  const now = new Date(nowMs);
+
+  const roomA = {
+    id: "!a:example.org", accountId: "@me:example.org", name: "Room A", encrypted: true, invited: false, unread: 0, canSend: true,
+    messages: [{ id: "$a1", sender: "@bob:example.org", body: "old read", timestamp: nowMs - 600_000, encrypted: true }],
+  };
+  // Initial prime sees only Room A.
+  tracker.update(true, [roomA], [], accounts, prefs, platform, now);
+  expect(notified).toEqual([]);
+
+  // Late-synced Room B (e.g. second account) appears for the first time with already-read messages -> silent.
+  const roomB = {
+    id: "!b:example.org", accountId: "@second:example.org", name: "Room B", encrypted: true, invited: false, unread: 0, canSend: true,
+    messages: [{ id: "$b1", sender: "@carol:example.org", body: "backlog from restart", timestamp: nowMs - 120_000, encrypted: true }],
+  };
+  // Room A also receives a belatedly decrypted older message before its watermark AND a pre-start backlog message.
+  tracker.update(true, [
+    {
+      ...roomA,
+      messages: [
+        { id: "$a-older", sender: "@bob:example.org", body: "decrypted late", timestamp: nowMs - 900_000, encrypted: true },
+        ...roomA.messages,
+        { id: "$a-backlog", sender: "@bob:example.org", body: "pre-start backlog", timestamp: nowMs - 300_000, encrypted: true },
+      ],
+    },
+    roomB,
+  ], [], accounts, prefs, platform, new Date(nowMs + 5_000));
+  expect(notified).toEqual([]);
+
+  // Genuine live message arriving after startup notifies cleanly.
+  tracker.update(true, [
+    {
+      ...roomA,
+      unread: 1,
+      messages: [
+        ...roomA.messages,
+        { id: "$a-live", sender: "@bob:example.org", body: "live ping", timestamp: nowMs + 6_000, encrypted: true },
+      ],
+    },
+    roomB,
+  ], [], accounts, prefs, platform, new Date(nowMs + 6_000));
+  expect(notified).toEqual(["live ping"]);
 });

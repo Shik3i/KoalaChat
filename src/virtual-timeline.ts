@@ -302,7 +302,8 @@ export class VirtualTimeline {
       return;
     }
     const index = anchor === "end" ? undefined : this.indices.get(anchor.id);
-    const offset = index === undefined ? Math.max(0, this.offsets.at(-1)! - this.scroller.clientHeight) :
+    const padBottom = index === undefined ? (parseFloat(getComputedStyle(this.scroller).paddingBottom) || 0) : 0;
+    const offset = index === undefined ? Math.max(0, this.offsets.at(-1)! + padBottom - this.scroller.clientHeight) :
       this.offsets[index] + (anchor === "end" ? 0 : anchor.offset);
     this.renderAt(offset);
     this.scroller.scrollTop = index === undefined ? this.scroller.scrollHeight : offset;
