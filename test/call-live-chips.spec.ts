@@ -139,10 +139,22 @@ test("Prefiltering stays on this device: online profiles never get a window, loc
   expect(calls).toEqual([]);
 
   const mixed = localChipModels({
-    profiles: [...online, { id: "mini", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3:0.6b" }, { id: "vec", baseUrl: "http://localhost:8080/v1", embeddingModel: "e5" }],
+    profiles: [
+      ...online,
+      { id: "agent", baseUrl: "http://127.0.0.1:8642/v1", model: "hermes-agent", kind: "agent" },
+      { id: "mini", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen3:0.6b", kind: "model" },
+      { id: "vec", baseUrl: "http://localhost:8080/v1", embeddingModel: "e5" },
+    ],
+    preferredMiniId: "mini",
     isLocal, embed, complete,
   });
   await mixed.embed!(["x"]);
   expect(await mixed.decide!("poll", "Justus: egal")).toBe(false);
   expect(calls).toEqual(["embed:vec", "complete:mini"]);
+
+  const agentOnly = localChipModels({
+    profiles: [{ id: "agent", baseUrl: "http://127.0.0.1:8642/v1", model: "hermes-agent", kind: "agent" }],
+    isLocal, embed, complete,
+  });
+  expect(agentOnly.decide).toBeUndefined();
 });

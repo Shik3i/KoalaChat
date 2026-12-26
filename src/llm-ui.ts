@@ -3,7 +3,7 @@ import type { Connector, Conversation, Message } from "./connector";
 import { format } from "./format";
 import { confirmAction } from "./confirm-dialog";
 import { getLocale, t } from "./i18n";
-import { buildQuickReplyMessages, buildRoomAssistRequest, formatContextNow, forkLlmThread, parseQuickReplies, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine } from "./llm";
+import { buildQuickReplyMessages, buildRoomAssistRequest, buildSmartReplyMessages, formatContextNow, forkLlmThread, parseQuickReplies, parseSmartReplies, isLocalEndpoint, parseLlmVaultData, parseThinkBlocks, roomHostKey, serializeLlmVaultData, type AssistantContextScope, type LlmMessage, type LlmThread, type LlmVaultData, type RoomAiHostConfig, type RoomTranscriptLine, type SmartReplyResult } from "./llm";
 import { llmPresets } from "./llm-presets";
 import type { LlmChatMessage, Platform, PublicLlmProfile } from "./platform";
 
@@ -48,17 +48,23 @@ export type LlmController = {
   openWithContext(title: string, prompt: string): Promise<void>;
   runQuickAssist(prompt: string, onUpdate: (text: string, done: boolean, error?: string) => void): Promise<void>;
   transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined>;
-  getRoomHostConfig(roomId: string): RoomAiHostConfig | undefined;
-  /** Default profile for "@ki" in this room. */
-  roomProfile(roomId: string): PublicLlmProfile | undefined;
-  setRoomProfile(roomId: string, profileId: string): Promise<void>;
+  getRoomHostConfig(roomId: string, accountId?: string): RoomAiHostConfig | undefined;
+  /** Default profile for "@ki" in this room (multi-account safe). */
+  roomProfile(roomId: string, accountId?: string): PublicLlmProfile | undefined;
+  setRoomProfile(roomId: string, profileId: string, accountId?: string): Promise<void>;
   /** Origins that may receive this room's history; revoking one asks again next time. */
-  roomConsents(roomId: string): string[];
-  revokeRoomConsent(roomId: string, origin: string): Promise<void>;
+  roomConsents(roomId: string, accountId?: string): string[];
+  revokeRoomConsent(roomId: string, origin: string, accountId?: string): Promise<void>;
   aliases(): string[];
   profileForAlias(alias: string): PublicLlmProfile | undefined;
   /** First profile on this machine with an embedding model; used for local semantic search. */
   embeddingProfile(): PublicLlmProfile | undefined;
+  /** Dedicated local non-agent fast/mini model for smart replies, live chips, rewrites, digest and triage. */
+  fastProfile(): PublicLlmProfile | undefined;
+  setFastProfile(profileId: string): Promise<void>;
+  ghostTextEnabled(): boolean;
+  setGhostTextEnabled(value: boolean): Promise<void>;
+  probeProfile(profileId: string): Promise<{ ok: boolean; local: boolean; latencyMs: number; jsonOk: boolean; fastEnough: boolean; error?: string }>;
   contextScope(): AssistantContextScope;
   setContextScope(scope: AssistantContextScope): Promise<void>;
   labelShared(): boolean;
@@ -70,9 +76,21 @@ export type LlmController = {
     onContext?: (info: AssistantContextInfo) => void,
   ): Promise<boolean>;
   abortRoom(roomId: string): void;
+  /** Non-streaming call to the local fast/mini model (no stream events, never hits agents or remote hosts). */
+  quickRun?(opts: {
+    channel?: string;
+    messages: LlmChatMessage[];
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    jsonObject?: boolean;
+  }): Promise<string | undefined>;
+  abortQuick?(channel: string): void;
+  /** Up to 3 situational drafts (+ optional emoji) from the local fast/mini model. */
+  smartReplies?(request: { roomId: string; accountId?: string; transcript: RoomTranscriptLine[]; budgetMs: number }): Promise<SmartReplyResult | undefined>;
   /**
-   * Two short reply drafts (accept / decline) for the latest incoming message, from the chat's profile
-   * only if it runs on this machine. Resolves undefined when it takes longer than `budgetMs`.
+   * Two short reply drafts (accept / decline) for the latest incoming message, from a local non-agent
+   * model only. Resolves undefined when it takes longer than `budgetMs`.
    */
   quickReplies(request: { roomId: string; transcript: RoomTranscriptLine[]; budgetMs: number }): Promise<{ yes: string; no: string } | undefined>;
   /** One answer from a chosen profile, without a chat thread (F-46 transcript head). */
@@ -685,7 +703,49 @@ export function createLlmController(opts: {
     };
   };
 
-  return {
+    const getHostConfig = (roomId: string, accountId?: string) =>
+      vaultData.hostRooms[roomHostKey(roomId, accountId)] ?? vaultData.hostRooms[roomId];
+    const resolveFastProfile = (roomId?: string, accountId?: string): PublicLlmProfile | undefined => {
+      const localModels = profiles.filter((p) => p.model && isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
+      if (vaultData.fastProfileId) {
+        const picked = localModels.find((p) => p.id === vaultData.fastProfileId);
+        if (picked) return picked;
+      }
+      if (roomId) {
+        const roomCfg = getHostConfig(roomId, accountId);
+        const roomModel = localModels.find((p) => p.id === roomCfg?.profileId);
+        if (roomModel) return roomModel;
+      }
+      return localModels[0];
+    };
+    const quickRunImpl = async (optsQuick: {
+      channel?: string;
+      messages: LlmChatMessage[];
+      temperature?: number;
+      maxTokens?: number;
+      timeoutMs?: number;
+      jsonObject?: boolean;
+      profile?: PublicLlmProfile;
+    }): Promise<string | undefined> => {
+      const profile = optsQuick.profile ?? resolveFastProfile();
+      if (!profile || !profile.model || !isLocalEndpoint(profile.baseUrl) || profile.kind === "agent") return undefined;
+      if (opts.platform.llmQuick) {
+        const res = await opts.platform.llmQuick({
+          channel: optsQuick.channel ?? "default",
+          profileId: profile.id,
+          messages: optsQuick.messages,
+          temperature: optsQuick.temperature ?? 0.25,
+          maxTokens: optsQuick.maxTokens ?? 120,
+          timeoutMs: optsQuick.timeoutMs ?? 2_500,
+          jsonObject: optsQuick.jsonObject,
+          disableThinking: true,
+          requireLocal: true,
+        });
+        return res.text;
+      }
+      return undefined;
+    };
+    return {
     async load(llmKey: string) {
       const generation = ++loadGeneration;
       vaultKey = llmKey;
@@ -762,25 +822,43 @@ export function createLlmController(opts: {
       });
       return res.text;
     },
-    getRoomHostConfig: (roomId: string) => vaultData.hostRooms[roomId],
-    roomProfile: (roomId: string) => resolveProfile(vaultData.hostRooms[roomId]?.profileId),
-    async setRoomProfile(roomId: string, profileId: string) {
-      const cfg = vaultData.hostRooms[roomId];
-      vaultData.hostRooms[roomId] = { ...(cfg ?? { cooldownSec: 5 }), enabled: false, profileId };
+    getRoomHostConfig: (roomId: string, accountId?: string) => getHostConfig(roomId, accountId),
+    roomProfile: (roomId: string, accountId?: string) => resolveProfile(getHostConfig(roomId, accountId)?.profileId),
+    async setRoomProfile(roomId: string, profileId: string, accountId?: string) {
+      const key = roomHostKey(roomId, accountId);
+      const cfg = getHostConfig(roomId, accountId);
+      vaultData.hostRooms[key] = { ...(cfg ?? { cooldownSec: 5 }), enabled: false, profileId };
       await persistVault();
     },
-    roomConsents: (roomId: string) => vaultData.hostRooms[roomId]?.consentOrigins?.slice() ?? [],
-    async revokeRoomConsent(roomId: string, origin: string) {
-      const cfg = vaultData.hostRooms[roomId];
+    roomConsents: (roomId: string, accountId?: string) => getHostConfig(roomId, accountId)?.consentOrigins?.slice() ?? [],
+    async revokeRoomConsent(roomId: string, origin: string, accountId?: string) {
+      const key = roomHostKey(roomId, accountId);
+      const cfg = vaultData.hostRooms[key] ?? vaultData.hostRooms[roomId];
       if (!cfg) return;
       const consentOrigins = (cfg.consentOrigins ?? []).filter((entry) => entry !== origin);
       const { consentOrigin: _legacy, consentOrigins: _old, ...rest } = cfg;
-      vaultData.hostRooms[roomId] = { ...rest, ...(consentOrigins.length ? { consentOrigin: consentOrigins[0], consentOrigins } : {}) };
+      vaultData.hostRooms[key] = { ...rest, ...(consentOrigins.length ? { consentOrigin: consentOrigins[0], consentOrigins } : {}) };
       await persistVault();
     },
     aliases: () => profiles.filter((p) => p.alias && p.model).map((p) => p.alias),
     profileForAlias: (alias: string) => profiles.find((p) => p.alias === alias && p.model),
     embeddingProfile: () => profiles.find((p) => p.embeddingModel && isLocalEndpoint(p.baseUrl)),
+    fastProfile: () => resolveFastProfile(),
+    async setFastProfile(profileId: string) {
+      vaultData.fastProfileId = profileId || undefined;
+      await persistVault();
+    },
+    ghostTextEnabled: () => vaultData.ghostTextEnabled === true,
+    async setGhostTextEnabled(value: boolean) {
+      vaultData.ghostTextEnabled = value || undefined;
+      await persistVault();
+    },
+    async probeProfile(profileId: string) {
+      if (!opts.platform.llmProbe) {
+        return { ok: false, local: false, latencyMs: 0, jsonOk: false, fastEnough: false, error: t("ai.desktopRequiredStream") };
+      }
+      return opts.platform.llmProbe({ profileId });
+    },
     contextScope: () => vaultData.contextScope ?? "related",
     async setContextScope(scope: AssistantContextScope) {
       vaultData.contextScope = scope;
@@ -848,11 +926,48 @@ export function createLlmController(opts: {
       if (requestId) roomAsksInFlight.set(request.roomId, requestId);
       return Boolean(requestId);
     },
+    quickRun: (optsQuick) => quickRunImpl(optsQuick),
+    abortQuick(channel: string) {
+      void opts.platform.llmQuickAbort?.(channel);
+    },
+    async smartReplies(request) {
+      const profile = resolveFastProfile(request.roomId, request.accountId);
+      if (!profile) return undefined;
+      const messages = buildSmartReplyMessages(request.transcript);
+      if (!messages) return undefined;
+      if (opts.platform.llmQuick) {
+        const text = await quickRunImpl({
+          channel: "smart-reply",
+          profile,
+          messages,
+          maxTokens: 120,
+          temperature: 0.45,
+          timeoutMs: request.budgetMs,
+          jsonObject: true,
+        }).catch(() => undefined);
+        return text ? parseSmartReplies(text) : undefined;
+      }
+      const legacy = await this.quickReplies({ roomId: request.roomId, transcript: request.transcript, budgetMs: request.budgetMs });
+      return legacy ? { replies: [legacy.yes, legacy.no] } : undefined;
+    },
     async quickReplies(request) {
-      const profile = resolveProfile(vaultData.hostRooms[request.roomId]?.profileId);
-      if (!profile?.model || !isLocalEndpoint(profile.baseUrl) || !opts.platform.llmStream) return undefined;
+      const profile = resolveFastProfile(request.roomId);
+      if (!profile?.model || !isLocalEndpoint(profile.baseUrl) || profile.kind === "agent") return undefined;
       const messages = buildQuickReplyMessages(request.transcript);
       if (!messages) return undefined;
+      if (opts.platform.llmQuick) {
+        const text = await quickRunImpl({
+          channel: "smart-reply",
+          profile,
+          messages,
+          maxTokens: 120,
+          temperature: 0.45,
+          timeoutMs: request.budgetMs,
+          jsonObject: true,
+        }).catch(() => undefined);
+        return text ? parseQuickReplies(text) : undefined;
+      }
+      if (!opts.platform.llmStream) return undefined;
       return new Promise((resolve) => {
         let settled = false;
         const finish = (value: { yes: string; no: string } | undefined) => {
@@ -866,7 +981,6 @@ export function createLlmController(opts: {
           onDone: (full) => finish(parseQuickReplies(parseThinkBlocks(full).answer)),
           onError: () => finish(undefined),
         }, { maxTokens: 160, temperature: 0.5 });
-        // Over budget: drop the request entirely rather than show late suggestions.
         const timer = setTimeout(() => {
           if (requestId) void opts.platform.llmAbort?.(requestId);
           finish(undefined);

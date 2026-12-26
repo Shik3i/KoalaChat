@@ -16,9 +16,17 @@ export type UnreadChat = {
   /** The newest unread messages, oldest first, at most `previewLimit`. */
   messages: Message[];
   mention: boolean;
+  /** Heuristic triage: true when an unread message appears to ask a direct question or request an action. */
+  needsReply: boolean;
   muted: boolean;
   latest: number;
 };
+
+const triageActionPattern = /\?|\b(?:kannst|könntest|hast du|bist du|wollen wir|sollen wir|bitte|antwort|rückmeldung|zeit\?|wann|wo|wie|can you|could you|please|let me know|reply|when|where)\b/iu;
+
+export function looksLikeNeedsReply(messages: readonly Message[]): boolean {
+  return messages.some((message) => Boolean(message.highlight) || triageActionPattern.test(message.body));
+}
 
 export type InboxRow = { room: Conversation; item: InboxItem; sender: string; key: string };
 
@@ -48,10 +56,15 @@ export function collectUnreadChats(
       if (mentioned.has(message.id) && !message.highlight) messages[index] = { ...message, highlight: true };
     }
     const mention = mentioned.size > 0 || messages.some((message) => message.highlight);
+    const needsReply = mention || looksLikeNeedsReply(messages);
     const latest = messages.at(-1)?.timestamp ?? room.updatedAt;
-    return [{ room, count: room.unread, messages, mention, muted: muted(room), latest }];
+    return [{ room, count: room.unread, messages, mention, needsReply, muted: muted(room), latest }];
   });
-  return chats.sort((a, b) => Number(a.muted) - Number(b.muted) || Number(b.mention) - Number(a.mention) || b.latest - a.latest);
+  return chats.sort((a, b) =>
+    Number(a.muted) - Number(b.muted) ||
+    Number(b.mention) - Number(a.mention) ||
+    Number(b.needsReply) - Number(a.needsReply) ||
+    b.latest - a.latest);
 }
 
 export type UnreadOverviewDeps = {
@@ -162,6 +175,7 @@ export function bindUnreadOverview(deps: UnreadOverviewDeps) {
     badge.textContent = chat.count > 0 ? String(chat.count) : "•";
     badge.setAttribute("aria-label", chat.count > 0 ? tp("sidebar.unreadCountAria", chat.count) : t("unreadOverview.markedUnread"));
     if (chat.mention) badge.dataset.mention = "true";
+    else if (chat.needsReply) badge.dataset.needsReply = "true";
     const actions = document.createElement("span");
     actions.className = "unread-chat-actions";
     const open = document.createElement("button");
@@ -184,7 +198,15 @@ export function bindUnreadOverview(deps: UnreadOverviewDeps) {
       (target ?? get("unread-overview-all")).focus({ preventScroll: true });
     };
     actions.append(open, done);
-    head.append(avatar, name, badge, actions);
+    head.append(avatar, name);
+    if (!chat.mention && chat.needsReply) {
+      const replyTag = document.createElement("span");
+      replyTag.className = "unread-needs-reply";
+      replyTag.textContent = t("smart.needsReplyBadge");
+      replyTag.setAttribute("aria-label", t("smart.needsReplyAria"));
+      head.append(replyTag);
+    }
+    head.append(badge, actions);
 
     const list = document.createElement("ol");
     list.className = "unread-chat-messages";

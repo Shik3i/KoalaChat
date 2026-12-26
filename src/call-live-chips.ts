@@ -9,6 +9,9 @@
  * its answer is read as yes or no, and what a chip does is fixed code with values taken by the rules.
  */
 
+import { calibrate, cosine, parseWhen, youtubeLink, type Thresholds } from "./intent-chips";
+export { calibrate, cosine, parseWhen, youtubeLink, type Thresholds };
+
 export type ChipKind = "question" | "appointment" | "sync" | "party" | "poll";
 export const chipKinds: readonly ChipKind[] = ["question", "appointment", "sync", "party", "poll"];
 
@@ -31,7 +34,6 @@ export type LiveChip = {
   when?: { start: number; label: string };
 };
 
-export type Thresholds = { lo: number; hi: number };
 export const defaultThresholds: Record<ChipKind, Thresholds> = {
   question: { lo: 0.55, hi: 0.8 }, appointment: { lo: 0.55, hi: 0.8 }, sync: { lo: 0.6, hi: 0.82 },
   party: { lo: 0.6, hi: 0.82 }, poll: { lo: 0.58, hi: 0.8 },
@@ -51,79 +53,11 @@ export const labelExamples: Record<ChipKind, string[]> = {
     "We should vote on it.", "Let's do a quick poll."],
 };
 
-const youtube = /\b(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})(?:[^\s]*?[?&]t=(\d+))?/iu;
 const questionWords = /^(?:wer|was|wann|wo|wie|warum|wieso|weshalb|welche[rsnm]?|kannst|könntest|hast|bist|willst|magst|würdest|sollen|sollten|soll|machst|gehst|kommst|weißt|who|what|when|where|why|how|which|can|could|would|will|do|did|are|have|should)\b/iu;
 const addressed = /\b(?:du|dir|dich|dein\w*|ihr|euch|you|your)\b/iu;
 const syncWords = /\b(?:synchron\w*|sync(?:en|t|e)?|koala ?sync|gleichzeitig (?:schauen|gucken|abspielen|starten)|watch (?:it )?together)\b/iu;
 const partyWords = /\b(?:watch ?party|koala ?party|youtube|musikvideo|music video)\b/iu;
 const pollWords = /\b(?:abstimm\w*|abstimmen|umfrage|voten|vote|poll|wer ist dafür)\b/iu;
-const weekdays: Record<string, number> = {
-  sonntag: 0, montag: 1, dienstag: 2, mittwoch: 3, donnerstag: 4, freitag: 5, samstag: 6,
-  sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
-};
-const numberWords: Record<string, number> = {
-  eins: 1, ein: 1, eine: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12,
-  dreizehn: 13, vierzehn: 14, fünfzehn: 15, sechzehn: 16, siebzehn: 17, achtzehn: 18, neunzehn: 19, zwanzig: 20,
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-};
-
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/**
- * A date and time named in a sentence, relative to `now`: "morgen um zehn", "am Montag um 15 Uhr",
- * "übermorgen 14:30", "am 24.12. um 18 Uhr", "tomorrow at 3 pm". Undefined without a day or a time.
- */
-export function parseWhen(text: string, now: number): { start: number; label: string } | undefined {
-  const lower = text.toLowerCase();
-  const base = new Date(now);
-  base.setSeconds(0, 0);
-  let day: Date | undefined;
-  const date = /\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})?/u.exec(lower);
-  if (date) {
-    const year = date[3] ? (date[3].length === 2 ? 2000 + Number(date[3]) : Number(date[3])) : base.getFullYear();
-    day = new Date(year, Number(date[2]) - 1, Number(date[1]));
-    if (!date[3] && day.getTime() < new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime()) day.setFullYear(year + 1);
-  } else if (/(?<!\p{L})übermorgen(?!\p{L})|\bday after tomorrow\b/u.test(lower)) {
-    day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
-  } else if (/\bmorgen\b|\btomorrow\b/u.test(lower) && !/\bmorgens?\b.*\bheute\b/u.test(lower)) {
-    day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
-  } else if (/\bheute\b|\btoday\b|\btonight\b|\bheute abend\b/u.test(lower)) {
-    day = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-  } else {
-    const weekday = Object.keys(weekdays).find((name) => new RegExp(`\\b${name}\\b`, "u").test(lower));
-    if (weekday) {
-      const add = ((weekdays[weekday] - base.getDay() + 7) % 7) || 7;
-      day = new Date(base.getFullYear(), base.getMonth(), base.getDate() + add);
-    }
-  }
-  let hour: number | undefined;
-  let minute = 0;
-  const clockTime = /\b(\d{1,2})[:.](\d{2})\s*(?:uhr)?\b/u.exec(lower.replace(/\b\d{1,2}\.\d{1,2}\.(\d{2,4})?/u, " "));
-  const uhr = /\b(?:um\s+)?(\d{1,2})\s*uhr(?:\s*(\d{1,2}))?\b/u.exec(lower);
-  const ampm = /\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/u.exec(lower);
-  const spoken = /\bum\s+([a-zäöüß]+)(?!\p{L})(?:\s+uhr)?|\bat\s+([a-z]+)(?:\s+o'?clock)?\b/u.exec(lower);
-  if (clockTime) { hour = Number(clockTime[1]); minute = Number(clockTime[2]); }
-  else if (uhr) { hour = Number(uhr[1]); minute = uhr[2] ? Number(uhr[2]) : 0; }
-  else if (ampm) { hour = Number(ampm[1]) % 12 + (ampm[3] === "pm" ? 12 : 0); minute = ampm[2] ? Number(ampm[2]) : 0; }
-  else if (spoken && numberWords[spoken[1] ?? spoken[2]] !== undefined) hour = numberWords[spoken[1] ?? spoken[2]];
-  if (hour !== undefined && /\b(?:nachmittags?|abends?|in the (?:afternoon|evening))\b/u.test(lower) && hour < 12) hour += 12;
-  if (hour === undefined && !day) return undefined;
-  if (hour !== undefined && (hour > 23 || minute > 59)) return undefined;
-  if (!day) {
-    day = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-    if (hour !== undefined && (hour < base.getHours() || (hour === base.getHours() && minute <= base.getMinutes()))) day.setDate(day.getDate() + 1);
-  }
-  if (hour === undefined) return undefined;
-  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute).getTime();
-  const at = new Date(start);
-  return { start, label: `${pad(at.getDate())}.${pad(at.getMonth() + 1)}. ${pad(at.getHours())}:${pad(at.getMinutes())}` };
-}
-
-/** A YouTube link said or pasted in the call; only youtube.com and youtu.be count. */
-export function youtubeLink(text: string): string | undefined {
-  const match = youtube.exec(text);
-  return match ? `https://youtu.be/${match[1]}${match[2] ? `?t=${match[2]}` : ""}` : undefined;
-}
 
 type Candidate = { kind: ChipKind; line: LiveLine; key: string; sure: boolean; url?: string; when?: LiveChip["when"] };
 
@@ -147,29 +81,6 @@ export function ruleCandidates(lines: LiveLine[], now: number): Candidate[] {
     }
   }
   return out;
-}
-
-export function cosine(a: readonly number[], b: readonly number[]): number {
-  let dot = 0; let na = 0; let nb = 0;
-  for (let index = 0; index < Math.min(a.length, b.length); index++) { dot += a[index] * b[index]; na += a[index] ** 2; nb += b[index] ** 2; }
-  return na && nb ? dot / Math.sqrt(na * nb) : 0;
-}
-
-/**
- * Thresholds from a small labelled set: `lo` keeps at least `recall` of the hits (a wrong chip costs little, a
- * missed one does), `hi` is the lowest score above which at least `precision` of the hits are right.
- */
-export function calibrate(samples: { score: number; positive: boolean }[], recall = 0.9, precision = 0.95): Thresholds {
-  const positives = samples.filter((sample) => sample.positive).map((sample) => sample.score).sort((a, b) => b - a);
-  if (!positives.length) return { lo: 1, hi: 1 };
-  const lo = positives[Math.min(positives.length - 1, Math.ceil(positives.length * recall) - 1)];
-  const scores = [...new Set(samples.map((sample) => sample.score))].sort((a, b) => a - b);
-  let hi = 1;
-  for (const score of scores) {
-    const above = samples.filter((sample) => sample.score >= score);
-    if (above.length && above.filter((sample) => sample.positive).length / above.length >= precision) { hi = score; break; }
-  }
-  return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
 }
 
 /** Embeds texts with a local model; must not be given an online endpoint. */
@@ -223,6 +134,7 @@ export class LiveChipEngine {
   private lines: LiveLine[] = [];
   private readonly shown = new Map<string, number>();
   private prototypes?: Promise<Map<ChipKind, number[][]> | undefined>;
+  private prototypesRetryAt = 0;
   private count = 0;
   /** Stage counters, for tests and the panel's hint. */
   readonly stats = { windows: 0, rule: 0, embedded: 0, decided: 0, dropped: 0 };
@@ -233,7 +145,7 @@ export class LiveChipEngine {
 
   private examples() {
     const embed = this.options.embed;
-    if (!embed) return Promise.resolve(undefined);
+    if (!embed || this.now < this.prototypesRetryAt) return Promise.resolve(undefined);
     this.prototypes ??= (async () => {
       const kinds = [...chipKinds];
       const vectors = await embed(kinds.flatMap((kind) => labelExamples[kind]));
@@ -241,7 +153,12 @@ export class LiveChipEngine {
       let index = 0;
       for (const kind of kinds) result.set(kind, labelExamples[kind].map(() => vectors[index++]));
       return result;
-    })().catch(() => undefined);
+    })().catch(() => {
+      // Allow retrying later when a local model finishes starting up instead of permanently disabling stage 2.
+      this.prototypes = undefined;
+      this.prototypesRetryAt = this.now + 15_000;
+      return undefined;
+    });
     return this.prototypes;
   }
 
@@ -317,7 +234,8 @@ export class LiveChipEngine {
     for (const candidate of unclear) {
       if (!this.fresh(candidate.kind, candidate.key) || chips.some((chip) => chip.kind === candidate.kind)) continue;
       if (this.options.decide) {
-        const decision = await this.options.decide(candidate.kind, window, signal).catch(() => undefined);
+        const callSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(1_200)]) : AbortSignal.timeout(1_200);
+        const decision = await this.options.decide(candidate.kind, window, callSignal).catch(() => undefined);
         this.stats.decided++;
         if (decision === true) chips.push(this.chip(candidate, "sure", "model"));
         else if (decision === undefined) chips.push(this.chip(candidate, "maybe", "fallback"));
@@ -327,6 +245,16 @@ export class LiveChipEngine {
     return chips;
   }
 
+  updateOptions(next: Partial<Pick<LiveChipOptions, "embed" | "decide">>) {
+    const embedChanged = this.options.embed !== next.embed;
+    this.options.embed = next.embed;
+    this.options.decide = next.decide;
+    if (embedChanged) {
+      this.prototypes = undefined;
+      this.prototypesRetryAt = 0;
+    }
+  }
+
   reset() {
     this.lines = [];
     this.shown.clear();
@@ -334,21 +262,24 @@ export class LiveChipEngine {
 }
 
 /** A model profile as far as the chips need it. */
-export type ChipProfile = { id: string; baseUrl: string; model?: string; embeddingModel?: string };
+export type ChipProfile = { id: string; baseUrl: string; model?: string; embeddingModel?: string; kind?: "model" | "agent" };
 
 /**
- * Picks the models for stages 2 and 3: only profiles on this device (`isLocal`). With online profiles only, the
- * cascade keeps to rules and "maybe" chips, and no window of the call is sent anywhere.
+ * Picks the models for stages 2 and 3: only profiles on this device (`isLocal`) and never an agent
+ * endpoint (`kind === "agent"`), because agents may have tools or memory. With online/agent profiles only,
+ * the cascade keeps to rules and "maybe" chips, and no window of the call is sent anywhere.
  */
 export function localChipModels(input: {
   profiles: readonly ChipProfile[];
+  preferredMiniId?: string;
   isLocal: (baseUrl: string) => boolean;
   embed?: (profileId: string, inputs: string[]) => Promise<number[][]>;
   complete: (profileId: string, messages: { role: "system" | "user"; content: string }[], signal?: AbortSignal) => Promise<string>;
 }): Pick<LiveChipOptions, "embed" | "decide"> {
   const local = input.profiles.filter((profile) => input.isLocal(profile.baseUrl));
   const embedding = local.find((profile) => profile.embeddingModel);
-  const mini = local.find((profile) => profile.model);
+  const models = local.filter((profile) => profile.model && profile.kind !== "agent");
+  const mini = (input.preferredMiniId ? models.find((profile) => profile.id === input.preferredMiniId) : undefined) ?? models[0];
   return {
     embed: embedding && input.embed ? (texts) => input.embed!(embedding.id, texts) : undefined,
     decide: mini ? async (kind, window, signal) => parseDecision(await input.complete(mini.id, deciderMessages(kind, window), signal)) : undefined,

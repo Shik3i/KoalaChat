@@ -218,8 +218,27 @@ export interface Platform {
     maxTokens?: number;
   }): Promise<void>;
   llmAbort?(requestId: string): Promise<void>;
+  /** Short non-streaming completion for local mini-model helpers (no stream event, latest-wins per channel). */
+  llmQuick?(opts: {
+    channel?: string;
+    profileId: string;
+    messages: LlmChatMessage[];
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    jsonObject?: boolean;
+    disableThinking?: boolean;
+    requireLocal?: boolean;
+  }): Promise<{ text: string; durationMs: number }>;
+  llmQuickAbort?(channel: string): Promise<void>;
+  /** Probes latency and JSON support of a configured AI endpoint. */
+  llmProbe?(opts: { profileId: string }): Promise<{ ok: boolean; local: boolean; latencyMs: number; jsonOk: boolean; fastEnough: boolean; error?: string }>;
   /** Embeddings from a local endpoint only; the main process refuses remote endpoints. */
-  llmEmbed?(opts: { profileId: string; inputs: string[] }): Promise<number[][]>;
+  llmEmbed?(opts: { profileId: string; inputs: string[]; priority?: "high" | "background" }): Promise<number[][]>;
+  /** Status of the optional embedded mini-LLM extension package. */
+  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean }>;
+  /** True when the desktop device is currently running on battery power. */
+  isOnBattery?(): Promise<boolean>;
   llmTranscribe?(opts: { profileId: string; audioBytes: Uint8Array; mimeType: string; fileName: string }): Promise<{ text: string }>;
   onLlmStreamEvent?(handler: (event: LlmStreamEvent) => void): void;
   storeAttachment(scope: string, id: string, bytes: Uint8Array): Promise<void>;

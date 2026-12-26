@@ -592,6 +592,13 @@ export function renderWorkspaceTemplate(): string {
       <header class="dialog-head"><h3 data-i18n="assistant.panelTitle">${t("assistant.panelTitle")}</h3><button id="close-ai-panel" type="button" class="icon-button" data-i18n-aria-label="assistant.closePanel" aria-label="${t("assistant.closePanel")}">${icon("close")}</button></header>
       <div class="ai-panel-settings">
         <label><span data-i18n="assistant.profileLabel">${t("assistant.profileLabel")}</span><select id="ai-panel-profile"></select></label>
+        <label><span data-i18n="smart.fastModelLabel">${t("smart.fastModelLabel")}</span><select id="ai-panel-fast-profile"></select></label>
+        <div class="accent-picker-row">
+          <button id="ai-panel-probe-fast" type="button" data-i18n="smart.fastModelProbe">${t("smart.fastModelProbe")}</button>
+          <button id="ai-panel-unload-fast" type="button" data-i18n="smart.fastModelUnload" hidden>${t("smart.fastModelUnload")}</button>
+          <span id="ai-panel-probe-status" class="setting-hint"></span>
+        </div>
+        <label class="setting-checkbox"><input id="ai-panel-ghost-toggle" type="checkbox"> <span data-i18n="smart.ghostToggle">${t("smart.ghostToggle")}</span></label>
         <label><span data-i18n="assistant.scopeLabel">${t("assistant.scopeLabel")}</span><select id="ai-panel-scope">
           <option value="related" data-i18n="assistant.scopeRelated">${t("assistant.scopeRelated")}</option>
           <option value="recent" data-i18n="assistant.scopeRecent">${t("assistant.scopeRecent")}</option>

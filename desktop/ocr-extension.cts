@@ -19,7 +19,7 @@ export class OcrExtension {
     try {
       const path = join(this.root, name);
       const info = await lstat(path);
-      if (!info.isFile() || info.size !== asset.size) return undefined;
+      if (!info.isFile() || info.isSymbolicLink() || info.size !== asset.size) return undefined;
       const bytes = await readFile(path);
       if (createHash("sha256").update(bytes).digest("hex") === asset.sha256) return bytes;
     } catch { return undefined; }
@@ -31,7 +31,7 @@ export class OcrExtension {
     try {
       const path = join(this.root, name);
       const info = await lstat(path);
-      if (!info.isFile() || info.size !== asset.size) return false;
+      if (!info.isFile() || info.isSymbolicLink() || info.size !== asset.size) return false;
       const stamp = `${info.size}:${info.mtimeMs}`;
       if (this.verifiedStamps.get(path) === stamp) return true;
       const bytes = await readFile(path);

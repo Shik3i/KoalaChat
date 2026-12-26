@@ -31,15 +31,38 @@ export type LlmChatMessage = {
 };
 
 const apiSuffixes = ["/chat/completions", "/models", "/audio/transcriptions", "/embeddings"] as const;
-const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const reservedAliases = new Set(["ki", "ai", "location", "poll", "todo", "here", "room", "everyone"]);
 const maxEmbeddingInputs = 64;
 const maxEmbeddingChars = 2_000;
 const maxEmbeddingResponseBytes = 8 * 1024 * 1024;
+const loopbackIpv4 = new BlockList();
+loopbackIpv4.addSubnet("127.0.0.0", 8, "ipv4");
+const loopbackIpv6 = new BlockList();
+loopbackIpv6.addAddress("::1", "ipv6");
+
+/** True when the hostname resolves strictly to this machine (localhost, *.localhost, 127/8, ::1, ::ffff:127/8). */
+export function isLocalLlmHostname(rawHostname: string): boolean {
+  const clean = rawHostname.trim().toLowerCase().replace(/^\[|\]$/gu, "").split("%")[0];
+  if (!clean) return false;
+  if (clean === "localhost" || clean.endsWith(".localhost")) return true;
+  const kind = isIP(clean);
+  if (kind === 4) return loopbackIpv4.check(clean, "ipv4");
+  if (kind === 6) {
+    if (loopbackIpv6.check(clean, "ipv6")) return true;
+    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(clean);
+    if (mapped && isIP(mapped[1]) === 4) return loopbackIpv4.check(mapped[1], "ipv4");
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(clean);
+    if (mappedHex) {
+      const hi = Number.parseInt(mappedHex[1], 16);
+      return (hi >> 8) === 127;
+    }
+  }
+  return false;
+}
 
 /** True when the endpoint runs on this machine, so request data never leaves the device. */
 export function isLocalLlmEndpoint(baseUrl: string): boolean {
-  try { return localHosts.has(new URL(baseUrl).hostname); } catch { return false; }
+  try { return isLocalLlmHostname(new URL(baseUrl).hostname); } catch { return false; }
 }
 
 /** Lowercase letters, digits, "-" and "_", 2–24 characters, not a built-in command. */
@@ -362,6 +385,111 @@ export async function transcribeLlmAudio(opts: {
     return typeof data.text === "string" ? data.text.trim() : "";
   }
   return bodyText.trim();
+}
+
+/**
+ * Requests a short, non-streaming completion (smart replies, yes/no classifiers, rewrites, triage).
+ * Allows maxTokens down to 1 and disables thinking where OpenAI-compatible servers support it.
+ */
+export async function completeLlmQuick(opts: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: LlmChatMessage[];
+  temperature: number;
+  maxTokens: number;
+  timeoutMs?: number;
+  jsonObject?: boolean;
+  disableThinking?: boolean;
+  signal: AbortSignal;
+}): Promise<{ text: string; durationMs: number }> {
+  const started = Date.now();
+  const baseUrl = secureLlmBaseUrl(opts.baseUrl);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+  const timeoutMs = Math.max(500, Math.min(30_000, Math.round(opts.timeoutMs ?? 6_000)));
+  const maxTokens = Math.max(1, Math.min(2048, Math.round(opts.maxTokens)));
+  const temperature = Math.max(0, Math.min(2, opts.temperature));
+  const body: Record<string, unknown> = {
+    model: opts.model,
+    messages: opts.messages,
+    temperature,
+    max_tokens: maxTokens,
+    stream: false,
+  };
+  if (opts.jsonObject) body.response_format = { type: "json_object" };
+  if (opts.disableThinking !== false) {
+    // Ollama ignores `think: false` on OpenAI-compatible /v1/chat/completions and expects `reasoning_effort: "none"`.
+    // vLLM / llama.cpp honor `chat_template_kwargs.enable_thinking`.
+    body.reasoning_effort = "none";
+    body.chat_template_kwargs = { enable_thinking: false };
+    body.think = false;
+  }
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    redirect: "error",
+    headers,
+    signal: AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]),
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const errText = await readBoundedText(response, 4096).catch(() => "");
+    throw new Error(mt("ai.httpError", { status: response.status, detail: errText ? ": " + errText.slice(0, 180) : "" }));
+  }
+  const payload = JSON.parse(await readBoundedText(response, maxNonStreamCompletionBytes)) as {
+    choices?: Array<{ message?: { content?: unknown } }>;
+  };
+  const raw = typeof payload.choices?.[0]?.message?.content === "string" ? payload.choices[0].message.content : "";
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gu, "").replace(/<think>[\s\S]*$/gu, "").trim();
+  return { text: cleaned, durationMs: Date.now() - started };
+}
+
+/**
+ * Lightweight latency and capability probe for the configured endpoint.
+ */
+export async function probeLlmEndpoint(opts: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; local: boolean; latencyMs: number; jsonOk: boolean; fastEnough: boolean; error?: string }> {
+  const local = isLocalLlmEndpoint(opts.baseUrl);
+  const started = Date.now();
+  try {
+    const res = await completeLlmQuick({
+      baseUrl: opts.baseUrl,
+      apiKey: opts.apiKey,
+      model: opts.model,
+      messages: [
+        { role: "system", content: 'Respond with JSON only: {"ok":true}' },
+        { role: "user", content: "ping" },
+      ],
+      temperature: 0,
+      maxTokens: 24,
+      timeoutMs: 8_000,
+      jsonObject: true,
+      disableThinking: true,
+      signal: opts.signal ?? AbortSignal.timeout(8_000),
+    });
+    const latencyMs = Date.now() - started;
+    let jsonOk = false;
+    try {
+      const parsed = JSON.parse(res.text) as { ok?: unknown };
+      jsonOk = parsed?.ok === true;
+    } catch {
+      jsonOk = /"ok"\s*:\s*true/iu.test(res.text);
+    }
+    return { ok: true, local, latencyMs, jsonOk, fastEnough: latencyMs <= 1_500 };
+  } catch (err) {
+    return {
+      ok: false,
+      local,
+      latencyMs: Date.now() - started,
+      jsonOk: false,
+      fastEnough: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**

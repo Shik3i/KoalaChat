@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { lstat, readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
@@ -17,14 +17,18 @@ import { WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
-import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
+import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
+import { MiniLlmExtension } from "./mini-llm-extension.cjs";
 import {
-  fetchLlmModels,
-  secureLlmBaseUrl,
+  completeLlmQuick,
   embedLlmTexts,
+  fetchLlmModels,
+  isLocalLlmEndpoint,
   normalizeLlmAlias,
   normalizeLlmKind,
   parseStoredLlmProfiles,
+  probeLlmEndpoint,
+  secureLlmBaseUrl,
   streamLlmCompletion,
   toPublicLlmProfile,
   transcribeLlmAudio,
@@ -449,6 +453,8 @@ async function open() {
   const approvedCallHosts = new Set<string>();
   let llmProfiles: StoredLlmProfile[] = [];
   const llmStreams = new Map<string, AbortController>();
+  const llmQuickAborts = new Map<string, AbortController>();
+  const miniLlm = new MiniLlmExtension(userData, miniLlmManifest(release.catalog));
   const visibleNotifications = new Set<Notification>();
   let profileAbort = new AbortController();
   let sessionReadError: unknown;
@@ -923,6 +929,8 @@ async function open() {
     profileAbort = new AbortController();
     for (const ctrl of llmStreams.values()) ctrl.abort();
     llmStreams.clear();
+    for (const ctrl of llmQuickAborts.values()) ctrl.abort();
+    llmQuickAborts.clear();
     for (const note of visibleNotifications) note.close();
     visibleNotifications.clear();
     active = undefined;
@@ -2047,7 +2055,7 @@ async function open() {
     const temperature = typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
       ? Math.max(0, Math.min(2, opts.temperature)) : profile.temperature;
     const maxTokens = typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens)
-      ? Math.max(64, Math.min(32768, Math.round(opts.maxTokens))) : profile.maxTokens;
+      ? Math.max(1, Math.min(32768, Math.round(opts.maxTokens))) : profile.maxTokens;
     let deltaBuffer = "";
     let deltaTimer: NodeJS.Timeout | undefined;
     const flushDeltas = () => {
@@ -2090,19 +2098,110 @@ async function open() {
       if (llmStreams.get(requestId) === controller) llmStreams.delete(requestId);
     });
   });
+  ipcMain.handle("llm:quick", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error(mt("ai.invalidStreamRequest"));
+    }
+    const opts = rawOpts as {
+      channel?: unknown;
+      profileId?: unknown;
+      messages?: unknown;
+      temperature?: unknown;
+      maxTokens?: unknown;
+      timeoutMs?: unknown;
+      jsonObject?: unknown;
+      disableThinking?: unknown;
+      requireLocal?: unknown;
+    };
+    const channel = typeof opts.channel === "string" && /^[a-z0-9_-]{1,32}$/iu.test(opts.channel) ? opts.channel : "default";
+    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    if (!profile || !profile.model || !Array.isArray(opts.messages)) {
+      throw new Error(mt("ai.incompleteProfile"));
+    }
+    const requireLocal = opts.requireLocal !== false;
+    if (requireLocal) {
+      if (!isLocalLlmEndpoint(profile.baseUrl)) throw new Error(mt("ai.embeddingLocalOnly"));
+      // Background/automatic quick jobs must never invoke an agent endpoint with tools or persistent memory.
+      if (profile.kind === "agent") throw new Error(mt("ai.invalidStreamRequest"));
+    }
+    const messages: LlmChatMessage[] = [];
+    for (const msg of opts.messages.slice(-24)) {
+      if (!msg || typeof msg !== "object") continue;
+      const role = (msg as { role?: unknown }).role;
+      const content = (msg as { content?: unknown }).content;
+      if ((role === "system" || role === "user" || role === "assistant") && typeof content === "string") {
+        messages.push({ role, content: content.slice(0, 16_000) });
+      }
+    }
+    if (!messages.length) throw new Error(mt("ai.invalidStreamRequest"));
+    // Latest-wins per channel: cancel any superseded background request immediately.
+    llmQuickAborts.get(channel)?.abort();
+    const controller = new AbortController();
+    llmQuickAborts.set(channel, controller);
+    try {
+      return await completeLlmQuick({
+        baseUrl: profile.baseUrl,
+        apiKey: profile.apiKey,
+        model: profile.model,
+        messages,
+        temperature: typeof opts.temperature === "number" && Number.isFinite(opts.temperature) ? opts.temperature : 0.2,
+        maxTokens: typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens) ? opts.maxTokens : 120,
+        timeoutMs: typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 4_000,
+        jsonObject: opts.jsonObject === true,
+        disableThinking: opts.disableThinking !== false,
+        signal: AbortSignal.any([controller.signal, profileAbort.signal]),
+      });
+    } finally {
+      if (llmQuickAborts.get(channel) === controller) llmQuickAborts.delete(channel);
+    }
+  });
+  ipcMain.handle("llm:quick-abort", (event, channel: unknown) => {
+    validateSender(event);
+    if (typeof channel === "string") llmQuickAborts.get(channel)?.abort();
+  });
+  ipcMain.handle("llm:probe", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+      throw new Error(mt("ai.invalidModelRequest"));
+    }
+    const opts = rawOpts as { profileId?: unknown };
+    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
+    if (!profile || !profile.model) throw new Error(mt("ai.incompleteProfile"));
+    return probeLlmEndpoint({
+      baseUrl: profile.baseUrl,
+      apiKey: profile.apiKey,
+      model: profile.model,
+      signal: profileAbort.signal,
+    });
+  });
+  ipcMain.handle("extensions:mini-llm-status", (event) => {
+    validateSender(event);
+    return miniLlm.status();
+  });
+  ipcMain.handle("platform:is-on-battery", (event) => {
+    validateSender(event);
+    try { return powerMonitor.isOnBatteryPower(); }
+    catch { return false; }
+  });
   const activeLlmEmbeds = new Set<Promise<void>>();
+  const activeHighEmbeds = new Set<Promise<void>>();
   ipcMain.handle("llm:embed", async (event, rawOpts: unknown) => {
     validateSender(event);
     if (!active || !rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
       throw new Error(mt("ai.invalidEmbeddingRequest"));
     }
-    const opts = rawOpts as { profileId?: unknown; inputs?: unknown };
+    const opts = rawOpts as { profileId?: unknown; inputs?: unknown; priority?: unknown };
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
     if (!profile || !Array.isArray(opts.inputs) || !opts.inputs.every((input) => typeof input === "string")) {
       throw new Error(mt("ai.invalidEmbeddingRequest"));
     }
+    const high = opts.priority === "high";
     const signal = profileAbort.signal;
-    while (activeLlmEmbeds.size >= 2) {
+    // Reserve one slot so interactive queries (search, answered, live chips) never wait behind background batches.
+    const maxTotal = 2;
+    const backgroundLimit = 1;
+    while (activeLlmEmbeds.size >= maxTotal || (!high && activeLlmEmbeds.size - activeHighEmbeds.size >= backgroundLimit)) {
       signal.throwIfAborted();
       let onAbort!: () => void;
       const abortWait = new Promise<never>((_, reject) => {
@@ -2117,6 +2216,7 @@ async function open() {
     let release!: () => void;
     const slot = new Promise<void>((resolve) => { release = resolve; });
     activeLlmEmbeds.add(slot);
+    if (high) activeHighEmbeds.add(slot);
     try {
       return await embedLlmTexts({
         baseUrl: profile.baseUrl,
@@ -2127,6 +2227,7 @@ async function open() {
       });
     } finally {
       activeLlmEmbeds.delete(slot);
+      activeHighEmbeds.delete(slot);
       release();
     }
   });

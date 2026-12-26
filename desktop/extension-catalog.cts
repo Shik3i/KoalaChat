@@ -13,12 +13,26 @@ export type WhisperManifest = {
 export type OcrManifest = {
   id: "ocr"; version: string; repository: string; files: ExtensionAsset[];
 };
+export type MiniLlmManifest = {
+  id: "mini-llm";
+  version: string;
+  platform: "win32-x64" | "darwin-arm64";
+  runtime: ExtensionAsset & { url: string };
+  modelUrl: string;
+  model: ExtensionAsset;
+  files: ExtensionAsset[];
+  /** Optional embedding GGUF model served from the same embedded runtime. */
+  embeddingModel?: ExtensionAsset & { url: string };
+};
 export type ExtensionCatalog = {
   schemaVersion: 1;
   extensions: [WhisperManifest, OcrManifest];
   /** The Apple Silicon build of the same tool; the Windows entry above stays first for older apps. */
   macWhisper?: WhisperManifest;
   whisperModels?: WhisperModels;
+  /** Optional embedded local mini-LLM extension (llama.cpp); ignored by older clients. */
+  miniLlm?: MiniLlmManifest;
+  macMiniLlm?: MiniLlmManifest;
 };
 export type SignedCatalog = {
   revision: number; expiresAt: number; catalog: ExtensionCatalog;
@@ -67,6 +81,39 @@ function validMacWhisper(mac: WhisperManifest | undefined): boolean {
     approvedFiles(mac.files, baseline!.files, 200_000_000);
 }
 
+const safeAssetName = (name: unknown): name is string => typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,120}$/iu.test(name);
+const allowedMiniLlmRuntime = /^https:\/\/github\.com\/(?:ggml-org\/llama\.cpp|Shik3i\/KoalaChat)\/releases\/download\/[\w.-]+\/[\w.-]+\.(?:zip|tar\.gz)$/u;
+const allowedMiniLlmModel = /^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/resolve\/[\da-f]{40}\/[\w.-]+\.gguf$/u;
+
+export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "win32-x64" | "darwin-arm64"): boolean {
+  if (manifest === undefined) return true;
+  if (!manifest || manifest.id !== "mini-llm" || manifest.platform !== platform || !semver.test(manifest.version)) return false;
+  if (!manifest.runtime || !safeAssetName(manifest.runtime.name) || !allowedMiniLlmRuntime.test(manifest.runtime.url) ||
+      !Number.isSafeInteger(manifest.runtime.size) || manifest.runtime.size <= 0 || manifest.runtime.size > 150_000_000 ||
+      !sha256.test(manifest.runtime.sha256)) return false;
+  if (!manifest.model || !safeAssetName(manifest.model.name) || !manifest.model.name.endsWith(".gguf") ||
+      !allowedMiniLlmModel.test(manifest.modelUrl) ||
+      !Number.isSafeInteger(manifest.model.size) || manifest.model.size <= 0 || manifest.model.size > 2_500_000_000 ||
+      !sha256.test(manifest.model.sha256)) return false;
+  if (!Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > 64) return false;
+  for (const file of manifest.files) {
+    if (!file || !safeAssetName(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 ||
+        file.size > 200_000_000 || !sha256.test(file.sha256)) return false;
+  }
+  if (manifest.embeddingModel !== undefined) {
+    const emb = manifest.embeddingModel;
+    if (!emb || !safeAssetName(emb.name) || !emb.name.endsWith(".gguf") || !allowedMiniLlmModel.test(emb.url) ||
+        !Number.isSafeInteger(emb.size) || emb.size <= 0 || emb.size > 1_000_000_000 || !sha256.test(emb.sha256)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function miniLlmManifest(catalog: ExtensionCatalog): MiniLlmManifest | undefined {
+  return process.platform === "darwin" ? catalog.macMiniLlm ?? catalog.miniLlm : catalog.miniLlm;
+}
+
 export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
   if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");
   const { payload, signature } = JSON.parse(envelope) as { payload: string; signature: string };
@@ -89,7 +136,8 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
       ocr?.id !== "ocr" || !semver.test(ocr.version) ||
       !/^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/[\da-f]{40}\/$/u.test(ocr.repository) ||
       !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000) ||
-      !validMacWhisper(signed.catalog.macWhisper) || !validWhisperModels(signed.catalog.whisperModels)) {
+      !validMacWhisper(signed.catalog.macWhisper) || !validWhisperModels(signed.catalog.whisperModels) ||
+      !validMiniLlm(signed.catalog.miniLlm, "win32-x64") || !validMiniLlm(signed.catalog.macMiniLlm, "darwin-arm64")) {
     throw new Error("Invalid or expired extension catalog");
   }
   return signed;

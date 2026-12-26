@@ -48,9 +48,26 @@ export function clusterByRelativeSimilarity<T>(items: readonly T[], similarity: 
   const groups = new Map<number, T[]>();
   items.forEach((item, index) => {
     const root = find(index);
-    groups.set(root, [...(groups.get(root) ?? []), item]);
+    let bucket = groups.get(root);
+    if (!bucket) groups.set(root, bucket = []);
+    bucket.push(item);
   });
   return Array.from(groups.values()).sort((a, b) => b.length - a.length);
+}
+
+/** Combines keyword and semantic rankings with Reciprocal Rank Fusion (model-scale independent). */
+export function hybridRrf<T>(lists: readonly (readonly T[])[], keyOf: (item: T) => string, k = 60, limit = 8): T[] {
+  const scores = new Map<string, { item: T; score: number }>();
+  for (const list of lists) {
+    list.forEach((item, rank) => {
+      const key = keyOf(item);
+      const prev = scores.get(key);
+      const add = 1 / (k + rank + 1);
+      if (prev) prev.score += add;
+      else scores.set(key, { item, score: add });
+    });
+  }
+  return Array.from(scores.values()).sort((a, b) => b.score - a.score).slice(0, limit).map((entry) => entry.item);
 }
 
 type Stored = {
@@ -82,6 +99,9 @@ export function embeddingInput(model: string, kind: "query" | "document", text: 
     return kind === "query" ? `task: search result | query: ${text}` : `title: none | text: ${text}`;
   }
   if (/(^|[^a-z])e5([^a-z]|$)/u.test(name)) return `${kind === "query" ? "query" : "passage"}: ${text}`;
+  if (name.includes("qwen3-embedding") && kind === "query") return `Instruct: Retrieve relevant chat messages\nQuery: ${text}`;
+  if (name.includes("snowflake-arctic-embed") && kind === "query") return `Represent this sentence for searching relevant passages: ${text}`;
+  if (name.includes("granite-embedding") && kind === "query") return `query: ${text}`;
   if (name.includes("bge") && !name.includes("m3") && kind === "query") return `Represent this sentence for searching relevant passages: ${text}`;
   return text;
 }
@@ -134,17 +154,42 @@ export class SemanticIndex {
   private running = false;
   private generation = 0;
   private saveTimer?: ReturnType<typeof setTimeout>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private retryAttempts = 0;
   private lastError = "";
   private features = new Map<string, Set<SmartFeature>>();
   private topics: MutedTopic[] = [];
   private sensitivity: MuteSensitivity = "medium";
   private muteCache = new Map<string, string | null>();
+  private ignoredUsers: (accountId?: string) => ReadonlySet<string> = () => new Set();
+  private senders = new Map<string, string>();
 
   constructor(
     private readonly platform: Platform,
     private readonly key: string,
     private readonly onChange: () => void = () => {},
   ) {}
+
+  setIgnoredUsersProvider(provider: (accountId?: string) => ReadonlySet<string>) {
+    this.ignoredUsers = provider;
+  }
+
+  /** Drops vectors belonging to a newly ignored user. */
+  removeSender(sender: string, accountId?: string) {
+    let removed = false;
+    for (const [key, who] of this.senders) {
+      if (who !== sender) continue;
+      if (accountId !== undefined && !key.startsWith(`${accountId}\u0000`)) continue;
+      this.entries.delete(key);
+      this.senders.delete(key);
+      this.muteCache.delete(key);
+      removed = true;
+    }
+    if (removed) {
+      this.scheduleSave();
+      this.onChange();
+    }
+  }
 
   get available(): boolean {
     return Boolean(this.platform.llmEmbed && this.engine);
@@ -306,16 +351,27 @@ export class SemanticIndex {
     for (const [key, entry] of this.entries) {
       if (!entry.accountId || keep(entry.accountId)) continue;
       this.entries.delete(key);
+      this.senders.delete(key);
+      this.muteCache.delete(key);
       removed = true;
     }
-    for (const room of this.rooms) {
+    for (const room of Array.from(this.rooms)) {
       const account = room.split("\u0000")[0];
       if (account && !keep(account)) {
         this.rooms.delete(room);
+        this.features.delete(room);
         removed = true;
       }
     }
-    if (removed) this.scheduleSave();
+    this.pending = this.pending.filter((item) => {
+      const drop = Boolean(item.accountId && !keep(item.accountId));
+      if (drop) this.queued.delete(item.key);
+      return !drop;
+    });
+    if (removed) {
+      this.muteCache.clear();
+      this.scheduleSave();
+    }
   }
 
   featureEnabled(roomId: string, accountId: string | undefined, feature: SmartFeature): boolean {
@@ -402,10 +458,12 @@ export class SemanticIndex {
     if (!entry || this.entries.size < 12) return undefined;
     const threshold = muteThresholds[this.sensitivity];
     let label: string | null = null;
+    const chatEntries = Array.from(this.entries.values()).filter((item) => !item.eventId.startsWith(transcriptPrefix));
+    if (chatEntries.length < 12) return undefined;
     for (const topic of this.topics) {
       // Pool statistics drift as messages are added; refresh them when the pool grew by a tenth.
-      if (topic.basis < 0 || Math.abs(this.entries.size - topic.basis) > topic.basis * 0.1) {
-        Object.assign(topic, stats(Array.from(this.entries.values(), (item) => cosineInt8(topic, item))), { basis: this.entries.size });
+      if (topic.basis < 0 || Math.abs(chatEntries.length - topic.basis) > topic.basis * 0.1) {
+        Object.assign(topic, stats(chatEntries.map((item) => cosineInt8(topic, item))), { basis: chatEntries.length });
       }
       if ((cosineInt8(topic, entry) - topic.mean) / topic.sd >= threshold) {
         label = topic.label;
@@ -421,14 +479,17 @@ export class SemanticIndex {
     if (!this.available) return;
     for (const room of rooms) {
       if (!this.isEnabled(room.id, room.accountId)) continue;
+      const ignored = this.ignoredUsers(room.accountId);
       for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         const text = message.body?.replace(/\s+/gu, " ").trim() ?? "";
         if (!message.id || message.missingKeys || text.length < minTextLength) continue;
+        if (ignored.has(message.sender)) continue;
         // Unencrypted events injected into an encrypted room never become AI context.
         if (message.encrypted === false && !room.unencrypted) continue;
         const key = this.entryKey(room.id, message.id, room.accountId);
         if (this.entries.has(key) || this.queued.has(key)) continue;
         this.queued.add(key);
+        this.senders.set(key, message.sender);
         this.pending.push({ key, roomId: room.id, accountId: room.accountId, eventId: message.id, timestamp: message.timestamp, text });
       }
     }
@@ -438,7 +499,11 @@ export class SemanticIndex {
   async embedQuery(text: string, anyRoom = false): Promise<{ scale: number; vector: Int8Array } | undefined> {
     const engine = this.engine;
     if (!engine || !this.platform.llmEmbed || !text.trim() || (!anyRoom && !this.rooms.size)) return undefined;
-    const [vector] = await this.platform.llmEmbed({ profileId: engine.profileId, inputs: [embeddingInput(engine.model, "query", text.trim().slice(0, 1_800))] });
+    const [vector] = await this.platform.llmEmbed({
+      profileId: engine.profileId,
+      inputs: [embeddingInput(engine.model, "query", text.trim().slice(0, 1_800))],
+      priority: "high",
+    });
     return vector && (!this.dimension || vector.length === this.dimension) ? quantizeVector(vector) : undefined;
   }
 
@@ -462,8 +527,12 @@ export class SemanticIndex {
   reset() {
     this.generation++;
     if (this.saveTimer !== undefined) clearTimeout(this.saveTimer);
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.saveTimer = undefined;
+    this.retryTimer = undefined;
+    this.retryAttempts = 0;
     this.entries.clear();
+    this.senders.clear();
     this.rooms.clear();
     this.features.clear();
     this.topics = [];
@@ -495,13 +564,25 @@ export class SemanticIndex {
         let vectors: number[][];
         try {
           const model = this.engine.model;
-          vectors = await this.platform.llmEmbed({ profileId: this.engine.profileId, inputs: batch.map((item) => embeddingInput(model, "document", item.text.slice(0, 1_800))) });
+          vectors = await this.platform.llmEmbed({
+            profileId: this.engine.profileId,
+            inputs: batch.map((item) => embeddingInput(model, "document", item.text.slice(0, 1_800))),
+            priority: "background",
+          });
           this.lastError = "";
+          this.retryAttempts = 0;
         } catch (error) {
-          for (const item of batch) this.queued.delete(item.key);
-          this.pending = [];
-          this.queued.clear();
+          // Put the failed batch back at the front and retry with exponential backoff instead of dropping the queue.
+          this.pending.unshift(...batch);
           this.lastError = error instanceof Error ? error.message : String(error);
+          if (this.retryAttempts < 4 && generation === this.generation) {
+            const delay = Math.min(60_000, 2_000 * 2 ** this.retryAttempts++);
+            clearTimeout(this.retryTimer);
+            this.retryTimer = setTimeout(() => {
+              this.retryTimer = undefined;
+              if (generation === this.generation) void this.drain();
+            }, delay);
+          }
           break;
         }
         if (generation !== this.generation) return;

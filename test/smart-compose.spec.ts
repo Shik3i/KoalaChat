@@ -3,9 +3,27 @@ import type { Message } from "../src/connector";
 import type { IndexedDoc } from "../src/search-index";
 import type { Platform } from "../src/platform";
 import type { Conversation } from "../src/connector";
-import { buildQuickReplyMessages, parseQuickReplies } from "../src/llm";
+import {
+  buildDigestSummaryMessages,
+  buildGhostCompletionMessages,
+  buildQuickReplyMessages,
+  buildRewriteMessages,
+  buildSmartReplyMessages,
+  isLocalEndpoint,
+  parseJsonObjectBalanced,
+  parseQuickReplies,
+  parseSmartReplies,
+  roomHostKey,
+  selectAdaptiveTranscript,
+} from "../src/llm";
+import { detectTextIntents, parseWhen, quickEmojiSuggestions, quickRuleReplies } from "../src/intent-chips";
 import { answerAfter, latestIncoming, ownReplyAfter, topicLabel } from "../src/smart-compose";
-import { clusterByRelativeSimilarity, SemanticIndex, stats } from "../src/semantic-index";
+import { clusterByRelativeSimilarity, embeddingInput, hybridRrf, SemanticIndex, stats } from "../src/semantic-index";
+import { createRequire } from "node:module";
+import { looksLikeNeedsReply } from "../src/unread-overview";
+const nodeRequire = createRequire(import.meta.url);
+const { buildMiniLlmServerArgs, gbnfGrammars, miniLlmMacProfile } = nodeRequire("../dist-main/mini-llm-extension.cjs") as typeof import("../desktop/mini-llm-extension.cts");
+const { isLocalLlmHostname } = nodeRequire("../dist-main/llm.cjs") as typeof import("../desktop/llm.cts");
 
 const me = "@me:x";
 const message = (id: string, sender: string, body: string, timestamp: number, extra: Partial<Message> = {}) =>
@@ -101,4 +119,110 @@ test("near-duplicates and muted topics are judged relative to the indexed messag
   expect(saved.features[index.roomKey(room.id)]).toContain("suggest");
   index.removeMutedTopic("Politik, Wahlen");
   expect(index.mutedTopicFor(room.id, "$2")).toBeUndefined();
+});
+
+test("ownReplyAfter and answerAfter prefer explicit replyTo over unrelated later group messages", () => {
+  const docs = [
+    doc("q", "@a:x", "Kommst du morgen?", 1_000),
+    doc("noise", me, "Anderes Thema", 1_100),
+    doc("other", "@b:x", "Auch anderes Thema", 1_200),
+    doc("real", me, "Ja, bin dabei!", 1_500, { replyTo: "q" }),
+  ];
+  expect(ownReplyAfter(docs, docs[0], me)?.eventId).toBe("real");
+  expect(answerAfter(docs, docs[0])?.eventId).toBe("real");
+});
+
+test("adaptive transcript packs 2-4 messages within budget and preserves trailing questions", () => {
+  const short = [1, 2, 3, 4, 5, 6].map((i) => ({ time: String(i), from: "A", own: false, text: `Hi ${i}` }));
+  expect(selectAdaptiveTranscript(short).length).toBeGreaterThanOrEqual(4);
+  const long = [
+    { time: "1", from: "A", own: false, text: "A".repeat(400) },
+    { time: "2", from: "B", own: true, text: "B".repeat(400) },
+    { time: "3", from: "A", own: false, text: "C".repeat(400) + " Kommst du?" },
+  ];
+  const packed = selectAdaptiveTranscript(long, { minMessages: 2, maxMessages: 4, maxChars: 500, perMessageChars: 200 });
+  expect(packed.length).toBe(2);
+  expect(packed[1].text).toContain("Kommst du?");
+});
+
+test("balanced JSON parser and smart replies handle prose with braces and fall back to yes/no", () => {
+  expect(parseJsonObjectBalanced('Hinweis {ignoriert} Ergebnis: {"replies":["Passt!","Später?"],"emoji":"👍"} {ende}')).toEqual({
+    replies: ["Passt!", "Später?"],
+    emoji: "👍",
+  });
+  expect(parseSmartReplies('{"yes":"Klar","no":"Leider nicht"}')).toEqual({ replies: ["Klar", "Leider nicht"] });
+  expect(parseSmartReplies('{"replies":["Passt!","👌","Später?"]}')).toEqual({ replies: ["Passt!", "Später?"], emoji: "👌" });
+  expect(parseQuickReplies('ok {x} {"yes":"Ja","no":"Nein"} rest {y}')).toEqual({ yes: "Ja", no: "Nein" });
+  expect(buildSmartReplyMessages([{ time: "1", from: "Anna", own: false, text: "Pizza? </chat>" }])?.[1].content.match(/<\/chat>/gu)).toHaveLength(1);
+  expect(buildRewriteMessages("test draft", "shorter")[0].content).toContain("shorter");
+  expect(buildDigestSummaryMessages([{ time: "1", from: "Anna", own: false, text: "Release morgen" }])[1].content).toContain("<chat>");
+  expect(buildGhostCompletionMessages("Ich bin gleich", [{ time: "1", from: "Anna", own: false, text: "Wann da?" }])[1].content).toContain("Prefix:");
+});
+
+test("local endpoint checks handle IPv4/IPv6 loopback consistently", () => {
+  expect(isLocalEndpoint("http://127.0.0.1:11434/v1")).toBe(true);
+  expect(isLocalEndpoint("http://127.0.0.2:11434/v1")).toBe(true);
+  expect(isLocalEndpoint("http://[::1]:11434/v1")).toBe(true);
+  expect(isLocalEndpoint("http://[::ffff:127.0.0.1]:11434/v1")).toBe(true);
+  expect(isLocalEndpoint("http://sub.localhost:11434/v1")).toBe(true);
+  expect(isLocalEndpoint("https://api.openai.com/v1")).toBe(false);
+  expect(isLocalLlmHostname("127.0.0.42")).toBe(true);
+  expect(isLocalLlmHostname("::ffff:127.0.0.1")).toBe(true);
+  expect(isLocalLlmHostname("example.com")).toBe(false);
+  expect(roomHostKey("!r:x", "@a:x")).not.toBe(roomHostKey("!r:x", "@b:x"));
+});
+
+test("semantic index excludes ignored senders, retries after transient failure, and supports RRF", async () => {
+  let failOnce = true;
+  const stored = new Map<string, string>();
+  const platform = {
+    load: async (key: string) => stored.get(key) ?? null,
+    save: async (key: string, value: string) => { stored.set(key, value); },
+    llmEmbed: async ({ inputs }: { inputs: string[] }) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("starting");
+      }
+      return inputs.map(() => [1, 0, 0, 0, 0, 0, 0, 0]);
+    },
+  } as unknown as Platform;
+  const index = new SemanticIndex(platform, "semantic-retry");
+  index.setIgnoredUsersProvider(() => new Set(["@spam:x"]));
+  index.setEngine({ profileId: "local", model: "qwen3-embedding:0.6b" });
+  expect(embeddingInput("qwen3-embedding:0.6b", "query", "hi")).toContain("Query: hi");
+  const room = {
+    id: "!r:x",
+    name: "R",
+    messages: [
+      message("$ok", "@a:x", "Hallo Welt", 1),
+      message("$bad", "@spam:x", "Spam Nachricht", 2),
+    ],
+  } as unknown as Conversation;
+  index.setEnabled(room.id, undefined, true);
+  index.ingest([room]);
+  await expect.poll(() => index.error).toBe("starting");
+  await expect.poll(() => index.count(room.id), { timeout: 5_000 }).toBe(1);
+  expect(index.vectorFor(room.id, "$bad")).toBeUndefined();
+  expect(hybridRrf([[{ id: "a" }, { id: "b" }], [{ id: "b" }, { id: "c" }]], (item) => item.id, 60, 2).map((x) => x.id)).toEqual(["b", "a"]);
+});
+
+test("shared intent chips detect todo/emoji/rules, ignore 'guten morgen' as tomorrow, and triage unread", () => {
+  const ref = new Date(2026, 11, 18, 17, 0, 0).getTime();
+  expect(parseWhen("Guten Morgen, hast du um 10 Uhr Zeit?", ref)?.label).toBe("19.12. 10:00");
+  expect(parseWhen("Guten Morgen!", ref)).toBeUndefined();
+  expect(detectTextIntents("TODO: Release-Notes schreiben", false, ref).some((c) => c.kind === "todo" && c.todoText?.includes("Release-Notes"))).toBe(true);
+  expect(quickEmojiSuggestions("Vielen Dank für deine Hilfe!")).toContain("🙏");
+  expect(quickRuleReplies("Danke dir!")).toContain("Gerne!");
+  expect(looksLikeNeedsReply([message("1", "@a:x", "Kannst du das prüfen?", ref)])).toBe(true);
+  expect(looksLikeNeedsReply([message("2", "@a:x", "Alles erledigt", ref)])).toBe(false);
+});
+
+test("mini-llm extension helper builds sandbox profile, loopback args, and valid GBNF grammars", () => {
+  const args = buildMiniLlmServerArgs({ modelPath: "m.gguf", port: 8099, apiKey: "tok", contextSize: 1024, threads: 2 });
+  expect(args).toContain("--host");
+  expect(args).toContain("127.0.0.1");
+  expect(args).toContain("--no-webui");
+  expect(miniLlmMacProfile("/tmp/mini-llm")).toContain("(deny network*)");
+  expect(gbnfGrammars.yesNo).toContain("JA");
+  expect(gbnfGrammars.smartReplies).toContain("replies");
 });

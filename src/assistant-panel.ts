@@ -76,11 +76,62 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     const llm = deps.llm();
     const profiles = llm.profiles().filter((p) => p.model);
     const select = byId<HTMLSelectElement>("ai-panel-profile");
-    const current = llm.roomProfile(room.id);
+    const current = llm.roomProfile(room.id, room.accountId);
     select.replaceChildren(...profiles.map((p) => new Option(
       [p.name, p.alias ? `@${p.alias}` : "", isLocalEndpoint(p.baseUrl) ? t("ai.localBadge") : ""].filter(Boolean).join(" · "), p.id)));
     if (current) select.value = current.id;
-    select.onchange = () => { void llm.setRoomProfile(room.id, select.value).then(render); };
+    select.onchange = () => { void llm.setRoomProfile(room.id, select.value, room.accountId).then(render); };
+
+    const fastSelect = document.getElementById("ai-panel-fast-profile") as HTMLSelectElement | null;
+    if (fastSelect) {
+      const localModels = profiles.filter((p) => isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
+      const activeFast = llm.fastProfile();
+      fastSelect.replaceChildren(
+        new Option(t("smart.fastModelAuto"), ""),
+        ...localModels.map((p) => new Option(`${p.name} · ${p.model}`, p.id)),
+      );
+      fastSelect.value = activeFast?.id ?? "";
+      fastSelect.disabled = !localModels.length;
+      fastSelect.onchange = () => { void llm.setFastProfile(fastSelect.value).then(render); };
+    }
+    const probeBtn = document.getElementById("ai-panel-probe-fast") as HTMLButtonElement | null;
+    const unloadBtn = document.getElementById("ai-panel-unload-fast") as HTMLButtonElement | null;
+    const probeStatus = document.getElementById("ai-panel-probe-status");
+    if (unloadBtn) {
+      const activeFast = llm.fastProfile();
+      unloadBtn.hidden = !activeFast;
+      unloadBtn.onclick = () => {
+        for (const ch of ["smart-reply", "live-chips", "rewrite", "digest", "ghost", "translate", "ocr"]) llm.abortQuick?.(ch);
+        if (probeStatus) probeStatus.textContent = t("smart.fastModelUnloaded");
+      };
+    }
+    if (probeBtn && probeStatus) {
+      const activeFast = llm.fastProfile();
+      probeBtn.disabled = !activeFast;
+      probeBtn.onclick = async () => {
+        if (!activeFast) return;
+        probeBtn.disabled = true;
+        probeStatus.textContent = t("smart.fastModelProbing");
+        const res = await llm.probeProfile(activeFast.id).catch((err) => ({
+          ok: false, local: false, latencyMs: 0, jsonOk: false, fastEnough: false,
+          error: err instanceof Error ? err.message : String(err),
+        }));
+        probeStatus.textContent = res.ok
+          ? t("smart.fastModelProbeOk", {
+            ms: res.latencyMs,
+            json: t(res.jsonOk ? "smart.fastModelJsonOk" : "smart.fastModelJsonWarn"),
+            speed: t(res.fastEnough ? "smart.fastModelProbeFast" : "smart.fastModelProbeSlow"),
+          })
+          : t("smart.fastModelProbeFail", { error: res.error ?? "—" });
+        probeBtn.disabled = false;
+      };
+    }
+    const ghostBox = document.getElementById("ai-panel-ghost-toggle") as HTMLInputElement | null;
+    if (ghostBox) {
+      ghostBox.checked = llm.ghostTextEnabled();
+      ghostBox.disabled = !llm.fastProfile();
+      ghostBox.onchange = () => { void llm.setGhostTextEnabled(ghostBox.checked); };
+    }
 
     const scope = byId<HTMLSelectElement>("ai-panel-scope");
     scope.value = llm.contextScope();
@@ -92,7 +143,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       const local = isLocalEndpoint(current.baseUrl);
       const origin = new URL(current.baseUrl).origin;
       privacy.textContent = [
-        local ? t("assistant.privacyLocal") : llm.roomConsents(room.id).includes(origin)
+        local ? t("assistant.privacyLocal") : llm.roomConsents(room.id, room.accountId).includes(origin)
           ? t("assistant.privacyRemoteAllowed", { origin }) : t("assistant.privacyRemoteAsk", { origin }),
         current.kind === "agent" ? t("assistant.privacyAgent") : "",
         t("assistant.privacyTrigger", { aliases: ["@ki", ...llm.aliases().map((alias) => `@${alias}`)].join(", ") }),
@@ -125,16 +176,24 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       render();
     };
 
-    // Local helpers on top of the chat's vectors; usable once meaning search is on for this chat.
+    // Local helpers on top of the chat's vectors; "suggest" works independently with a local fast model.
     const smart = byId<HTMLFieldSetElement>("ai-panel-smart");
-    smart.disabled = !semantic || !enabled;
+    const hasFast = Boolean(llm.fastProfile());
+    smart.disabled = !semantic && !hasFast;
     for (const box of smart.querySelectorAll<HTMLInputElement>("[data-smart-feature]")) {
       const feature = box.dataset.smartFeature as SmartFeature;
-      box.checked = Boolean(semantic?.featureEnabled(room.id, room.accountId, feature));
+      if (feature === "suggest") {
+        box.disabled = !hasFast && !enabled;
+        box.checked = enabled ? Boolean(semantic?.featureEnabled(room.id, room.accountId, feature)) : hasFast;
+      } else {
+        box.disabled = !semantic || !enabled;
+        box.checked = Boolean(semantic?.featureEnabled(room.id, room.accountId, feature));
+      }
       box.onchange = () => semantic?.setFeature(room.id, room.accountId, feature, box.checked);
     }
-    byId("ai-panel-suggest-hint").textContent = current && isLocalEndpoint(current.baseUrl)
-      ? t("smart.suggestHint", { name: current.name }) : t("smart.suggestNeedsLocal");
+    const fastNow = llm.fastProfile();
+    byId("ai-panel-suggest-hint").textContent = fastNow
+      ? t("smart.suggestHint", { name: fastNow.name }) : t("smart.suggestNeedsLocal");
     const topicsBox = byId<HTMLFieldSetElement>("ai-panel-topics");
     topicsBox.disabled = !semantic || !embedding;
     byId("ai-panel-topic-list").replaceChildren(...(semantic?.mutedTopics() ?? []).map((label) => {
@@ -160,7 +219,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     };
 
     const consents = byId("ai-panel-consents");
-    consents.replaceChildren(...llm.roomConsents(room.id).map((origin) => {
+    consents.replaceChildren(...llm.roomConsents(room.id, room.accountId).map((origin) => {
       const row = document.createElement("div");
       row.className = "ai-panel-consent";
       const text = document.createElement("span");
@@ -169,7 +228,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       revoke.type = "button";
       revoke.className = "danger";
       revoke.textContent = t("panels.roomAiHostRevoke");
-      revoke.onclick = () => { void llm.revokeRoomConsent(room.id, origin).then(render); };
+      revoke.onclick = () => { void llm.revokeRoomConsent(room.id, origin, room.accountId).then(render); };
       row.append(text, revoke);
       return row;
     }));

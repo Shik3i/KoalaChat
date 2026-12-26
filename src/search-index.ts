@@ -15,6 +15,8 @@ export type IndexedDoc = {
   hasAttachment: boolean;
   /** Set for replies inside a thread, so a hit opens the thread. */
   threadRootId?: string;
+  /** Event id this message explicitly replies to (when present). */
+  replyTo?: string;
   /** Unencrypted event injected into an encrypted room: searchable, but never AI context. */
   untrusted?: boolean;
 };
@@ -95,7 +97,8 @@ export class SearchIndex {
         if (prev && prev.body === body && prev.roomName === room.name &&
             prev.senderName === senderName && prev.attachmentName === attachmentName &&
             prev.timestamp === message.timestamp && prev.hasAttachment === hasAttachment &&
-            prev.accountId === room.accountId && prev.untrusted === untrusted && prev.threadRootId === message.threadRootId) {
+            prev.accountId === room.accountId && prev.untrusted === untrusted &&
+            prev.threadRootId === message.threadRootId && prev.replyTo === message.replyTo) {
           continue;
         }
         this.setDoc(key, {
@@ -110,6 +113,7 @@ export class SearchIndex {
           timestamp: message.timestamp,
           hasAttachment,
           ...(message.threadRootId ? { threadRootId: message.threadRootId } : {}),
+          ...(message.replyTo ? { replyTo: message.replyTo } : {}),
           ...(untrusted ? { untrusted } : {}),
         });
         changed = true;

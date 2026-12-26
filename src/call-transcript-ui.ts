@@ -265,16 +265,28 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       const signal = chipAbort.signal;
       chipEngine = new LiveChipEngine({
         embed: models.embed,
-        decide: models.decide && (async (kind, window) => {
+        decide: models.decide && (async (kind, window, callSignal) => {
           thinking++;
           pet();
-          try { return await models.decide!(kind, window, signal); }
+          try { return await models.decide!(kind, window, callSignal ?? signal); }
           finally { thinking--; pet(); }
         }),
       });
       engineFor.set(call.callId, chipEngine);
       chips = [];
       chipWindow = [];
+    } else {
+      const models = deps.chipModels?.() ?? {};
+      const signal = chipAbort?.signal;
+      chipEngine.updateOptions({
+        embed: models.embed,
+        decide: models.decide && (async (kind, window, callSignal) => {
+          thinking++;
+          pet();
+          try { return await models.decide!(kind, window, callSignal ?? signal); }
+          finally { thinking--; pet(); }
+        }),
+      });
     }
     const engine = chipEngine;
     session.onLines = (lines) => {

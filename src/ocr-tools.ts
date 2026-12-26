@@ -1,6 +1,13 @@
 import { getLocale, onLocaleChange, t } from "./i18n";
+import { parseWhen } from "./intent-chips";
 import type { Platform } from "./platform";
 import { checkImageDimensions } from "./qr-image-size";
+
+export type OcrAssistHooks = {
+  canRunQuick(): boolean;
+  summarize(text: string): Promise<string | undefined>;
+  translate(text: string, targetLang: string): Promise<string | undefined>;
+};
 
 const imageLimit = 12 * 1024 * 1024;
 let recognizing = false;
@@ -37,7 +44,7 @@ export async function runOcr(file: Blob, version: string, cancellation: AbortSig
   }
 }
 
-export function bindOcrTools(platform: Platform, signal?: AbortSignal) {
+export function bindOcrTools(platform: Platform, signal?: AbortSignal, assist?: OcrAssistHooks) {
   if (!platform.ocrStatus || !platform.installOcr || !platform.enableOcr) return;
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const root = get("ocr-extension");
@@ -54,6 +61,53 @@ export function bindOcrTools(platform: Platform, signal?: AbortSignal) {
   const status = get("ocr-job-status");
   let enabled = false;
   let job: AbortController | undefined;
+  let assistBar: HTMLElement | undefined;
+
+  function renderAssist(text: string) {
+    assistBar?.remove();
+    assistBar = undefined;
+    const clean = text.trim();
+    if (!clean) return;
+    const when = parseWhen(clean, Date.now());
+    const canQuick = Boolean(assist?.canRunQuick());
+    if (!when && !canQuick) return;
+    const bar = document.createElement("div");
+    bar.className = "smart-row";
+    if (when) {
+      const chip = document.createElement("span");
+      chip.className = "smart-chip";
+      chip.textContent = `📅 ${when.label}`;
+      bar.append(chip);
+    }
+    if (canQuick && assist) {
+      const sum = document.createElement("button");
+      sum.type = "button";
+      sum.className = "smart-chip";
+      sum.textContent = t("smart.digestSummarize");
+      sum.onclick = async () => {
+        sum.disabled = true;
+        status.textContent = t("smart.digestSummarizing");
+        const out = await assist.summarize(clean).catch(() => undefined);
+        status.textContent = out?.trim() || t("smart.digestSummaryEmpty");
+        sum.disabled = false;
+      };
+      const tr = document.createElement("button");
+      tr.type = "button";
+      tr.className = "smart-chip";
+      tr.textContent = t("smart.translateTarget");
+      tr.onclick = async () => {
+        tr.disabled = true;
+        status.textContent = t("smart.translateWorking");
+        const lang = getLocale() === "de" ? "English" : "German";
+        const out = await assist.translate(clean, lang).catch(() => undefined);
+        status.textContent = out?.trim() || t("smart.translateEmpty");
+        tr.disabled = false;
+      };
+      bar.append(sum, tr);
+    }
+    result.parentElement?.insertAdjacentElement("afterend", bar);
+    assistBar = bar;
+  }
 
   async function refresh() {
     const state = await platform.ocrStatus!();
@@ -101,6 +155,7 @@ export function bindOcrTools(platform: Platform, signal?: AbortSignal) {
       if (!current.enabled || !current.installed) return;
       result.value = await runOcr(file, current.version, job.signal);
       status.textContent = result.value ? "" : t("extensions.ocrEmpty");
+      renderAssist(result.value);
     } catch (error) {
       status.textContent = job.signal.aborted ? t("extensions.cancelled") :
         error instanceof Error ? error.message : t("extensions.ocrFailed");

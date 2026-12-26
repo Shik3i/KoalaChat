@@ -9,14 +9,14 @@
  */
 import { isMarker, type HeadQuote, type HeadTodo, type HeadTopic, type TranscriptEntry, type TranscriptHead, type TranscriptLanguage, type TranscriptLine } from "./call-transcript-doc";
 import { isWhisperNoise } from "./call-transcript-text";
-import { parseThinkBlocks } from "./llm";
+import { parseJsonObjectBalanced, parseThinkBlocks } from "./llm";
 
 export type ChatMessage = { role: "system" | "user"; content: string };
 export type Complete = (messages: ChatMessage[], options: { maxTokens: number; temperature: number }) => Promise<string>;
 
 type NumberedLine = TranscriptLine & { n: number; marked: boolean };
 
-const cleanBatch = 40;
+const defaultCleanBatch = 40;
 const structureWindowChars = 9_000;
 
 const languageName = (language: TranscriptLanguage) =>
@@ -40,18 +40,9 @@ export function numberLines(entries: TranscriptEntry[]): NumberedLine[] {
   return lines;
 }
 
-/** The first JSON object in an answer, past think blocks and code fences. */
+/** The first valid JSON object in an answer, past think blocks and code fences. */
 export function parseJsonObject(answer: string): Record<string, unknown> | undefined {
-  const text = parseThinkBlocks(answer).answer.replace(/```(?:json)?/giu, "");
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return undefined;
-  try {
-    const value = JSON.parse(text.slice(start, end + 1)) as unknown;
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  } catch {
-    return undefined;
-  }
+  return parseJsonObjectBalanced(parseThinkBlocks(answer).answer);
 }
 
 const str = (value: unknown, max = 400) => typeof value === "string" ? value.replace(/\s+/gu, " ").trim().slice(0, max) : "";
@@ -139,18 +130,23 @@ export function buildSummaryMessages(structure: Structure, lines: NumberedLine[]
 
 /** Runs the three steps. `signal` stops between requests; partial results are not written. */
 export async function summarizeTranscript(entries: TranscriptEntry[], language: TranscriptLanguage, complete: Complete,
-  signal?: AbortSignal): Promise<TranscriptHead> {
+  signal?: AbortSignal, options?: { cleanBatchSize?: number }): Promise<TranscriptHead> {
   const lines = numberLines(entries);
   if (!lines.length) {
     return { title: "", summary: "", topics: [], decisions: [], todos: [], questions: [], quotes: [], cleaned: [] };
   }
+  const cleanBatch = Math.max(8, Math.min(60, Math.round(options?.cleanBatchSize ?? defaultCleanBatch)));
   // 1. Cleaning, in small batches so small local models keep up; a failed batch keeps the raw wording.
   const cleaned = lines.map((line) => ({ ...line }));
+  let consecutiveFailures = 0;
   for (let start = 0; start < cleaned.length; start += cleanBatch) {
     signal?.throwIfAborted();
+    if (consecutiveFailures >= 3) break;
     const batch = cleaned.slice(start, start + cleanBatch);
     const answer = await complete(buildCleanMessages(batch, language), { maxTokens: 4_000, temperature: 0.1 }).catch(() => "");
     const texts = parseCleaned(answer, batch);
+    if (!texts.size) consecutiveFailures++;
+    else consecutiveFailures = 0;
     for (const line of batch) line.text = texts.get(line.n) ?? line.text;
   }
   // 2. Structure, window by window for long calls; the lists are joined.
