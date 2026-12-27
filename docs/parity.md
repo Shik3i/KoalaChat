@@ -48,18 +48,18 @@ Desktop zuerst, danach Web und Android. Alle drei Plattformen übernehmen die ge
 | Classic-Workflows und Android-Plattform | Android | Versionsabhängige Element-Funktionen, Android-OS, Push | Threads, Räume mit niedriger Priorität, Nachrichtenbearbeitung, Gerätestatus, Umgang mit Mediendateien, Share-Sheet, Benachrichtigungskanäle und Hintergrund-Sync zwischen Referenzen vergleichen. Auf echten Geräten testen. Nach Web-Freigabe. |
 | Externe Abnahme | Desktop, danach Web und Android | `matrix.org`, dedizierte externe Konten, MAS/OIDC | Erkennung, Anmeldung, Sync, Gerätewechsel, Recovery und interoperable E2EE. Offen. |
 
-## Web und Desktop (Stand 0.7.0)
+## Web und Desktop (Stand 0.7.0, Anmeldung und Anrufe Stand 27. Dezember 2026)
 
 Gleicher Renderer, unterschiedliche Plattformschicht: Desktop nutzt die Preload-Bridge ([desktop/preload.cts](../desktop/preload.cts)), Web die Browser-Schicht ([src/web-platform.ts](../src/web-platform.ts)). Was dort fehlt, blendet die Oberfläche aus. Grundlage für [#23](https://github.com/Shik3i/KoalaChat/issues/23) und [#14](https://github.com/Shik3i/KoalaChat/issues/14).
 
 | Bereich | Desktop | Web | Stand Web |
 | --- | --- | --- | --- |
-| Anmeldung | Passwort, SSO, OAuth/MAS, Registrierung, Sitzung erneuern und widerrufen | Nur Passwort | SSO und MAS brauchen Redirect-Ablauf im Browser. Offen. |
+| Anmeldung | Passwort, SSO, OAuth/MAS, Registrierung, Sitzung erneuern und widerrufen | Wie Desktop, SSO und MAS über Weiterleitung statt Loopback | Automatisiert in Chromium gegen MAS, Synapse und einen SSO-Testserver ([web-client](../test/web-client.spec.ts)). matrix.org, Firefox und Safari offen. |
 | Sitzungsdaten | Tresor im Hauptprozess, optional mit Profilschutz | IndexedDB, verschlüsselt, Mehrtab-Schreibschutz | Automatisiert ([web-and-release](../test/web-and-release.spec.ts)). Passphrase für den Browser offen. |
 | Mehrere Konten | Ja | Ja | Wie Desktop. |
 | Verschlüsselte Chats, Anhänge bis 25 MiB | Ja | Ja | Gemeinsamer Renderer-Code. |
 | Anhänge über 25 MiB | Direkt in Datei, gestreamt und geprüft (E-02) | Nein | Bräuchte File System Access oder einen Stream-Download im Service Worker. Offen. |
-| Anrufe (MatrixRTC, LiveKit) | Ja, mit Prüfung fremder Call-Hosts | Nein | Token-Tausch läuft im Hauptprozess. Offen. |
+| Anrufe (MatrixRTC, LiveKit) | Ja, mit Prüfung fremder Call-Hosts | Ja, mit Rückfrage bei fremden Call-Hosts | 1:1-Videoanruf zwischen Chromium und Desktop in beide Richtungen automatisiert ([web-client](../test/web-client.spec.ts)). Gruppen, Bildschirmfreigabe, Firefox, Safari und Element als Gegenstelle im Web offen. Der Token-Dienst muss CORS erlauben (`lk-jwt-service` tut das). |
 | Benachrichtigungen | System, Ton, Badge, Schnellantwort, Bestätigungs-Overlay (F-37) | Browser-Benachrichtigung, Ton, Bestätigungs-Overlay | Web-Push über Gateway offen. Der Service Worker zeigt nur „Neue Nachricht“ ohne Inhalt. |
 | KI, Whisper, OCR | Ja | Nein | Laufen im Hauptprozess bzw. als signierte Erweiterungen. Bewusst nur Desktop. |
 | Updates | Signiertes Update-Manifest | Neuer Build über den Server, Service Worker aktualisiert die Shell | Offline-Shell automatisiert ([pwa](../test/pwa.spec.ts)). |

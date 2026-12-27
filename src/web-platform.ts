@@ -1,6 +1,13 @@
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
 import type { Session } from "./matrix";
-import type { Platform } from "./platform";
+import { confirmAction } from "./confirm-dialog";
+import type { LoginFlowResult } from "./homeserver-check";
+import type { Platform, RegistrationReply, RegistrationStep } from "./platform";
+import {
+  beginLogin, discoverOAuth, exchangeCode, refreshTokens, revokeTokens, takeLoginReturn, type OAuthSessionInfo,
+} from "./web-auth";
+import { isLabUrl } from "./web-net";
+import { checkRtcService, fetchSfuToken, wellKnownTransports } from "./web-rtc";
 
 export type KoalaAndroidBridge = {
   vaultLoad(key: string): string | null;
@@ -15,6 +22,9 @@ export type KoalaAndroidBridge = {
 declare global {
   interface Window { koalaAndroid?: KoalaAndroidBridge }
 }
+
+/** As stored in the vault. The app itself only gets the part without `refreshToken` and `oauth`. */
+type StoredSession = Session & { refreshToken?: string; oauth?: OAuthSessionInfo };
 
 const dbName = "koalachat-web-vault";
 const vaultKeyPattern = /^(?:session|extra-sessions|llm-profiles|(?:state|cache|index|llm|semantic)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
@@ -100,22 +110,12 @@ async function resolveBaseUrl(entered: URL): Promise<string> {
 async function matrixLogin(server: string, user: string, password: string): Promise<Session> {
   const baseUrl = await resolveBaseUrl(homeserverUrl(server));
   if (!user || user.length > 1024 || !password || password.length > 8192) throw new Error(t("errors.invalidCredentials"));
-  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      type: "m.login.password",
-      identifier: { type: "m.id.user", user },
-      password,
-      initial_device_display_name: window.koalaAndroid ? "KoalaChat Android" : "KoalaChat Web",
-    }),
-  });
-  if (response.status === 429) {
-    const data = await response.json().catch(() => ({})) as { retry_after_ms?: unknown };
-    throw new Error("RATE_LIMIT:" + Math.max(1, Math.ceil((Number(data?.retry_after_ms) || 60_000) / 1000)));
-  }
-  if (!response.ok) throw new Error(t("errors.loginFailed"));
-  const data = await response.json() as { user_id?: unknown; device_id?: unknown; access_token?: unknown };
+  return passwordOrTokenLogin(baseUrl, { type: "m.login.password", identifier: { type: "m.id.user", user }, password });
+}
+
+const deviceName = () => window.koalaAndroid ? "KoalaChat Android" : "KoalaChat Web";
+
+function newSession(baseUrl: string, data: { user_id?: unknown; device_id?: unknown; access_token?: unknown }): Session {
   if (typeof data.user_id !== "string" || typeof data.device_id !== "string" || typeof data.access_token !== "string") {
     throw new Error(t("errors.invalidServerResponse"));
   }
@@ -123,6 +123,75 @@ async function matrixLogin(server: string, user: string, password: string): Prom
     baseUrl, userId: data.user_id, deviceId: data.device_id, accessToken: data.access_token,
     storagePassword: crypto.randomUUID() + crypto.randomUUID(),
   };
+}
+
+async function passwordOrTokenLogin(baseUrl: string, credentials: Record<string, unknown>): Promise<Session> {
+  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...credentials, initial_device_display_name: deviceName() }),
+  });
+  if (response.status === 429) {
+    const data = await response.json().catch(() => ({})) as { retry_after_ms?: unknown };
+    throw new Error("RATE_LIMIT:" + Math.max(1, Math.ceil((Number(data?.retry_after_ms) || 60_000) / 1000)));
+  }
+  if (!response.ok) throw new Error(t("errors.loginFailed"));
+  return newSession(baseUrl, await response.json());
+}
+
+function publicSession({ refreshToken, oauth, ...session }: StoredSession): Session {
+  return {
+    ...session,
+    ...(oauth && refreshToken ? { refreshable: true as const } : {}),
+    ...(oauth?.accountUrl ? { accountUrl: oauth.accountUrl } : {}),
+  };
+}
+
+/** An empty request is answered with the required steps (401) only where accounts can be created. */
+async function registrationOpen(baseUrl: string): Promise<boolean> {
+  try {
+    const response = await fetch(baseUrl + "/_matrix/client/v3/register", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { "content-type": "application/json" }, body: "{}",
+    });
+    return response.status === 401 && Array.isArray((await response.json() as { flows?: unknown }).flows);
+  } catch {
+    return false;
+  }
+}
+
+async function loginFlows(server: string): Promise<LoginFlowResult> {
+  const baseUrl = await resolveBaseUrl(homeserverUrl(server));
+  const [oauth, response] = await Promise.all([
+    discoverOAuth(baseUrl),
+    fetch(baseUrl + "/_matrix/client/v3/login", { redirect: "error", signal: AbortSignal.timeout(10_000) }).catch(() => undefined),
+  ]);
+  if (!response?.ok && !oauth) throw new Error("Failed to query login flows");
+  const data = response?.ok ? await response.json().catch(() => ({})) as { flows?: { type?: unknown }[] } : {};
+  const types = new Set((Array.isArray(data.flows) ? data.flows : []).map((flow) => flow?.type));
+  return {
+    baseUrl, password: types.has("m.login.password"), sso: types.has("m.login.sso"), oauth: Boolean(oauth),
+    register: oauth ? Boolean(oauth.create) : await registrationOpen(baseUrl),
+  };
+}
+
+/** The three requests of account creation. */
+async function registration(server: string, step: RegistrationStep): Promise<RegistrationReply> {
+  const baseUrl = await resolveBaseUrl(homeserverUrl(server));
+  const [path, body] = step.kind === "available" ? ["register/available?username=" + encodeURIComponent(step.username)]
+    : step.kind === "email" ? ["register/email/requestToken",
+      { email: step.email, client_secret: step.clientSecret, send_attempt: step.attempt }]
+    : ["register", {
+      username: step.username, password: step.password, initial_device_display_name: deviceName(),
+      ...(step.auth ? { auth: step.auth } : {}),
+    }];
+  const response = await fetch(`${baseUrl}/_matrix/client/v3/${path}`, {
+    method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(30_000),
+    ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (step.kind !== "register" || !response.ok) return { baseUrl, status: response.status, data };
+  return { baseUrl, status: response.status, data: {}, session: newSession(baseUrl, data) };
 }
 
 export async function acquireWebTabLock(): Promise<boolean> {
@@ -202,6 +271,118 @@ export function createWebPlatform(): Platform {
     }
   }
 
+  async function storedSession(): Promise<StoredSession | undefined> {
+    const raw = await kvLoad("session");
+    return raw ? JSON.parse(raw) as StoredSession : undefined;
+  }
+  async function ownSession(userId: string): Promise<StoredSession> {
+    const session = [await storedSession(), ...await extraSessions()].find((item) => item?.userId === userId);
+    if (!session) throw new Error("Unknown Matrix session");
+    return session;
+  }
+  async function keepSession(session: StoredSession): Promise<Session> {
+    await kvSave("session", JSON.stringify(session));
+    return publicSession(session);
+  }
+  // The answer of a sign-in page leaves the address bar before anything else runs.
+  const loginReturn = android ? undefined : takeLoginReturn();
+  // One refresh at a time per account: a refresh token is single-use on MAS.
+  const refreshing = new Map<string, Promise<{ accessToken: string; expiresAt?: number }>>();
+  const approvedCallHosts = new Set<string>();
+
+  /**
+   * Needs a normal browser tab: the sign-in page replaces the app and comes back to it, and calls
+   * need the browser's own microphone prompt. The Android shell offers neither yet.
+   */
+  const browserOnly: Partial<Platform> = {
+    loginFlows,
+    async registration(server, step) {
+      const reply = await registration(server, step);
+      if (reply.session) await keepSession(reply.session);
+      return reply;
+    },
+    async loginSso(server, create) {
+      const flows = await loginFlows(server);
+      const target = await beginLogin(flows.baseUrl, { sso: flows.sso, create, locale: getLocale() });
+      location.assign(target);
+      // This page is on its way out. Coming back with the browser's Back button may revive it as it was.
+      return new Promise((_, reject) => {
+        window.addEventListener("pageshow", (event) => { if (event.persisted) reject(new Error("Browser login cancelled")); });
+      });
+    },
+    async resumeLogin() {
+      if (!loginReturn) return undefined;
+      const { answer, pending } = loginReturn;
+      if (!pending || answer.error) throw new Error("LOGIN_RETURN_REJECTED");
+      const { baseUrl, oauth } = pending;
+      if (!oauth) {
+        if (!answer.loginToken) throw new Error("LOGIN_RETURN_REJECTED");
+        return keepSession(await passwordOrTokenLogin(baseUrl, { type: "m.login.token", token: answer.loginToken }));
+      }
+      if (!answer.code) throw new Error("LOGIN_RETURN_REJECTED");
+      const tokens = await exchangeCode(oauth, answer.code);
+      const whoami = await fetch(baseUrl + "/_matrix/client/v3/account/whoami", {
+        redirect: "error", signal: AbortSignal.timeout(15_000), headers: { authorization: "Bearer " + tokens.accessToken },
+      });
+      if (!whoami.ok) throw new Error("OAUTH_WHOAMI_FAILED:" + whoami.status);
+      const identity = await whoami.json() as { user_id?: unknown; device_id?: unknown };
+      if (typeof identity.device_id === "string" && identity.device_id !== oauth.deviceId) throw new Error("OAUTH_DEVICE_MISMATCH");
+      return keepSession({
+        ...newSession(baseUrl, { user_id: identity.user_id, device_id: oauth.deviceId, access_token: tokens.accessToken }),
+        ...tokens, oauth: oauth.info,
+      });
+    },
+    refreshSession(userId) {
+      let running = refreshing.get(userId);
+      if (!running) {
+        running = (async () => {
+          const session = await storedSession();
+          if (session?.userId !== userId || !session.oauth || !session.refreshToken) throw new Error("OAUTH_REFRESH_REVOKED");
+          const tokens = await refreshTokens(session.oauth, session.refreshToken);
+          // Signed out meanwhile: the new tokens must not bring the session back.
+          const current = await storedSession();
+          if (current?.userId !== userId || current.deviceId !== session.deviceId) throw new Error("OAUTH_REFRESH_REVOKED");
+          await keepSession({ ...current, expiresAt: undefined, ...tokens });
+          return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt };
+        })().finally(() => refreshing.delete(userId));
+        refreshing.set(userId, running);
+      }
+      return running;
+    },
+    async revokeSession(userId) {
+      const session = await ownSession(userId);
+      if (!session.oauth) return false;
+      await revokeTokens(session.oauth, session);
+      return true;
+    },
+    async openAccountPage(userId, action, deviceId) {
+      const { oauth } = await ownSession(userId);
+      if (!oauth?.accountUrl) return null;
+      const url = new URL(oauth.accountUrl);
+      url.searchParams.set("action", action);
+      if (deviceId) url.searchParams.set("device_id", deviceId);
+      window.open(url.href, "_blank", "noopener,noreferrer");
+      return url.href;
+    },
+    async rtcToken(userId, request) {
+      return fetchSfuToken(await ownSession(userId), request, async (host) => {
+        if (approvedCallHosts.has(host)) return true;
+        const approved = await confirmAction(
+          t("desktop.foreignCallMessage", { host }) + " " + t("desktop.foreignCallDetail"),
+          { title: t("desktop.foreignCallTitle"), confirmLabel: t("desktop.foreignCallJoin") });
+        if (approved) approvedCallHosts.add(host);
+        return approved;
+      });
+    },
+    async rtcCheck(service) {
+      const session = await storedSession();
+      return checkRtcService(service, Boolean(session && isLabUrl(new URL(session.baseUrl))));
+    },
+    async rtcWellKnown(userId) {
+      return wellKnownTransports(userId, isLabUrl(new URL((await ownSession(userId)).baseUrl)));
+    },
+  };
+
   const triggerFlush = () => { void flush?.(); };
   window.addEventListener("pagehide", triggerFlush);
   window.addEventListener("beforeunload", triggerFlush);
@@ -210,6 +391,7 @@ export function createWebPlatform(): Platform {
   });
 
   return {
+    ...(android ? {} : browserOnly),
     async mapTile(z, x, y) {
       if (![z, x, y].every((v) => Number.isInteger(v) && v >= 0) || z > 19 || x >= 2 ** z || y >= 2 ** z) {
         throw new Error(t("errors.mapTileUnavailable"));
@@ -221,7 +403,8 @@ export function createWebPlatform(): Platform {
     },
     async load(key) {
       checkKey(key);
-      return kvLoad(key);
+      const value = await kvLoad(key);
+      return key === "session" && value ? JSON.stringify(publicSession(JSON.parse(value))) : value;
     },
     async save(key, value) {
       checkKey(key);

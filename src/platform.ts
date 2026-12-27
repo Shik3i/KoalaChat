@@ -165,7 +165,7 @@ export interface Platform {
   refreshSession?(userId: string): Promise<{ accessToken: string; expiresAt?: number }>;
   /** Revokes an OAuth 2.0 session at the server. Returns false for classic sessions. */
   revokeSession?(userId: string): Promise<boolean>;
-  /** MatrixRTC: LiveKit SFU URL and token for a call transport (desktop main process). */
+  /** MatrixRTC: LiveKit SFU URL and token for a call transport (desktop: main process, web: straight from the page). */
   rtcToken?(userId: string, request: { roomId: string; memberId: string; transport: Record<string, unknown> }): Promise<{ url: string; jwt: string }>;
   /** Ends the renderer's access to an SFU that `rtcToken` opened, once the call is over. */
   rtcRelease?(url: string): Promise<void>;
@@ -215,6 +215,11 @@ export interface Platform {
   loginFlows?(server: string): Promise<{ baseUrl: string; password: boolean; sso: boolean; oauth?: boolean; register?: boolean }>;
   /** Signs in on the server's own page; `create` opens its account creation there. */
   loginSso?(server: string, create?: boolean): Promise<Session>;
+  /**
+   * Web: finishes a sign-in whose page has just sent the browser back here. Undefined on an ordinary
+   * start; rejects when the answer is an error or belongs to no sign-in of this tab.
+   */
+  resumeLogin?(): Promise<Session | undefined>;
   /** Account creation requests; a reply with a session is already signed in. */
   registration?(server: string, step: RegistrationStep): Promise<RegistrationReply>;
   exportDiagnostics?(): Promise<string>;

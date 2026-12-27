@@ -9,6 +9,15 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 - OAuth-/MAS-Endpunkte, Token-Dienste und SFUs fragt der Main-Prozess nur über HTTPS an öffentliche Adressen ab: Der Name wird aufgelöst, private Antworten werden abgelehnt, die Verbindung bleibt auf die geprüfte Adresse gepinnt, Weiterleitungen sind gesperrt (`desktop/net-guard.cts`). Die SFU prüft der Main-Prozess vorab beim Token-Tausch (`checkSfuResolves`); die anschließende WebSocket-Verbindung öffnet Chromium im Renderer allerdings mit eigener Namensauflösung (für `wss:` bleibt die TLS-Zertifikatsprüfung wirksam). LLM-Endpunkte ohne TLS sind nur lokal oder im privaten Netz (ohne Link-Local-/Metadatenbereiche) zulässig.
 - Formatierte Nachrichten werden auf eine Tag-Liste ohne `<img>`, `<iframe>`, `<video>` oder Styles bereinigt. Links in Nachrichten öffnen erst nach Klick im Standardbrowser.
 
+### Web-Build
+
+Der Browser hat keinen Main-Prozess, der Anfragen filtert, Namen auflöst oder Adressen pinnt. Dort gilt:
+
+- OAuth-, Token-Dienst- und SFU-Adressen müssen HTTPS/WSS auf einem öffentlichen Hostnamen sein. IP-Adressen und lokale Namen werden abgelehnt (`src/web-net.ts`). Löst ein öffentlicher Name auf eine private Adresse auf, erkennt die Seite das nicht.
+- Die Content-Security-Policy in `lab/web-nginx.conf` erlaubt Verbindungen zu beliebigen `https:`- und `wss:`-Zielen, weil Homeserver und SFU erst zur Laufzeit feststehen. Eigene Deployments können die Liste auf ihre Server einschränken.
+- Bei der Anmeldung über die Serverseite kommt der OAuth-Code im Fragment zurück und erreicht den Webserver nicht. Das Einmal-Token von klassischem SSO steht laut Matrix-Protokoll im Query und kann in dessen Zugriffslog landen. Beide verschwinden sofort aus Adresszeile und Verlauf und gelten nur für die Anmeldung, die derselbe Tab begonnen hat.
+- Refresh-Tokens liegen verschlüsselt in IndexedDB. Der Schlüssel ist nicht exportierbar, Skripte derselben Origin könnten ihn aber benutzen.
+
 ## Verbindungen und ihre Auslöser
 
 | Ziel | Wann | Was |
