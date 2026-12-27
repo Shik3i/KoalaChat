@@ -81,7 +81,7 @@ export function unlockAudio() {
   if (sharedContext.state === "suspended") void sharedContext.resume().catch(() => {});
 }
 
-export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?: AbortSignal, output?: AudioNode) {
+export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?: AbortSignal, output?: AudioNode, fallbackToDefault = false) {
   if (id === "none" || volume <= 0 || signal?.aborted || !globalThis.AudioContext) return;
   const { wave, notes } = library[id];
   if (!output && (!sharedContext || sharedContext.state === "closed")) {
@@ -90,9 +90,19 @@ export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?:
   }
   const context = (output?.context as SharedAudio | undefined) ?? sharedContext!;
   if (!output && deviceId !== sharedDeviceId) {
-    if (deviceId && !context.setSinkId) throw new Error("setSinkId unavailable");
-    if (context.setSinkId) await context.setSinkId(deviceId);
-    sharedDeviceId = deviceId;
+    if (deviceId && !context.setSinkId) {
+      if (!fallbackToDefault) throw new Error("setSinkId unavailable");
+      sharedDeviceId = "";
+    } else if (context.setSinkId) {
+      try {
+        await context.setSinkId(deviceId);
+        sharedDeviceId = deviceId;
+      } catch (error) {
+        if (!fallbackToDefault || !deviceId) throw error;
+        await context.setSinkId("").catch(() => {});
+        sharedDeviceId = "";
+      }
+    }
   }
   await context.resume();
   if (signal?.aborted) return;
