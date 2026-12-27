@@ -7762,13 +7762,7 @@ if (!platform) {
   else {
     const saved = await platform.load("session");
     if (saved) await open(JSON.parse(saved));
-    else {
-      let failed = false;
-      const returned = await platform.resumeLogin?.().catch(() => { failed = true; return undefined; });
-      if (returned) await open(returned);
-      else showLogin();
-      if (failed) element("login-status").textContent = t("login.ssoFailed");
-    }
+    else showLogin();
   }
 } catch {
   app.innerHTML = `<section class="login">
