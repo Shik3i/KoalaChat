@@ -244,6 +244,7 @@ test("B-07: GroupCallManager.signal aborts cleanly if session ended while setRem
     "@alice:example.org",
     () => {},
     async () => { throw new Error("unused"); },
+    async () => { throw new Error("unused"); },
     async () => [],
   );
   let resolveRemote!: () => void;
@@ -275,6 +276,7 @@ test("B-06: RtcCallManager catches setKey failures without unhandled rejection",
       {} as never,
       "@alice:example.org",
       () => {},
+      async () => { throw new Error("unused"); },
       async () => { throw new Error("unused"); },
       undefined,
     );

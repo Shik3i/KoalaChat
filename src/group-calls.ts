@@ -49,6 +49,7 @@ export class GroupCallManager {
     private readonly account: string,
     private readonly update: () => void,
     private readonly acquire: (video: boolean) => Promise<MediaStream>,
+    private readonly captureMicrophone: (constraints: MediaTrackConstraints) => Promise<MediaStream>,
     private readonly iceServers: () => Promise<RTCIceServer[]>,
   ) {}
 
@@ -273,7 +274,7 @@ export class GroupCallManager {
     const change = (async () => {
       await previousChange?.catch(() => {});
       if (this.session !== session) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      const stream = await this.captureMicrophone(constraints);
       const track = stream.getAudioTracks()[0];
       if (!track || this.session !== session) {
         stream.getTracks().forEach((item) => item.stop());

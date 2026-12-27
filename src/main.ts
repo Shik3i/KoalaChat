@@ -1253,8 +1253,10 @@ async function open(session: Session) {
       if (prefs.defaultMessageTtl !== previousPrefs?.defaultMessageTtl) {
         element<HTMLSelectElement>("ephemeral-ttl").value = String(prefs.defaultMessageTtl);
       }
-      if (prefs.callAudioInput !== previousPrefs?.callAudioInput) {
-        void registry.activeCallConnector()?.selectAudioInput(prefs.callAudioInput)
+      if (prefs.callAudioInput !== previousPrefs?.callAudioInput ||
+          (["callNoiseGate", "callNoiseGateThreshold", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain"] as const)
+            .some((key) => prefs[key] !== previousPrefs?.[key])) {
+        void registry.activeCallConnector()?.updateCallAudioProcessing(prefs)
           .catch(() => status(t("calls.permissionDenied"), "error"));
       }
       void platform.configureDesktop?.({

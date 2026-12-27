@@ -5,6 +5,7 @@ import type { DesktopPetSettings, PetLevel, PetSize } from "../desktop/pet-contr
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
 import { paletteIds, type PaletteId } from "./designs";
+import { noiseGateRange } from "./noise-gate";
 import { notifyStyles, type NotifyStyle } from "./notifications";
 import { defaultSounds, parseSounds, type SoundSettings } from "./sounds";
 import { applyThemeV2 } from "./theme-engine";
@@ -43,6 +44,9 @@ export type Preferences = {
   callNoiseSuppression: boolean;
   callEchoCancellation: boolean;
   callAutomaticGain: boolean;
+  callNoiseGate: boolean;
+  /** Level in dBFS from which the gate opens. */
+  callNoiseGateThreshold: number;
   callFloatX: number;
   callFloatY: number;
   shortcuts: Shortcuts;
@@ -185,6 +189,8 @@ export const defaultPreferences: Preferences = {
   callNoiseSuppression: true,
   callEchoCancellation: true,
   callAutomaticGain: true,
+  callNoiseGate: true,
+  callNoiseGateThreshold: -50,
   callFloatX: -1,
   callFloatY: -1,
   shortcuts: defaultShortcuts,
@@ -354,6 +360,9 @@ export function parsePreferences(value: unknown): Preferences {
     callNoiseSuppression: input.callNoiseSuppression !== false,
     callEchoCancellation: input.callEchoCancellation !== false,
     callAutomaticGain: input.callAutomaticGain !== false,
+    callNoiseGate: input.callNoiseGate !== false,
+    callNoiseGateThreshold: typeof input.callNoiseGateThreshold === "number" && Number.isFinite(input.callNoiseGateThreshold)
+      ? Math.min(noiseGateRange.max, Math.max(noiseGateRange.min, Math.round(input.callNoiseGateThreshold))) : defaultPreferences.callNoiseGateThreshold,
     callFloatX: typeof input.callFloatX === "number" && Number.isFinite(input.callFloatX) && input.callFloatX >= -1 && input.callFloatX <= 10_000
       ? Math.round(input.callFloatX) : -1,
     callFloatY: typeof input.callFloatY === "number" && Number.isFinite(input.callFloatY) && input.callFloatY >= -1 && input.callFloatY <= 10_000

@@ -8,6 +8,7 @@ import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
 import { withCallTimeout } from "./call-timeout";
 import { captureScreen } from "./screen-share";
+import { gateMicrophone, setNoiseGateThreshold } from "./noise-gate";
 import { statEntries, type StatsSource } from "./call-stats";
 
 const callTtlMs = 60_000;
@@ -58,8 +59,10 @@ export class MatrixCallManager {
     rtcWellKnown?: () => Promise<{ type: "livekit"; livekit_service_url: string }[]>,
   ) {
     this.group = new GroupCallManager(client, account, onUpdate,
-      (video) => this.acquireMediaWithTimeout(video), () => this.fetchIceServers());
-    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMediaWithTimeout(video), rtcToken, rtcWellKnown);
+      (video) => this.acquireMediaWithTimeout(video), (constraints) => this.captureMicrophone(constraints),
+      () => this.fetchIceServers());
+    this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMediaWithTimeout(video),
+      (constraints) => this.captureMicrophone(constraints), rtcToken, rtcWellKnown);
   }
 
   activeCall(): ActiveCallState | undefined {
@@ -277,20 +280,36 @@ export class MatrixCallManager {
       throw new Error(t("calls.mediaUnsupported"));
     }
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: this.audioInputConstraints(),
-        video: video && this.devicePreferences.callCamera
-          ? { deviceId: { exact: this.devicePreferences.callCamera } } : video,
-      });
+      return await this.captureMicrophone(this.audioInputConstraints(), video && this.devicePreferences.callCamera
+        ? { deviceId: { exact: this.devicePreferences.callCamera } } : video);
     } catch (error) {
       const denied = error instanceof DOMException &&
         (error.name === "NotAllowedError" || error.name === "PermissionDeniedError" || error.name === "SecurityError");
       if (!denied && (this.selectedAudioDeviceId || (video && this.devicePreferences.callCamera))) {
         // Auto-recover when a saved/virtual audio or camera device fails (e.g. disconnected or stalled on macOS).
-        return navigator.mediaDevices.getUserMedia({ audio: this.audioInputConstraints(false), video })
+        return this.captureMicrophone(this.audioInputConstraints(false), video)
           .catch(() => { throw new Error(t("calls.permissionDenied")); });
       }
       throw new Error(t("calls.permissionDenied"));
+    }
+  }
+
+  /** Every microphone of a call comes from here, at the start and after a change of device. */
+  private readonly captureMicrophone = async (audio: MediaTrackConstraints, video: boolean | MediaTrackConstraints = false) => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio, video });
+    const { callNoiseGate, callNoiseGateThreshold } = this.devicePreferences;
+    return callNoiseGate ? gateMicrophone(stream, callNoiseGateThreshold) : stream;
+  };
+
+  /** Applies changed microphone settings (device and processing) to the running call with at most one re-acquire. */
+  async updateAudioProcessing(preferences: Preferences): Promise<void> {
+    const previous = this.devicePreferences;
+    this.devicePreferences = preferences;
+    setNoiseGateThreshold(preferences.callNoiseGateThreshold);
+    const deviceChanged = preferences.callAudioInput !== previous.callAudioInput;
+    if (deviceChanged || (["callNoiseGate", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain"] as const)
+      .some((key) => previous[key] !== preferences[key])) {
+      await this.selectAudioInput(deviceChanged ? preferences.callAudioInput : (this.selectedAudioDeviceId ?? ""));
     }
   }
 
@@ -579,7 +598,7 @@ export class MatrixCallManager {
       if (this.state !== state || this.selectedAudioDeviceId !== (deviceId || undefined)) return;
       const sender = peer.getSenders().find((item) => item.track?.kind === "audio");
       if (!sender) return;
-      const replacement = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      const replacement = await this.captureMicrophone(constraints);
       const next = replacement.getAudioTracks()[0];
       if (!next || this.state !== state || this.selectedAudioDeviceId !== (deviceId || undefined)) {
         for (const track of replacement.getTracks()) track.stop();

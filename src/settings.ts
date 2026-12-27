@@ -14,6 +14,7 @@ import { applyPreferences, defaultPreferences, parsePreferences, type Notificati
 import { parseThemePack, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
+import { setNoiseGateThreshold } from "./noise-gate";
 import { renderProfileProtection } from "./profile-protection";
 import { bindSettingsExtras, renderCallServer, renderDesignPicker, renderFields, renderSoundSettings, type RoomSettingsHandler } from "./settings-extras";
 import { bindInstallButton } from "./pwa";
@@ -517,6 +518,11 @@ export function renderSettingsTemplate(): string {
               <span class="setting-control-row"><select id="pref-call-microphone"></select><button id="test-call-microphone" type="button">${t("settings.testMicrophone")}</button></span>
             </label>
             <meter id="call-microphone-level" min="0" max="1" value="0" data-i18n-aria-label="settings.microphoneLevel" aria-label="${t("settings.microphoneLevel")}" hidden></meter>
+            <label class="setting-checkbox"><input id="pref-call-gate" type="checkbox"> <span data-i18n="settings.callNoiseGate">${t("settings.callNoiseGate")}</span></label>
+            <label class="setting-field"><span data-i18n="settings.callNoiseGateThreshold">${t("settings.callNoiseGateThreshold")}</span>
+              <span class="range-field"><input id="pref-call-gate-threshold" type="range" min="-70" max="-20" step="1"><output id="pref-call-gate-threshold-label" for="pref-call-gate-threshold" class="range-value"></output></span>
+            </label>
+            <p class="setting-hint" data-i18n="settings.callNoiseGateHint">${t("settings.callNoiseGateHint")}</p>
             <label class="setting-field"><span data-i18n="settings.callSpeaker">${t("settings.callSpeaker")}</span>
               <span class="setting-control-row"><select id="pref-call-speaker"></select><button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button></span>
             </label>
@@ -919,6 +925,12 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callNoise = $<HTMLInputElement>("#pref-call-noise");
   const callEcho = $<HTMLInputElement>("#pref-call-echo");
   const callGain = $<HTMLInputElement>("#pref-call-gain");
+  const callGate = $<HTMLInputElement>("#pref-call-gate");
+  const callGateThreshold = $<HTMLInputElement>("#pref-call-gate-threshold");
+  const syncCallGate = () => {
+    callGateThreshold.disabled = !callGate.checked;
+    $("#pref-call-gate-threshold-label").textContent = callGateThreshold.value + " dB";
+  };
   const transcriptAuto = $<HTMLInputElement>("#pref-transcript-auto");
   const transcriptChips = $<HTMLInputElement>("#pref-transcript-chips");
   const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
@@ -1185,7 +1197,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     audioDevices = devices;
     if (dialog.open) renderCallDevices();
   }
-  const callTests = bindCallDeviceTests(dialog, refreshCallDevices);
+  const callTests = bindCallDeviceTests(dialog, refreshCallDevices, readPrefs);
 
   refreshCallDevicesButton.onclick = async () => {
     refreshCallDevicesButton.disabled = true;
@@ -1365,6 +1377,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callNoise.checked = prefs.callNoiseSuppression;
     callEcho.checked = prefs.callEchoCancellation;
     callGain.checked = prefs.callAutomaticGain;
+    callGate.checked = prefs.callNoiseGate;
+    callGateThreshold.value = String(prefs.callNoiseGateThreshold);
+    syncCallGate();
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptChips.checked = prefs.transcriptChips;
     transcriptLanguage.value = prefs.transcriptLanguage;
@@ -1478,6 +1493,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callNoiseSuppression: callNoise.checked,
       callEchoCancellation: callEcho.checked,
       callAutomaticGain: callGain.checked,
+      callNoiseGate: callGate.checked,
+      callNoiseGateThreshold: Number(callGateThreshold.value),
       transcriptAuto: transcriptAuto.checked,
       transcriptChips: transcriptChips.checked,
       transcriptLanguage: transcriptLanguage.value,
@@ -1647,6 +1664,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   modalBackdropBlur.oninput = modalBackdropDim.oninput = () => { syncBackdropLabels(); preview(draft, readPrefs()); };
   toastSeconds.oninput = () => preview(draft, readPrefs());
   callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
+  callGate.onchange = () => { syncCallGate(); preview(draft, readPrefs()); };
+  callGateThreshold.oninput = () => {
+    syncCallGate();
+    setNoiseGateThreshold(Number(callGateThreshold.value));
+    remember();
+    prefDraft = readPrefs();
+    scheduleSave();
+  };
   $("#reset-call-playback").onclick = () => {
     callVolume.value = String(defaultPreferences.callOutputVolume);
     callCompression.checked = defaultPreferences.callSpeechCompression;

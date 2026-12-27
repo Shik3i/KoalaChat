@@ -1,4 +1,6 @@
 import { t } from "./i18n";
+import { gateMicrophone, noiseGateRange } from "./noise-gate";
+import type { Preferences } from "./preferences";
 import { playSound, type SoundId } from "./sounds";
 
 export async function playCallTone(deviceId: string, volume: number, sound: SoundId = "chime", signal?: AbortSignal, output?: AudioNode, fallbackToDefault = false) {
@@ -9,7 +11,8 @@ export async function playCallTone(deviceId: string, volume: number, sound: Soun
   }
 }
 
-export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: () => Promise<void>) {
+export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: () => Promise<void>,
+  preferences: () => Preferences) {
   const query = <T extends HTMLElement>(id: string) => dialog.querySelector<T>(`#${id}`)!;
   const mic = query<HTMLSelectElement>("pref-call-microphone");
   const camera = query<HTMLSelectElement>("pref-call-camera");
@@ -44,6 +47,7 @@ export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: (
     preview.hidden = true;
     meter.hidden = true;
     meter.value = 0;
+    delete meter.dataset.open;
     status.textContent = "";
     updateLabels();
   }
@@ -56,10 +60,23 @@ export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: (
     updateLabels();
     const id = request;
     const selected = kind === "microphone" ? mic.value : camera.value;
-    const constraint = selected ? { deviceId: { exact: selected } } : true;
+    const device = selected ? { deviceId: { exact: selected } } : {};
     try {
-      const captured = await navigator.mediaDevices.getUserMedia(kind === "microphone"
-        ? { audio: constraint } : { video: constraint });
+      const prefs = preferences();
+      let captured = await navigator.mediaDevices.getUserMedia(kind === "camera" ? { video: selected ? device : true } : {
+        audio: {
+          ...device, echoCancellation: prefs.callEchoCancellation, noiseSuppression: prefs.callNoiseSuppression,
+          autoGainControl: prefs.callAutomaticGain,
+        },
+      });
+      const unprocessed = captured;
+      // The meter shows the level the gate decides on, on the same scale as its threshold.
+      if (kind === "microphone") {
+        captured = await gateMicrophone(captured, prefs.callNoiseGateThreshold, ({ level, open }) => {
+          meter.value = (level - noiseGateRange.min) / (noiseGateRange.max - noiseGateRange.min);
+          meter.dataset.open = String(open || !preferences().callNoiseGate);
+        });
+      }
       if (id !== request || !dialog.open) {
         captured.getTracks().forEach((track) => track.stop());
         return;
@@ -68,6 +85,8 @@ export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: (
       if (kind === "camera") {
         preview.srcObject = captured;
         preview.hidden = false;
+      } else if (captured !== unprocessed) {
+        meter.hidden = false;
       } else {
         const audio = new AudioContext();
         context = audio;

@@ -2254,6 +2254,7 @@ export class MatrixConnector implements ChatProvider {
   toggleScreenShare(): Promise<boolean> { return this.calls.toggleScreenShare(); }
   listAudioInputs(): Promise<AudioDeviceInfo[]> { return this.calls.listAudioInputs(); }
   configureCallDevices(preferences: import("./preferences").Preferences): void { this.calls.configureDevices(preferences); }
+  updateCallAudioProcessing(preferences: import("./preferences").Preferences): Promise<void> { return this.calls.updateAudioProcessing(preferences); }
   selectAudioInput(deviceId: string): Promise<void> { return this.calls.selectAudioInput(deviceId); }
   callStreams() { return this.calls.streams(); }
   transcriptionMicrophones() { return this.calls.transcriptionMicrophones(); }

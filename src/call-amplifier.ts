@@ -8,20 +8,26 @@ export type CallPlaybackOptions = {
 };
 
 const curveScale = 12;
+const peakLevel = 0.9;
+const fadeSeconds = 0.008;
+const settledMs = 60;
 const peakCurve = Float32Array.from({ length: 8193 }, (_, index) => {
   const sample = (index / 4096 - 1) * curveScale;
   const magnitude = Math.abs(sample);
-  return magnitude <= 0.74 ? sample : Math.sign(sample) * (0.74 + 0.22 * Math.tanh((magnitude - 0.74) / 0.22));
+  return magnitude <= peakLevel ? sample : Math.sign(sample) * (peakLevel + 0.07 * Math.tanh((magnitude - peakLevel) / 0.07));
 });
 
+/** Starts from the value in use, wherever the audio thread is. A linear ramp from a slightly old time would jump and click. */
 function ramp(param: AudioParam, value: number, at: number) {
-  param.cancelAndHoldAtTime(at);
-  param.linearRampToValueAtTime(value, at + 0.025);
+  param.setTargetAtTime(value, at, fadeSeconds);
 }
+
+type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; speech: boolean };
 
 class CallPlayback {
   private readonly context = new AudioContext() as SinkContext;
-  private readonly sources = new Map<MediaStreamTrack, { node: MediaStreamAudioSourceNode; speech: boolean }>();
+  private readonly sources = new Map<MediaStreamTrack, Source>();
+  private readonly disconnectTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly voice = this.context.createGain();
   private readonly mix = this.context.createGain();
   private readonly boost = this.context.createGain();
@@ -32,11 +38,14 @@ class CallPlayback {
   private readonly compressorDry = this.context.createGain();
   private readonly compressorWet = this.context.createGain();
   private readonly clearVoice = this.context.createGain();
+  private readonly limiterInput = this.context.createGain();
+  private limiterSettled = false;
   private compressorReady = false;
   private compressorLoad?: Promise<void>;
   private options?: CallPlaybackOptions;
   private routeChanged: (managed: boolean) => void = () => {};
   private resume?: Promise<void>;
+  private managed = false;
 
   constructor() {
     const filter = this.context.createBiquadFilter();
@@ -52,23 +61,42 @@ class CallPlayback {
     const ceiling = this.context.createWaveShaper();
     ceiling.curve = peakCurve;
     ceiling.oversample = "2x";
-    this.mix.connect(this.boost).connect(ceiling).connect(this.output).connect(this.context.destination);
+    this.mix.connect(this.boost).connect(this.limiterInput);
+    ceiling.connect(this.output).connect(this.context.destination);
     this.callTones.gain.value = 1 / curveScale;
-    this.callTones.connect(ceiling);
+    this.callTones.connect(this.limiterInput);
+    void this.loadLimiter(ceiling);
     this.output.gain.value = 0;
     this.context.onstatechange = () => this.route();
   }
 
+  /** The limiter keeps every peak in the linear part of the curve. The curve alone is the fallback. */
+  private async loadLimiter(ceiling: AudioNode) {
+    try {
+      await this.context.audioWorklet.addModule(new URL("call-limiter.js", document.baseURI).href);
+      if (this.context.state === "closed") return;
+      const node = new AudioWorkletNode(this.context, "koala-call-limiter", {
+        processorOptions: { ceiling: peakLevel / curveScale },
+      });
+      this.limiterInput.connect(node).connect(ceiling);
+    } catch {
+      this.limiterInput.connect(ceiling);
+    }
+    this.limiterSettled = true;
+    this.route();
+  }
+
   private route() {
-    const managed = this.context.state === "running" && this.sources.size > 0;
+    const managed = this.context.state === "running" && this.sources.size > 0 && this.limiterSettled;
     // Keep the native element available while the context starts. Silence it before connecting the graph.
-    if (!managed) this.output.gain.value = 0;
+    if (!managed && this.managed) ramp(this.output.gain, 0, this.context.currentTime);
     this.routeChanged(managed);
-    if (managed) this.output.gain.value = 1;
+    if (managed && !this.managed) ramp(this.output.gain, 1, this.context.currentTime);
+    this.managed = managed;
     return managed;
   }
 
-  toneOutput() { return this.context.state === "running" && this.sources.size ? this.callTones : undefined; }
+  toneOutput() { return this.managed ? this.callTones : undefined; }
 
   private setCompression(active: boolean) {
     const { audioWorklet, currentTime } = this.context;
@@ -91,22 +119,44 @@ class CallPlayback {
     this.routeChanged = onRoute;
     const current = new Set(stream.getAudioTracks().filter((track) => track.readyState === "live"));
     const voice = new Set(voiceTracks);
+    const now = this.context.currentTime;
     for (const [track, input] of this.sources) {
-      if (current.has(track) && voice.has(track) === input.speech) continue;
-      input.node.disconnect();
+      if (current.has(track)) continue;
       this.sources.delete(track);
+      ramp(input.voice.gain, 0, now);
+      ramp(input.plain.gain, 0, now);
+      const timer = setTimeout(() => {
+        this.disconnectTimers.delete(timer);
+        if (this.context.state === "closed") return;
+        input.node.disconnect();
+        input.voice.disconnect();
+        input.plain.disconnect();
+      }, settledMs);
+      this.disconnectTimers.add(timer);
     }
     for (const track of current) {
-      if (this.sources.has(track)) continue;
+      const speech = voice.has(track);
+      const known = this.sources.get(track);
+      if (known) {
+        // A short reconnect takes the voice role away for a moment. Fade between the paths and keep the source running.
+        if (known.speech !== speech) {
+          known.speech = speech;
+          ramp(known.voice.gain, Number(speech), now);
+          ramp(known.plain.gain, Number(!speech), now);
+        }
+        continue;
+      }
       // MediaStreamAudioSourceNode reads one track. Give it exactly one and reconcile on every subscription change.
       const node = this.context.createMediaStreamSource(new MediaStream([track]));
-      const speech = voice.has(track);
-      node.connect(speech ? this.voice : this.mix);
-      this.sources.set(track, { node, speech });
+      const input: Source = { node, voice: this.context.createGain(), plain: this.context.createGain(), speech };
+      input.voice.gain.value = input.plain.gain.value = 0;
+      node.connect(input.voice).connect(this.voice);
+      node.connect(input.plain).connect(this.mix);
+      ramp(speech ? input.voice.gain : input.plain.gain, 1, now);
+      this.sources.set(track, input);
     }
 
     const previous = this.options;
-    const now = this.context.currentTime;
     const set = (param: AudioParam, value: number) => previous ? ramp(param, value, now) : param.value = value;
     if (previous?.factor !== options.factor) set(this.boost.gain, options.factor / curveScale);
     if (previous?.clarity !== options.clarity) {
@@ -128,6 +178,8 @@ class CallPlayback {
 
   stop() {
     this.context.onstatechange = null;
+    for (const timer of this.disconnectTimers) clearTimeout(timer);
+    this.disconnectTimers.clear();
     this.output.gain.value = 0;
     this.output.disconnect();
     for (const { node } of this.sources.values()) node.disconnect();

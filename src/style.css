@@ -1952,6 +1952,7 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 #call-transcript-state[data-error="true"] { color: var(--danger); }
 #call-camera-preview { display: block; max-width: 100%; max-height: 11rem; border-radius: var(--radius-md); }
 #call-microphone-level { width: 100%; }
+#call-microphone-level[data-open="false"] { opacity: .45; }
 article.selected { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
 #search-filters input[type="date"] { flex: 1 1 6rem; min-width: 0; font-size: .78rem; padding: .24rem .35rem; }
 .search-date-field { display: grid; flex: 1 1 0; min-width: 0; gap: .2rem; color: var(--muted); font-size: .74rem; }

@@ -309,6 +309,10 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.locator("#pref-call-speaker").selectOption("test-speaker");
     await page.locator("#test-call-microphone").click();
     await expect(page.locator("#call-microphone-level")).toBeVisible();
+    // The test runs through the noise gate, so the meter shows the level the gate decides on.
+    await expect(page.locator("#call-microphone-level")).toHaveAttribute("data-open", /true|false/u);
+    await page.locator("#pref-call-gate-threshold").fill("-42");
+    await expect(page.locator("#pref-call-gate-threshold-label")).toHaveText("-42 dB");
     await page.locator("#test-call-microphone").click();
     await expect(page.locator("#call-microphone-level")).toBeHidden();
     // F-46: transcripts live on the calls page; lab profiles keep the folder inside the profile.
