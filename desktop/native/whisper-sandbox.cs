@@ -171,26 +171,8 @@ internal static class WhisperSandbox
             try
             {
                 var accountSid = new SecurityIdentifier(sid);
-                var permissions = Directory.GetAccessControl(directory, AccessControlSections.Access);
-                bool hasRule = false;
-                foreach (FileSystemAccessRule rule in permissions.GetAccessRules(true, false, typeof(SecurityIdentifier)))
-                {
-                    if (rule.IdentityReference.Equals(accountSid) &&
-                        rule.AccessControlType == AccessControlType.Allow &&
-                        (rule.FileSystemRights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute &&
-                        (rule.InheritanceFlags & (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit))
-                    {
-                        hasRule = true;
-                        break;
-                    }
-                }
-                if (!hasRule)
-                {
-                    permissions.SetAccessRule(new FileSystemAccessRule(accountSid,
-                        FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                        PropagationFlags.None, AccessControlType.Allow));
-                    Directory.SetAccessControl(directory, permissions);
-                }
+                EnsureDirectoryAccess(directory, accountSid);
+                EnsurePackageFileAccess(directory, accountSid);
                 return Run(executable, model, directory, args[1], args.Length >= 3 && args[2] == "timestamps", vad, sid);
             }
             finally { FreeSid(sid); }
@@ -199,6 +181,47 @@ internal static class WhisperSandbox
         {
             Console.Error.WriteLine(error);
             return 1;
+        }
+    }
+
+    private static bool HasReadAndExecute(AuthorizationRuleCollection rules, SecurityIdentifier accountSid, InheritanceFlags inheritance)
+    {
+        foreach (FileSystemAccessRule rule in rules)
+        {
+            if (rule.IdentityReference.Equals(accountSid) &&
+                rule.AccessControlType == AccessControlType.Allow &&
+                (rule.FileSystemRights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute &&
+                (rule.InheritanceFlags & inheritance) == inheritance)
+                return true;
+        }
+        return false;
+    }
+
+    private static void EnsureDirectoryAccess(string directory, SecurityIdentifier accountSid)
+    {
+        const InheritanceFlags inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        var permissions = Directory.GetAccessControl(directory, AccessControlSections.Access);
+        if (HasReadAndExecute(permissions.GetAccessRules(true, false, typeof(SecurityIdentifier)), accountSid, inheritance))
+            return;
+        permissions.SetAccessRule(new FileSystemAccessRule(accountSid,
+            FileSystemRights.ReadAndExecute, inheritance, PropagationFlags.None, AccessControlType.Allow));
+        Directory.SetAccessControl(directory, permissions);
+    }
+
+    private static void EnsurePackageFileAccess(string directory, SecurityIdentifier accountSid)
+    {
+        // Models downloaded by installQuality() are renamed from a sibling staging folder; on NTFS a same-volume
+        // rename keeps the staging ACL instead of inheriting the package folder's AppContainer ACE.
+        foreach (string file in Directory.GetFiles(directory))
+        {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Whisper package file cannot be a reparse point");
+            var permissions = File.GetAccessControl(file, AccessControlSections.Access);
+            if (HasReadAndExecute(permissions.GetAccessRules(true, true, typeof(SecurityIdentifier)), accountSid, InheritanceFlags.None))
+                continue;
+            permissions.SetAccessRule(new FileSystemAccessRule(accountSid,
+                FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+            File.SetAccessControl(file, permissions);
         }
     }
 

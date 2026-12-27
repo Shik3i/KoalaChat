@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -77,5 +79,44 @@ test("OCR runs exactly one pinned 5.5.5 engine with one language model per job",
   for (const file of ["ocr.wasm", "ocr.mjs"]) {
     const digest = createHash("sha256").update(await readFile(join("extensions/ocr-runtime", file))).digest("hex");
     expect(sums).toContain(digest);
+  }
+});
+
+test("Whisper sandbox grants read access to model files renamed in from a staging folder", async () => {
+  test.skip(process.platform !== "win32" || process.arch !== "x64", "Whisper sandbox is win32-x64 only");
+  const root = await mkdtemp(join(tmpdir(), "koala-whisper-acl-"));
+  const directory = join(root, "whisper-1.1.0");
+  const staging = join(root, ".whisper-model-stage");
+  const compiler = join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+  const launcher = resolve("dist-main/whisper-sandbox.exe");
+  const probe = resolve("test/fixtures/whisper-sandbox-probe.cs");
+  const listener = createServer((socket) => socket.destroy());
+  try {
+    await new Promise<void>((resolveListen, rejectListen) => {
+      listener.once("error", rejectListen);
+      listener.listen(0, "127.0.0.1", resolveListen);
+    });
+    const address = listener.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP listener port");
+    const port = String(address.port);
+    await mkdir(directory);
+    await mkdir(staging);
+    execFileSync(compiler, ["/nologo", "/target:exe", "/platform:x64", "/out:" + join(directory, "whisper-cli.exe"), probe]);
+    await writeFile(join(root, "private-test-sentinel.txt"), "not part of the Whisper package");
+    await writeFile(join(directory, "ggml-base-q5_1.bin"), port);
+
+    const first = execFileSync(launcher, [directory, "en", "timestamps", "base", "no-vad"], { encoding: "utf8" });
+    expect(first).toContain("denied access to the private file and local TCP listener");
+
+    // Same-volume rename keeps the staging folder's ACL (without the AppContainer ACE).
+    const stagedModel = join(staging, "ggml-small-q5_1.bin");
+    await writeFile(stagedModel, port);
+    await rename(stagedModel, join(directory, "ggml-small-q5_1.bin"));
+
+    const second = execFileSync(launcher, [directory, "en", "timestamps", "small", "no-vad"], { encoding: "utf8" });
+    expect(second).toContain("denied access to the private file and local TCP listener");
+  } finally {
+    listener.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
