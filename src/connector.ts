@@ -165,7 +165,10 @@ export interface ChatProvider extends Connector {
   stop?(): void;
 }
 
+/** Default in-memory media cache/preview threshold and fallback when a server reports no upload limit. */
 export const attachmentLimit = 25 * 1024 * 1024;
+/** Technical ceiling for in-memory encrypted uploads when a Matrix server allows very large files. */
+export const maxUploadLimit = 256 * 1024 * 1024;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const audioTypes = new Set(["audio/ogg", "audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/aac"]);
 const videoTypes = new Set(["video/mp4", "video/webm", "video/ogg"]);
@@ -337,6 +340,8 @@ export interface Connector {
     remoteScreen?: MediaStream;
     group?: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
   };
+  /** Maximum upload size reported by the Matrix server (`m.upload.size`), if known. */
+  uploadLimit?(): number | undefined;
   /** F-52: raw WebRTC statistics of the running call's connections, for the "Stats for Nerds" panel. */
   callStats?(): Promise<import("./call-stats").StatsSource[]>;
   loadEventContext?(roomId: string, eventId: string): Promise<boolean>;

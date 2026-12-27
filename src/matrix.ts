@@ -18,7 +18,7 @@ import { decodeRecoveryKey } from "matrix-js-sdk/lib/crypto-api/recovery-key.js"
 import { SECRET_STORAGE_ALGORITHM_V1_AES } from "matrix-js-sdk/lib/secret-storage.js";
 import { VerificationMethod } from "matrix-js-sdk/lib/types.js";
 import { Attachment, EncryptedAttachment } from "@matrix-org/matrix-sdk-crypto-wasm";
-import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
+import { AttachmentAccessError, attachmentLimit, InvalidRelation, maxUploadLimit, supportedAudioType, supportedImageType, supportedVideoType, TooLarge, type ActiveCallState, type AttachmentTransfer, type AudioDeviceInfo,
   type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceChildInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
 import { parseConfirmRequest } from "./confirm-requests";
 import { MatrixCallManager } from "./calls";
@@ -1781,7 +1781,7 @@ export class MatrixConnector implements ChatProvider {
       }
       const bytes = operation.attachment ? transfer?.bytes : encoder.encode(operation.text);
       const metadata = operation.attachment ?? { name: t("errors.defaultTextFileName"), mime: "text/plain", size: bytes!.byteLength };
-      const effectiveLimit = Math.min(attachmentLimit, this.serverUploadLimit);
+      const effectiveLimit = this.serverUploadLimit;
       if (!metadata.size || metadata.size > effectiveLimit) throw new Error(t("errors.invalidFileSizeOrLimit"));
       const image = supportedImageType(metadata.mime);
       const controller = transfer?.abortController;
@@ -2376,6 +2376,8 @@ export class MatrixConnector implements ChatProvider {
     }
   }
 
+  uploadLimit(): number | undefined { return this.serverUploadSize > 0 ? this.serverUploadSize : undefined; }
+
   private async fetchMediaConfig(): Promise<void> {
     for (const path of ["/_matrix/client/v1/media/config", "/_matrix/media/v3/config"]) {
       try {
@@ -2384,8 +2386,8 @@ export class MatrixConnector implements ChatProvider {
         );
         const size = typeof data?.["m.upload.size"] === "number" ? data["m.upload.size"] : 0;
         if (size > 0) {
-          this.serverUploadLimit = Math.min(attachmentLimit, size);
           this.serverUploadSize = size;
+          this.serverUploadLimit = Math.min(maxUploadLimit, size);
         }
         return;
       } catch {

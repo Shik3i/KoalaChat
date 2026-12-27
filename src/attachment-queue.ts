@@ -1,5 +1,5 @@
 import { resolveMime } from "./image-sniff";
-import { attachmentLimit, type Connector, type Conversation, type Operation, type SelectedAttachment } from "./connector";
+import { attachmentLimit, maxUploadLimit, type Connector, type Conversation, type Operation, type SelectedAttachment } from "./connector";
 import { getLocale, t } from "./i18n";
 import { formatVoiceTime } from "./voice-ui";
 import type { Platform } from "./platform";
@@ -12,6 +12,15 @@ export type AttachmentDrafts = Record<string, Item[]>;
 
 const queueBytes = 32 * 1024 * 1024;
 const queueFiles = 64;
+const noticeTimeoutMs = 12_000;
+
+function formatLimit(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    const mib = Math.floor(bytes / (1024 * 1024) * 10) / 10;
+    return `${Number.isInteger(mib) ? mib : mib.toFixed(1)} MiB`;
+  }
+  return `${Math.max(1, Math.floor(bytes / 1024))} KiB`;
+}
 
 function stateLabel(state: Item["state"]): string {
   return state === "waiting" ? t("common.waiting") : state === "failed" ? t("common.failed") : t("common.accepted");
@@ -30,6 +39,8 @@ export class AttachmentQueue {
   private transferInProgress = false;
   private pickingFor?: Conversation;
   private readonly notices = new Map<string, string>();
+  private readonly noticeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private renderedNotice = "";
   /** Last rendered rows; `update()` runs on every app render, so unchanged rows keep their DOM and focus. */
   private rendered?: { signature: string; items: readonly Item[] };
 
@@ -185,7 +196,26 @@ export class AttachmentQueue {
     // Main #send button on the right already sends waiting files; hide the redundant lower button.
     this.sendAll.hidden = true;
     this.sendAll.disabled = !canSend;
-    this.status.textContent = key ? this.notices.get(key) ?? "" : "";
+    const notice = key ? this.notices.get(key) ?? "" : "";
+    const noticeSignature = `${key ?? ""}\0${notice}`;
+    if (this.renderedNotice !== noticeSignature) {
+      this.renderedNotice = noticeSignature;
+      if (!notice) {
+        this.status.replaceChildren();
+      } else {
+        const textNode = document.createElement("span");
+        textNode.className = "attachment-notice-text";
+        textNode.textContent = notice;
+        const close = document.createElement("button");
+        close.type = "button";
+        close.className = "attachment-notice-close";
+        close.textContent = "×";
+        close.setAttribute("aria-label", t("common.close"));
+        close.title = t("common.close");
+        close.onclick = () => { if (key) this.clearNotice(key); };
+        this.status.replaceChildren(textNode, close);
+      }
+    }
     const active = this.active;
     const signature = JSON.stringify([
       key, canSend, this.busy, getLocale(), Boolean(this.onEditImage),
@@ -258,7 +288,7 @@ export class AttachmentQueue {
                 },
               );
             } catch {
-              this.notices.set(key ?? item.operation.room, t("composer.imageOpenEditFailed"));
+              this.setNotice(key ?? item.operation.room, t("composer.imageOpenEditFailed"));
               this.render();
             }
           };
@@ -294,14 +324,21 @@ export class AttachmentQueue {
     let reservedFiles = pending.length;
     let full = false;
     let rejected = 0;
+    let rejectReason: "server" | "client" | "default" = "default";
+    const serverLimit = this.connector.uploadLimit?.();
+    const effectiveLimit = serverLimit && serverLimit > 0 ? Math.min(maxUploadLimit, serverLimit) : attachmentLimit;
     try {
       for (const rawFile of files) {
         const file = this.prepareFile ? await this.prepareFile(rawFile) : rawFile;
-        if (!file.size || file.size > attachmentLimit || !file.name || file.name.length > 255) {
+        if (!file.size || file.size > effectiveLimit || !file.name || file.name.length > 255) {
+          if (file.size > effectiveLimit && serverLimit && serverLimit > 0) {
+            rejectReason = serverLimit <= maxUploadLimit ? "server" : "client";
+          }
           rejected++;
           continue;
         }
-        if (reservedFiles >= queueFiles || reservedBytes + file.size > queueBytes) {
+        const queueLimit = reservedFiles === 0 ? Math.max(queueBytes, effectiveLimit) : queueBytes;
+        if (reservedFiles >= queueFiles || reservedBytes + file.size > queueLimit) {
           full = true;
           rejected++;
           continue;
@@ -325,9 +362,13 @@ export class AttachmentQueue {
           rejected++;
         }
       }
-      if (full) this.notices.set(room, t("composer.queueFull"));
-      else if (rejected) this.notices.set(room, t("composer.rejectedFiles", { count: rejected }));
-      else this.notices.delete(room);
+      if (full) this.setNotice(room, t("composer.queueFull"));
+      else if (rejected) this.setNotice(room, rejectReason === "server"
+        ? t("composer.rejectedFilesServer", { count: rejected, limit: formatLimit(serverLimit!) })
+        : rejectReason === "client"
+          ? t("composer.rejectedFilesClient", { count: rejected, limit: formatLimit(maxUploadLimit) })
+          : t("composer.rejectedFiles", { count: rejected }));
+      else this.clearNotice(room, false);
     } finally {
       this.storing = false;
       this.changed();
@@ -337,7 +378,7 @@ export class AttachmentQueue {
   private async transmit(room: string, items: Item[]) {
     if (this.busy || this.locked || !this.room || this.roomKey(this.room) !== room || !this.room.canSend || !items.length) return;
     this.transferInProgress = true;
-    this.notices.delete(room);
+    this.clearNotice(room, false);
     this.changed();
     try {
       for (const item of items) {
@@ -367,12 +408,12 @@ export class AttachmentQueue {
           await this.persist();
         } catch {
           item.state = "failed";
-          if (abortController.signal.aborted) this.notices.set(room, t("composer.transferCancelled"));
-          await this.persist().catch(() => this.notices.set(room, t("composer.statusSaveFailed")));
+          if (abortController.signal.aborted) this.setNotice(room, t("composer.transferCancelled"));
+          await this.persist().catch(() => this.setNotice(room, t("composer.statusSaveFailed")));
         }
         if (item.state === "sent") {
           await this.platform.discardAttachment(this.scope, operation.id)
-            .catch(() => this.notices.set(room, t("composer.localCopyDeleteFailed")));
+            .catch(() => this.setNotice(room, t("composer.localCopyDeleteFailed")));
           // Done: the message is in the chat, so the row goes instead of staying as "accepted".
           const queue = this.drafts[room];
           const index = queue?.indexOf(item) ?? -1;
@@ -405,10 +446,27 @@ export class AttachmentQueue {
     } catch {
       queue.splice(index, 0, item);
       await this.persist().catch(() => {});
-      this.notices.set(key, t("composer.entryRemoveFailed"));
+      this.setNotice(key, t("composer.entryRemoveFailed"));
     } finally {
       this.storing = false;
       this.changed();
     }
+  }
+
+  private setNotice(room: string, text: string) {
+    this.notices.set(room, text);
+    const previous = this.noticeTimers.get(room);
+    if (previous) clearTimeout(previous);
+    this.noticeTimers.set(room, setTimeout(() => this.clearNotice(room), noticeTimeoutMs));
+  }
+
+  private clearNotice(room: string, rerender = true) {
+    this.notices.delete(room);
+    const timer = this.noticeTimers.get(room);
+    if (timer) {
+      clearTimeout(timer);
+      this.noticeTimers.delete(room);
+    }
+    if (rerender) this.render();
   }
 }

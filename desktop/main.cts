@@ -1427,7 +1427,8 @@ async function open() {
   const activeAttachmentReads = new Set<Promise<void>>();
   ipcMain.handle("attachment:store", async (event, scope: unknown, id: unknown, bytes: unknown) => {
     const path = attachmentPath(event, scope, id);
-    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > 25 * 1024 * 1024) {
+    const maxSingleAttachment = 256 * 1024 * 1024;
+    if (!types.isUint8Array(bytes) || !bytes.byteLength || bytes.byteLength > maxSingleAttachment) {
       throw new Error("Invalid attachment data");
     }
     if (attachmentWritePath) throw new Error("Attachment vault write in progress");
@@ -1445,7 +1446,8 @@ async function open() {
         .filter((file) => file !== path);
       const sizes = await Promise.all(stored.map((file) => stat(file).then((s) => s.size).catch(() => 0)));
       const usage = sizes.reduce((total, size) => total + size, data.length);
-      if (stored.length >= 64 || usage > 44 * 1024 * 1024) throw new Error("Attachment vault limit exceeded");
+      const vaultLimit = stored.length === 0 ? Math.ceil(maxSingleAttachment * 1.4) : 44 * 1024 * 1024;
+      if (stored.length >= 64 || usage > vaultLimit) throw new Error("Attachment vault limit exceeded");
       await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true, signal });
       signal.throwIfAborted();
       await rename(temp, path);

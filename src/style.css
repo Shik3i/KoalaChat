@@ -1476,7 +1476,36 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 #attachment-queue li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: .24rem .4rem; background: var(--surface); border-radius: var(--radius-sm); }
 #attachment-queue .queue-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: var(--radius-sm); flex: none; }
 #attachment-queue li strong { flex: 1; min-width: 6rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.attachment-state, #attachment-queue-status { color: var(--muted); font-size: .8rem; }
+.attachment-state { color: var(--muted); font-size: .8rem; }
+#attachment-queue-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--ink);
+  font-size: .8rem;
+  line-height: 1.35;
+}
+.attachment-notice-text { flex: 1; min-width: 0; }
+.attachment-notice-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.attachment-notice-close:hover { background: var(--hover); color: var(--ink); }
 #attachment-queue button { padding: .2rem .4rem; font-size: .75rem; }
 .voice-timer, .voice-duration { font-variant-numeric: tabular-nums; font-size: .82rem; color: var(--muted); }
 /* Call panel: a card with a status header, a stage of tiles and a round control bar. */
@@ -3238,7 +3267,7 @@ article.keyword-match {
 :root:not([data-composer="expanded"]) .composer-extra { display: none; }
 #composer > .actions:not(:has(> :not([hidden]))) { display: none; }
 #composer > .actions { padding: 0 8px; }
-#composer > :is(#preview, #file-caption-label, #attachment-queue, #voice-recorder-bar, #outbox-bar, #smart-strip, #composer-relation) { margin: 6px 8px 0; }
+#composer > :is(#preview, #file-caption-label, #attachment-queue, #attachment-queue-status, #voice-recorder-bar, #outbox-bar, #smart-strip, #composer-relation) { margin: 6px 8px 0; }
 
 .composer-options > .room-action-list { min-width: 300px; width: max-content; max-width: min(400px, 90vw); padding: 6px; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow-popover); }
 .composer-options .menu-row {

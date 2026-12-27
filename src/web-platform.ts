@@ -20,7 +20,7 @@ const dbName = "koalachat-web-vault";
 const vaultKeyPattern = /^(?:session|extra-sessions|llm-profiles|(?:state|cache|index|llm|semantic)-[0-9a-f]{64}|drafts-[0-9a-f]{64})$/u;
 const attachmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const maxEntry = 8 * 1024 * 1024;
-const maxAttachment = 25 * 1024 * 1024;
+const maxAttachment = 256 * 1024 * 1024;
 const maxAttachmentBytes = 44 * 1024 * 1024;
 const maxAttachmentFiles = 64;
 
@@ -298,7 +298,8 @@ export function createWebPlatform(): Platform {
         const blob = await request(store().get(existing)) as Uint8Array | undefined;
         usage += blob?.byteLength ?? 0;
       }
-      if (keys.length >= maxAttachmentFiles || usage > maxAttachmentBytes) throw new Error(t("errors.attachmentVaultFull"));
+      const vaultLimit = keys.length === 0 ? Math.ceil(maxAttachment * 1.4) : maxAttachmentBytes;
+      if (keys.length >= maxAttachmentFiles || usage > vaultLimit) throw new Error(t("errors.attachmentVaultFull"));
       await request(store().put(await seal(await keyPromise, bytes), key));
     },
     async readAttachment(scope, id) {
