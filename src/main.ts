@@ -2522,7 +2522,9 @@ async function open(session: Session) {
     if (timeline) timeline.keepEnd(apply);
     else apply();
   };
-  new ResizeObserver(updateClearance).observe(dock);
+  const dockObserver = new ResizeObserver(updateClearance);
+  dockObserver.observe(dock);
+  sessionSignal.addEventListener("abort", () => dockObserver.disconnect(), { once: true });
   updateClearance();
   element("jump-bottom").onclick = () => {
     updateClearance();

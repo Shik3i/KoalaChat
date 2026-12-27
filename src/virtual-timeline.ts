@@ -49,6 +49,9 @@ export class VirtualTimeline {
   private scrollFrame?: number;
   private renderedLocale = getLocale();
   private readonly glide: EndGlide;
+  /** Whether the user is pinned to the end; preserved across async row growth (images, link previews). */
+  private atEnd = true;
+  private lastScrollTop = 0;
   /** When a message came in; a row that is rendered anew meanwhile continues its entrance. */
   private readonly arrivals = new Map<string, number>();
   private readonly animatedOutgoing = new Map<string, number>();
@@ -85,6 +88,8 @@ export class VirtualTimeline {
       }
     });
     scroller.addEventListener("scroll", () => {
+      // Update end-pinning synchronously so a resize in the same frame sees user scroll intent.
+      this.syncAtEnd();
       if (this.scrollFrame !== undefined) return;
       this.scrollFrame = requestAnimationFrame(() => {
         this.scrollFrame = undefined;
@@ -170,7 +175,10 @@ export class VirtualTimeline {
   keepEnd(change: () => void) {
     const atEnd = this.capture() === "end";
     change();
-    if (atEnd && !this.glide.active) this.scroller.scrollTop = this.scroller.scrollHeight;
+    if (atEnd && !this.glide.active) {
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+      this.lastScrollTop = this.scroller.scrollTop;
+    }
   }
 
   /** True while the view glides after new messages: it counts as being at the end. */
@@ -248,6 +256,7 @@ export class VirtualTimeline {
     const article = this.nodes.get(id)?.node.querySelector("article");
     article?.focus({ preventScroll: true });
     if (article) scrollIntoNearest(article, { block: "nearest" });
+    this.syncAtEnd();
     return Boolean(article);
   }
 
@@ -288,17 +297,31 @@ export class VirtualTimeline {
     return first;
   }
 
-  private capture(): Anchor {
+  private isNearEnd(): boolean {
     const { scrollTop, scrollHeight, clientHeight } = this.scroller;
-    if (!this.messages.length || this.glide.active || scrollHeight - scrollTop - clientHeight < 80) return "end";
-    const index = this.indexAt(scrollTop);
-    return { id: this.messages[index].id, offset: scrollTop - this.offsets[index] };
+    return !this.messages.length || this.glide.active || scrollHeight - scrollTop - clientHeight < 80;
+  }
+
+  private syncAtEnd() {
+    this.atEnd = this.isNearEnd();
+    this.lastScrollTop = this.scroller.scrollTop;
+  }
+
+  private capture(): Anchor {
+    // Only re-check distance if scrollTop dropped before a scroll event fired (e.g. programmatic scroll up or shrink clamp).
+    if (this.scroller.scrollTop < this.lastScrollTop - 2) this.atEnd = this.isNearEnd();
+    this.lastScrollTop = this.scroller.scrollTop;
+    if (!this.messages.length || this.glide.active || this.atEnd) return "end";
+    const index = this.indexAt(this.scroller.scrollTop);
+    return { id: this.messages[index].id, offset: this.scroller.scrollTop - this.offsets[index] };
   }
 
   private restore(anchor: Anchor) {
     // A running glide reads the new end on its next frame.
     if (anchor === "end" && this.glide.active) {
       this.renderAt(this.scroller.scrollTop);
+      this.atEnd = true;
+      this.lastScrollTop = this.scroller.scrollTop;
       return;
     }
     const index = anchor === "end" ? undefined : this.indices.get(anchor.id);
@@ -307,6 +330,8 @@ export class VirtualTimeline {
       this.offsets[index] + (anchor === "end" ? 0 : anchor.offset);
     this.renderAt(offset);
     this.scroller.scrollTop = index === undefined ? this.scroller.scrollHeight : offset;
+    this.atEnd = index === undefined;
+    this.lastScrollTop = this.scroller.scrollTop;
   }
 
   private remove(node: HTMLElement) {

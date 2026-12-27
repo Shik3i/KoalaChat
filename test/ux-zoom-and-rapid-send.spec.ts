@@ -297,3 +297,131 @@ test("jump-bottom scrolls past a tall multiline composer dock in a virtualized r
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test("expanded Aa composer keeps the newest message above the dock when an async link preview grows the row", async () => {
+  const me = "@me:koalachat.test";
+  const peer = "@peer:koalachat.test";
+  const room = "!preview-clear:koalachat.test";
+  const linkUrl = "https://sync.koalastuff.net/join.html#j2:r=FAST-BEETLE-48&p=D2G2PT&k=z2xT2DUmnqGUivh9aO_O-w";
+  const now = Date.now();
+  const png1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  const cors = {
+    "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type",
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS", "content-type": "application/json",
+  };
+  let batch = 1;
+  const server = createServer((request, response) => {
+    const url = new URL(request.url!, "http://127.0.0.1");
+    request.resume();
+    const reply = (body: unknown, status = 200) => {
+      if (!response.destroyed) response.writeHead(status, cors).end(body === null ? "" : JSON.stringify(body));
+    };
+    if (request.method === "OPTIONS") return reply(null, 204);
+    if (url.pathname.endsWith("/login")) return reply({ user_id: me, device_id: "LPCLR", access_token: "token" });
+    if (url.pathname.endsWith("/versions")) return reply({ versions: ["v1.11"], unstable_features: {} });
+    if (url.pathname.endsWith("/filter")) return reply({ filter_id: "1" });
+    if (url.pathname.includes("/pushrules")) return reply({ global: {} });
+    if (url.pathname.includes("/keys/upload")) return reply({ one_time_key_counts: { signed_curve25519: 50 } });
+    if (url.pathname.includes("/keys/query")) return reply({ device_keys: {}, failures: {} });
+    if (url.pathname.includes("/preview_url")) {
+      setTimeout(() => reply({
+        "og:title": "Join Room | KoalaSync - Very Long Title That Wraps To A Second Line Easily Here",
+        "og:description": "You've been invited to watch videos together in perfect sync with your friends across the internet and share moments together!",
+        "og:site_name": "sync.koalastuff.net",
+        "og:image": "mxc://koalachat.test/lp-thumb",
+      }), 350);
+      return;
+    }
+    if (url.pathname.includes("/thumbnail/") || url.pathname.includes("/download/")) {
+      response.writeHead(200, { ...cors, "content-type": "image/png" }).end(png1x1);
+      return;
+    }
+    if (url.pathname.endsWith("/sync")) {
+      if (!url.searchParams.get("since")) {
+        return reply({ next_batch: "b1", rooms: { join: { [room]: {
+          state: { events: [
+            { event_id: "$c1", type: "m.room.create", state_key: "", sender: me, origin_server_ts: 1, content: { creator: me } },
+            { event_id: "$m1", type: "m.room.member", state_key: me, sender: me, origin_server_ts: 2, content: { membership: "join", displayname: "Me" } },
+            { event_id: "$p1", type: "m.room.member", state_key: peer, sender: peer, origin_server_ts: 2, content: { membership: "join", displayname: "Justus" } },
+            { event_id: "$n1", type: "m.room.name", state_key: "", sender: me, origin_server_ts: 3, content: { name: "Preview Clearance" } },
+          ] },
+          timeline: { events: [
+            ...Array.from({ length: 15 }, (_, i) => ({
+              event_id: `$lp${i}`, type: "m.room.message", sender: i % 2 === 0 ? peer : me,
+              origin_server_ts: now - 600_000 + i * 20_000, room_id: room,
+              content: { msgtype: "m.text", body: `Nachricht ${i}` },
+            })),
+            { event_id: "$lplink", type: "m.room.message", sender: peer, origin_server_ts: now - 5_000, room_id: room,
+              content: { msgtype: "m.text", body: linkUrl } },
+          ] },
+        } } } });
+      }
+      const timer = setTimeout(() => reply({ next_batch: `b${++batch}` }), 10_000);
+      response.on("close", () => clearTimeout(timer));
+      return;
+    }
+    reply({ errcode: "M_NOT_FOUND", error: "not found" }, 404);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("server failed");
+  const profile = await mkdtemp(join(tmpdir(), "koala-lp-clearance-"));
+  const desktop = await _electron.launch({ args: ["."], env: { ...process.env, KOALA_LAB_PROFILE: profile } });
+  try {
+    const page = await desktop.firstWindow();
+    await page.setViewportSize({ width: 1200, height: 680 });
+    await page.getByLabel("Homeserver").fill(`http://127.0.0.1:${address.port}`);
+    await page.getByLabel("Benutzername").fill("me");
+    await page.getByLabel("Passwort").fill("secret");
+    await page.getByRole("button", { name: "Anmelden" }).click();
+    await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
+
+    await page.locator(`#rooms [data-room-id="${room}"]`).click();
+    await page.locator("#composer-expand").click();
+    await expect(page.locator("html")).toHaveAttribute("data-composer", "expanded");
+
+    const preview = page.locator("#timeline article .link-preview").last();
+    await expect(preview).toBeVisible({ timeout: 10_000 });
+
+    await expect.poll(async () => page.evaluate(() => {
+      const last = [...document.querySelectorAll<HTMLElement>("#timeline article")].at(-1);
+      const dock = document.getElementById("composer-dock");
+      if (!last || !dock) return 9999;
+      return last.getBoundingClientRect().bottom - dock.getBoundingClientRect().top;
+    }), { timeout: 5_000 }).toBeLessThanOrEqual(0);
+
+    // Further >80px async growth while pinned to the end still stays cleanly above the dock.
+    await page.evaluate(() => {
+      const last = [...document.querySelectorAll<HTMLElement>("#timeline article")].at(-1)!;
+      const grow = document.createElement("div");
+      grow.style.height = "120px";
+      grow.style.flex = "1 0 100%";
+      last.append(grow);
+    });
+    await expect.poll(async () => page.evaluate(() => {
+      const last = [...document.querySelectorAll<HTMLElement>("#timeline article")].at(-1);
+      const dock = document.getElementById("composer-dock");
+      if (!last || !dock) return 9999;
+      return last.getBoundingClientRect().bottom - dock.getBoundingClientRect().top;
+    }), { timeout: 5_000 }).toBeLessThanOrEqual(0);
+
+    // Scrolling up disables end-pinning so later async growth does not yank the reader back down.
+    await page.locator("#timeline").evaluate((el) => { el.scrollTop = 0; });
+    await expect.poll(() => page.locator("#timeline").evaluate((el) => el.scrollTop)).toBe(0);
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
+      const last = [...document.querySelectorAll<HTMLElement>("#timeline article")].at(-1)!;
+      const grow = document.createElement("div");
+      grow.style.height = "120px";
+      grow.style.flex = "1 0 100%";
+      last.append(grow);
+    });
+    await page.waitForTimeout(200);
+    expect(await page.locator("#timeline").evaluate((el) => el.scrollTop)).toBe(0);
+  } finally {
+    await desktop.close();
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
