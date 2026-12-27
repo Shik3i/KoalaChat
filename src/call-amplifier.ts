@@ -44,6 +44,7 @@ class CallPlayback {
     filter.frequency.value = 80;
     filter.Q.value = Math.SQRT1_2;
     this.voice.connect(this.clarityDry).connect(this.clearVoice);
+    this.clarityWet.gain.value = 0;
     this.voice.connect(filter).connect(this.clarityWet).connect(this.clearVoice);
     this.clearVoice.connect(this.compressorDry).connect(this.mix);
     this.compressorWet.gain.value = 0;

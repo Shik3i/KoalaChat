@@ -4954,7 +4954,7 @@ function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: 
   const prefs = state.preferences ?? defaultPreferences;
   const accept = prefs.sounds.callAccept;
   if (accept.sound !== "none" && accept.volume > 0) {
-    void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, accept.volume), "sparkle", undefined, callToneOutput()).catch(() => {});
+    void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, accept.volume), "sparkle", undefined, callToneOutput(), true).catch(() => {});
   }
   if (!document.hasFocus() && prefs.callStyle !== "off" && prefs.callStyle !== "badge") {
     const title = prefs.callStyle === "preview" && prefs.notificationPreview ? roomName : t("common.appName");
@@ -4970,7 +4970,7 @@ function playCallEventTone(event: CallToneEvent) {
   const choice = prefs.sounds[event];
   if (choice.sound === "none" || choice.volume <= 0) return;
   const output = event === "callEnd" || event === "callBusy" ? undefined : callToneOutput();
-  void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, choice.volume), choice.sound, undefined, output).catch(() => {});
+  void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, choice.volume), choice.sound, undefined, output, true).catch(() => {});
 }
 
 /** Hanging up, cancelling or declining is heard at once, not only when the other side or the server confirms it.
@@ -5185,6 +5185,10 @@ function renderCallPanel(fresh: boolean) {
       connectedCallId = "";
       outgoingRingingCallId = "";
     }
+    // MatrixRTC reuses "rtc:<roomId>" across consecutive calls in the same room: clear per-call guards.
+    lastEndedCallId = "";
+    lastAcceptedCallId = "";
+    lastRingingCallId = "";
     callViewMode = "docked";
     panel.dataset.view = "docked";
     panel.dataset.otherRoom = "false";
@@ -5260,7 +5264,7 @@ function renderCallPanel(fresh: boolean) {
       if (soundId === "none") return;
       ringSound?.abort();
       ringSound = new AbortController();
-      void playCallTone(callPreferences.callAudioOutput, callToneVolume(callPreferences.callOutputVolume, choice.volume), soundId, ringSound.signal).catch(() => {});
+      void playCallTone(callPreferences.callAudioOutput, callToneVolume(callPreferences.callOutputVolume, choice.volume), soundId, ringSound.signal, undefined, true).catch(() => {});
     };
     play();
     ringTimer = window.setInterval(play, 3_000);
@@ -5270,6 +5274,7 @@ function renderCallPanel(fresh: boolean) {
   }
   let acceptedNow = false;
   if (call.phase === "connected") {
+    if (lastEndedCallId === call.callId) lastEndedCallId = "";
     connectedCallId = call.callId;
     outgoingRingingCallId = "";
     if (lastAcceptedCallId !== call.callId) {

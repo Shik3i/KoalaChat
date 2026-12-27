@@ -7,7 +7,7 @@ import { supportedAudioType } from "../src/connector";
 import { checkMatrixSend } from "../src/matrix-wire";
 import { renderTranscript } from "../src/call-transcript-doc";
 import { formatAudioDuration } from "../src/voice-recorder";
-import { defaultSounds, soundIds } from "../src/sounds";
+import { defaultSounds, playSound, soundIds } from "../src/sounds";
 import { formatVoiceTime, fromMatrixWaveform, normalizePeaks, toMatrixWaveform } from "../src/voice-ui";
 
 test("Audio MIME helpers, duration formatting, and wire guard enforce E2EE constraints", () => {
@@ -524,4 +524,49 @@ test("voice waveforms resample, keep silence low in live mode and round-trip the
   expect(fromMatrixWaveform(["x", null, -5, 5000])).toEqual([0, 0, 0, 1]);
   expect(formatVoiceTime(7.9)).toBe("0:07");
   expect(formatVoiceTime(754)).toBe("12:34");
+});
+
+test("playSound falls back to default output for call tones when setSinkId fails", async () => {
+  const original = (globalThis as { AudioContext?: unknown }).AudioContext;
+  const sinkCalls: string[] = [];
+  let started = 0;
+  class FakeAudioContext {
+    state = "running";
+    currentTime = 0;
+    destination = {};
+    async setSinkId(id: string) {
+      sinkCalls.push(id);
+      if (id === "missing-device") throw new Error("NotFoundError");
+    }
+    async resume() {}
+    createGain() {
+      return {
+        gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelAndHoldAtTime() {} },
+        connect() { return this; },
+        disconnect() {},
+      };
+    }
+    createOscillator() {
+      return {
+        type: "sine",
+        frequency: { value: 0 },
+        connect() { return this; },
+        disconnect() {},
+        start() { started++; },
+        stop() {},
+        onended: null,
+      };
+    }
+  }
+  (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+  try {
+    await expect(playSound("hangup", 1, "missing-device")).rejects.toThrow();
+    expect(started).toBe(0);
+    await playSound("hangup", 1, "missing-device", undefined, undefined, true);
+    expect(sinkCalls).toEqual(["missing-device", "missing-device", ""]);
+    expect(started).toBe(3);
+  } finally {
+    if (original === undefined) delete (globalThis as { AudioContext?: unknown }).AudioContext;
+    else (globalThis as { AudioContext?: unknown }).AudioContext = original;
+  }
 });
