@@ -783,7 +783,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(fileRow("erstes.png")).toContainText("Bereit");
       // Alice's thumbnail download arrives altered: it must fail the integrity check and not show.
       damagePreview = true;
-      await bob.page.getByRole("button", { name: "Dateien senden" }).click();
+      await bob.page.locator("#send").click();
       await expect(fileRow("erstes.png")).toContainText("Fehlgeschlagen");
       await expect(fileRow("bild.png")).toHaveCount(0);
       await expect(fileRow("beleg.bin")).toHaveCount(0);

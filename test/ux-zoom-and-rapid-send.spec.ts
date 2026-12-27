@@ -166,7 +166,8 @@ test("image lightbox zooms to center by default and tracks cursor when configure
       buffer: validPng,
     });
     await expect(page.locator("#attachment-queue li").filter({ hasText: "zoom-test.png" })).toContainText("Bereit");
-    await page.getByRole("button", { name: "Dateien senden" }).click();
+    await expect(page.locator("#send-attachments")).toBeHidden();
+    await page.locator("#send").click();
     const openImage = page.getByRole("button", { name: "Bild öffnen: zoom-test.png", exact: true }).first();
     await expect(openImage).toBeVisible({ timeout: 20_000 });
 

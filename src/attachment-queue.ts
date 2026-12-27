@@ -182,7 +182,8 @@ export class AttachmentQueue {
     const items = key ? this.drafts[key] ?? [] : [];
     const canSend = Boolean(room?.canSend && !this.locked && !this.busy);
     this.pick.disabled = !canSend;
-    this.sendAll.hidden = !items.some((item) => item.state === "waiting");
+    // Main #send button on the right already sends waiting files; hide the redundant lower button.
+    this.sendAll.hidden = true;
     this.sendAll.disabled = !canSend;
     this.status.textContent = key ? this.notices.get(key) ?? "" : "";
     const active = this.active;

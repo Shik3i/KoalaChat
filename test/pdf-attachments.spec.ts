@@ -67,7 +67,8 @@ async function sendFile(page: Page, name: string, buffer: Buffer) {
   const chooser = page.waitForEvent("filechooser");
   await page.locator("#add-attachments").click();
   await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer });
-  await page.locator("#send-attachments").click();
+  await expect(page.locator("#attachment-queue li").filter({ hasText: name })).toContainText("Bereit");
+  await page.locator("#send").click();
   await expect(card(page, name)).toBeVisible();
 }
 

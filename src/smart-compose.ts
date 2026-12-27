@@ -201,7 +201,11 @@ export function createSmartCompose(deps: SmartComposeDeps) {
           row.className = "smart-row";
           const label = document.createElement("span");
           label.className = "smart-label";
-          label.textContent = smart?.replies.length ? t("smart.suggestLabel") : t("smart.similarLabel");
+          const hasVisibleEmojis = Boolean(deps.react && emojis.length);
+          const hasVisibleIntents = Boolean(deps.runIntent && intents.length);
+          label.textContent = similar.length && !replies.length && !hasVisibleEmojis && !hasVisibleIntents
+            ? t("smart.similarLabel")
+            : t("smart.suggestLabel");
           row.append(label);
           if (deps.react) {
             for (const emoji of emojis) {
