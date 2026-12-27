@@ -1,7 +1,17 @@
 /** F-46: which participants of a call announced that they transcribe it. Pure, so it runs in tests. */
 import type { ActiveCallState } from "./connector";
 
+/** Field of an `m.notice` that tells KoalaChat peers a participant transcribes the call; other clients show the notice. */
+export const transcriptionField = "im.koalachat.call.transcription";
+
 export type TranscriptionNotice = { active: boolean; ts: number; callId: string };
+
+/** True when an event content is KoalaChat's call transcription status notice (`m.notice` with `im.koalachat.call.transcription`). */
+export function isTranscriptionNoticeContent(content: Record<string, unknown> | undefined): boolean {
+  const marker = content?.[transcriptionField];
+  return content?.msgtype === "m.notice" && Boolean(marker && typeof marker === "object" &&
+    typeof (marker as { call_id?: unknown }).call_id === "string" && (marker as { call_id: string }).call_id);
+}
 
 /** How far a notice's server time may lie before the LiveKit join time of its sender (clock skew). */
 const joinSkewMs = 30_000;

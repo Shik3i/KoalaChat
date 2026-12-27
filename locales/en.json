@@ -2530,6 +2530,8 @@
     "desktopOnly": "Transcripts are only available in the desktop app.",
     "noticeStart": "📝 I am transcribing this call (locally on my device).",
     "noticeStop": "📝 Stopped transcribing this call.",
+    "peerStarted": "{name} is transcribing this call.",
+    "peerStopped": "{name} stopped transcribing this call.",
     "startFailed": "Could not start the transcript: {error}",
     "saved": "Transcript saved: {file}",
     "koalaSign": "Transcribing",

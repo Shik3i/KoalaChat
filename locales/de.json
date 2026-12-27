@@ -2530,6 +2530,8 @@
     "desktopOnly": "Mitschrift gibt es nur in der Desktop-App.",
     "noticeStart": "📝 Ich schreibe diesen Anruf mit (lokal auf meinem Gerät).",
     "noticeStop": "📝 Mitschrift dieses Anrufs beendet.",
+    "peerStarted": "{name} schreibt diesen Anruf mit.",
+    "peerStopped": "{name} hat die Mitschrift beendet.",
     "startFailed": "Mitschrift konnte nicht gestartet werden: {error}",
     "saved": "Mitschrift gespeichert: {file}",
     "koalaSign": "Mitschrift läuft",

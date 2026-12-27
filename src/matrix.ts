@@ -22,6 +22,7 @@ import { AttachmentAccessError, attachmentLimit, InvalidRelation, supportedAudio
   type BannedMemberInfo, type ChatProvider, type Contact, type Conversation, type LinkPreview, type MediaUpload, type Message, type Operation, type ProviderCapabilities, type PublicRoomSummary, type ReactionSummary, type RoomMemberInfo, type SpaceChildInfo, type SpaceInfo, type StatsStreamBatch, type StatsStreamEvent } from "./connector";
 import { parseConfirmRequest } from "./confirm-requests";
 import { MatrixCallManager } from "./calls";
+import { isTranscriptionNoticeContent } from "./call-transcription-notice";
 import {
   aggregateChecklist, buildChecklistContent, buildChecklistToggleContent, buildScratchpadContent,
   checklistStartType, checklistToggleType, latestScratchpad, scratchpadEventType, type RawCollabEvent,
@@ -958,6 +959,7 @@ export class MatrixConnector implements ChatProvider {
           if (event.status || event.isRedacted()) continue;
           const evType = event.getType();
           if (evType === EventType.RoomMessage) {
+            if (isTranscriptionNoticeContent(event.getOriginalContent())) continue;
             const evId = event.getId();
             const root = this.threadRootOf(event);
             if (root && evId && root !== evId) {
@@ -1016,6 +1018,7 @@ export class MatrixConnector implements ChatProvider {
           if (event.status || event.isRelation(RelationType.Replace) || evType === EventType.Reaction ||
               evType === pollResponseType || evType === pollEndType || evType === checklistToggleType ||
               evType === scratchpadEventType || event.isRedacted() ||
+              (evType === EventType.RoomMessage && isTranscriptionNoticeContent(event.getOriginalContent())) ||
               (!event.isDecryptionFailure() && evType !== EventType.RoomMessage && evType !== pollStartType && evType !== checklistStartType)) {
             return undefined;
           }
@@ -1245,6 +1248,7 @@ export class MatrixConnector implements ChatProvider {
           const type = event.getType();
           if (!id || event.status || event.isRedacted() || event.isDecryptionFailure() ||
               (type !== EventType.RoomMessage && !type.startsWith("m.call.")) ||
+              (type === EventType.RoomMessage && isTranscriptionNoticeContent(event.getOriginalContent())) ||
               event.isRelation(RelationType.Replace)) return [];
           return [{
             id, type, sender: event.getSender() ?? "", timestamp: event.getTs(),
@@ -1550,6 +1554,7 @@ export class MatrixConnector implements ChatProvider {
         }
         if (evType !== EventType.RoomMessage && evType !== pollStartType && evType !== checklistStartType) continue;
         const content = ev.getContent() ?? {};
+        if (evType === EventType.RoomMessage && isTranscriptionNoticeContent(content)) continue;
         const replyTo = typeof ev.replyEventId === "string" ? ev.replyEventId : undefined;
         const threadRoot = this.threadRootOf(ev);
         const geoRaw = content.msgtype === MsgType.Location && typeof content.geo_uri === "string" ? content.geo_uri : undefined;
@@ -1690,6 +1695,7 @@ export class MatrixConnector implements ChatProvider {
     const id = event.getId();
     return Boolean(id && event.getType() === EventType.RoomMessage && !event.status &&
       !event.isState() && !event.isRedacted() && !event.isDecryptionFailure() && !event.isRelation(RelationType.Replace) &&
+      !isTranscriptionNoticeContent(event.getOriginalContent()) &&
       (!event.threadRootId || event.threadRootId === id));
   }
 

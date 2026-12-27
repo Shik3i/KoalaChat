@@ -1,6 +1,6 @@
 import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { ActiveCallState, AudioDeviceInfo } from "./connector";
-import { noteTranscriptionNotice, transcribersOf, type TranscriptionNotice } from "./call-transcription-notice";
+import { noteTranscriptionNotice, transcribersOf, transcriptionField, type TranscriptionNotice } from "./call-transcription-notice";
 import { t } from "./i18n";
 import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
@@ -13,8 +13,7 @@ import { statEntries, type StatsSource } from "./call-stats";
 
 const callTtlMs = 60_000;
 const screenEventType = "im.koalachat.call.screen";
-/** F-46: field of an `m.notice` that tells KoalaChat peers a participant transcribes the call; other clients show the notice. */
-export const transcriptionField = "im.koalachat.call.transcription";
+export { transcriptionField };
 
 type CandidateInit = { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 

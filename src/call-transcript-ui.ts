@@ -72,6 +72,8 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   let scopeGeneration = 0;
   let lastCall: ActiveCallState | undefined;
   let lastOwner: MatrixConnector | undefined;
+  let lastPeerCallId: string | undefined;
+  let lastPeers = new Map<string, string>();
   let folder = "";
   let profile = "";
   let whisperSupported = true;
@@ -553,6 +555,23 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         chipAbort?.abort();
         chipEngine = undefined;
         chips = [];
+        lastPeerCallId = undefined;
+        lastPeers.clear();
+      }
+      if (call && owner && call.phase !== "ended") {
+        const currentPeers = new Map((call.transcribedBy ?? []).map((userId) => [userId, deps.memberName(call.roomId, userId)]));
+        if (lastPeerCallId === call.callId) {
+          for (const [userId, name] of currentPeers) {
+            if (!lastPeers.has(userId)) deps.status(t("transcripts.peerStarted", { name }));
+          }
+          for (const [userId, name] of lastPeers) {
+            if (!currentPeers.has(userId)) deps.status(t("transcripts.peerStopped", { name }));
+          }
+        } else {
+          lastPeerCallId = call.callId;
+          for (const name of currentPeers.values()) deps.status(t("transcripts.peerStarted", { name }));
+        }
+        lastPeers = currentPeers;
       }
       if (starting && (!call || !owner || call.callId !== starting.callId || call.phase === "ended" || starting.owner !== owner)) {
         starting = undefined;
@@ -596,6 +615,8 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       profile = "";
       lastCall = undefined;
       lastOwner = undefined;
+      lastPeerCallId = undefined;
+      lastPeers.clear();
       render();
     },
     folderChanged(value: string) { folder = value; render(); },

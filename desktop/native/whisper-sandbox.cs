@@ -271,7 +271,7 @@ internal static class WhisperSandbox
             int threads = Math.Max(1, Environment.ProcessorCount / 2);
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
                 "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" + (timestamps ? "" : " -nt"));
-            if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vspd 120 -vsd 400 -vp 320");
+            if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vt 0.35 -vspd 120 -vsd 600 -vp 360");
             ProcessInfo process;
             Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                 ExtendedStartupInfo | NoWindow | BelowNormalPriorityClass,

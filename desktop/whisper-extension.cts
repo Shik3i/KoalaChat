@@ -199,7 +199,7 @@ export class WhisperExtension {
         const child = this.manifest.platform === "darwin-arm64"
           ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, model),
             "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"]),
-            ...(vad ? ["--vad", "-vm", join(this.path, vad.name), "-vspd", "120", "-vsd", "400", "-vp", "320"] : [])],
+            ...(vad ? ["--vad", "-vm", join(this.path, vad.name), "-vt", "0.35", "-vspd", "120", "-vsd", "600", "-vp", "360"] : [])],
           { cwd: this.path, stdio: ["pipe", "pipe", "ignore"], signal, env: { PATH: "/usr/bin:/bin" } })
           : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, format === "srt" ? "timestamps" : "text",
             options?.quality ?? "base", vad ? "vad" : "no-vad"], {

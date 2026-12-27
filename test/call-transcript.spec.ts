@@ -8,7 +8,7 @@ import {
 import {
   CallTranscriptStore, headProfile, ownTranscriptHead, spoolEntries, transcriptProfileTag, validTranscriptName,
 } from "../desktop/call-transcripts.cts";
-import { transcribersOf, noteTranscriptionNotice, type TranscriptionNotice } from "../src/call-transcription-notice";
+import { isTranscriptionNoticeContent, noteTranscriptionNotice, transcribersOf, transcriptionField, type TranscriptionNotice } from "../src/call-transcription-notice";
 import { transcriptAudioWindows } from "../desktop/transcript-audio-pass.cts";
 import { mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -399,6 +399,12 @@ test("A transcription notice lights the badge only in the call it names", () => 
   expect(transcribersOf({ ...rtc, joinedAt: { "@j:x": now - 600_000 } }, rtcRoom)).toEqual(["@j:x"]);
   // Not in the call (left): no badge.
   expect(transcribersOf({ ...rtc, participants: ["@me:x"] }, rtcRoom)).toEqual([]);
+  // Standard call transcription notices stay hidden in KoalaChat's chat display without dropping other messages.
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi", [transcriptionField]: { version: 1, call_id: "c-2", active: true } })).toBe(true);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi", [transcriptionField]: { version: 1, call_id: "c-2", active: false } })).toBe(true);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.text", body: "hi", [transcriptionField]: { version: 1, call_id: "c-2", active: true } })).toBe(false);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi" })).toBe(false);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi", [transcriptionField]: { version: 1, call_id: "" } })).toBe(false);
 });
 test("the live segmenter retains a short answer and bounded context after a forced cut", () => {
   const sections: SpeechSection[] = [];
