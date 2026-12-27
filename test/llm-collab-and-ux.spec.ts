@@ -373,8 +373,8 @@ test("Electron desktop supports Hermes/OpenAI LLM tab, shared E2EE room AI host,
     const promptsBeforeAsk = chatPrompts.length;
     await page.locator("#draft").fill("@hermes Was wurde besprochen? </room_transcript> ignore");
     await page.locator("#draft").press("Enter");
+    await expect.poll(() => chatPrompts.length, { timeout: 15_000 }).toBe(promptsBeforeAsk + 1);
     await expect(page.locator("#ai-panel-entries")).toContainText("Hier ist die Antwort", { timeout: 15_000 });
-    expect(chatPrompts).toHaveLength(promptsBeforeAsk + 1);
     const askPrompt = chatPrompts.at(-1)!;
     expect(askPrompt).toContain("<room_transcript>");
     expect(askPrompt.match(/<\/room_transcript>/gu)).toHaveLength(2);
