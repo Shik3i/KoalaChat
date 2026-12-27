@@ -88,7 +88,7 @@ test("Call transcriber taps each track separately and keeps one time base across
         transcriber.setPaused(false);
         await wait(700);
         marks.justus2 = on(justus); await wait(1_500); off(justus);
-        await wait(1_300);
+        await wait(2_100);
         // Hang-up while Justus still talks: the worklet's last block and the running section are flushed, not lost.
         marks.justus3 = on(justus);
         await wait(1_200);
@@ -187,10 +187,10 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       const target = new MediaStreamAudioDestinationNode(context);
       oscillator.connect(level).connect(target);
       oscillator.start();
-      // Someone talking in turns: 1 s of speech, 1.2 s of silence, so the segmenter closes a section every 2.2 s.
-      for (let at = 0; at < 60; at += 2.2) {
+      // Someone talking in turns: 0.6 s of speech, 2.0 s of silence, so the segmenter closes a section every 2.6 s.
+      for (let at = 0; at < 60; at += 2.6) {
         level.gain.setValueAtTime(0.4, context.currentTime + at);
-        level.gain.setValueAtTime(0, context.currentTime + at + 1);
+        level.gain.setValueAtTime(0, context.currentTime + at + 0.6);
       }
       const mic = target.stream;
       let mode: "ok" | "fail" | "hold" = "fail";
@@ -230,7 +230,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       // 2. Retry: the notice goes out first, then the file, then audio.
       mode = "ok";
       toggle.click();
-      await wait(3_000);
+      await wait(4_600);
       steps.retried = { active: ui.active(), order: log.filter((entry) => entry === "notice:c1:true" || entry === "spool" || entry.startsWith("file:")).slice(0, 3) };
       // 3. Off and on again in the same call: one file, continued.
       toggle.click();
@@ -249,7 +249,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       steps.second = { files: [...files.keys()], active: ui.active() };
       // 5. The spool cannot keep a section: listening stops at once, the room hears the stop, the state says why.
       spoolFails = true;
-      await wait(3_000);
+      await wait(4_000);
       steps.spoolFailed = { active: ui.active(), stopNotice: log.includes("notice:c2:false"), error: state.dataset.error };
       spoolFails = false;
       // 6. Hang-up while the notice is on its way: no file; the room is told it stopped.
@@ -291,11 +291,11 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       mode = "hold";
       microphones = [{ track: mic.getAudioTracks()[0], userId: "Late", participantId: "late-join" }];
       ui.update(current, owner);
-      await wait(2700);
+      await wait(3_600);
       const beforeLateNotice = [...recordedSpeakers];
       mode = "ok";
       release();
-      await wait(3000);
+      await wait(4_000);
       steps.lateJoin = { beforeNotice: beforeLateNotice, afterNotice: [...new Set(recordedSpeakers)] };
       ui.shutdown();
       const spoolsBeforeNotice = log.findIndex((entry) => entry === "spool") < log.indexOf("notice:c1:true");
@@ -375,9 +375,9 @@ test("Live chips appear from the running transcript, act only on a click, and st
       const target = new MediaStreamAudioDestinationNode(context);
       oscillator.connect(level).connect(target);
       oscillator.start();
-      for (let at = 0; at < 60; at += 2.2) {
+      for (let at = 0; at < 60; at += 2.6) {
         level.gain.setValueAtTime(0.4, context.currentTime + at);
-        level.gain.setValueAtTime(0, context.currentTime + at + 1);
+        level.gain.setValueAtTime(0, context.currentTime + at + 0.6);
       }
       const call = (callId: string, phase = "connected") => ({ roomId: "!r:x", callId, phase, direction: "outgoing", kind: "audio",
         group: false, peerName: "Justus", participants: ["@me:x"], mutedAudio: false, mutedVideo: true, screenSharing: false });

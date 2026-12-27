@@ -92,7 +92,7 @@ export const transcriptSegmenterOptions: SegmenterOptions = {
 };
 
 export const liveTranscriptAudioOptions: Partial<SegmenterOptions> = {
-  prerollMs: 360, tailMs: 320, minSpeechMs: 160, conditionAudio: true, cutContextMs: 600,
+  pauseMs: 1_800, prerollMs: 360, tailMs: 320, minSpeechMs: 160, conditionAudio: true, cutContextMs: 600,
 };
 
 /** A 75 Hz high-pass and bounded gain from the latest non-quiet frames, independently per microphone. */

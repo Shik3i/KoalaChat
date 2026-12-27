@@ -414,6 +414,9 @@ test("the live segmenter retains a short answer and bounded context after a forc
   short.push(new Float32Array(16 * 400));
   short.push(tone(220));
   short.push(new Float32Array(16 * 950));
+  // Short mid-sentence pauses (950 ms) must not split a live call section.
+  expect(sections).toHaveLength(0);
+  short.push(new Float32Array(16 * 950));
   expect(sections).toHaveLength(1);
   expect(sections[0].startMs).toBeGreaterThanOrEqual(40);
   expect(sections[0].startMs).toBeLessThanOrEqual(100);
