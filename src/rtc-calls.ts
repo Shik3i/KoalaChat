@@ -96,11 +96,14 @@ export class RtcCallManager {
   private readonly declined = new Set<string>();
   private readonly startedAt = Date.now();
 
+  private audioChange: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly client: MatrixClient,
     private readonly account: string,
     private readonly update: () => void,
     private readonly acquire: (video: boolean) => Promise<MediaStream>,
+    private readonly captureMicrophone: (constraints: MediaTrackConstraints) => Promise<MediaStream>,
     private readonly token: RtcTokenFetcher | undefined,
     private readonly wellKnown?: () => Promise<Transport[]>,
   ) {
@@ -624,13 +627,20 @@ export class RtcCallManager {
     return false;
   }
 
-  async selectAudioInput(constraints: MediaTrackConstraints) {
+  /** One change at a time: two quick ones would both replace the same track and leave a microphone open. */
+  selectAudioInput(constraints: MediaTrackConstraints): Promise<void> {
+    const change = this.audioChange.catch(() => {}).then(() => this.replaceMicrophone(constraints));
+    this.audioChange = change;
+    return change;
+  }
+
+  private async replaceMicrophone(constraints: MediaTrackConstraints) {
     const sdk = this.livekitSdk;
     if (!sdk) return;
     const mic = this.publication(sdk.Track.Source.Microphone);
     const session = this.session;
     if (!mic?.track || !session) return;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+    const stream = await this.captureMicrophone(constraints);
     const next = stream.getAudioTracks()[0];
     if (!next || this.session !== session) { next?.stop(); return; }
     const previous = mic.track.mediaStreamTrack;

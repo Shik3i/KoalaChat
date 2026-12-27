@@ -1257,6 +1257,8 @@ async function open(session: Session) {
         void registry.activeCallConnector()?.selectAudioInput(prefs.callAudioInput)
           .catch(() => status(t("calls.permissionDenied"), "error"));
       }
+      void registry.activeCallConnector()?.updateCallAudioProcessing(prefs)
+        .catch(() => status(t("calls.permissionDenied"), "error"));
       void platform.configureDesktop?.({
         closeToTray: prefs.closeToTray,
         launchAtLogin: prefs.launchAtLogin,
