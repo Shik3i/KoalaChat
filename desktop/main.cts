@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { types } from "node:util";
 import "./release-env.cjs";
-import { Autostart } from "./autostart.cjs";
+import { Autostart, isManagedWindowsInstall } from "./autostart.cjs";
 import { idleSignal, maxSavedAttachment, parseEncryptedFile, saveDecrypted } from "./media-save.cjs";
 import { createBadgePng } from "./icon.cjs";
 import { screenAccessDenied, setupMacShell } from "./mac.cjs";
@@ -161,8 +161,39 @@ async function open() {
     catch { return parseToastConfig(undefined); }
   };
   let toastConfig = readToastConfig();
+  // Read before BrowserWindow creation so login autostart with startMinimized never flashes a window.
+  const startupConfigFile = join(userData, "desktop-startup.json");
+  type StartupConfig = { startMinimized: boolean; closeToTray: boolean; spellcheck: boolean; spellcheckLanguages: string[] };
+  const parseStartupConfig = (raw: unknown): StartupConfig => {
+    const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    const langs = Array.isArray(obj.spellcheckLanguages)
+      ? obj.spellcheckLanguages.filter((l): l is string => typeof l === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/u.test(l)).slice(0, 8)
+      : [];
+    return {
+      startMinimized: obj.startMinimized === true,
+      closeToTray: obj.closeToTray !== false,
+      spellcheck: obj.spellcheck !== false,
+      spellcheckLanguages: langs,
+    };
+  };
+  let startupConfig: StartupConfig = (() => {
+    try { return parseStartupConfig(JSON.parse(readFileSync(startupConfigFile, "utf8"))); }
+    catch { return parseStartupConfig(undefined); }
+  })();
+  const saveStartupConfig = () => {
+    const partial = startupConfigFile + ".part";
+    void writeFile(partial, JSON.stringify(startupConfig), { mode: 0o600 })
+      .then(() => rename(partial, startupConfigFile))
+      .catch(() => {});
+  };
+  const autostart = new Autostart(app, process.platform, process.argv);
+  const autostartPortable = process.platform === "win32" && app.isPackaged &&
+    !isManagedWindowsInstall(process.execPath, process.env.LOCALAPPDATA, existsSync);
+  // A development run would register the bare Electron binary; portable Windows builds must not touch HKCU Run.
+  const autostartUsable = autostart.supported && !process.env.KOALA_LAB_PROFILE && app.isPackaged && !autostartPortable;
+  const startHidden = !process.env.KOALA_LAB_PROFILE && startupConfig.startMinimized && autostart.startedAtLogin();
   const appIcon = nativeImage.createFromPath(join(assets, "brand", "icon.png"));
-  let closeToTray = !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1";
+  let closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && startupConfig.closeToTray;
   app.on("before-quit", () => { quitting = true; });
   protocol.handle("koala", async (request) => {
     const url = new URL(request.url);
@@ -192,21 +223,63 @@ async function open() {
   const window = new BrowserWindow({
     ...initialBounds,
     title: "KoalaChat",
-    minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon, show: !testBackground,
+    minWidth: 720, minHeight: 540, backgroundColor: "#14151e", icon: appIcon, show: !testBackground && !startHidden,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
+      spellcheck: startupConfig.spellcheck,
       // A hidden window must keep syncing: otherwise messages and their toasts only turn up when
       // the window is focused again.
       backgroundThrottling: false,
     },
+  });
+  const applySpellcheck = () => {
+    const ses = window.webContents.session;
+    ses.setSpellCheckerEnabled(startupConfig.spellcheck);
+    if (startupConfig.spellcheckLanguages.length > 0 && typeof ses.availableSpellCheckerLanguages !== "undefined") {
+      const available = new Set(ses.availableSpellCheckerLanguages);
+      const valid = startupConfig.spellcheckLanguages.filter((lang) => available.has(lang));
+      if (valid.length > 0) ses.setSpellCheckerLanguages(valid);
+    }
+  };
+  applySpellcheck();
+  window.webContents.on("context-menu", (_event, params) => {
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (params.misspelledWord && params.dictionarySuggestions.length > 0) {
+      for (const suggestion of params.dictionarySuggestions.slice(0, 6)) {
+        template.push({
+          label: suggestion,
+          click: () => window.webContents.replaceMisspelling(suggestion),
+        });
+      }
+      template.push({ type: "separator" });
+    }
+    if (params.misspelledWord) {
+      template.push({
+        label: mt("desktop.addToDictionary"),
+        click: () => window.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      template.push({ type: "separator" });
+    }
+    if (params.isEditable) {
+      template.push(
+        { role: "cut", label: mt("desktop.contextCut"), enabled: params.editFlags.canCut },
+        { role: "copy", label: mt("desktop.contextCopy"), enabled: params.editFlags.canCopy },
+        { role: "paste", label: mt("desktop.contextPaste"), enabled: params.editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll", label: mt("desktop.contextSelectAll"), enabled: params.editFlags.canSelectAll },
+      );
+    } else if (params.selectionText.trim()) {
+      template.push({ role: "copy", label: mt("desktop.contextCopy"), enabled: params.editFlags.canCopy });
+    }
+    if (template.length > 0) Menu.buildFromTemplate(template).popup({ window });
   });
   window.on("focus", () => { if (!window.isDestroyed()) window.flashFrame(false); });
   if (process.env.KOALA_LAB_PROFILE && process.env.KOALA_TEST_MUTE_AUDIO === "1") {
     window.webContents.setAudioMuted(true);
   }
   if (testBackground) window.show();
-  if (initialBounds.maximized) window.maximize();
+  if (initialBounds.maximized && !startHidden) window.maximize();
   // Live window position for the sign-in koala's shake reaction (renderer: platform.onWindowMove).
   let moveThrottleTimer: NodeJS.Timeout | undefined;
   window.on("move", () => {
@@ -998,7 +1071,7 @@ async function open() {
   window.on("close", (event) => {
     if (closeApproved || window.webContents.isCrashed()) return;
     if (quitting && !active) return;
-    if (closeToTray && !quitting && !active) {
+    if (closeToTray && !quitting && !active && tray) {
       event.preventDefault();
       window.hide();
       return;
@@ -1874,11 +1947,26 @@ async function open() {
       visible ? mtp("desktop.badgeUnread", unreadBadgeCount) : "",
     );
   };
-  let startupMinApplied = false;
-  const autostart = new Autostart(app, process.platform, process.argv);
-  // A development run would register the bare Electron binary.
-  const autostartUsable = autostart.supported && !process.env.KOALA_LAB_PROFILE && app.isPackaged;
+  let startupMinApplied = startHidden;
   if (autostartUsable) try { autostart.migrate(); } catch {}
+  ipcMain.handle("platform:desktop-capabilities", (event) => {
+    validateSender(event, true);
+    return {
+      autostart: autostartUsable,
+      startMinimized: autostartUsable,
+      closeToTray: !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1",
+      portable: autostartPortable,
+      platform: process.platform,
+    };
+  });
+  ipcMain.handle("platform:spellcheck-languages", (event) => {
+    validateSender(event, true);
+    const ses = window.webContents.session;
+    return {
+      available: [...(ses.availableSpellCheckerLanguages ?? [])],
+      active: [...(ses.getSpellCheckerLanguages?.() ?? [])],
+    };
+  });
   ipcMain.handle("platform:launch-at-login", (event) => {
     validateSender(event);
     return autostartUsable ? autostart.enabled() : null;
@@ -1886,7 +1974,11 @@ async function open() {
   ipcMain.handle("platform:configure-desktop", (event, cfg: unknown) => {
     validateSender(event);
     if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return;
-    const obj = cfg as { closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown; locale?: unknown; toast?: unknown };
+    const obj = cfg as {
+      closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown;
+      locale?: unknown; toast?: unknown; spellcheck?: unknown; spellcheckLanguages?: unknown;
+    };
+    let startupDirty = false;
     if (obj.toast && typeof obj.toast === "object" && !Array.isArray(obj.toast)) {
       const next = parseToastConfig({ ...toastConfig, ...obj.toast as Record<string, unknown> });
       if (next.corner !== toastConfig.corner || next.display !== toastConfig.display || next.durationMs !== toastConfig.durationMs) {
@@ -1909,17 +2001,43 @@ async function open() {
     }
     if (typeof obj.closeToTray === "boolean") {
       closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && obj.closeToTray;
+      if (startupConfig.closeToTray !== obj.closeToTray) {
+        startupConfig = { ...startupConfig, closeToTray: obj.closeToTray };
+        startupDirty = true;
+      }
+    }
+    if (typeof obj.spellcheck === "boolean" && startupConfig.spellcheck !== obj.spellcheck) {
+      startupConfig = { ...startupConfig, spellcheck: obj.spellcheck };
+      startupDirty = true;
+      applySpellcheck();
+    }
+    if (Array.isArray(obj.spellcheckLanguages)) {
+      const valid = obj.spellcheckLanguages
+        .filter((l): l is string => typeof l === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/u.test(l))
+        .slice(0, 8);
+      if (JSON.stringify(startupConfig.spellcheckLanguages) !== JSON.stringify(valid)) {
+        startupConfig = { ...startupConfig, spellcheckLanguages: valid };
+        startupDirty = true;
+        applySpellcheck();
+      }
     }
     if (autostartUsable && typeof obj.launchAtLogin === "boolean") {
       try { autostart.set(obj.launchAtLogin); } catch {}
     }
-    if (!startupMinApplied && typeof obj.startMinimized === "boolean") {
-      startupMinApplied = true;
-      if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed() && autostart.startedAtLogin()) {
-        if (tray && closeToTray) window.hide();
-        else window.minimize();
+    if (typeof obj.startMinimized === "boolean") {
+      if (startupConfig.startMinimized !== obj.startMinimized) {
+        startupConfig = { ...startupConfig, startMinimized: obj.startMinimized };
+        startupDirty = true;
+      }
+      if (!startupMinApplied) {
+        startupMinApplied = true;
+        if (!process.env.KOALA_LAB_PROFILE && obj.startMinimized === true && !window.isDestroyed() && autostart.startedAtLogin()) {
+          if (tray && closeToTray) window.hide();
+          else window.minimize();
+        }
       }
     }
+    if (startupDirty && !process.env.KOALA_LAB_PROFILE) saveStartupConfig();
   });
   ipcMain.handle("platform:badge", (event, count: unknown) => {
     validateSender(event);

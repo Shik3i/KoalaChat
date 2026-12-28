@@ -11,7 +11,7 @@ import { clearMediaCache, clearPersistentMediaCache, mediaCacheStats } from "./m
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
-import { parseThemePack, serializeThemePack } from "./theme-engine";
+import { parseThemePack, resetVisualPreferences, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
 import { setNoiseGateThreshold } from "./noise-gate";
@@ -323,7 +323,7 @@ export function renderSettingsTemplate(): string {
             <input id="pref-wallpaper-dim" type="range" min="0" max="80" step="5" value="0">
           </label>
           <label class="setting-field"><span data-i18n="settings.bubbleRadius">${t("settings.bubbleRadius")}</span>
-            <input id="pref-bubble-radius" type="range" min="0" max="22" step="1" value="0">
+            <input id="pref-bubble-radius" type="range" min="3" max="22" step="1" value="3">
           </label>
           <label class="setting-checkbox"><input id="pref-reduce-motion" type="checkbox"> <span data-i18n="settings.reduceMotion">${t("settings.reduceMotion")}</span></label>
           <div class="accent-picker-row">
@@ -339,7 +339,7 @@ export function renderSettingsTemplate(): string {
         </details>
         <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
         <div class="settings-card">
-          <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox"> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
+          <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox" checked> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
           <div id="desktop-pet-settings">
             <label class="setting-checkbox"><input id="pref-desktop-pet" type="checkbox"> <span data-i18n="settings.desktopPet">${t("settings.desktopPet")}</span></label>
             <label class="setting-field"><span data-i18n="settings.desktopPetSize">${t("settings.desktopPetSize")}</span>
@@ -401,9 +401,10 @@ export function renderSettingsTemplate(): string {
         <details id="behavior-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedBehavior">${t("settings.advancedBehavior")}</summary>
           <div class="preferences-form">
-          <label class="setting-checkbox"><input id="pref-close-tray" type="checkbox" checked> <span data-i18n="settings.closeToTray">${t("settings.closeToTray")}</span></label>
-          <label class="setting-checkbox"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
-          <label class="setting-checkbox"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
+          <label class="setting-checkbox" id="row-close-tray"><input id="pref-close-tray" type="checkbox" checked> <span data-i18n="settings.closeToTray">${t("settings.closeToTray")}</span></label>
+          <label class="setting-checkbox" id="row-launch-at-login"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
+          <p id="portable-autostart-hint" class="setting-hint" data-i18n="settings.launchAtLoginPortableHint" hidden>${t("settings.launchAtLoginPortableHint")}</p>
+          <label class="setting-checkbox" id="row-start-minimized"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
           <label class="setting-field"><span data-i18n="settings.imageZoomAnchor">${t("settings.imageZoomAnchor")}</span>
@@ -995,6 +996,18 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const closeToTray = $<HTMLInputElement>("#pref-close-tray");
   const launchAtLogin = $<HTMLInputElement>("#pref-launch-at-login");
   const startMinimized = $<HTMLInputElement>("#pref-start-minimized");
+  const rowCloseTray = $<HTMLElement>("#row-close-tray");
+  const rowLaunchAtLogin = $<HTMLElement>("#row-launch-at-login");
+  const rowStartMinimized = $<HTMLElement>("#row-start-minimized");
+  const portableAutostartHint = $<HTMLElement>("#portable-autostart-hint");
+  const syncStartMinimizedState = () => {
+    startMinimized.disabled = launchAtLogin.disabled || !launchAtLogin.checked;
+  };
+  if (!platform.configureDesktop) {
+    rowCloseTray.hidden = true;
+    rowLaunchAtLogin.hidden = true;
+    rowStartMinimized.hidden = true;
+  }
   const keywordHighlights = $<HTMLInputElement>("#pref-keywords");
   const lockPinInput = $<HTMLInputElement>("#lock-pin-input");
   const saveLockPinBtn = $<HTMLButtonElement>("#save-lock-pin");
@@ -1415,7 +1428,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     modalBackdropBlur.value = String(prefs.modalBackdropBlur);
     modalBackdropDim.value = String(prefs.modalBackdropDim);
     syncBackdropLabels();
-    bubbleRadius.value = String(prefs.bubbleRadius);
+    bubbleRadius.value = String(prefs.bubbleRadius >= 4 ? prefs.bubbleRadius : 3);
     reduceMotion.checked = prefs.reduceMotion;
     koalaPet.checked = prefs.koalaPet;
     desktopPet.checked = prefs.desktopPet;
@@ -1445,6 +1458,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     closeToTray.checked = prefs.closeToTray;
     launchAtLogin.checked = prefs.launchAtLogin;
     startMinimized.checked = prefs.startMinimized;
+    syncStartMinimizedState();
     keywordHighlights.value = prefs.keywordHighlights;
     autoLockMinutes.value = String(prefs.autoLockMinutes);
     clearLockPinBtn.disabled = !prefs.lockPinHash;
@@ -1525,7 +1539,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       modalBackdropStyle: modalBackdropStyle.value as Preferences["modalBackdropStyle"],
       modalBackdropBlur: Number(modalBackdropBlur.value),
       modalBackdropDim: Number(modalBackdropDim.value),
-      bubbleRadius: Number(bubbleRadius.value),
+      bubbleRadius: Number(bubbleRadius.value) >= 4 ? Number(bubbleRadius.value) : 0,
       reduceMotion: reduceMotion.checked,
       koalaPet: koalaPet.checked,
       desktopPet: desktopPet.checked,
@@ -1590,6 +1604,22 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       if (actual === null || actual === shown || launchAtLogin.checked !== shown) return;
       launchAtLogin.checked = actual;
       prefDraft = { ...prefDraft, launchAtLogin: actual };
+      syncStartMinimizedState();
+    }).catch(() => {});
+    void platform.desktopCapabilities?.().then((caps) => {
+      rowCloseTray.hidden = !caps.closeToTray;
+      if (caps.portable) {
+        rowLaunchAtLogin.hidden = false;
+        rowStartMinimized.hidden = false;
+        launchAtLogin.disabled = true;
+        portableAutostartHint.hidden = false;
+      } else {
+        rowLaunchAtLogin.hidden = !caps.autostart;
+        rowStartMinimized.hidden = !caps.startMinimized;
+        launchAtLogin.disabled = !caps.autostart;
+        portableAutostartHint.hidden = true;
+      }
+      syncStartMinimizedState();
     }).catch(() => {});
   };
   // The dialog's "close" event arrives a task later; apply on the close button and on Escape right
@@ -1637,7 +1667,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
       quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, imageZoomAnchor, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
-    input.onchange = () => preview(draft, readPrefs());
+    input.onchange = () => {
+      if (input === launchAtLogin) syncStartMinimizedState();
+      preview(draft, readPrefs());
+    };
   }
   // F-46 M3: audio is kept longer than seven days only after an explicit confirmation.
   transcriptAudio.onchange = async () => {
@@ -1758,7 +1791,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   customAccent.oninput = () => preview(draft, { ...readPrefs(), customAccent: customAccent.value });
   clearAccent.onclick = () => preview(draft, { ...readPrefs(), customAccent: "" });
-  $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance, { ...defaultPreferences });
+  // Reset only appearance/visual settings — never wipe PIN, shortcuts, audio devices, or OS toggles.
+  $<HTMLButtonElement>("#appearance-reset").onclick = () => preview(defaultAppearance, resetVisualPreferences(readPrefs()));
   $<HTMLButtonElement>("#profile-import-button").onclick = () => file.click();
   file.onchange = async () => {
     const request = ++importRequest;

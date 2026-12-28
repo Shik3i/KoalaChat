@@ -39,10 +39,10 @@ const fonts = ["default", "system", "rounded", "humanist", "serif", "verdana", "
 const groups = {
   type: [
     { key: "uiFont", kind: "select", options: fonts, option: "extras.font", label: "extras.uiFont" },
-    { key: "uiFontSize", kind: "range", min: 11, max: 18, step: 1, unit: "px", label: "extras.uiFontSize", hint: "extras.zeroFollows" },
-    { key: "messageFontSize", kind: "range", min: 11, max: 22, step: 1, unit: "px", label: "extras.messageFontSize", hint: "extras.zeroFollows" },
-    { key: "lineHeight", kind: "range", min: 110, max: 200, step: 10, unit: " %", label: "extras.lineHeight", hint: "extras.zeroFollows" },
-    { key: "codeFontSize", kind: "range", min: 10, max: 20, step: 1, unit: "px", label: "extras.codeFontSize", hint: "extras.zeroFollows" },
+    { key: "uiFontSize", kind: "range", min: 12, max: 18, step: 1, unit: "px", label: "extras.uiFontSize", hint: "extras.zeroFollows" },
+    { key: "messageFontSize", kind: "range", min: 12, max: 22, step: 1, unit: "px", label: "extras.messageFontSize", hint: "extras.zeroFollows" },
+    { key: "lineHeight", kind: "range", min: 120, max: 200, step: 10, unit: " %", label: "extras.lineHeight", hint: "extras.zeroFollows" },
+    { key: "codeFontSize", kind: "range", min: 11, max: 20, step: 1, unit: "px", label: "extras.codeFontSize", hint: "extras.zeroFollows" },
     { key: "uiZoom", kind: "range", min: 70, max: 200, step: 5, unit: " %", label: "extras.uiZoom", hint: "extras.uiZoomHint" },
   ],
   chatDisplay: [

@@ -187,8 +187,13 @@ export interface Platform {
   /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string;
+    spellcheck?: boolean; spellcheckLanguages?: string[];
     /** Corner, monitor and lifetime of the desktop toasts. */
     toast?: { corner?: string; display?: string; durationMs?: number } }): Promise<void>;
+  /** Capabilities supported by the running desktop environment (excludes portable/dev autostart). */
+  desktopCapabilities?(): Promise<{ autostart: boolean; startMinimized: boolean; closeToTray: boolean; portable: boolean; platform?: string }>;
+  /** Available and active Electron spellchecker dictionary languages. */
+  spellcheckLanguages?(): Promise<{ available: string[]; active: string[] }>;
   configureDesktopPet?(settings: DesktopPetSettings): Promise<void>;
   setKoalaActivity?(activity: KoalaActivity, locked: boolean): Promise<void>;
   onDesktopPetEnabled?(handler: ((enabled: boolean) => void) | undefined): void;

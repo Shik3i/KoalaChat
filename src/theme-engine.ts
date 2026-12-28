@@ -95,6 +95,11 @@ function pickVisualPreferences(source: Preferences, base: Preferences): Preferen
   return result;
 }
 
+/** Resets only appearance/visual settings, preserving security, shortcuts, audio, and OS preferences. */
+export function resetVisualPreferences(current: Preferences): Preferences {
+  return pickVisualPreferences(defaultPreferences, current);
+}
+
 export function serializeThemePack(appearance: Appearance, preferences: Preferences): string {
   const safePrefs = pickVisualPreferences(preferences, { ...defaultPreferences, allowUnverifiedDevices: false });
   return JSON.stringify({

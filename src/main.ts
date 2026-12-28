@@ -760,6 +760,7 @@ async function open(session: Session) {
   void platform.configureDesktop?.({
     closeToTray: state.preferences.closeToTray,
     startMinimized: state.preferences.startMinimized,
+    spellcheck: state.preferences.spellcheck,
     locale: activeLocale,
   });
   bindGlobalCommands();
@@ -1262,6 +1263,8 @@ async function open(session: Session) {
       void platform.configureDesktop?.({
         closeToTray: prefs.closeToTray,
         launchAtLogin: prefs.launchAtLogin,
+        startMinimized: prefs.startMinimized,
+        spellcheck: prefs.spellcheck,
         locale: getLocale(),
       });
       if ((["linkPreviews", "linkPreviewsEncrypted", "mapPreviews"] as const).some((key) => prefs[key] !== previousPrefs?.[key])) {

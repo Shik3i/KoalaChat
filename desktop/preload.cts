@@ -146,8 +146,12 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   onWindowMove: (handler: ((x: number, y: number) => void) | undefined) => {
     windowMoveHandler = typeof handler === "function" ? handler : undefined;
   },
-  configureDesktop: (config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string; toast?: unknown }) =>
-    ipcRenderer.invoke("platform:configure-desktop", config),
+  configureDesktop: (config: {
+    closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean;
+    locale?: string; toast?: unknown; spellcheck?: boolean; spellcheckLanguages?: string[];
+  }) => ipcRenderer.invoke("platform:configure-desktop", config),
+  desktopCapabilities: () => ipcRenderer.invoke("platform:desktop-capabilities"),
+  spellcheckLanguages: () => ipcRenderer.invoke("platform:spellcheck-languages"),
   configureDesktopPet: (settings: DesktopPetSettings) => ipcRenderer.invoke("platform:configure-desktop-pet", settings),
   setKoalaActivity: (activity: KoalaActivity, locked: boolean) => ipcRenderer.invoke("platform:koala-activity", activity, locked),
   onDesktopPetEnabled: (handler: ((enabled: boolean) => void) | undefined) => { petEnabledHandler = handler; },

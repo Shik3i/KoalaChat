@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createAppUpdater, releasePage, type UpdateState } from "./app-update.cjs";
+import { isManagedWindowsInstall } from "./autostart.cjs";
 import { canInstallMacUpdate, macAppBundlePath, spawnMacUpdateHelper } from "./mac-update.cjs";
 import { trustedUpdateKeys } from "./updater.cjs";
 
@@ -19,9 +20,7 @@ export function setupAppUpdate({ window, validateSender }: {
   const keyFile = join(__dirname, "../update-public.pem");
   const supported = app.isPackaged && existsSync(keyFile);
   // Only managed Windows installs or writable macOS .app bundles (outside AppTranslocation) are replaced.
-  const canInstallWin = supported && process.platform === "win32" && Boolean(process.env.LOCALAPPDATA) &&
-    installation.toLowerCase() === join(process.env.LOCALAPPDATA!, "Programs", "KoalaChat").toLowerCase() &&
-    existsSync(join(installation, helperName));
+  const canInstallWin = supported && process.platform === "win32" && isManagedWindowsInstall(process.execPath, process.env.LOCALAPPDATA, existsSync);
   const macBundle = supported ? macAppBundlePath(process.execPath) : undefined;
   const canInstallMac = supported && canInstallMacUpdate(process.execPath);
   const canInstall = canInstallWin || canInstallMac;
