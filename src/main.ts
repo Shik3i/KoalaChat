@@ -87,6 +87,7 @@ import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./u
 import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
+import { setCallDeafened } from "./call-amplifier";
 import { bindCallScreenView, syncCallScreenView } from "./call-screen-view";
 import { bindCallStats, syncCallStats } from "./call-stats-panel";
 import { parseScreenShareMode } from "./screen-share";
@@ -761,7 +762,47 @@ async function open(session: Session) {
     closeToTray: state.preferences.closeToTray,
     startMinimized: state.preferences.startMinimized,
     spellcheck: state.preferences.spellcheck,
+    disableGpu: state.preferences.disableGpu,
     locale: activeLocale,
+  });
+  void platform.configureOverlay?.({
+    enabled: state.preferences.overlayEnabled,
+    corner: state.preferences.overlayCorner,
+    display: state.preferences.overlayDisplay,
+    opacity: state.preferences.overlayOpacity,
+    scale: state.preferences.overlayScale,
+    speakingOnly: state.preferences.overlaySpeakingOnly,
+    showAvatars: state.preferences.overlayShowAvatars,
+    locked: state.preferences.overlayLocked,
+    compact: state.preferences.overlayCompact,
+  });
+  if (state.preferences.powerSavingMode === "auto") {
+    void platform.isOnBattery?.().then((onBattery) => {
+      if (onBattery) document.documentElement.dataset.powerSaving = "on";
+    }).catch(() => {});
+  }
+  platform.onOverlayEnabledChanged?.((enabled) => {
+    if (!state?.preferences) return;
+    state.preferences = { ...state.preferences, overlayEnabled: enabled };
+    void persist();
+  });
+  platform.onDeepLink?.((link) => {
+    if (link === "--action=lock") {
+      if (state?.preferences?.lockPinHash) lockApp();
+      return;
+    }
+    if (link === "--action=new-chat") {
+      document.getElementById("open-create-dialog")?.click();
+      return;
+    }
+    if (link === "--action=self-chat") {
+      void sessionConnector.openSelfChat?.().then((roomId) => roomId ? select(roomId) : undefined).catch(() => {});
+      return;
+    }
+    if (/^matrix:/iu.test(link)) {
+      const m = /^matrix:(?:u|r|roomid)\/([^?#]+)/iu.exec(link);
+      if (m?.[1]) status(decodeURIComponent(m[1]));
+    }
   });
   bindGlobalCommands();
   platform.onOpenRoom?.((roomId) => {
@@ -1265,7 +1306,19 @@ async function open(session: Session) {
         launchAtLogin: prefs.launchAtLogin,
         startMinimized: prefs.startMinimized,
         spellcheck: prefs.spellcheck,
+        disableGpu: prefs.disableGpu,
         locale: getLocale(),
+      });
+      void platform.configureOverlay?.({
+        enabled: prefs.overlayEnabled,
+        corner: prefs.overlayCorner,
+        display: prefs.overlayDisplay,
+        opacity: prefs.overlayOpacity,
+        scale: prefs.overlayScale,
+        speakingOnly: prefs.overlaySpeakingOnly,
+        showAvatars: prefs.overlayShowAvatars,
+        locked: prefs.overlayLocked,
+        compact: prefs.overlayCompact,
       });
       if ((["linkPreviews", "linkPreviewsEncrypted", "mapPreviews"] as const).some((key) => prefs[key] !== previousPrefs?.[key])) {
         timeline.invalidate();
@@ -5221,6 +5274,7 @@ function renderCallPanel(fresh: boolean) {
     element("call-screen-tile").hidden = true;
     syncCallScreenView(undefined);
     participants.replaceChildren();
+    void platform.updateOverlayState?.({ active: false, roomName: "", muted: false, deafened: false, participants: [] }).catch(() => {});
     return;
   }
   if (lastCallViewId !== call.callId) {
@@ -5484,6 +5538,22 @@ function renderCallPanel(fresh: boolean) {
   element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
   element("call-videos").hidden = !showMainTile;
   callVoiceView?.sync(!appLocked && inCall ? voicePeople : [], callPreferences.callVoiceKoalaUsers);
+  void platform.updateOverlayState?.({
+    active: !appLocked && inCall,
+    roomName,
+    muted: call.mutedAudio,
+    deafened: false,
+    participants: voicePeople.map((person) => ({
+      id: person.userId,
+      name: person.name,
+      initials: person.name.split(/\s+/u).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?",
+      speaking: person.tile.dataset.voiceSpeaking === "true",
+      muted: person.id === "self" ? call.mutedAudio : false,
+      deafened: false,
+      self: person.id === "self",
+      koala: callPreferences.callVoiceKoalaUsers.includes(person.userId),
+    })),
+  }).catch(() => {});
   if (call.phase === "connected" && !appLocked) {
     koalaCall?.set(callOwner.callVoiceTracks());
     koalaActivity?.set({ call: koalaCall?.localSpeaking ? "speaking" : "listening" });
@@ -6084,8 +6154,36 @@ function lastMention() {
 }
 
 function bindGlobalCommands() {
+  let callDeafened = false;
   document.addEventListener("koala:shortcut-rejected", () => status(t("globalShortcuts.rejected"), "error"), { signal: sessionScope.signal });
   platform.onGlobalCommand?.((name) => {
+    if (name === "toggle-mute" || name === "ptt-toggle") {
+      element("call-toggle-mic").click();
+      return;
+    }
+    if (name === "toggle-deafen") {
+      callDeafened = !callDeafened;
+      setCallDeafened(callDeafened);
+      const callOwner = registry.activeCallConnector();
+      const activeCall = callOwner?.activeCall();
+      if (activeCall && activeCall.mutedAudio !== callDeafened) {
+        element("call-toggle-mic").click();
+      }
+      playCallEventTone(callDeafened ? "callMute" : "callUnmute");
+      return;
+    }
+    if (name === "toggle-camera") {
+      element("call-toggle-cam").click();
+      return;
+    }
+    if (name === "toggle-screen-share") {
+      element("call-toggle-screen").click();
+      return;
+    }
+    if (name === "hangup") {
+      element("call-hangup").click();
+      return;
+    }
     const mention = appLocked ? undefined : lastMention();
     if (name === "focus-mention") {
       if (!mention) return;

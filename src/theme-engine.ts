@@ -37,7 +37,36 @@ const wallpaperGradients: Record<Preferences["chatWallpaper"], string> = {
   warm: "linear-gradient(140deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, #e08d4f 10%, transparent))",
   grid: "linear-gradient(to right, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px)",
   mesh: "radial-gradient(at 15% 15%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 50%), radial-gradient(at 88% 25%, color-mix(in srgb, #52b7ff 14%, transparent), transparent 48%), radial-gradient(at 55% 88%, color-mix(in srgb, #e06ca8 12%, transparent), transparent 55%)",
+  custom: "",
 };
+
+let lastCssRevision = "";
+let userCssLink: HTMLLinkElement | undefined;
+
+function applyUserStylesheet(prefs: Preferences) {
+  if (!prefs.customCssEnabled || !prefs.customCss.trim()) {
+    userCssLink?.remove();
+    userCssLink = undefined;
+    lastCssRevision = "";
+    return;
+  }
+  const revision = `${prefs.customCss.length}:${prefs.customCss.slice(0, 64)}:${prefs.customCss.slice(-64)}`;
+  if (revision === lastCssRevision && userCssLink?.isConnected) return;
+  lastCssRevision = revision;
+  const save = window.koalaPlatform?.saveCustomCss;
+  if (save) {
+    void save(prefs.customCss).then((url) => {
+      if (!url || !prefs.customCssEnabled) return;
+      if (!userCssLink) {
+        userCssLink = document.createElement("link");
+        userCssLink.id = "koala-user-css";
+        userCssLink.rel = "stylesheet";
+        document.head.append(userCssLink);
+      }
+      userCssLink.href = `${url}?v=${Date.now()}`;
+    }).catch(() => {});
+  }
+}
 
 export function applyThemeV2(prefs: Preferences) {
   const root = document.documentElement;
@@ -48,10 +77,22 @@ export function applyThemeV2(prefs: Preferences) {
   root.dataset.codeFont = prefs.codeFont;
   root.dataset.reduceMotion = String(prefs.reduceMotion);
   root.dataset.koalaPet = String(prefs.koalaPet);
+  root.dataset.powerLevelColors = String(prefs.powerLevelColors);
+  root.dataset.pauseAvatars = String(prefs.pauseAnimatedAvatars);
+  root.dataset.powerSaving = prefs.powerSavingMode;
   setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
   setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
   setOrRemove(style, "--custom-page", prefs.customBg);
-  setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
+  if (prefs.chatWallpaper === "custom" && prefs.customWallpaperFile) {
+    style.setProperty("--chat-wallpaper-bg", `url("koala://app/custom-asset/wallpaper/${prefs.customWallpaperFile}")`);
+    style.setProperty("--wallpaper-blur", `${Math.max(0, Math.min(30, prefs.customWallpaperBlur))}px`);
+    root.dataset.wallpaperFit = prefs.customWallpaperFit;
+  } else {
+    setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
+    style.setProperty("--wallpaper-blur", "0px");
+    delete root.dataset.wallpaperFit;
+  }
+  applyUserStylesheet(prefs);
   style.setProperty("--wallpaper-dim", String(Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100));
   const backdropBlur = Math.max(0, Math.min(32, prefs.modalBackdropBlur));
   const backdropAlpha = Math.max(0, Math.min(90, prefs.modalBackdropDim)) / 100;
@@ -83,8 +124,9 @@ export type ThemePack = {
 const visualPreferenceKeys = [
   "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
-  "wallpaperDim", "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
-  "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "customCssVars",
+  "wallpaperDim", "customWallpaperBlur", "customWallpaperFit",
+  "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
+  "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "powerLevelColors", "pauseAnimatedAvatars", "customCssVars",
 ] as const satisfies ReadonlyArray<keyof Preferences>;
 
 function pickVisualPreferences(source: Preferences, base: Preferences): Preferences {

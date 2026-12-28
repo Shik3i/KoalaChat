@@ -22,7 +22,7 @@ function ramp(param: AudioParam, value: number, at: number) {
   param.setTargetAtTime(value, at, fadeSeconds);
 }
 
-type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; speech: boolean };
+type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; userGain: GainNode; speech: boolean; userId?: string };
 
 class CallPlayback {
   private readonly context = new AudioContext() as SinkContext;
@@ -86,12 +86,38 @@ class CallPlayback {
     this.route();
   }
 
+  private deafened = false;
+  private userVolumes: Record<string, number> = {};
+  private userMuted = new Set<string>();
+  private trackUsers = new Map<MediaStreamTrack, string>();
+
+  setDeafened(deafened: boolean) {
+    this.deafened = deafened;
+    const target = this.managed && !deafened ? 1 : 0;
+    ramp(this.output.gain, target, this.context.currentTime);
+  }
+
+  setUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {
+    this.userVolumes = volumes;
+    this.userMuted = new Set(muted);
+    if (trackUsers) this.trackUsers = trackUsers;
+    const now = this.context.currentTime;
+    for (const [track, input] of this.sources) {
+      const uid = this.trackUsers.get(track) ?? input.userId;
+      input.userId = uid;
+      const isMuted = uid ? this.userMuted.has(uid) : false;
+      const percent = uid && typeof this.userVolumes[uid] === "number" ? this.userVolumes[uid] : 100;
+      const gain = isMuted ? 0 : Math.max(0, Math.min(3, percent / 100));
+      ramp(input.userGain.gain, gain, now);
+    }
+  }
+
   private route() {
     const managed = this.context.state === "running" && this.sources.size > 0 && this.limiterSettled;
     // Keep the native element available while the context starts. Silence it before connecting the graph.
     if (!managed && this.managed) ramp(this.output.gain, 0, this.context.currentTime);
     this.routeChanged(managed);
-    if (managed && !this.managed) ramp(this.output.gain, 1, this.context.currentTime);
+    if (managed && !this.managed) ramp(this.output.gain, this.deafened ? 0 : 1, this.context.currentTime);
     this.managed = managed;
     return managed;
   }
@@ -129,6 +155,7 @@ class CallPlayback {
         this.disconnectTimers.delete(timer);
         if (this.context.state === "closed") return;
         input.node.disconnect();
+        input.userGain.disconnect();
         input.voice.disconnect();
         input.plain.disconnect();
       }, settledMs);
@@ -148,10 +175,16 @@ class CallPlayback {
       }
       // MediaStreamAudioSourceNode reads one track. Give it exactly one and reconcile on every subscription change.
       const node = this.context.createMediaStreamSource(new MediaStream([track]));
-      const input: Source = { node, voice: this.context.createGain(), plain: this.context.createGain(), speech };
+      const uid = this.trackUsers.get(track);
+      const userGain = this.context.createGain();
+      const isMuted = uid ? this.userMuted.has(uid) : false;
+      const percent = uid && typeof this.userVolumes[uid] === "number" ? this.userVolumes[uid] : 100;
+      userGain.gain.value = isMuted ? 0 : Math.max(0, Math.min(3, percent / 100));
+      const input: Source = { node, voice: this.context.createGain(), plain: this.context.createGain(), userGain, speech, userId: uid };
       input.voice.gain.value = input.plain.gain.value = 0;
-      node.connect(input.voice).connect(this.voice);
-      node.connect(input.plain).connect(this.mix);
+      node.connect(userGain);
+      userGain.connect(input.voice).connect(this.voice);
+      userGain.connect(input.plain).connect(this.mix);
       ramp(speech ? input.voice.gain : input.plain.gain, 1, now);
       this.sources.set(track, input);
     }
@@ -192,6 +225,14 @@ class CallPlayback {
 let playback: CallPlayback | undefined;
 
 export function callToneOutput() { return playback?.toneOutput(); }
+
+export function setCallDeafened(deafened: boolean) {
+  playback?.setDeafened(deafened);
+}
+
+export function setCallUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {
+  playback?.setUserMix(volumes, muted, trackUsers);
+}
 
 export function syncCallPlayback(stream: MediaStream, voice: MediaStreamTrack[], options: CallPlaybackOptions,
   onRoute: (managed: boolean) => void) {

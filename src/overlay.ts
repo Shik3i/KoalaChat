@@ -1,0 +1,132 @@
+type OverlayConfig = {
+  enabled: boolean;
+  corner: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+  display: string;
+  opacity: number;
+  scale: number;
+  speakingOnly: boolean;
+  showAvatars: boolean;
+  locked: boolean;
+  compact: boolean;
+};
+
+type OverlayParticipant = {
+  id: string;
+  name: string;
+  initials: string;
+  avatar?: string;
+  speaking: boolean;
+  muted: boolean;
+  deafened: boolean;
+  self: boolean;
+  koala?: boolean;
+};
+
+type OverlayPayload = {
+  config: OverlayConfig;
+  state: {
+    active: boolean;
+    roomName: string;
+    muted: boolean;
+    deafened: boolean;
+    participants: OverlayParticipant[];
+  };
+};
+
+declare global {
+  interface Window {
+    koalaOverlay?: {
+      ready(): Promise<OverlayPayload>;
+      onUpdate(handler: (payload: OverlayPayload) => void): void;
+      drag(phase: "start" | "move" | "end"): Promise<void>;
+    };
+  }
+}
+
+const root = document.getElementById("overlay-root")!;
+let locked = true;
+let dragging = false;
+
+function render(payload: OverlayPayload) {
+  const { config, state } = payload;
+  locked = config.locked;
+  root.classList.toggle("compact", config.compact);
+  root.classList.toggle("unlocked", !config.locked);
+  root.style.opacity = String(Math.max(0.3, Math.min(1, config.opacity / 100)));
+  root.style.transform = `scale(${Math.max(0.75, Math.min(1.5, config.scale / 100))})`;
+
+  const list = config.speakingOnly
+    ? state.participants.filter((p) => p.speaking || (!config.locked && p.self))
+    : state.participants;
+
+  root.textContent = "";
+
+  if (!config.compact && (state.roomName || !config.locked)) {
+    const header = document.createElement("div");
+    header.className = "overlay-header";
+    header.textContent = !config.locked
+      ? `${state.roomName || "Voice Overlay"} · Drag`
+      : state.roomName;
+    root.append(header);
+  }
+
+  for (const person of list) {
+    const pill = document.createElement("div");
+    pill.className = "overlay-pill";
+    if (person.speaking) pill.classList.add("speaking");
+    if (person.muted || person.deafened) pill.classList.add("muted");
+
+    if (config.showAvatars) {
+      const av = document.createElement("div");
+      av.className = "overlay-avatar";
+      if (person.avatar && /^(?:blob:|koala:\/\/|data:image\/)/u.test(person.avatar)) {
+        const img = document.createElement("img");
+        img.src = person.avatar;
+        img.alt = "";
+        av.append(img);
+      } else {
+        av.textContent = person.koala ? "🐨" : (person.initials || person.name.slice(0, 2).toUpperCase());
+      }
+      pill.append(av);
+    }
+
+    const name = document.createElement("span");
+    name.className = "overlay-name";
+    name.textContent = person.name;
+    pill.append(name);
+
+    if (person.deafened) {
+      const badge = document.createElement("span");
+      badge.className = "overlay-badge";
+      badge.textContent = "🔇";
+      pill.append(badge);
+    } else if (person.muted) {
+      const badge = document.createElement("span");
+      badge.className = "overlay-badge";
+      badge.textContent = "🎙×";
+      pill.append(badge);
+    }
+
+    root.append(pill);
+  }
+}
+
+root.addEventListener("pointerdown", () => {
+  if (locked) return;
+  dragging = true;
+  void window.koalaOverlay?.drag("start");
+});
+window.addEventListener("pointermove", () => {
+  if (!dragging) return;
+  void window.koalaOverlay?.drag("move");
+});
+window.addEventListener("pointerup", () => {
+  if (!dragging) return;
+  dragging = false;
+  void window.koalaOverlay?.drag("end");
+});
+
+window.koalaOverlay?.onUpdate(render);
+void window.koalaOverlay?.ready().then(render).catch(() => {});
+
+export {};

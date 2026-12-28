@@ -6,12 +6,13 @@ import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { parseSettingsFile, serializeSettings } from "./settings-file";
-import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
+import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t, tDynamic } from "./i18n";
 import { clearMediaCache, clearPersistentMediaCache, mediaCacheStats } from "./media-cache";
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
 import { parseThemePack, resetVisualPreferences, serializeThemePack } from "./theme-engine";
+import { applyProfileSnapshot, builtinProfiles, captureProfileSnapshot } from "./profiles";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
 import { setNoiseGateThreshold } from "./noise-gate";
@@ -19,7 +20,7 @@ import { renderProfileProtection } from "./profile-protection";
 import { bindSettingsExtras, renderCallServer, renderDesignPicker, renderFields, renderSoundSettings, type RoomSettingsHandler } from "./settings-extras";
 import { bindInstallButton } from "./pwa";
 import { bindUpdateSettings } from "./updates";
-import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
+import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutActions, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
 
 const shortcutLabels = {
   palette: "settings.shortcutPalette",
@@ -317,8 +318,24 @@ export function renderSettingsTemplate(): string {
               <option value="grid" data-i18n="settings.wallpaperGrid">${t("settings.wallpaperGrid")}</option>
               <option value="mesh" data-i18n="settings.wallpaperMesh">${t("settings.wallpaperMesh")}</option>
               <option value="warm" data-i18n="settings.wallpaperWarm">${t("settings.wallpaperWarm")}</option>
+              <option value="custom" data-i18n="settings.wallpaperCustom">${t("settings.wallpaperCustom")}</option>
             </select>
           </label>
+          <div id="custom-wallpaper-controls" class="custom-asset-row" hidden>
+            <input id="custom-wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <button id="custom-wallpaper-upload" type="button" data-i18n="settings.wallpaperUpload">${t("settings.wallpaperUpload")}</button>
+            <button id="custom-wallpaper-remove" type="button" data-i18n="settings.wallpaperRemove">${t("settings.wallpaperRemove")}</button>
+            <label class="setting-field"><span data-i18n="settings.wallpaperBlur">${t("settings.wallpaperBlur")}</span>
+              <input id="pref-wallpaper-blur" type="range" min="0" max="30" step="1" value="0">
+            </label>
+            <label class="setting-field"><span data-i18n="settings.wallpaperFit">${t("settings.wallpaperFit")}</span>
+              <select id="pref-wallpaper-fit">
+                <option value="cover" data-i18n="settings.wallpaperFitCover">${t("settings.wallpaperFitCover")}</option>
+                <option value="contain" data-i18n="settings.wallpaperFitContain">${t("settings.wallpaperFitContain")}</option>
+                <option value="tile" data-i18n="settings.wallpaperFitTile">${t("settings.wallpaperFitTile")}</option>
+              </select>
+            </label>
+          </div>
           <label class="setting-field"><span data-i18n="settings.wallpaperDim">${t("settings.wallpaperDim")}</span>
             <input id="pref-wallpaper-dim" type="range" min="0" max="80" step="5" value="0">
           </label>
@@ -336,7 +353,36 @@ export function renderSettingsTemplate(): string {
         <label class="setting-field"><span data-i18n="settings.customCssVars">${t("settings.customCssVars")}</span>
           <textarea id="pref-custom-css-vars" rows="2" placeholder="--koala-custom: 1"></textarea>
         </label>
+        <div class="setting-list">
+          <label class="setting-checkbox"><input id="pref-power-level-colors" type="checkbox"> <span data-i18n="settings.powerLevelColors">${t("settings.powerLevelColors")}</span></label>
+          <label class="setting-checkbox"><input id="pref-pause-avatars" type="checkbox"> <span data-i18n="settings.pauseAnimatedAvatars">${t("settings.pauseAnimatedAvatars")}</span></label>
+          <label class="setting-field"><span data-i18n="settings.powerSavingMode">${t("settings.powerSavingMode")}</span>
+            <select id="pref-power-saving">
+              <option value="off" data-i18n="settings.powerSavingOff">${t("settings.powerSavingOff")}</option>
+              <option value="auto" data-i18n="settings.powerSavingAuto">${t("settings.powerSavingAuto")}</option>
+              <option value="on" data-i18n="settings.powerSavingOn">${t("settings.powerSavingOn")}</option>
+            </select>
+          </label>
+        </div>
+        <details id="custom-css-disclosure" class="settings-disclosure">
+          <summary data-i18n="settings.customCssTitle">${t("settings.customCssTitle")}</summary>
+          <p class="setting-hint" data-i18n="settings.customCssWarning">${t("settings.customCssWarning")}</p>
+          <label class="setting-checkbox"><input id="pref-custom-css-enabled" type="checkbox"> <span data-i18n="settings.customCssEnable">${t("settings.customCssEnable")}</span></label>
+          <textarea id="pref-custom-css" rows="6" spellcheck="false" placeholder="/* Custom CSS */"></textarea>
         </details>
+        </details>
+        <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
+        <div class="settings-card" id="profiles-quick-card">
+          <p class="setting-hint" data-i18n="profiles.hint">${t("profiles.hint")}</p>
+          <div class="profile-chip-row">
+            ${builtinProfiles.map((p) => `<button type="button" data-builtin-profile="${p.id}" data-i18n="${p.labelKey}">${tDynamic(p.labelKey)}</button>`).join("")}
+          </div>
+          <div id="saved-profiles-list" class="profile-chip-row"></div>
+          <div class="custom-asset-row">
+            <input id="saved-profile-name" type="text" maxlength="40" data-i18n-placeholder="profiles.saveName" placeholder="${t("profiles.saveName")}">
+            <button id="saved-profile-add" type="button" data-i18n="profiles.saveCurrent">${t("profiles.saveCurrent")}</button>
+          </div>
+        </div>
         <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
         <div class="settings-card">
           <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox" checked> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
@@ -405,6 +451,7 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox" id="row-launch-at-login"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
           <p id="portable-autostart-hint" class="setting-hint" data-i18n="settings.launchAtLoginPortableHint" hidden>${t("settings.launchAtLoginPortableHint")}</p>
           <label class="setting-checkbox" id="row-start-minimized"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
+          <label class="setting-checkbox" id="row-disable-gpu"><input id="pref-disable-gpu" type="checkbox"> <span data-i18n="settings.disableGpu">${t("settings.disableGpu")}</span></label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
           <label class="setting-field"><span data-i18n="settings.imageZoomAnchor">${t("settings.imageZoomAnchor")}</span>
@@ -427,7 +474,7 @@ export function renderSettingsTemplate(): string {
             <input id="shortcut-${action}" type="text" readonly data-i18n-title="settings.shortcutRecordHint"
               title="${t("settings.shortcutRecordHint")}">
           </label>`).join("")}
-          ${(["focus", "reply"] as const).map((action) => `<label class="setting-field global-shortcut" hidden>
+          ${globalShortcutActions.map((action) => `<label class="setting-field global-shortcut" hidden>
             <span data-i18n="globalShortcuts.${action}">${t(`globalShortcuts.${action}`)}</span>
             <input id="global-shortcut-${action}" type="text" readonly data-i18n-title="globalShortcuts.hint"
               title="${t("globalShortcuts.hint")}">
@@ -548,6 +595,63 @@ export function renderSettingsTemplate(): string {
             <label class="setting-checkbox"><input id="pref-call-noise" type="checkbox"> <span data-i18n="settings.callNoise">${t("settings.callNoise")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-echo" type="checkbox"> <span data-i18n="settings.callEcho">${t("settings.callEcho")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
+          </div>
+        </div>
+        <h3 data-i18n="voiceAdvanced.title">${t("voiceAdvanced.title")}</h3>
+        <div class="settings-card">
+          <div class="setting-fields behavior-fields">
+            <label class="setting-field"><span data-i18n="voiceAdvanced.inputMode">${t("voiceAdvanced.inputMode")}</span>
+              <select id="pref-call-input-mode">
+                <option value="vad" data-i18n="voiceAdvanced.modeVad">${t("voiceAdvanced.modeVad")}</option>
+                <option value="ptt" data-i18n="voiceAdvanced.modePtt">${t("voiceAdvanced.modePtt")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="voiceAdvanced.pttKey">${t("voiceAdvanced.pttKey")}</span>
+              <input id="pref-call-ptt-key" type="text" maxlength="24" placeholder="Space">
+            </label>
+            <label class="setting-field"><span data-i18n="voiceAdvanced.pttDelay">${t("voiceAdvanced.pttDelay")}</span>
+              <input id="pref-call-ptt-delay" type="number" min="0" max="500" step="10" value="120">
+            </label>
+            <label class="setting-field"><span data-i18n="voiceAdvanced.inputGain">${t("voiceAdvanced.inputGain")}</span>
+              <input id="pref-call-input-gain" type="range" min="0" max="200" step="5" value="100">
+            </label>
+            <label class="setting-checkbox"><input id="pref-call-stereo" type="checkbox"> <span data-i18n="voiceAdvanced.stereoMode">${t("voiceAdvanced.stereoMode")}</span></label>
+          </div>
+        </div>
+        <h3 data-i18n="overlay.title">${t("overlay.title")}</h3>
+        <div class="settings-card" id="overlay-settings-card">
+          <p class="setting-hint" data-i18n="overlay.hint">${t("overlay.hint")}</p>
+          <div class="setting-list">
+            <label class="setting-checkbox"><input id="pref-overlay-enabled" type="checkbox"> <span data-i18n="overlay.enabled">${t("overlay.enabled")}</span></label>
+            <label class="setting-field"><span data-i18n="overlay.corner">${t("overlay.corner")}</span>
+              <select id="pref-overlay-corner">
+                <option value="top-left">${t("settings.toastCornerTopLeft")}</option>
+                <option value="top-right">${t("settings.toastCornerTopRight")}</option>
+                <option value="bottom-left">${t("settings.toastCornerBottomLeft")}</option>
+                <option value="bottom-right">${t("settings.toastCornerBottomRight")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.opacity">${t("overlay.opacity")}</span>
+              <input id="pref-overlay-opacity" type="range" min="30" max="100" step="5" value="90">
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.scale">${t("overlay.scale")}</span>
+              <input id="pref-overlay-scale" type="range" min="75" max="150" step="5" value="100">
+            </label>
+            <label class="setting-checkbox"><input id="pref-overlay-speaking-only" type="checkbox"> <span data-i18n="overlay.speakingOnly">${t("overlay.speakingOnly")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-show-avatars" type="checkbox" checked> <span data-i18n="overlay.showAvatars">${t("overlay.showAvatars")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-locked" type="checkbox" checked> <span data-i18n="overlay.locked">${t("overlay.locked")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-compact" type="checkbox"> <span data-i18n="overlay.compact">${t("overlay.compact")}</span></label>
+            <label class="setting-field"><span data-i18n="overlay.hookMode">${t("overlay.hookMode")}</span>
+              <select id="pref-overlay-hook-mode">
+                <option value="auto" data-i18n="overlay.hookAuto">${t("overlay.hookAuto")}</option>
+                <option value="window" data-i18n="overlay.hookWindow">${t("overlay.hookWindow")}</option>
+                <option value="native" data-i18n="overlay.hookNative">${t("overlay.hookNative")}</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-actions">
+            <button id="overlay-toggle-btn" type="button" data-i18n="overlay.toggleNow">${t("overlay.toggleNow")}</button>
+            <button id="overlay-lock-btn" type="button" data-i18n="overlay.unlockDrag">${t("overlay.unlockDrag")}</button>
           </div>
         </div>
         ${renderCallServer()}
@@ -1165,7 +1269,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       preview(draft, { ...prefDraft, shortcuts: { ...prefDraft.shortcuts, [action]: combo } });
     };
   }
-  for (const action of ["focus", "reply"] as const) {
+  for (const action of globalShortcutActions) {
     const input = $<HTMLInputElement>(`#global-shortcut-${action}`);
     input.closest<HTMLElement>("label")!.hidden = !platform.setGlobalShortcuts;
     input.onkeydown = (event) => {
@@ -1173,7 +1277,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       const combo = clear ? "" : globalShortcutForKey(event);
       if (combo === undefined) return;
       event.preventDefault();
-      if (combo && prefDraft.globalShortcuts[action === "focus" ? "reply" : "focus"] === combo) {
+      if (combo && globalShortcutActions.some((other) => other !== action && prefDraft.globalShortcuts[other] === combo)) {
         status.textContent = t("settings.shortcutInUse");
         return;
       }
@@ -1393,6 +1497,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callGate.checked = prefs.callNoiseGate;
     callGateThreshold.value = String(prefs.callNoiseGateThreshold);
     syncCallGate();
+    syncAdvancedCustomization(prefs);
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptChips.checked = prefs.transcriptChips;
     transcriptLanguage.value = prefs.transcriptLanguage;
@@ -1410,7 +1515,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     readOnOpen.value = prefs.readOnOpen;
     messageTtl.value = String(prefs.defaultMessageTtl);
     for (const action of shortcutActions) $<HTMLInputElement>(`#shortcut-${action}`).value = shortcutLabel(prefs.shortcuts[action]);
-    for (const action of ["focus", "reply"] as const) {
+    for (const action of globalShortcutActions) {
       const combo = prefs.globalShortcuts[action];
       $<HTMLInputElement>(`#global-shortcut-${action}`).value = combo ? shortcutLabel(combo) : t("globalShortcuts.off");
     }
@@ -1576,6 +1681,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       imageZoomAnchor: imageZoomAnchor.value === "cursor" ? "cursor" : "center",
       sendTyping: sendTyping.checked,
       allowUnverifiedDevices: allowUnverified.checked,
+      ...readAdvancedCustomization(),
     });
   }
 
@@ -1877,4 +1983,204 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     try { await platform.copy(user); status.textContent = t("settings.idCopied"); }
     catch { status.textContent = t("settings.idCopyFailed"); }
   };
+
+  // --- Deep Customization, Profiles, GPU, Push-to-Talk & In-Game Voice Overlay ---
+  const customWallpaperControls = $<HTMLElement>("#custom-wallpaper-controls");
+  const customWallpaperFileInput = $<HTMLInputElement>("#custom-wallpaper-file");
+  const customWallpaperUpload = $<HTMLButtonElement>("#custom-wallpaper-upload");
+  const customWallpaperRemove = $<HTMLButtonElement>("#custom-wallpaper-remove");
+  const wallpaperBlur = $<HTMLInputElement>("#pref-wallpaper-blur");
+  const wallpaperFit = $<HTMLSelectElement>("#pref-wallpaper-fit");
+  const powerLevelColorsBox = $<HTMLInputElement>("#pref-power-level-colors");
+  const pauseAvatarsBox = $<HTMLInputElement>("#pref-pause-avatars");
+  const powerSavingSelect = $<HTMLSelectElement>("#pref-power-saving");
+  const customCssEnabledBox = $<HTMLInputElement>("#pref-custom-css-enabled");
+  const customCssArea = $<HTMLTextAreaElement>("#pref-custom-css");
+  const disableGpuBox = $<HTMLInputElement>("#pref-disable-gpu");
+  const savedProfilesList = $<HTMLElement>("#saved-profiles-list");
+  const savedProfileName = $<HTMLInputElement>("#saved-profile-name");
+  const savedProfileAdd = $<HTMLButtonElement>("#saved-profile-add");
+  const callInputMode = $<HTMLSelectElement>("#pref-call-input-mode");
+  const callPttKey = $<HTMLInputElement>("#pref-call-ptt-key");
+  const callPttDelay = $<HTMLInputElement>("#pref-call-ptt-delay");
+  const callInputGain = $<HTMLInputElement>("#pref-call-input-gain");
+  const callStereo = $<HTMLInputElement>("#pref-call-stereo");
+  const overlayEnabledBox = $<HTMLInputElement>("#pref-overlay-enabled");
+  const overlayCorner = $<HTMLSelectElement>("#pref-overlay-corner");
+  const overlayOpacity = $<HTMLInputElement>("#pref-overlay-opacity");
+  const overlayScale = $<HTMLInputElement>("#pref-overlay-scale");
+  const overlaySpeakingOnly = $<HTMLInputElement>("#pref-overlay-speaking-only");
+  const overlayShowAvatars = $<HTMLInputElement>("#pref-overlay-show-avatars");
+  const overlayLocked = $<HTMLInputElement>("#pref-overlay-locked");
+  const overlayCompact = $<HTMLInputElement>("#pref-overlay-compact");
+  const overlayHookMode = $<HTMLSelectElement>("#pref-overlay-hook-mode");
+  const overlayToggleBtn = $<HTMLButtonElement>("#overlay-toggle-btn");
+  const overlayLockBtn = $<HTMLButtonElement>("#overlay-lock-btn");
+  const overlayCard = $<HTMLElement>("#overlay-settings-card");
+  if (!platform.configureOverlay) overlayCard.hidden = true;
+  if (!platform.configureDesktop) $<HTMLElement>("#row-disable-gpu").hidden = true;
+  if (!platform.saveCustomWallpaper) {
+    customWallpaperUpload.hidden = true;
+    customWallpaperRemove.hidden = true;
+  }
+
+  function renderSavedProfiles(prefs: Preferences) {
+    savedProfilesList.textContent = "";
+    for (const prof of prefs.savedProfiles) {
+      const wrap = document.createElement("span");
+      wrap.className = "profile-chip";
+      const applyBtn = document.createElement("button");
+      applyBtn.type = "button";
+      applyBtn.textContent = prof.name;
+      applyBtn.onclick = () => {
+        preview(draft, applyProfileSnapshot(prefDraft, prof.preferences));
+        status.textContent = t("profiles.applied");
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.textContent = "×";
+      delBtn.setAttribute("aria-label", `${t("profiles.delete")}: ${prof.name}`);
+      delBtn.onclick = () => {
+        const nextProfiles = prefDraft.savedProfiles.filter((item) => item.id !== prof.id);
+        preview(draft, { ...prefDraft, savedProfiles: nextProfiles });
+        renderSavedProfiles(prefDraft);
+      };
+      wrap.append(applyBtn, delBtn);
+      savedProfilesList.append(wrap);
+    }
+  }
+
+  function syncAdvancedCustomization(prefs: Preferences) {
+    customWallpaperControls.hidden = prefs.chatWallpaper !== "custom";
+    customWallpaperRemove.disabled = !prefs.customWallpaperFile;
+    wallpaperBlur.value = String(prefs.customWallpaperBlur);
+    wallpaperFit.value = prefs.customWallpaperFit;
+    powerLevelColorsBox.checked = prefs.powerLevelColors;
+    pauseAvatarsBox.checked = prefs.pauseAnimatedAvatars;
+    powerSavingSelect.value = prefs.powerSavingMode;
+    customCssEnabledBox.checked = prefs.customCssEnabled;
+    customCssArea.value = prefs.customCss;
+    customCssArea.disabled = !prefs.customCssEnabled;
+    disableGpuBox.checked = prefs.disableGpu;
+    callInputMode.value = prefs.callInputMode;
+    callPttKey.value = prefs.callPttKey;
+    callPttDelay.value = String(prefs.callPttReleaseDelayMs);
+    callInputGain.value = String(prefs.callInputGain);
+    callStereo.checked = prefs.callStereoMode;
+    overlayEnabledBox.checked = prefs.overlayEnabled;
+    overlayCorner.value = prefs.overlayCorner;
+    overlayOpacity.value = String(prefs.overlayOpacity);
+    overlayScale.value = String(prefs.overlayScale);
+    overlaySpeakingOnly.checked = prefs.overlaySpeakingOnly;
+    overlayShowAvatars.checked = prefs.overlayShowAvatars;
+    overlayLocked.checked = prefs.overlayLocked;
+    overlayCompact.checked = prefs.overlayCompact;
+    overlayHookMode.value = prefs.overlayHookMode;
+    overlayLockBtn.textContent = prefs.overlayLocked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
+    renderSavedProfiles(prefs);
+  }
+
+  function readAdvancedCustomization(): Partial<Preferences> {
+    return {
+      customWallpaperFile: prefDraft.customWallpaperFile,
+      customWallpaperBlur: Number(wallpaperBlur.value),
+      customWallpaperFit: wallpaperFit.value as Preferences["customWallpaperFit"],
+      powerLevelColors: powerLevelColorsBox.checked,
+      pauseAnimatedAvatars: pauseAvatarsBox.checked,
+      powerSavingMode: powerSavingSelect.value as Preferences["powerSavingMode"],
+      customCssEnabled: customCssEnabledBox.checked,
+      customCss: customCssArea.value,
+      disableGpu: disableGpuBox.checked,
+      customSounds: prefDraft.customSounds,
+      savedProfiles: prefDraft.savedProfiles,
+      callInputMode: callInputMode.value as Preferences["callInputMode"],
+      callPttKey: callPttKey.value.trim() || "Space",
+      callPttReleaseDelayMs: Number(callPttDelay.value) || 0,
+      callInputGain: Number(callInputGain.value),
+      callStereoMode: callStereo.checked,
+      callUserVolumes: prefDraft.callUserVolumes,
+      callUserMuted: prefDraft.callUserMuted,
+      overlayEnabled: overlayEnabledBox.checked,
+      overlayCorner: overlayCorner.value as Preferences["overlayCorner"],
+      overlayDisplay: prefDraft.overlayDisplay,
+      overlayOpacity: Number(overlayOpacity.value),
+      overlayScale: Number(overlayScale.value),
+      overlaySpeakingOnly: overlaySpeakingOnly.checked,
+      overlayShowAvatars: overlayShowAvatars.checked,
+      overlayLocked: overlayLocked.checked,
+      overlayCompact: overlayCompact.checked,
+      overlayHookMode: overlayHookMode.value as Preferences["overlayHookMode"],
+    };
+  }
+
+  wallpaper.addEventListener("change", () => {
+    customWallpaperControls.hidden = wallpaper.value !== "custom";
+  });
+  customWallpaperUpload.onclick = () => customWallpaperFileInput.click();
+  customWallpaperFileInput.onchange = async () => {
+    const fileItem = customWallpaperFileInput.files?.[0];
+    customWallpaperFileInput.value = "";
+    if (!fileItem || !platform.saveCustomWallpaper) return;
+    try {
+      const saved = await platform.saveCustomWallpaper(new Uint8Array(await fileItem.arrayBuffer()), "global");
+      wallpaper.value = "custom";
+      preview(draft, { ...readPrefs(), chatWallpaper: "custom", customWallpaperFile: saved.file });
+    } catch {
+      status.textContent = t("settings.themeInvalid");
+    }
+  };
+  customWallpaperRemove.onclick = () => {
+    const oldFile = prefDraft.customWallpaperFile;
+    if (oldFile) void platform.removeCustomWallpaper?.(oldFile).catch(() => {});
+    preview(draft, { ...readPrefs(), customWallpaperFile: "", chatWallpaper: "none" });
+  };
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-builtin-profile]")) {
+    btn.onclick = () => {
+      const found = builtinProfiles.find((item) => item.id === btn.dataset.builtinProfile);
+      if (!found) return;
+      preview(draft, applyProfileSnapshot(prefDraft, found.preferences));
+      status.textContent = t("profiles.applied");
+    };
+  }
+  savedProfileAdd.onclick = () => {
+    const name = savedProfileName.value.trim().slice(0, 40);
+    if (!name) return;
+    const entry = {
+      id: `p-${Date.now().toString(36)}`,
+      name,
+      createdAt: Date.now(),
+      preferences: captureProfileSnapshot(readPrefs()),
+    };
+    const nextList = [...prefDraft.savedProfiles.slice(0, 15), entry];
+    savedProfileName.value = "";
+    preview(draft, { ...prefDraft, savedProfiles: nextList });
+    renderSavedProfiles(prefDraft);
+    status.textContent = t("profiles.saved");
+  };
+  for (const ctrl of [
+    wallpaperBlur, wallpaperFit, powerLevelColorsBox, pauseAvatarsBox, powerSavingSelect,
+    customCssEnabledBox, customCssArea, disableGpuBox, callInputMode, callPttKey, callPttDelay,
+    callInputGain, callStereo, overlayEnabledBox, overlayCorner, overlayOpacity, overlayScale,
+    overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact, overlayHookMode,
+  ]) {
+    ctrl.onchange = () => {
+      customCssArea.disabled = !customCssEnabledBox.checked;
+      preview(draft, readPrefs());
+    };
+  }
+  wallpaperBlur.oninput = overlayOpacity.oninput = overlayScale.oninput = callInputGain.oninput = () => preview(draft, readPrefs());
+  overlayToggleBtn.onclick = () => {
+    void platform.toggleOverlay?.().then((enabled) => {
+      overlayEnabledBox.checked = enabled;
+      preview(draft, readPrefs());
+    }).catch(() => {});
+  };
+  overlayLockBtn.onclick = () => {
+    void platform.toggleOverlayLock?.().then((locked) => {
+      overlayLocked.checked = locked;
+      overlayLockBtn.textContent = locked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
+      preview(draft, readPrefs());
+    }).catch(() => {});
+  };
+  syncAdvancedCustomization(prefDraft);
 }

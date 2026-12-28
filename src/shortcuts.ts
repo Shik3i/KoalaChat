@@ -36,17 +36,39 @@ export function shortcutLabel(combo: string) {
 }
 
 /** System-wide shortcuts. "" switches one off. The defaults avoid AltGr combinations and common apps. */
-export const defaultGlobalShortcuts = { focus: "Mod+Alt+Shift+K", reply: "Mod+Alt+Shift+J" };
-export type GlobalShortcuts = typeof defaultGlobalShortcuts;
+export const defaultGlobalShortcuts = {
+  focus: "Mod+Alt+Shift+K",
+  reply: "Mod+Alt+Shift+J",
+  toggleMute: "Mod+Alt+Shift+M",
+  toggleDeafen: "Mod+Alt+Shift+D",
+  toggleOverlay: "Mod+Alt+Shift+O",
+  toggleCamera: "",
+  toggleScreenShare: "",
+  hangup: "",
+  pttToggle: "",
+};
+export type GlobalShortcutAction = keyof typeof defaultGlobalShortcuts;
+export type GlobalShortcuts = Record<GlobalShortcutAction, string>;
+export const globalShortcutActions = Object.keys(defaultGlobalShortcuts) as GlobalShortcutAction[];
 
 const globalPattern = /^Mod\+(?:Alt\+)?(?:Shift\+)?[A-Z0-9]$/u;
 
 export function parseGlobalShortcuts(value: unknown): GlobalShortcuts {
   const saved = (value && typeof value === "object" ? value : {}) as Partial<GlobalShortcuts>;
-  const read = (key: keyof GlobalShortcuts) => saved[key] === "" || (typeof saved[key] === "string" && globalPattern.test(saved[key]!))
-    ? saved[key]! : defaultGlobalShortcuts[key];
-  const result = { focus: read("focus"), reply: read("reply") };
-  return result.focus && result.focus === result.reply ? { ...defaultGlobalShortcuts } : result;
+  const result = { ...defaultGlobalShortcuts };
+  const seen = new Set<string>();
+  for (const key of globalShortcutActions) {
+    const raw = saved[key];
+    const candidate = raw === "" || (typeof raw === "string" && globalPattern.test(raw))
+      ? raw : defaultGlobalShortcuts[key];
+    if (candidate && seen.has(candidate)) {
+      result[key] = "";
+    } else {
+      result[key] = candidate;
+      if (candidate) seen.add(candidate);
+    }
+  }
+  return result;
 }
 
 /** Reads the physical key, because Ctrl+Alt changes `event.key` on many keyboard layouts. */

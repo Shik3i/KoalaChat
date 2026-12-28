@@ -25,8 +25,25 @@ const library = {
   leave: { wave: "triangle", notes: [[988, 0, 0.08], [784, 0.07, 0.08], [587, 0.14, 0.16]] },
 } satisfies Record<string, Sound>;
 
-export type SoundId = keyof typeof library | "none";
-export const soundIds: SoundId[] = ["none", ...Object.keys(library) as Array<keyof typeof library>];
+export type CustomSound = { id: string; name: string; file: string };
+export type SoundId = keyof typeof library | "none" | `custom:${string}`;
+export const soundIds: Array<keyof typeof library | "none"> = ["none", ...Object.keys(library) as Array<keyof typeof library>];
+const customAudioPattern = /^custom:([a-z0-9][a-z0-9._-]{0,80})$/iu;
+let customSoundRegistry = new Map<string, CustomSound>();
+
+export function setCustomSoundLibrary(sounds: ReadonlyArray<CustomSound>) {
+  customSoundRegistry = new Map(sounds.map((s) => [`custom:${s.id}`, s]));
+}
+
+export function getCustomSoundLibrary(): CustomSound[] {
+  return [...customSoundRegistry.values()];
+}
+
+export function isValidSoundId(value: unknown): value is SoundId {
+  if (typeof value !== "string") return false;
+  if (value === "none" || Object.hasOwn(library, value)) return true;
+  return customAudioPattern.test(value);
+}
 
 export const soundEvents = [
   "call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callJoin", "callLeave", "message", "mention", "error",
@@ -60,7 +77,7 @@ export function parseSounds(value: unknown): SoundSettings {
   const input = value && typeof value === "object" ? value as Record<string, Partial<SoundChoice> | undefined> : {};
   return Object.fromEntries(soundEvents.map((event) => {
     const saved = input[event];
-    const sound = soundIds.includes(saved?.sound as SoundId) ? saved!.sound as SoundId : defaultSounds[event].sound;
+    const sound = isValidSoundId(saved?.sound) ? saved.sound : defaultSounds[event].sound;
     const volume = typeof saved?.volume === "number" && Number.isFinite(saved.volume)
       ? Math.min(100, Math.max(0, Math.round(saved.volume))) : defaultSounds[event].volume;
     return [event, { sound, volume }];
@@ -83,7 +100,48 @@ export function unlockAudio() {
 
 export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?: AbortSignal, output?: AudioNode, fallbackToDefault = false) {
   if (id === "none" || volume <= 0 || signal?.aborted || !globalThis.AudioContext) return;
-  const { wave, notes } = library[id];
+  if (id.startsWith("custom:")) {
+    const entry = customSoundRegistry.get(id);
+    if (!entry) return;
+    if (!output && (!sharedContext || sharedContext.state === "closed")) {
+      sharedContext = new AudioContext() as SharedAudio;
+      sharedDeviceId = "";
+    }
+    const ctx = (output?.context as SharedAudio | undefined) ?? sharedContext!;
+    if (!output && deviceId !== sharedDeviceId && ctx.setSinkId) {
+      try {
+        await ctx.setSinkId(deviceId);
+        sharedDeviceId = deviceId;
+      } catch (error) {
+        if (!fallbackToDefault || !deviceId) throw error;
+        await ctx.setSinkId("").catch(() => {});
+        sharedDeviceId = "";
+      }
+    }
+    await ctx.resume();
+    if (signal?.aborted) return;
+    try {
+      const response = await fetch(`koala://app/custom-asset/sound/${encodeURIComponent(entry.file)}`);
+      if (!response.ok) return;
+      const decoded = await ctx.decodeAudioData(await response.arrayBuffer());
+      if (signal?.aborted) return;
+      const source = ctx.createBufferSource();
+      source.buffer = decoded;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1, volume));
+      source.connect(gain).connect(output ?? ctx.destination);
+      const cancel = () => { try { source.stop(); } catch {} };
+      signal?.addEventListener("abort", cancel, { once: true });
+      source.onended = () => {
+        source.disconnect();
+        gain.disconnect();
+        signal?.removeEventListener("abort", cancel);
+      };
+      source.start();
+    } catch { /* ignore unreadable custom sound */ }
+    return;
+  }
+  const { wave, notes } = library[id as keyof typeof library];
   if (!output && (!sharedContext || sharedContext.state === "closed")) {
     sharedContext = new AudioContext() as SharedAudio;
     sharedDeviceId = "";

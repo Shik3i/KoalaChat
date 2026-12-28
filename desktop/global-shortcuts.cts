@@ -7,6 +7,29 @@ import { testBackground } from "./test-background.cjs";
  * the main window hands over; sending stays with the main window and its encryption.
  */
 
+export type GlobalCommandName =
+  | "focus-mention"
+  | "reply-mention"
+  | "toggle-mute"
+  | "toggle-deafen"
+  | "toggle-overlay"
+  | "toggle-camera"
+  | "toggle-screen-share"
+  | "hangup"
+  | "ptt-toggle";
+
+export type GlobalShortcutMap = {
+  focus?: string;
+  reply?: string;
+  toggleMute?: string;
+  toggleDeafen?: string;
+  toggleOverlay?: string;
+  toggleCamera?: string;
+  toggleScreenShare?: string;
+  hangup?: string;
+  pttToggle?: string;
+};
+
 type Options = {
   window: BrowserWindow;
   restoreWindow(): void;
@@ -14,6 +37,7 @@ type Options = {
   isLocked(): boolean;
   origin: string;
   preload: string;
+  onOverlayToggle?(): void;
 };
 
 type Context = {
@@ -36,17 +60,35 @@ function parseContext(value: unknown): Context | undefined {
   return context.roomId && context.eventId ? context : undefined;
 }
 
-export function setupGlobalShortcuts({ window, restoreWindow, validateSender, isLocked, origin, preload }: Options) {
+export function setupGlobalShortcuts({ window, restoreWindow, validateSender, isLocked, origin, preload, onOverlayToggle }: Options) {
   const allowed = !process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_GLOBAL_SHORTCUTS === "1";
   const page = origin + "/quick-reply.html";
+  const bindings = [
+    ["focus", "focus-mention"],
+    ["reply", "reply-mention"],
+    ["toggleMute", "toggle-mute"],
+    ["toggleDeafen", "toggle-deafen"],
+    ["toggleOverlay", "toggle-overlay"],
+    ["toggleCamera", "toggle-camera"],
+    ["toggleScreenShare", "toggle-screen-share"],
+    ["hangup", "hangup"],
+    ["pttToggle", "ptt-toggle"],
+  ] as const;
   let registered = "";
-  let result = { focus: true, reply: true };
+  let result: Record<keyof GlobalShortcutMap, boolean> = {
+    focus: true, reply: true, toggleMute: true, toggleDeafen: true, toggleOverlay: true,
+    toggleCamera: true, toggleScreenShare: true, hangup: true, pttToggle: true,
+  };
   let popup: BrowserWindow | undefined;
   let context: Context | undefined;
   let pending: ((sent: boolean) => void) | undefined;
 
-  const command = (name: "focus-mention" | "reply-mention") => {
+  const command = (name: GlobalCommandName) => {
     if (window.isDestroyed()) return;
+    if (name === "toggle-overlay" && onOverlayToggle) {
+      onOverlayToggle();
+      return;
+    }
     // A locked profile only comes forward; nothing about its chats is shown elsewhere.
     if (isLocked()) return restoreWindow();
     if (name === "focus-mention") restoreWindow();
@@ -88,14 +130,16 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
 
   ipcMain.handle("global:set", (event, value: unknown) => {
     validateSender(event, true);
-    const input = (value && typeof value === "object" ? value : {}) as { focus?: unknown; reply?: unknown };
-    const combos = [["focus", "focus-mention"], ["reply", "reply-mention"]] as const;
-    const key = JSON.stringify([input.focus, input.reply]);
+    const input = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+    const key = JSON.stringify(bindings.map(([name]) => input[name] ?? ""));
     if (!allowed || key === registered) return result;
     registered = key;
     globalShortcut.unregisterAll();
-    result = { focus: true, reply: true };
-    for (const [name, action] of combos) {
+    result = {
+      focus: true, reply: true, toggleMute: true, toggleDeafen: true, toggleOverlay: true,
+      toggleCamera: true, toggleScreenShare: true, hangup: true, pttToggle: true,
+    };
+    for (const [name, action] of bindings) {
       const combo = input[name];
       if (typeof combo !== "string" || !accelerator.test(combo)) continue;
       try { result[name] = testBackground || globalShortcut.register(combo.replace("Mod", "CommandOrControl"), () => command(action)); }
@@ -130,7 +174,7 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
   });
 
   if (!allowed) return { closePopup };
-  if (process.env.KOALA_LAB_PROFILE) app.on("koala:test-shortcut" as never, ((name: "focus-mention" | "reply-mention") => command(name)) as never);
+  if (process.env.KOALA_LAB_PROFILE) app.on("koala:test-shortcut" as never, ((name: GlobalCommandName) => command(name)) as never);
   window.on("closed", closePopup);
   app.on("will-quit", () => globalShortcut.unregisterAll());
   return { closePopup };

@@ -1,0 +1,168 @@
+import { expect, test } from "@playwright/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultPreferences, parsePreferences } from "../src/preferences";
+import { applyProfileSnapshot, builtinProfiles, captureProfileSnapshot, parseSavedProfiles } from "../src/profiles";
+import { defaultGlobalShortcuts, parseGlobalShortcuts } from "../src/shortcuts";
+import { parseThemePack, resetVisualPreferences } from "../src/theme-engine";
+
+const require = createRequire(import.meta.url);
+const { CustomAssetsStore, sniffAudioExtension, sniffImageExtension } =
+  require("../dist-main/custom-assets.cjs") as typeof import("../desktop/custom-assets.cts");
+const { parseOverlayConfig } =
+  require("../dist-main/overlay-window.cjs") as typeof import("../desktop/overlay-window.cts");
+
+test("resetVisualPreferences resets appearance keys without wiping security, shortcuts, or OS settings", () => {
+  const custom = {
+    ...defaultPreferences,
+    palette: "ocean" as const,
+    chatStyle: "irc" as const,
+    bubbleRadius: 18,
+    lockPinHash: "pbkdf2$210000$abcdefghijklmnop$0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    autoLockMinutes: 15,
+    launchAtLogin: true,
+    startMinimized: true,
+    closeToTray: false,
+    callAudioInput: "mic-1",
+    callAudioOutput: "spk-1",
+    customCssEnabled: true,
+    customCss: "body { color: pink; }",
+    shortcuts: { ...defaultPreferences.shortcuts, palette: "Mod+Shift+P" },
+  };
+  const reset = resetVisualPreferences(custom);
+  expect(reset.palette).toBe(defaultPreferences.palette);
+  expect(reset.chatStyle).toBe(defaultPreferences.chatStyle);
+  expect(reset.bubbleRadius).toBe(defaultPreferences.bubbleRadius);
+  // Preserved non-visual settings:
+  expect(reset.lockPinHash).toBe(custom.lockPinHash);
+  expect(reset.autoLockMinutes).toBe(15);
+  expect(reset.launchAtLogin).toBe(true);
+  expect(reset.startMinimized).toBe(true);
+  expect(reset.closeToTray).toBe(false);
+  expect(reset.callAudioInput).toBe("mic-1");
+  expect(reset.callAudioOutput).toBe("spk-1");
+  expect(reset.shortcuts.palette).toBe("Mod+Shift+P");
+  expect(reset.customCssEnabled).toBe(true);
+});
+
+test("layout & sound profiles never alter PIN or device keys", () => {
+  const base = {
+    ...defaultPreferences,
+    lockPinHash: "abc123",
+    autoLockMinutes: 30,
+    launchAtLogin: true,
+  };
+  const gaming = builtinProfiles.find((p) => p.id === "gaming")!;
+  const applied = applyProfileSnapshot(base, gaming.preferences);
+  expect(applied.overlayEnabled).toBe(true);
+  expect(applied.powerLevelColors).toBe(true);
+  expect(applied.lockPinHash).toBe("abc123");
+  expect(applied.autoLockMinutes).toBe(30);
+  expect(applied.launchAtLogin).toBe(true);
+
+  const snap = captureProfileSnapshot(applied);
+  expect(Object.hasOwn(snap, "lockPinHash")).toBe(false);
+  const parsed = parseSavedProfiles([
+    { id: "my-prof", name: "Night", createdAt: 1, preferences: { ...snap, lockPinHash: "evil" } },
+    { id: "bad/id", name: "Nope", preferences: {} },
+  ]);
+  expect(parsed).toHaveLength(1);
+  expect(Object.hasOwn(parsed[0].preferences, "lockPinHash")).toBe(false);
+});
+
+test("theme pack import never auto-enables custom CSS", () => {
+  const packed = {
+    format: "koalachat.theme",
+    version: 1,
+    appearance: { mode: "dark", accent: "violet", density: "comfortable", text: "normal", bubbles: "rounded", font: "system", width: "reading" },
+    preferences: { ...defaultPreferences, customCssEnabled: true, customCss: "* { display: none; }", palette: "forest" },
+  };
+  const parsed = parseThemePack(packed, { ...defaultPreferences, customCssEnabled: false });
+  expect(parsed).toBeDefined();
+  expect(parsed!.preferences.palette).toBe("forest");
+  expect(parsed!.preferences.customCssEnabled).toBe(false);
+});
+
+test("global voice shortcuts parse cleanly and clear duplicates", () => {
+  const parsed = parseGlobalShortcuts({
+    focus: "Mod+Alt+Shift+K",
+    toggleMute: "Mod+Alt+Shift+K",
+    toggleDeafen: "Mod+Alt+Shift+D",
+    toggleOverlay: "Mod+Alt+Shift+O",
+  });
+  expect(parsed.focus).toBe("Mod+Alt+Shift+K");
+  expect(parsed.toggleMute).toBe("");
+  expect(parsed.toggleDeafen).toBe("Mod+Alt+Shift+D");
+  expect(parsed.toggleOverlay).toBe("Mod+Alt+Shift+O");
+  expect(parsed.reply).toBe(defaultGlobalShortcuts.reply);
+});
+
+test("preferences clamp new customization, PTT, and overlay fields", () => {
+  const prefs = parsePreferences({
+    customWallpaperBlur: 99,
+    callPttReleaseDelayMs: 9999,
+    callInputGain: 500,
+    overlayOpacity: 5,
+    overlayScale: 400,
+    callUserVolumes: { "@alice:lab": 250, "@bob:lab": 999, "bad-id": 100 },
+    powerSavingMode: "auto",
+  });
+  expect(prefs.customWallpaperBlur).toBe(30);
+  expect(prefs.callPttReleaseDelayMs).toBe(500);
+  expect(prefs.callInputGain).toBe(200);
+  expect(prefs.overlayOpacity).toBe(30);
+  expect(prefs.overlayScale).toBe(150);
+  expect(prefs.callUserVolumes).toEqual({ "@alice:lab": 250, "@bob:lab": 300 });
+});
+
+test("CustomAssetsStore validates magic bytes, stores assets, and blocks path traversal", () => {
+  const dir = mkdtempSync(join(tmpdir(), "koala-assets-"));
+  try {
+    const store = new CustomAssetsStore(dir);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1]);
+    const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0]);
+    expect(sniffImageExtension(png)).toBe(".png");
+    expect(sniffAudioExtension(wav)).toBe(".wav");
+    expect(sniffImageExtension(new Uint8Array(16))).toBeUndefined();
+
+    const savedWp = store.saveWallpaper(png, "global");
+    expect(store.readAsset("wallpaper", savedWp.file)?.mime).toBe("image/png");
+    expect(store.readAsset("wallpaper", "../secret.png")).toBeUndefined();
+
+    const savedSnd = store.saveSound("Ping", wav);
+    expect(store.readAsset("sound", savedSnd.file)?.mime).toBe("audio/wav");
+
+    const cssUrl = store.saveCss(":root { --accent: hotpink; }");
+    expect(cssUrl).toContain("user.css");
+    expect(store.readAsset("css", "user.css")?.mime).toContain("text/css");
+
+    expect(() => store.saveWallpaper(new TextEncoder().encode("not an image"), "global")).toThrow();
+    expect(() => store.saveSound("Bad", new TextEncoder().encode("not audio!!"))).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("overlay config parser validates corners, opacity, and scale bounds", () => {
+  const cfg = parseOverlayConfig({
+    enabled: true,
+    corner: "bottom-right",
+    opacity: 10,
+    scale: 999,
+    locked: false,
+    speakingOnly: true,
+  });
+  expect(cfg).toEqual({
+    enabled: true,
+    corner: "bottom-right",
+    display: "primary",
+    opacity: 30,
+    scale: 150,
+    speakingOnly: true,
+    showAvatars: true,
+    locked: false,
+    compact: false,
+  });
+});

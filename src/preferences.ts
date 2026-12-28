@@ -7,7 +7,8 @@ import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, ty
 import { paletteIds, type PaletteId } from "./designs";
 import { noiseGateRange } from "./noise-gate";
 import { notifyStyles, type NotifyStyle } from "./notifications";
-import { defaultSounds, parseSounds, type SoundSettings } from "./sounds";
+import { defaultSounds, parseSounds, setCustomSoundLibrary, type CustomSound, type SoundSettings } from "./sounds";
+import { parseSavedProfiles, type SavedProfile } from "./profiles";
 import { applyThemeV2 } from "./theme-engine";
 import { defaultShortcuts, parseShortcuts, type Shortcuts, defaultGlobalShortcuts, parseGlobalShortcuts, type GlobalShortcuts } from "./shortcuts";
 
@@ -24,7 +25,12 @@ export type SidebarWidth = "compact" | "normal" | "wide";
 export type NotificationMode = "all" | "mentions" | "off";
 /** Corner of the monitor where a desktop notification appears. */
 export type ToastCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
-export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh";
+export type ChatWallpaper = "none" | "aurora" | "dots" | "warm" | "grid" | "mesh" | "custom";
+export type WallpaperFit = "cover" | "contain" | "tile";
+export type PowerSavingMode = "off" | "auto" | "on";
+export type CallInputMode = "vad" | "ptt";
+export type OverlayCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type OverlayHookMode = "auto" | "window" | "native";
 export type ModalBackdropStyle = "frost" | "blur" | "dim";
 export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
 export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
@@ -151,6 +157,34 @@ export type Preferences = {
   lockPinHash: string;
   autoLockMinutes: number;
   customCssVars: string;
+  customCssEnabled: boolean;
+  customCss: string;
+  customWallpaperFile: string;
+  customWallpaperBlur: number;
+  customWallpaperFit: WallpaperFit;
+  powerLevelColors: boolean;
+  pauseAnimatedAvatars: boolean;
+  powerSavingMode: PowerSavingMode;
+  disableGpu: boolean;
+  customSounds: CustomSound[];
+  savedProfiles: SavedProfile[];
+  callInputMode: CallInputMode;
+  callPttKey: string;
+  callPttReleaseDelayMs: number;
+  callInputGain: number;
+  callStereoMode: boolean;
+  callUserVolumes: Record<string, number>;
+  callUserMuted: string[];
+  overlayEnabled: boolean;
+  overlayCorner: OverlayCorner;
+  overlayDisplay: string;
+  overlayOpacity: number;
+  overlayScale: number;
+  overlaySpeakingOnly: boolean;
+  overlayShowAvatars: boolean;
+  overlayLocked: boolean;
+  overlayCompact: boolean;
+  overlayHookMode: OverlayHookMode;
   slashSnippets: SlashSnippet[];
   /** Bundled extensions switched on or off by the owner; missing ids use the extension's default. */
   extensions: Record<string, boolean>;
@@ -277,6 +311,34 @@ export const defaultPreferences: Preferences = {
   lockPinHash: "",
   autoLockMinutes: 0,
   customCssVars: "",
+  customCssEnabled: false,
+  customCss: "",
+  customWallpaperFile: "",
+  customWallpaperBlur: 0,
+  customWallpaperFit: "cover",
+  powerLevelColors: false,
+  pauseAnimatedAvatars: false,
+  powerSavingMode: "auto",
+  disableGpu: false,
+  customSounds: [],
+  savedProfiles: [],
+  callInputMode: "vad",
+  callPttKey: "Space",
+  callPttReleaseDelayMs: 120,
+  callInputGain: 100,
+  callStereoMode: false,
+  callUserVolumes: {},
+  callUserMuted: [],
+  overlayEnabled: false,
+  overlayCorner: "top-left",
+  overlayDisplay: "primary",
+  overlayOpacity: 90,
+  overlayScale: 100,
+  overlaySpeakingOnly: false,
+  overlayShowAvatars: true,
+  overlayLocked: true,
+  overlayCompact: false,
+  overlayHookMode: "auto",
   slashSnippets: [],
   extensions: {},
   accountNotifications: {},
@@ -301,7 +363,7 @@ const chatStyles = new Set<ChatStyle>(["bubbles", "flat", "irc"]);
 const sidebarWidths = new Set<SidebarWidth>(["compact", "normal", "wide"]);
 const notifyModes = new Set<NotificationMode>(["all", "mentions", "off"]);
 const toastCornerChoices: readonly ToastCorner[] = ["top-right", "top-left", "bottom-right", "bottom-left"];
-const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh"]);
+const wallpapers = new Set<ChatWallpaper>(["none", "aurora", "dots", "warm", "grid", "mesh", "custom"]);
 const modalBackdropStyles = new Set<ModalBackdropStyle>(["frost", "blur", "dim"]);
 const fontFamilies = new Set<FontFamilyChoice>(["default", "system", "rounded", "humanist", "serif", "verdana", "mono"]);
 const codeFonts = new Set<CodeFontChoice>(["mono-system", "cascadia", "consolas", "courier", "fira", "jetbrains"]);
@@ -489,6 +551,42 @@ export function parsePreferences(value: unknown): Preferences {
     autoLockMinutes: typeof input.autoLockMinutes === "number" && autoLockChoices.has(input.autoLockMinutes)
       ? input.autoLockMinutes : 0,
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
+    customCssEnabled: input.customCssEnabled === true,
+    customCss: typeof input.customCss === "string" ? input.customCss.slice(0, 32_768) : "",
+    customWallpaperFile: typeof input.customWallpaperFile === "string" && /^[a-z0-9][a-z0-9._-]{0,80}$/iu.test(input.customWallpaperFile)
+      ? input.customWallpaperFile : "",
+    customWallpaperBlur: typeof input.customWallpaperBlur === "number" && Number.isFinite(input.customWallpaperBlur)
+      ? Math.max(0, Math.min(30, Math.round(input.customWallpaperBlur))) : 0,
+    customWallpaperFit: oneOf(input.customWallpaperFit, ["cover", "contain", "tile"], "cover"),
+    powerLevelColors: input.powerLevelColors === true,
+    pauseAnimatedAvatars: input.pauseAnimatedAvatars === true,
+    powerSavingMode: oneOf(input.powerSavingMode, ["off", "auto", "on"], "auto"),
+    disableGpu: input.disableGpu === true,
+    customSounds: parseCustomSounds(input.customSounds),
+    savedProfiles: parseSavedProfiles(input.savedProfiles),
+    callInputMode: oneOf(input.callInputMode, ["vad", "ptt"], "vad"),
+    callPttKey: typeof input.callPttKey === "string" && input.callPttKey.length <= 24 ? input.callPttKey : "Space",
+    callPttReleaseDelayMs: typeof input.callPttReleaseDelayMs === "number" && Number.isFinite(input.callPttReleaseDelayMs)
+      ? Math.max(0, Math.min(500, Math.round(input.callPttReleaseDelayMs))) : 120,
+    callInputGain: typeof input.callInputGain === "number" && Number.isFinite(input.callInputGain)
+      ? Math.max(0, Math.min(200, Math.round(input.callInputGain))) : 100,
+    callStereoMode: input.callStereoMode === true,
+    callUserVolumes: parseUserVolumes(input.callUserVolumes),
+    callUserMuted: Array.isArray(input.callUserMuted)
+      ? input.callUserMuted.filter((id): id is string => typeof id === "string" && id.startsWith("@") && id.length <= 255).slice(0, 128) : [],
+    overlayEnabled: input.overlayEnabled === true,
+    overlayCorner: oneOf(input.overlayCorner, ["top-left", "top-right", "bottom-left", "bottom-right"], "top-left"),
+    overlayDisplay: typeof input.overlayDisplay === "string" && (["primary", "cursor", "window"].includes(input.overlayDisplay) || /^\d{1,20}$/u.test(input.overlayDisplay))
+      ? input.overlayDisplay : "primary",
+    overlayOpacity: typeof input.overlayOpacity === "number" && Number.isFinite(input.overlayOpacity)
+      ? Math.max(30, Math.min(100, Math.round(input.overlayOpacity))) : 90,
+    overlayScale: typeof input.overlayScale === "number" && Number.isFinite(input.overlayScale)
+      ? Math.max(75, Math.min(150, Math.round(input.overlayScale))) : 100,
+    overlaySpeakingOnly: input.overlaySpeakingOnly === true,
+    overlayShowAvatars: input.overlayShowAvatars !== false,
+    overlayLocked: input.overlayLocked !== false,
+    overlayCompact: input.overlayCompact === true,
+    overlayHookMode: oneOf(input.overlayHookMode, ["auto", "window", "native"], "auto"),
     slashSnippets: parseSlashSnippets(input.slashSnippets),
     extensions: parseExtensionSwitches(input.extensions),
     accountNotifications: parseAccountNotifications(input.accountNotifications),
@@ -580,8 +678,9 @@ export function applyPreferences(prefs: Preferences) {
     root.toggleAttribute(`data-${name}`, Boolean(value));
   }
   root.style.fontSize = prefs.uiFontSize ? `${prefs.uiFontSize}px` : "";
+  setCustomSoundLibrary(prefs.customSounds);
   void window.koalaPlatform?.setGlobalShortcuts?.(prefs.globalShortcuts).then((accepted) => {
-    if (!accepted.focus || !accepted.reply) document.dispatchEvent(new Event("koala:shortcut-rejected"));
+    if (Object.values(accepted).some((ok) => !ok)) document.dispatchEvent(new Event("koala:shortcut-rejected"));
   }).catch(() => {});
   // Only on a change of the setting, so a zoom chosen elsewhere is not overridden by unrelated updates.
   if (prefs.uiZoom !== appliedZoom) {
@@ -617,6 +716,31 @@ export function applyPreferences(prefs: Preferences) {
     delete root.dataset.customAccent;
   }
   applyThemeV2(prefs);
+}
+
+function parseCustomSounds(value: unknown): CustomSound[] {
+  if (!Array.isArray(value)) return [];
+  const out: CustomSound[] = [];
+  for (const item of value.slice(0, 20)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === "string" && /^[a-z0-9]{4,24}$/iu.test(obj.id) ? obj.id : "";
+    const file = typeof obj.file === "string" && /^[a-z0-9][a-z0-9._-]{0,80}$/iu.test(obj.file) ? obj.file : "";
+    const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 48) : "";
+    if (id && file && name) out.push({ id, file, name });
+  }
+  return out;
+}
+
+function parseUserVolumes(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, number> = {};
+  for (const [uid, vol] of Object.entries(value as Record<string, unknown>).slice(0, 128)) {
+    if (uid.startsWith("@") && uid.length <= 255 && typeof vol === "number" && Number.isFinite(vol)) {
+      out[uid] = Math.max(0, Math.min(300, Math.round(vol)));
+    }
+  }
+  return out;
 }
 
 function parseExtensionSwitches(value: unknown): Record<string, boolean> {
