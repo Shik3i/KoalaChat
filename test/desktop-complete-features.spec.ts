@@ -723,6 +723,7 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
     await page.locator("#clear-media-cache").click();
     await expect(page.locator("#settings-status")).toContainText("Medien-Cache geleert.");
     await page.getByRole("button", { name: "Sicherheit & Geräte", exact: true }).click();
+    await page.locator("#diagnostics-disclosure summary").click();
     await page.locator("#copy-diagnostics").click();
     await expect(page.locator("#settings-status")).toContainText("Diagnosebericht kopiert.");
     // Useful for bug reports, but counts and flags only: no IDs, names or server address.

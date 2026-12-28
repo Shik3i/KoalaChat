@@ -676,7 +676,8 @@
     "threadUnread": "{count} neu",
     "attachmentLargeSave": "Dieser Anhang ist größer als 25 MiB und wird ohne Vorschau direkt gespeichert.",
     "attachmentSaving": "Wird gespeichert und geprüft …",
-    "attachmentSaved": "Gespeichert und geprüft."
+    "attachmentSaved": "Gespeichert und geprüft.",
+    "attachmentToggleControls": "Bedienelemente ein-/ausblenden"
   },
   "ai": {
     "workspaceAria": "KI-Workspace",
@@ -1170,7 +1171,8 @@
       "security": "Sicherheit & Geräte",
       "account": "Konten",
       "extensions": "Erweiterungen & KI",
-      "notifications": "Benachrichtigungen"
+      "notifications": "Benachrichtigungen",
+      "data": "Daten & Profile"
     },
     "appliesImmediately": "Änderungen gelten sofort.",
     "saved": "Gespeichert.",
@@ -1215,7 +1217,8 @@
     "toastDisplayPrimary": "Hauptmonitor",
     "toastDisplayCursor": "Monitor mit dem Mauszeiger",
     "toastDisplayWindow": "Monitor des Fensters",
-    "toastSeconds": "Anzeigedauer in Sekunden"
+    "toastSeconds": "Anzeigedauer in Sekunden",
+    "openSourceAria": "KoalaChat ist Open Source — GitHub-Repository öffnen"
   },
   "devices": {
     "identityTitle": "Geräteidentität",
@@ -2215,7 +2218,11 @@
     "notationTitle": "Datum, Uhrzeit und Eingabe",
     "chatDisplayTitle": "Chat-Darstellung & -Verhalten",
     "messageSpacing": "Abstand zwischen Nachrichten",
-    "spacing": { "compact": "Kompakt", "normal": "Normal", "relaxed": "Luftig" },
+    "spacing": {
+      "compact": "Kompakt",
+      "normal": "Normal",
+      "relaxed": "Luftig"
+    },
     "bubbleWidth": "Maximale Blasenbreite",
     "showReadAvatars": "Lese-Avatare unter Nachrichten anzeigen",
     "showReadAvatarsHint": "Zeigt kleine Profilbilder der Lesenden unter der neuesten gelesenen Nachricht. Doppelte Haken bleiben davon unberührt.",
@@ -2293,7 +2300,11 @@
     "working": "arbeitet ({seconds} s) …",
     "command": "Befehl des Bots",
     "done_one": "Fertig · {count} Nachricht",
-    "done_other": "Fertig · {count} Nachrichten"
+    "done_other": "Fertig · {count} Nachrichten",
+    "markQuick": "Als Bot markieren",
+    "unmarkQuick": "Bot-Markierung entfernen",
+    "markedToast": "Absender als Bot markiert.",
+    "unmarkedToast": "Bot-Markierung entfernt."
   },
   "diagnostics": {
     "save": "Diagnose speichern",
@@ -2360,25 +2371,80 @@
     "previewReply": "Antwort",
     "previewReaction": "Reaktion",
     "enter": "Neue Nachricht",
-    "enterOpt": { "glide": "Glide", "pop": "Pop", "slide": "Slide", "fade": "Fade" },
+    "enterOpt": {
+      "glide": "Glide",
+      "pop": "Pop",
+      "slide": "Slide",
+      "fade": "Fade"
+    },
     "send": "Nachricht senden",
-    "sendOpt": { "flight": "Flight", "snap": "Snap", "pulse": "Pulse", "wave": "Wave" },
+    "sendOpt": {
+      "flight": "Flight",
+      "snap": "Snap",
+      "pulse": "Pulse",
+      "wave": "Wave"
+    },
     "delete": "Nachricht löschen",
-    "deleteOpt": { "dissolve": "Dissolve", "lift": "Lift", "swipe": "Swipe", "instant": "Sofort" },
+    "deleteOpt": {
+      "dissolve": "Dissolve",
+      "lift": "Lift",
+      "swipe": "Swipe",
+      "instant": "Sofort"
+    },
     "edit": "Nachricht bearbeiten",
-    "editOpt": { "highlight": "Highlight", "flip": "Flip", "shimmer": "Shimmer", "none": "Aus" },
+    "editOpt": {
+      "highlight": "Highlight",
+      "flip": "Flip",
+      "shimmer": "Shimmer",
+      "none": "Aus"
+    },
     "reply": "Antwort / Sprung",
-    "replyOpt": { "glow": "Glow", "bounce": "Bounce", "spotlight": "Spotlight", "none": "Aus" },
+    "replyOpt": {
+      "glow": "Glow",
+      "bounce": "Bounce",
+      "spotlight": "Spotlight",
+      "none": "Aus"
+    },
     "scroll": "Scrollen",
-    "scrollOpt": { "smooth": "Smooth", "spring": "Spring", "native": "Native", "instant": "Sofort" },
+    "scrollOpt": {
+      "smooth": "Smooth",
+      "spring": "Spring",
+      "native": "Native",
+      "instant": "Sofort"
+    },
     "chatSwitch": "Chat-Wechsel",
-    "chatSwitchOpt": { "crossfade": "Crossfade", "slide": "Slide", "zoom": "Zoom", "none": "Aus" },
+    "chatSwitchOpt": {
+      "crossfade": "Crossfade",
+      "slide": "Slide",
+      "zoom": "Zoom",
+      "none": "Aus"
+    },
     "reaction": "Reaktionen",
-    "reactionOpt": { "pop": "Pop", "burst": "Burst", "float": "Float", "none": "Aus" },
+    "reactionOpt": {
+      "pop": "Pop",
+      "burst": "Burst",
+      "float": "Float",
+      "none": "Aus"
+    },
     "modal": "Dialoge & Modals",
-    "modalOpt": { "spring": "Spring", "blur": "Blur-In", "slide-up": "Slide-Up", "fade": "Fade" },
+    "modalOpt": {
+      "spring": "Spring",
+      "blur": "Blur-In",
+      "slide-up": "Slide-Up",
+      "fade": "Fade"
+    },
     "typing": "Tipp-Indikator",
-    "typingOpt": { "dots": "Punkte", "wave": "Welle", "pulse": "Pulse", "static": "Statisch" }
+    "typingOpt": {
+      "dots": "Punkte (Klassisch)",
+      "bars": "Equalizer-Balken",
+      "bar": "Lauflicht",
+      "cursor": "Schreib-Cursor",
+      "ring": "Ring / Spinner",
+      "static": "Statisch"
+    },
+    "previewScroll": "Scrollen",
+    "previewChatSwitch": "Chat-Wechsel",
+    "previewModal": "Dialog"
   },
   "profiles": {
     "title": "Layout- & Tonprofile",
@@ -2771,7 +2837,15 @@
     "online": "online",
     "profileMissing": "(Profil nicht mehr vorhanden)",
     "templateTitle": "Abschnitte im Kopf",
-    "template": {"summary": "Zusammenfassung", "topics": "Themen mit Zeitbereich", "decisions": "Entscheidungen", "todos": "Aufgaben (Tabelle)", "questions": "Offene Fragen", "quotes": "Kernzitate", "cleaned": "Bereinigter Text (eingeklappt)"},
+    "template": {
+      "summary": "Zusammenfassung",
+      "topics": "Themen mit Zeitbereich",
+      "decisions": "Entscheidungen",
+      "todos": "Aufgaben (Tabelle)",
+      "questions": "Offene Fragen",
+      "quotes": "Kernzitate",
+      "cleaned": "Bereinigter Text (eingeklappt)"
+    },
     "folderTitle": "Ablageort",
     "folderHint": "Die Dateien liegen als Klartext auf diesem Gerät, z. B. für Obsidian. KoalaChat löscht dort nur Dateien, die es selbst angelegt hat.",
     "chooseFolder": "Ordner wählen …",
@@ -2825,5 +2899,40 @@
     "recoverySections": "Audioabschnitte im Zwischenspeicher: {count}",
     "discardRecoveryConfirm": "Verschlüsselte Wiederherstellungsdaten dieser Mitschrift endgültig löschen? Die bereits gespeicherten Zeilen bleiben in der Mitschrift.",
     "hintSummaryLocal": "Zusammenfassung danach lokal über {name}."
+  },
+  "roomRules": {
+    "notifyKeywords": "Nur Keywords",
+    "readMode": "Leseverhalten",
+    "readDefault": "Standard (beim Öffnen)",
+    "readManual": "Manuell",
+    "readAutoPrivate": "Automatisch privat (lokal)",
+    "readAutoPublic": "Automatisch öffentlich",
+    "readSilentUnread": "Stiller Unread (ohne Badge)",
+    "markBotRoom": "Als Bot-/Feed-Raum markieren",
+    "keywordsTitle": "Keyword-Filter (Raum)",
+    "keywordsInclude": "Melden bei (Komma-getrennt)",
+    "keywordsExclude": "Nie melden bei (Vorrang)",
+    "wholeWords": "Nur ganze Wörter",
+    "previewSummary": "Vorschau (letzte {checked}): {matched} melden, {excluded} ausgeschlossen"
+  },
+  "gifSearch": {
+    "title": "Private GIF-Suche (optional)",
+    "privacyHint": "Standardmäßig aus. Bei aktiver Suche werden Suchbegriff und IP direkt an deinen angegebenen Endpunkt gesendet. Keine Vorab-Ladungen, kein Verlauf. Gewählte GIFs werden lokal geladen und verschlüsselt gesendet.",
+    "enable": "GIF-Suche im GIF-Tab aktivieren",
+    "endpoint": "Such-Endpunkt (HTTPS, Tenor/Klipy-kompatibel)",
+    "apiKey": "Eigener API-Key (bleibt lokal)",
+    "apiKeyPlaceholder": "API-Schlüssel einfügen",
+    "searchPlaceholder": "GIFs suchen …",
+    "searching": "Suche …",
+    "noResults": "Keine Treffer.",
+    "failed": "GIF-Suche fehlgeschlagen.",
+    "downloadFailed": "GIF konnte nicht geladen werden."
+  },
+  "changelog": {
+    "open": "Was ist neu / Changelog",
+    "title": "Neu in KoalaChat {version}",
+    "olderVersions": "Ältere Versionen",
+    "allReleases": "Alle Releases",
+    "dismiss": "Alles klar"
   }
 }

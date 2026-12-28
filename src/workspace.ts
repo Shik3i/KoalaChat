@@ -238,10 +238,38 @@ export function renderWorkspaceTemplate(): string {
               <option value="" data-i18n="chat.notificationDefault">${t("chat.notificationDefault")}</option>
               <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
               <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
+              <option value="keywords" data-i18n="roomRules.notifyKeywords">${t("roomRules.notifyKeywords")}</option>
               <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
             </select>
             <small id="room-notification-effective" class="setting-hint"></small>
           </label>
+          <label id="room-read-mode-field" class="setting-field" hidden>
+            <span data-i18n="roomRules.readMode">${t("roomRules.readMode")}</span>
+            <select id="room-read-mode">
+              <option value="" data-i18n="roomRules.readDefault">${t("roomRules.readDefault")}</option>
+              <option value="manual" data-i18n="roomRules.readManual">${t("roomRules.readManual")}</option>
+              <option value="auto-private" data-i18n="roomRules.readAutoPrivate">${t("roomRules.readAutoPrivate")}</option>
+              <option value="auto-public" data-i18n="roomRules.readAutoPublic">${t("roomRules.readAutoPublic")}</option>
+              <option value="silent-unread" data-i18n="roomRules.readSilentUnread">${t("roomRules.readSilentUnread")}</option>
+            </select>
+          </label>
+          <label id="room-bot-field" class="setting-checkbox" hidden>
+            <input id="room-bot-toggle" type="checkbox">
+            <span data-i18n="roomRules.markBotRoom">${t("roomRules.markBotRoom")}</span>
+          </label>
+          <details id="room-keywords-disclosure" class="settings-disclosure room-keywords-disclosure" hidden>
+            <summary data-i18n="roomRules.keywordsTitle">${t("roomRules.keywordsTitle")}</summary>
+            <label class="setting-field"><span data-i18n="roomRules.keywordsInclude">${t("roomRules.keywordsInclude")}</span>
+              <input id="room-kw-include" type="text" maxlength="500" placeholder="koalachat, uptime">
+            </label>
+            <label class="setting-field"><span data-i18n="roomRules.keywordsExclude">${t("roomRules.keywordsExclude")}</span>
+              <input id="room-kw-exclude" type="text" maxlength="500" placeholder="test, werbung">
+            </label>
+            <label class="setting-checkbox"><input id="room-kw-whole-words" type="checkbox">
+              <span data-i18n="roomRules.wholeWords">${t("roomRules.wholeWords")}</span>
+            </label>
+            <p id="room-kw-preview" class="setting-hint" role="status"></p>
+          </details>
           <label id="room-mute-field" class="setting-field" hidden>
             <span data-i18n="chat.roomMuteUntil">${t("chat.roomMuteUntil")}</span>
             <select id="room-mute-duration">
@@ -791,7 +819,7 @@ export function renderWorkspaceTemplate(): string {
     <p id="create-status" role="status"></p>
   </dialog>
   <dialog id="attachment" aria-labelledby="attachment-name">
-    <header class="dialog-head attachment-head"><h2 id="attachment-name"></h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>
+    <header class="dialog-head attachment-head"><h2 id="attachment-name"></h2><div class="attachment-head-tools"><button id="attachment-chrome-toggle" type="button" class="icon-button attachment-chrome-toggle" data-i18n-aria-label="panels.attachmentToggleControls" aria-label="${t("panels.attachmentToggleControls")}" aria-pressed="false">${icon("more")}</button><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></div></header>
     <div id="attachment-stage" class="attachment-stage">
       <p role="status" id="attachment-status"></p>
       <img id="attachment-image" alt="" hidden>

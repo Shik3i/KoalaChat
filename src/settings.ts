@@ -1,6 +1,7 @@
 import { renderTranscriptSettings } from "./call-transcript-settings";
 import { headSections } from "./call-transcript-doc";
 import { confirmAction } from "./confirm-dialog";
+import { appVersion, openChangelogDialog } from "./changelog";
 import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
@@ -122,14 +123,15 @@ function renderLanguageOptions(): string {
   return `<option value="system">${sysLabel}</option>${explicit}`;
 }
 
-/** Seven pages; some pages show several sections one below the other. */
+/** Eight pages grouped by task; some pages show several sections one below the other. */
 const settingsGroups: Record<string, string[]> = {
-  appearance: ["appearance", "profiles"],
+  appearance: ["appearance"],
   behavior: ["behavior"],
   notifications: ["notifications"],
   calls: ["calls", "transcripts"],
   security: ["security", "devices", "recovery"],
   account: ["account"],
+  data: ["profiles"],
   extensions: ["extensions"],
 };
 const settingsSections = Object.values(settingsGroups).flat();
@@ -211,9 +213,18 @@ export function renderSettingsTemplate(): string {
         <span class="nav-group" data-i18n="extras.nav.account">${t("extras.nav.account")}</span>
         <button type="button" data-settings-page="security" data-i18n="settings.groups.security" aria-current="false">${t("settings.groups.security")}</button>
         <button type="button" data-settings-page="account" data-i18n="settings.groups.account" aria-current="false">${t("settings.groups.account")}</button>
+        <button type="button" data-settings-page="data" data-i18n="settings.groups.data" aria-current="false">${t("settings.groups.data")}</button>
         <span class="nav-group" data-i18n="extras.nav.more">${t("extras.nav.more")}</span>
         <button type="button" data-settings-page="extensions" data-i18n="settings.groups.extensions" aria-current="false">${t("settings.groups.extensions")}</button>
         <div id="settings-search-results"></div>
+        <div class="settings-nav-footer">
+          <button id="settings-version-link" class="settings-version-link" type="button"
+            data-i18n-aria-label="settings.openSourceAria" aria-label="${t("settings.openSourceAria")}">
+            KoalaChat ${appVersion()} · Apache-2.0
+          </button>
+          <button id="settings-changelog-link" class="settings-changelog-link" type="button"
+            data-i18n="changelog.open">${t("changelog.open")}</button>
+        </div>
       </nav>
       <div id="settings-pages" class="settings-pages">
       <section id="settings-appearance" class="settings-content" data-i18n-aria-label="settings.pages.appearance" aria-label="${t("settings.pages.appearance")}">
@@ -248,10 +259,22 @@ export function renderSettingsTemplate(): string {
         </div>
         <h3 data-i18n="extras.detailTitle">${t("extras.detailTitle")}</h3>
         <div class="settings-card">
+          <div class="custom-appearance-grid">
+            <label class="setting-field"><span data-i18n="customStyle.accentGradient">${t("customStyle.accentGradient")}</span>
+              <select id="pref-accent-gradient">
+                ${accentGradientIds.map((id) => `<option value="${id}" data-i18n="customStyle.gradient.${id}">${tDynamic(`customStyle.gradient.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="customStyle.avatarShape">${t("customStyle.avatarShape")}</span>
+              <select id="pref-avatar-shape">
+                ${avatarShapeIds.map((id) => `<option value="${id}" data-i18n="customStyle.shape.${id}">${tDynamic(`customStyle.shape.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
           <form id="appearance-form">${renderAppearanceFields()}</form>
         </div>
-        <h3 data-i18n="settings.modalBackdropSection">${t("settings.modalBackdropSection")}</h3>
-        <div class="settings-card">
+        <details id="modal-backdrop-disclosure" class="settings-disclosure">
+          <summary data-i18n="settings.modalBackdropSection">${t("settings.modalBackdropSection")}</summary>
           <div class="setting-list">
             <label class="setting-field"><span data-i18n="settings.modalBackdropStyle">${t("settings.modalBackdropStyle")}</span>
               <select id="pref-modal-backdrop-style">
@@ -273,7 +296,7 @@ export function renderSettingsTemplate(): string {
               </div>
             </label>
           </div>
-        </div>
+        </details>
         <details id="appearance-advanced" class="settings-disclosure">
           <summary data-i18n="settings.advancedAppearance">${t("settings.advancedAppearance")}</summary>
         <div class="custom-appearance-grid">
@@ -377,30 +400,6 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox"><input id="pref-custom-css-enabled" type="checkbox"> <span data-i18n="settings.customCssEnable">${t("settings.customCssEnable")}</span></label>
           <textarea id="pref-custom-css" rows="6" spellcheck="false" placeholder="/* Custom CSS */"></textarea>
         </details>
-        <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
-        <div class="settings-card" id="profiles-quick-card">
-          <div class="custom-appearance-grid">
-            <label class="setting-field"><span data-i18n="customStyle.accentGradient">${t("customStyle.accentGradient")}</span>
-              <select id="pref-accent-gradient">
-                ${accentGradientIds.map((id) => `<option value="${id}" data-i18n="customStyle.gradient.${id}">${tDynamic(`customStyle.gradient.${id}`)}</option>`).join("")}
-              </select>
-            </label>
-            <label class="setting-field"><span data-i18n="customStyle.avatarShape">${t("customStyle.avatarShape")}</span>
-              <select id="pref-avatar-shape">
-                ${avatarShapeIds.map((id) => `<option value="${id}" data-i18n="customStyle.shape.${id}">${tDynamic(`customStyle.shape.${id}`)}</option>`).join("")}
-              </select>
-            </label>
-          </div>
-          <p class="setting-hint" data-i18n="profiles.hint">${t("profiles.hint")}</p>
-          <div class="profile-chip-row">
-            ${builtinProfiles.map((p) => `<button type="button" data-builtin-profile="${p.id}" data-i18n="${p.labelKey}">${tDynamic(p.labelKey)}</button>`).join("")}
-          </div>
-          <div id="saved-profiles-list" class="profile-chip-row"></div>
-          <div class="custom-asset-row">
-            <input id="saved-profile-name" type="text" maxlength="40" data-i18n-placeholder="profiles.saveName" placeholder="${t("profiles.saveName")}">
-            <button id="saved-profile-add" type="button" data-i18n="profiles.saveCurrent">${t("profiles.saveCurrent")}</button>
-          </div>
-        </div>
         <h3 data-i18n="motion.title">${t("motion.title")}</h3>
         <div class="settings-card" id="motion-settings-card">
           <p class="setting-hint" data-i18n="motion.hint">${t("motion.hint")}</p>
@@ -446,10 +445,17 @@ export function renderSettingsTemplate(): string {
               <select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select>
             </label>
           </div>
-          <div class="anim-preview-stage">
-            <article id="anim-preview-article" class="message anim-preview-bubble">${t("motion.previewSample")}</article>
-            <button id="anim-preview-react" type="button" class="reaction-chip">👍 1</button>
-            <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div class="anim-preview-stage" aria-live="polite">
+            <div class="anim-preview-row">
+              <article id="anim-preview-article" class="message anim-preview-bubble">${t("motion.previewSample")}</article>
+              <button id="anim-preview-react" type="button" class="reaction-chip">👍 1</button>
+              <span class="anim-preview-typing-wrap"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span data-i18n="settings.sampleTyping">${t("settings.sampleTyping")}</span></span>
+            </div>
+            <div class="anim-preview-minis">
+              <div class="anim-preview-mini"><div id="anim-preview-scroll" class="anim-preview-scrollbox"><div>1 · Eukalyptus</div><div>2 · Koala</div><div>3 · Chat</div></div></div>
+              <div class="anim-preview-mini"><span id="anim-preview-switch" class="anim-preview-switch-label">#general</span></div>
+              <div class="anim-preview-mini"><span id="anim-preview-modal" class="anim-preview-modal-pill">Dialog</span></div>
+            </div>
           </div>
           <div class="profile-chip-row">
             <button type="button" data-anim-test="enter">${t("motion.previewEnter")}</button>
@@ -458,10 +464,13 @@ export function renderSettingsTemplate(): string {
             <button type="button" data-anim-test="edit">${t("motion.previewEdit")}</button>
             <button type="button" data-anim-test="reply">${t("motion.previewReply")}</button>
             <button type="button" data-anim-test="reaction">${t("motion.previewReaction")}</button>
+            <button type="button" data-anim-test="scroll">${t("motion.previewScroll")}</button>
+            <button type="button" data-anim-test="chatSwitch">${t("motion.previewChatSwitch")}</button>
+            <button type="button" data-anim-test="modal">${t("motion.previewModal")}</button>
           </div>
         </div>
-        <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
-        <div class="settings-card">
+        <details id="koala-pet-disclosure" class="settings-disclosure">
+          <summary data-i18n="settings.petSection">${t("settings.petSection")}</summary>
           <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox" checked> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
           <div id="desktop-pet-settings">
             <label class="setting-checkbox"><input id="pref-desktop-pet" type="checkbox"> <span data-i18n="settings.desktopPet">${t("settings.desktopPet")}</span></label>
@@ -480,7 +489,7 @@ export function renderSettingsTemplate(): string {
               </select>
             </label>
           </div>
-        </div>
+        </details>
         <button id="appearance-reset" class="settings-reset" type="button" data-i18n="settings.resetDefault">${t("settings.resetDefault")}</button>
       </section>
       <section id="settings-behavior" class="settings-content" data-i18n-aria-label="settings.pages.behavior" aria-label="${t("settings.pages.behavior")}" hidden>
@@ -506,8 +515,18 @@ export function renderSettingsTemplate(): string {
         </div>
         <h3 data-i18n="previews.title">${t("previews.title")}</h3>
         <div class="settings-card">${renderFields("previews")}</div>
+        <details id="gif-search-disclosure" class="settings-disclosure">
+          <summary data-i18n="gifSearch.title">${t("gifSearch.title")}</summary>
+          <p class="setting-hint" data-i18n="gifSearch.privacyHint">${t("gifSearch.privacyHint")}</p>
+          <label class="setting-checkbox"><input id="pref-gif-search-enabled" type="checkbox"> <span data-i18n="gifSearch.enable">${t("gifSearch.enable")}</span></label>
+          <label class="setting-field"><span data-i18n="gifSearch.endpoint">${t("gifSearch.endpoint")}</span>
+            <input id="pref-gif-search-endpoint" type="url" placeholder="https://api.example.org/v2/search">
+          </label>
+          <label class="setting-field"><span data-i18n="gifSearch.apiKey">${t("gifSearch.apiKey")}</span>
+            <input id="pref-gif-search-key" type="password" autocomplete="off" data-i18n-placeholder="gifSearch.apiKeyPlaceholder" placeholder="${t("gifSearch.apiKeyPlaceholder")}">
+          </label>
+        </details>
         <h3 data-i18n="extras.chatDisplayTitle">${t("extras.chatDisplayTitle")}</h3>
-        ${renderChatPreview()}
         <div class="settings-card">${renderFields("chatDisplay")}</div>
         <h3 data-i18n="extras.notationTitle">${t("extras.notationTitle")}</h3>
         <div class="settings-card">${renderFields("notation")}</div>
@@ -589,11 +608,11 @@ export function renderSettingsTemplate(): string {
               </div>
             </fieldset>
             <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> <span data-i18n="settings.notifyPreview">${t("settings.notifyPreview")}</span></label>
-            <div class="accent-picker-row">
-              <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> <span data-i18n="settings.notifySound">${t("settings.notifySound")}</span></label>
-              <label class="setting-field"><span data-i18n="settings.notificationVolume">${t("settings.notificationVolume")}</span>
-                <input id="pref-notification-volume" type="range" min="0" max="100">
-              </label>
+            <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> <span data-i18n="settings.notifySound">${t("settings.notifySound")}</span></label>
+            <label class="setting-field"><span data-i18n="settings.notificationVolume">${t("settings.notificationVolume")}</span>
+              <input id="pref-notification-volume" type="range" min="0" max="100">
+            </label>
+            <div class="settings-actions">
               <button id="pref-test-sound" type="button" data-i18n="settings.testSound">${t("settings.testSound")}</button>
               <button id="pref-test-notification" type="button" data-i18n="settings.testNotification">${t("settings.testNotification")}</button>
             </div>
@@ -682,8 +701,8 @@ export function renderSettingsTemplate(): string {
             <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
           </div>
         </div>
-        <h3 data-i18n="voiceAdvanced.title">${t("voiceAdvanced.title")}</h3>
-        <div class="settings-card">
+        <details id="voice-advanced-disclosure" class="settings-disclosure">
+          <summary data-i18n="voiceAdvanced.title">${t("voiceAdvanced.title")}</summary>
           <div class="setting-fields behavior-fields">
             <label class="setting-field"><span data-i18n="voiceAdvanced.inputMode">${t("voiceAdvanced.inputMode")}</span>
               <select id="pref-call-input-mode">
@@ -698,43 +717,45 @@ export function renderSettingsTemplate(): string {
               <input id="pref-call-ptt-delay" type="number" min="0" max="500" step="10" value="120">
             </label>
           </div>
-        </div>
-        <h3 data-i18n="overlay.title">${t("overlay.title")}</h3>
-        <div class="settings-card" id="overlay-settings-card">
-          <p class="setting-hint" data-i18n="overlay.hint">${t("overlay.hint")}</p>
-          <div class="setting-list">
-            <label class="setting-checkbox"><input id="pref-overlay-enabled" type="checkbox"> <span data-i18n="overlay.enabled">${t("overlay.enabled")}</span></label>
-            <label class="setting-field"><span data-i18n="overlay.corner">${t("overlay.corner")}</span>
-              <select id="pref-overlay-corner">
-                <option value="top-left">${t("settings.toastCornerTopLeft")}</option>
-                <option value="top-right">${t("settings.toastCornerTopRight")}</option>
-                <option value="bottom-left">${t("settings.toastCornerBottomLeft")}</option>
-                <option value="bottom-right">${t("settings.toastCornerBottomRight")}</option>
-              </select>
-            </label>
-            <label class="setting-field"><span data-i18n="overlay.display">${t("overlay.display")}</span>
-              <select id="pref-overlay-display">
-                <option value="primary">${t("settings.toastDisplayPrimary")}</option>
-                <option value="cursor">${t("settings.toastDisplayCursor")}</option>
-                <option value="window">${t("settings.toastDisplayWindow")}</option>
-              </select>
-            </label>
-            <label class="setting-field"><span data-i18n="overlay.opacity">${t("overlay.opacity")}</span>
-              <input id="pref-overlay-opacity" type="range" min="30" max="100" step="5" value="90">
-            </label>
-            <label class="setting-field"><span data-i18n="overlay.scale">${t("overlay.scale")}</span>
-              <input id="pref-overlay-scale" type="range" min="75" max="150" step="5" value="100">
-            </label>
-            <label class="setting-checkbox"><input id="pref-overlay-speaking-only" type="checkbox"> <span data-i18n="overlay.speakingOnly">${t("overlay.speakingOnly")}</span></label>
-            <label class="setting-checkbox"><input id="pref-overlay-show-avatars" type="checkbox" checked> <span data-i18n="overlay.showAvatars">${t("overlay.showAvatars")}</span></label>
-            <label class="setting-checkbox"><input id="pref-overlay-locked" type="checkbox" checked> <span data-i18n="overlay.locked">${t("overlay.locked")}</span></label>
-            <label class="setting-checkbox"><input id="pref-overlay-compact" type="checkbox"> <span data-i18n="overlay.compact">${t("overlay.compact")}</span></label>
+        </details>
+        <details id="overlay-settings-disclosure" class="settings-disclosure">
+          <summary data-i18n="overlay.title">${t("overlay.title")}</summary>
+          <div id="overlay-settings-card">
+            <p class="setting-hint" data-i18n="overlay.hint">${t("overlay.hint")}</p>
+            <div class="setting-list">
+              <label class="setting-checkbox"><input id="pref-overlay-enabled" type="checkbox"> <span data-i18n="overlay.enabled">${t("overlay.enabled")}</span></label>
+              <label class="setting-field"><span data-i18n="overlay.corner">${t("overlay.corner")}</span>
+                <select id="pref-overlay-corner">
+                  <option value="top-left">${t("settings.toastCornerTopLeft")}</option>
+                  <option value="top-right">${t("settings.toastCornerTopRight")}</option>
+                  <option value="bottom-left">${t("settings.toastCornerBottomLeft")}</option>
+                  <option value="bottom-right">${t("settings.toastCornerBottomRight")}</option>
+                </select>
+              </label>
+              <label class="setting-field"><span data-i18n="overlay.display">${t("overlay.display")}</span>
+                <select id="pref-overlay-display">
+                  <option value="primary">${t("settings.toastDisplayPrimary")}</option>
+                  <option value="cursor">${t("settings.toastDisplayCursor")}</option>
+                  <option value="window">${t("settings.toastDisplayWindow")}</option>
+                </select>
+              </label>
+              <label class="setting-field"><span data-i18n="overlay.opacity">${t("overlay.opacity")}</span>
+                <input id="pref-overlay-opacity" type="range" min="30" max="100" step="5" value="90">
+              </label>
+              <label class="setting-field"><span data-i18n="overlay.scale">${t("overlay.scale")}</span>
+                <input id="pref-overlay-scale" type="range" min="75" max="150" step="5" value="100">
+              </label>
+              <label class="setting-checkbox"><input id="pref-overlay-speaking-only" type="checkbox"> <span data-i18n="overlay.speakingOnly">${t("overlay.speakingOnly")}</span></label>
+              <label class="setting-checkbox"><input id="pref-overlay-show-avatars" type="checkbox" checked> <span data-i18n="overlay.showAvatars">${t("overlay.showAvatars")}</span></label>
+              <label class="setting-checkbox"><input id="pref-overlay-locked" type="checkbox" checked> <span data-i18n="overlay.locked">${t("overlay.locked")}</span></label>
+              <label class="setting-checkbox"><input id="pref-overlay-compact" type="checkbox"> <span data-i18n="overlay.compact">${t("overlay.compact")}</span></label>
+            </div>
+            <div class="settings-actions">
+              <button id="overlay-toggle-btn" type="button" data-i18n="overlay.toggleNow">${t("overlay.toggleNow")}</button>
+              <button id="overlay-lock-btn" type="button" data-i18n="overlay.unlockDrag">${t("overlay.unlockDrag")}</button>
+            </div>
           </div>
-          <div class="settings-actions">
-            <button id="overlay-toggle-btn" type="button" data-i18n="overlay.toggleNow">${t("overlay.toggleNow")}</button>
-            <button id="overlay-lock-btn" type="button" data-i18n="overlay.unlockDrag">${t("overlay.unlockDrag")}</button>
-          </div>
-        </div>
+        </details>
         ${renderCallServer()}
       </section>
       ${renderTranscriptSettings()}
@@ -851,7 +872,19 @@ export function renderSettingsTemplate(): string {
         </div>
       </section>
       <section id="settings-profiles" class="settings-content" data-i18n-aria-label="settings.pages.profiles" aria-label="${t("settings.pages.profiles")}" hidden>
-        <h3 class="settings-section-title" data-i18n="settings.pages.profiles">${t("settings.pages.profiles")}</h3>
+        <h3 class="settings-section-title" data-i18n="settings.groups.data">${t("settings.groups.data")}</h3>
+        <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
+        <div class="settings-card" id="profiles-quick-card">
+          <p class="setting-hint" data-i18n="profiles.hint">${t("profiles.hint")}</p>
+          <div class="profile-chip-row">
+            ${builtinProfiles.map((p) => `<button type="button" data-builtin-profile="${p.id}" data-i18n="${p.labelKey}">${tDynamic(p.labelKey)}</button>`).join("")}
+          </div>
+          <div id="saved-profiles-list" class="profile-chip-row"></div>
+          <div class="custom-asset-row inline-save-row">
+            <input id="saved-profile-name" type="text" maxlength="40" data-i18n-placeholder="profiles.saveName" placeholder="${t("profiles.saveName")}">
+            <button id="saved-profile-add" type="button" data-i18n="profiles.saveCurrent">${t("profiles.saveCurrent")}</button>
+          </div>
+        </div>
         <h3 data-i18n="settings.profileFileTitle">${t("settings.profileFileTitle")}</h3>
         <div class="settings-card">
           <div class="settings-actions profile-actions">
@@ -948,15 +981,15 @@ export function renderSettingsTemplate(): string {
             </div>
           </div>
         </div>
-        <h3 data-i18n="settings.diagnosticsTitle">${t("settings.diagnosticsTitle")}</h3>
-        <div class="settings-card">
+        <details id="diagnostics-disclosure" class="settings-disclosure">
+          <summary data-i18n="settings.diagnosticsTitle">${t("settings.diagnosticsTitle")}</summary>
           <p class="setting-hint" data-i18n="settings.diagnosticsHint">${t("settings.diagnosticsHint")}</p>
           <div class="settings-actions">
             <button id="copy-diagnostics" type="button" data-i18n="settings.copyDiagnostics" hidden>${t("settings.copyDiagnostics")}</button>
             <button id="save-diagnostics" type="button" data-i18n="diagnostics.save" hidden>${t("diagnostics.save")}</button>
             <button id="install-app" type="button" data-i18n="settings.installApp" hidden>${t("settings.installApp")}</button>
           </div>
-        </div>
+        </details>
       </section>
       <section id="settings-account" class="settings-content" data-i18n-aria-label="settings.pages.account" aria-label="${t("settings.pages.account")}" hidden>
         <div class="settings-card">
@@ -972,12 +1005,15 @@ export function renderSettingsTemplate(): string {
         <h3 data-i18n="settings.extraAccountsTitle">${t("settings.extraAccountsTitle")}</h3>
         <div class="settings-card">
           <ul id="extra-account-list" class="snippet-list"></ul>
-          <div id="extra-account-form" class="dialog-form">
-            <label><span data-i18n="settings.extraServer">${t("settings.extraServer")}</span><input id="extra-server" type="url" placeholder="https://matrix.example.org"></label>
-            <label><span data-i18n="settings.extraUser">${t("settings.extraUser")}</span><input id="extra-user" autocomplete="off"></label>
-            <label><span data-i18n="settings.extraPassword">${t("settings.extraPassword")}</span><input id="extra-password" type="password" autocomplete="off"></label>
-            <div class="settings-actions"><button id="extra-connect" type="button" data-i18n="settings.extraConnect">${t("settings.extraConnect")}</button></div>
-          </div>
+          <details id="extra-account-disclosure" class="settings-disclosure">
+            <summary data-i18n="settings.extraConnect">${t("settings.extraConnect")}</summary>
+            <div id="extra-account-form" class="dialog-form">
+              <label><span data-i18n="settings.extraServer">${t("settings.extraServer")}</span><input id="extra-server" type="url" placeholder="https://matrix.example.org"></label>
+              <label><span data-i18n="settings.extraUser">${t("settings.extraUser")}</span><input id="extra-user" autocomplete="off"></label>
+              <label><span data-i18n="settings.extraPassword">${t("settings.extraPassword")}</span><input id="extra-password" type="password" autocomplete="off"></label>
+              <div class="settings-actions"><button id="extra-connect" type="button" data-i18n="settings.extraConnect">${t("settings.extraConnect")}</button></div>
+            </div>
+          </details>
         </div>
         <h3 data-i18n="settings.editProfileTitle">${t("settings.editProfileTitle")}</h3>
         <div class="settings-card">
@@ -2100,6 +2136,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const animReaction = $<HTMLSelectElement>("#pref-anim-reaction");
   const animModal = $<HTMLSelectElement>("#pref-anim-modal");
   const animTyping = $<HTMLSelectElement>("#pref-anim-typing");
+  const gifSearchEnabled = $<HTMLInputElement>("#pref-gif-search-enabled");
+  const gifSearchEndpoint = $<HTMLInputElement>("#pref-gif-search-endpoint");
+  const gifSearchKey = $<HTMLInputElement>("#pref-gif-search-key");
   const customSoundBox = $<HTMLElement>("#custom-sounds-box");
   const customSoundFileInput = $<HTMLInputElement>("#custom-sound-file");
   const customSoundUpload = $<HTMLButtonElement>("#custom-sound-upload");
@@ -2160,20 +2199,57 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       if (found) preview(draft, { ...prefDraft, ...found.preferences });
     };
   }
+  const versionLink = dialog.querySelector<HTMLButtonElement>("#settings-version-link");
+  if (versionLink) {
+    versionLink.onclick = () => void platform.openLink("https://github.com/Shik3i/KoalaChat");
+  }
+  const changelogLink = dialog.querySelector<HTMLButtonElement>("#settings-changelog-link");
+  if (changelogLink) {
+    changelogLink.onclick = () => openChangelogDialog(platform);
+  }
   const previewArticle = $<HTMLElement>("#anim-preview-article");
   const previewReact = $<HTMLElement>("#anim-preview-react");
-  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-anim-test]")) {
-    btn.onclick = () => {
-      const kind = btn.dataset.animTest;
-      if (kind === "enter") { previewArticle.classList.remove("outgoing"); replay(previewArticle, "message-arrive"); }
-      else if (kind === "send") { previewArticle.classList.add("outgoing"); replay(previewArticle, "message-arrive"); }
-      else if (kind === "delete") {
+  const previewScroll = dialog.querySelector<HTMLElement>("#anim-preview-scroll");
+  const previewSwitch = dialog.querySelector<HTMLElement>("#anim-preview-switch");
+  const previewModal = dialog.querySelector<HTMLElement>("#anim-preview-modal");
+  let deletePreviewTimer: number | undefined;
+  let switchToggle = false;
+  const runAnimTest = (kind: string) => {
+    if (deletePreviewTimer !== undefined) { window.clearTimeout(deletePreviewTimer); deletePreviewTimer = undefined; }
+    previewArticle.classList.remove("message-dissolving");
+    if (kind === "enter") { previewArticle.classList.remove("outgoing"); replay(previewArticle, "message-arrive"); }
+    else if (kind === "send") { previewArticle.classList.add("outgoing"); replay(previewArticle, "message-arrive"); }
+    else if (kind === "delete") {
+      void previewArticle.offsetWidth;
+      previewArticle.classList.add("message-dissolving");
+      deletePreviewTimer = window.setTimeout(() => {
         previewArticle.classList.remove("message-dissolving");
-        replay(previewArticle, "message-dissolving");
-      } else if (kind === "edit") replay(previewArticle, "message-edited-flash");
-      else if (kind === "reply") replay(previewArticle, "jump-highlight");
-      else if (kind === "reaction") replay(previewReact, "anim-preview");
-    };
+        deletePreviewTimer = undefined;
+      }, 750);
+    } else if (kind === "edit") replay(previewArticle, "message-edited-flash");
+    else if (kind === "reply") replay(previewArticle, "jump-highlight");
+    else if (kind === "reaction") replay(previewReact, "anim-preview");
+    else if (kind === "scroll" && previewScroll) {
+      const targetTop = previewScroll.scrollTop > 10 ? 0 : previewScroll.scrollHeight;
+      const mode = document.documentElement.dataset.animScroll;
+      previewScroll.scrollTo({ top: targetTop, behavior: mode === "instant" ? "instant" : "smooth" });
+    } else if (kind === "chatSwitch" && previewSwitch) {
+      switchToggle = !switchToggle;
+      previewSwitch.textContent = switchToggle ? "#dev-chat" : "#general";
+      replay(previewSwitch, "anim-switch-play");
+    } else if (kind === "modal" && previewModal) {
+      replay(previewModal, "anim-modal-play");
+    }
+  };
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-anim-test]")) {
+    btn.onclick = () => runAnimTest(btn.dataset.animTest ?? "");
+  }
+  for (const [el, kind] of [
+    [animEnter, "enter"], [animSend, "send"], [animDelete, "delete"], [animEdit, "edit"],
+    [animReply, "reply"], [animScroll, "scroll"], [animChatSwitch, "chatSwitch"],
+    [animReaction, "reaction"], [animModal, "modal"],
+  ] as const) {
+    el.addEventListener("change", () => window.setTimeout(() => runAnimTest(kind), 20));
   }
   const overlayOpacity = $<HTMLInputElement>("#pref-overlay-opacity");
   const overlayScale = $<HTMLInputElement>("#pref-overlay-scale");
@@ -2247,6 +2323,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     animReaction.value = prefs.animReaction;
     animModal.value = prefs.animModal;
     animTyping.value = prefs.animTyping;
+    gifSearchEnabled.checked = prefs.gifSearchEnabled;
+    gifSearchEndpoint.value = prefs.gifSearchEndpoint;
+    gifSearchKey.value = prefs.gifSearchApiKey;
     renderCustomSounds(prefs);
     overlayOpacity.value = String(prefs.overlayOpacity);
     overlayScale.value = String(prefs.overlayScale);
@@ -2294,6 +2373,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       animReaction: animReaction.value as Preferences["animReaction"],
       animModal: animModal.value as Preferences["animModal"],
       animTyping: animTyping.value as Preferences["animTyping"],
+      gifSearchEnabled: gifSearchEnabled.checked,
+      gifSearchEndpoint: gifSearchEndpoint.value.trim(),
+      gifSearchApiKey: gifSearchKey.value.trim(),
       overlayOpacity: Number(overlayOpacity.value),
       overlayScale: Number(overlayScale.value),
       overlaySpeakingOnly: overlaySpeakingOnly.checked,
@@ -2358,6 +2440,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact,
     accentGradient, avatarShape, motionScale, animEnter, animSend, animDelete,
     animEdit, animReply, animScroll, animChatSwitch, animReaction, animModal, animTyping,
+    gifSearchEnabled, gifSearchEndpoint, gifSearchKey,
   ]) {
     ctrl.onchange = () => {
       customCssArea.disabled = !customCssEnabledBox.checked;

@@ -44,6 +44,7 @@ test("Settings backdrop controls update live CSS variables and image lightbox is
     const styleSelect = page.locator("#pref-modal-backdrop-style");
     const blurRange = page.locator("#pref-modal-backdrop-blur");
     const dimRange = page.locator("#pref-modal-backdrop-dim");
+    await page.locator("#modal-backdrop-disclosure summary").click();
     await expect(styleSelect).toBeAttached();
     await styleSelect.selectOption("blur");
     await blurRange.fill("18");

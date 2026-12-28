@@ -156,6 +156,12 @@ export type Preferences = {
   showReadAvatars: boolean;
   showTypingIndicator: boolean;
   spellcheck: boolean;
+  /** F-48: optional private GIF search (disabled by default; user supplies own endpoint/key). */
+  gifSearchEnabled: boolean;
+  gifSearchEndpoint: string;
+  gifSearchApiKey: string;
+  /** Last app version whose "What's new" changelog the user has seen on this device. */
+  lastSeenVersion: string;
   sounds: SoundSettings;
   messageStyle: NotifyStyle;
   mentionStyle: NotifyStyle;
@@ -326,6 +332,10 @@ export const defaultPreferences: Preferences = {
   showReadAvatars: true,
   showTypingIndicator: true,
   spellcheck: true,
+  gifSearchEnabled: false,
+  gifSearchEndpoint: "",
+  gifSearchApiKey: "",
+  lastSeenVersion: "",
   sounds: defaultSounds,
   messageStyle: "preview",
   mentionStyle: "preview",
@@ -572,7 +582,9 @@ export function parsePreferences(value: unknown): Preferences {
     animChatSwitch: oneOf(input.animChatSwitch, animChatSwitchIds, "crossfade"),
     animReaction: oneOf(input.animReaction, animReactionIds, "pop"),
     animModal: oneOf(input.animModal, animModalIds, "spring"),
-    animTyping: oneOf(input.animTyping, animTypingIds, "dots"),
+    animTyping: input.animTyping === "wave" ? "bars"
+      : input.animTyping === "pulse" ? "bar"
+      : oneOf(input.animTyping, animTypingIds, "dots"),
     uiFont: fontFamilies.has(input.uiFont as FontFamilyChoice) ? input.uiFont as FontFamilyChoice : "default",
     uiFontSize: sized(input.uiFontSize, 12, 18),
     messageFontSize: sized(input.messageFontSize, 12, 22),
@@ -587,6 +599,10 @@ export function parsePreferences(value: unknown): Preferences {
     showReadAvatars: input.showReadAvatars !== false,
     showTypingIndicator: input.showTypingIndicator !== false,
     spellcheck: input.spellcheck !== false,
+    gifSearchEnabled: input.gifSearchEnabled === true,
+    gifSearchEndpoint: typeof input.gifSearchEndpoint === "string" ? input.gifSearchEndpoint.trim().slice(0, 300) : "",
+    gifSearchApiKey: typeof input.gifSearchApiKey === "string" ? input.gifSearchApiKey.trim().slice(0, 200) : "",
+    lastSeenVersion: typeof input.lastSeenVersion === "string" ? input.lastSeenVersion.trim().slice(0, 32) : "",
     sounds: parseSounds(input.sounds),
     messageStyle: oneOf(input.messageStyle, notifyStyles, "preview"),
     mentionStyle: oneOf(input.mentionStyle, notifyStyles, "preview"),

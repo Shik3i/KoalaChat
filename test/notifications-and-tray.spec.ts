@@ -208,6 +208,7 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
 
     // The opt-in, size and stacking choice come from the persisted workspace preferences.
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    await page.locator("#koala-pet-disclosure summary").click();
     await page.locator("#pref-desktop-pet").check();
     await page.selectOption("#pref-desktop-pet-size", "small");
     await page.selectOption("#pref-desktop-pet-level", "screen-saver");
@@ -239,6 +240,9 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     sendPetMessage = true;
     await expect(petStage).toHaveAttribute("data-activity", "alert");
     await page.getByRole("button", { name: "Einstellungen", exact: true }).click();
+    if (!(await page.locator("#koala-pet-disclosure").evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await page.locator("#koala-pet-disclosure summary").click();
+    }
     await page.locator("#pref-desktop-pet").uncheck();
     await page.locator("#settings-close").click();
     await expect.poll(overlay).toBeUndefined();

@@ -2205,11 +2205,18 @@ async function open() {
   setupMapTiles(validateSender);
   ipcMain.handle("platform:diagnostics", (event) => {
     validateSender(event);
+    let buildInfo: { commit?: string; builtAt?: string } = {};
+    try {
+      const infoPath = join(app.getAppPath(), "build-info.json");
+      if (existsSync(infoPath)) buildInfo = JSON.parse(readFileSync(infoPath, "utf8")) as { commit?: string; builtAt?: string };
+    } catch { /* optional build metadata */ }
     return collectRedactedDiagnostics({
       appVersion: app.getVersion(), platform: process.platform, arch: process.arch,
       electron: process.versions.electron, node: process.versions.node,
       activeAccounts: active ? 1 + extraSessions.length : 0,
       vaultFileCount: readdirSync(vault).length,
+      commit: buildInfo.commit,
+      builtAt: buildInfo.builtAt,
     });
   });
   for (const action of ["load", "save"]) {

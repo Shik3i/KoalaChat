@@ -46,6 +46,7 @@ const hash = createHash("sha512");
 for await (const chunk of createReadStream(archivePath)) hash.update(chunk);
 const sha512 = hash.digest("hex");
 
+const commit = argument("--commit") ?? process.env.GITHUB_SHA ?? "";
 const released = new Date();
 const manifest = {
   releasedAt: released.toISOString(),
@@ -54,6 +55,7 @@ const manifest = {
   sha512,
   url: url.href,
   version,
+  ...(commit && /^[0-9a-f]{7,40}$/iu.test(commit) ? { commit } : {}),
 };
 const signature = sign(null, Buffer.from(canonicalManifest(manifest), "utf8"), privateKey).toString("base64");
 const json = JSON.stringify({ ...manifest, signature }, null, 2);

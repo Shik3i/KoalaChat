@@ -11,6 +11,7 @@ const deviceOnly = [
   "callAudioInput", "callAudioOutput", "callCamera",
   "callFloatX", "callFloatY",
   "rtcServiceUrl", "allowUnverifiedDevices", "accountNotifications", "readDefaultsVersion", "extensions",
+  "gifSearchEnabled", "gifSearchEndpoint", "gifSearchApiKey", "lastSeenVersion",
 ] as const satisfies ReadonlyArray<keyof Preferences>;
 
 export function serializeSettings(appearance: Appearance, preferences: Preferences): string {

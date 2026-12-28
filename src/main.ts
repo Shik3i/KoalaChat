@@ -47,6 +47,8 @@ import { applyPreferences, defaultPreferences, desktopPetSettings, parseKeywordT
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
 import { RecentGifStore } from "./recent-gifs";
+import { downloadGifBytes, searchGifs } from "./gif-search";
+import { appVersion, changelogStartupAction, openChangelogDialog } from "./changelog";
 import { appendCall, createCallTracker, formatDuration, type CallLogEntry } from "./call-history";
 import { callToneOutput, syncCallPlayback, stopAmplifier } from "./call-amplifier";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
@@ -85,7 +87,7 @@ import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
 import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./updates";
 import { openRegistration } from "./registration";
-import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
+import { botCommands, BotRuns, botSilence, chatBot, defaultBot, effectiveBotSettings, matchesBotFilter, parseBots, previewKeywordMatches, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
 import { isCallDeafened, setCallDeafened } from "./call-amplifier";
 import { clearUserStylesheet } from "./theme-engine";
@@ -1406,6 +1408,20 @@ async function open(session: Session) {
       },
     }, roomSettings);
   bindWorkspace();
+  window.setTimeout(() => {
+    if (sessionSignal.aborted || appLocked) return;
+    const current = appVersion();
+    const action = changelogStartupAction(current, state.preferences?.lastSeenVersion);
+    if (action === "silent-init") {
+      state.preferences = parsePreferences({ ...(state.preferences ?? defaultPreferences), lastSeenVersion: current });
+      void persist().catch(() => {});
+    } else if (action === "show") {
+      openChangelogDialog(platform, () => {
+        state.preferences = parsePreferences({ ...(state.preferences ?? defaultPreferences), lastSeenVersion: current });
+        void persist().catch(() => {});
+      });
+    }
+  }, 450);
   commandPalette = bindCommandPalette(() => {
     const locales = availableLocales();
     const curLoc = getLocale();
@@ -1421,6 +1437,7 @@ async function open(session: Session) {
       { id: "cmd:unread", label: t("unreadOverview.title"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.unread), keywords: "unread ungelesen inbox eingang übersicht overview", run: () => unreadOverview?.open() },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
       { id: "cmd:diagnostics", label: t("diagnostics.save"), hint: t("diagnostics.saveHint"), keywords: "diagnose diagnostics log bug fehler", run: () => void saveDiagnostics() },
+      { id: "cmd:changelog", label: t("changelog.open"), hint: `v${appVersion()}`, keywords: "changelog release notes neu update version", run: () => openChangelogDialog(platform) },
       { id: "cmd:settings", label: t("commands.openSettings"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.settings), run: () => element("open-settings").click() },
       {
         id: "cmd:lang",
@@ -1915,10 +1932,51 @@ async function open(session: Session) {
     rules[roomId] = {
       ...rules[roomId],
       mode: mode === "all" || mode === "mentions" || mode === "off" ? mode : undefined,
+      notifyMode: mode === "all" || mode === "mentions" || mode === "keywords" || mode === "off" ? mode : undefined,
     };
     await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
     render();
   };
+  element<HTMLSelectElement>("room-read-mode").onchange = async (event) => {
+    if (!selected) return;
+    const value = (event.target as HTMLSelectElement).value;
+    const rules = state.roomNotificationRules ??= {};
+    const roomId = selected.id;
+    rules[roomId] = {
+      ...rules[roomId],
+      readMode: value === "manual" || value === "auto-private" || value === "auto-public" || value === "silent-unread" ? value : undefined,
+    };
+    await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
+    render();
+  };
+  element<HTMLInputElement>("room-bot-toggle").onchange = async (event) => {
+    if (!selected) return;
+    const checked = (event.target as HTMLInputElement).checked;
+    const rules = state.roomNotificationRules ??= {};
+    rules[selected.id] = { ...rules[selected.id], isBotRoom: checked || undefined };
+    botRevision++;
+    await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
+    render();
+  };
+  const saveRoomKeywords = async () => {
+    if (!selected) return;
+    const rules = state.roomNotificationRules ??= {};
+    const includeKeywords = element<HTMLInputElement>("room-kw-include").value.slice(0, 500);
+    const excludeKeywords = element<HTMLInputElement>("room-kw-exclude").value.slice(0, 500);
+    const wholeWords = element<HTMLInputElement>("room-kw-whole-words").checked;
+    rules[selected.id] = {
+      ...rules[selected.id],
+      includeKeywords: includeKeywords.trim() ? includeKeywords : undefined,
+      excludeKeywords: excludeKeywords.trim() ? excludeKeywords : undefined,
+      wholeWords: wholeWords || undefined,
+    };
+    const stats = previewKeywordMatches(selected.messages, { include: includeKeywords, exclude: excludeKeywords, wholeWords }, selectedRoomOwner(selected.id).account);
+    element("room-kw-preview").textContent = t("roomRules.previewSummary", { checked: stats.checked, matched: stats.matched, excluded: stats.excluded });
+    await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
+  };
+  element<HTMLInputElement>("room-kw-include").onchange = () => void saveRoomKeywords();
+  element<HTMLInputElement>("room-kw-exclude").onchange = () => void saveRoomKeywords();
+  element<HTMLInputElement>("room-kw-whole-words").onchange = () => void saveRoomKeywords();
   element<HTMLSelectElement>("room-mute-duration").onchange = async (event) => {
     if (!selected) return;
     const duration = Number((event.target as HTMLSelectElement).value);
@@ -4602,6 +4660,77 @@ function openEmojiPicker(
     } else {
       body.replaceChildren(grid);
     }
+    const prefs = state.preferences ?? defaultPreferences;
+    if (prefs.gifSearchEnabled && prefs.gifSearchEndpoint && prefs.gifSearchApiKey) {
+      const searchInput = document.createElement("input");
+      searchInput.type = "search";
+      searchInput.className = "gif-search-input";
+      searchInput.placeholder = t("gifSearch.searchPlaceholder");
+      searchInput.setAttribute("aria-label", t("gifSearch.searchPlaceholder"));
+      searchInput.autocomplete = "off";
+      const searchStatus = document.createElement("p");
+      searchStatus.className = "gif-empty";
+      searchStatus.hidden = true;
+      const resultsGrid = document.createElement("div");
+      resultsGrid.className = "gif-grid";
+      let timer: number | undefined;
+      let abort: AbortController | undefined;
+      searchInput.oninput = () => {
+        if (timer !== undefined) window.clearTimeout(timer);
+        abort?.abort();
+        const term = searchInput.value.trim();
+        if (term.length < 2) {
+          resultsGrid.replaceChildren();
+          searchStatus.hidden = true;
+          return;
+        }
+        timer = window.setTimeout(() => {
+          abort = new AbortController();
+          searchStatus.hidden = false;
+          searchStatus.textContent = t("gifSearch.searching");
+          void searchGifs({
+            enabled: true,
+            endpoint: prefs.gifSearchEndpoint,
+            apiKey: prefs.gifSearchApiKey,
+          }, term, abort.signal).then((hits) => {
+            searchStatus.hidden = hits.length > 0;
+            searchStatus.textContent = hits.length ? "" : t("gifSearch.noResults");
+            resultsGrid.replaceChildren(...hits.map((hit) => {
+              const tile = document.createElement("div");
+              tile.className = "gif-tile";
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "gif-tile-send";
+              btn.title = hit.title;
+              btn.setAttribute("aria-label", hit.title);
+              const img = document.createElement("img");
+              img.src = hit.previewUrl;
+              img.alt = hit.title;
+              img.referrerPolicy = "no-referrer";
+              btn.append(img);
+              btn.onclick = () => {
+                btn.disabled = true;
+                void downloadGifBytes(hit.fullUrl).then((bytes) => {
+                  closeEmojiPicker();
+                  void onSendGif(`${hit.id || "gif"}.gif`, bytes);
+                }).catch(() => {
+                  btn.disabled = false;
+                  status(t("gifSearch.downloadFailed"), "error");
+                });
+              };
+              tile.append(btn);
+              return tile;
+            }));
+            positionEmojiPicker(picker, anchorRect);
+          }).catch((err: unknown) => {
+            if ((err as { name?: string })?.name === "AbortError") return;
+            searchStatus.hidden = false;
+            searchStatus.textContent = t("gifSearch.failed");
+          });
+        }, 320);
+      };
+      body.append(searchInput, searchStatus, resultsGrid);
+    }
     positionEmojiPicker(picker, anchorRect);
   };
 
@@ -4666,6 +4795,34 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     });
     // For a bot, "Copy" takes the text as shown and "Copy source" the Markdown it sent (F-08).
     const botMessage = Boolean(state.bots?.[message.sender]);
+    // F-56: one-click bot marking directly from the message context menu (with undo toast!).
+    if (message.sender !== owner.account && message.sender.startsWith("@")) {
+      const marked = Boolean(state.bots?.[message.sender]);
+      items.push({
+        label: marked ? t("bots.unmarkQuick") : t("bots.markQuick"),
+        run: () => {
+          const prev = state.bots?.[message.sender];
+          const bots = state.bots ??= {};
+          if (marked) delete bots[message.sender];
+          else bots[message.sender] = { ...defaultBot };
+          (state.botStamps ??= {})[message.sender] = Date.now();
+          botRevision++;
+          void persist().then(() => {
+            render();
+            showToast(element("send-status"), marked ? t("bots.unmarkedToast") : t("bots.markedToast"), "success", {
+              label: t("extras.undo"),
+              run: () => {
+                if (prev) (state.bots ??= {})[message.sender] = prev;
+                else delete state.bots?.[message.sender];
+                (state.botStamps ??= {})[message.sender] = Date.now();
+                botRevision++;
+                void persist().then(() => render());
+              },
+            });
+          });
+        },
+      });
+    }
     items.push({
       label: t("common.copy"),
       run: () => void platform.copy(botMessage && message.html ? htmlToPlainText(message.html) : message.body)
@@ -6447,13 +6604,16 @@ function updateNotifications(fresh: boolean) {
   // F-37: requests of every account, not only the one the sidebar filters to.
   confirmOverlay.sync(pendingConfirmations(fresh ? registry.allConversations() : [], registry.readyAccounts(),
     state.roomNotificationRules), appLocked || !fresh);
+  const botRoomSet = new Set(Object.entries(state.roomNotificationRules ?? {}).filter(([, r]) => r.isBotRoom).map(([id]) => id));
   notificationTracker.update(
     fresh, roomList, mutedRoomIds(), registry.readyAccounts(),
     state.preferences ?? defaultPreferences, platform, new Date(), state.roomNotificationRules, appLocked,
-    (sender, _roomId, body) => {
-      const bot = state.bots?.[sender];
+    (sender, roomId, body) => {
+      const bot = effectiveBotSettings(roomId, sender, registry.readyAccounts().values().next().value ?? "", state.bots ?? {}, botRoomSet);
       if (!bot) return false;
-      if (bot.notifyFilter?.trim()) return !matchesBotFilter(body, bot.notifyFilter);
+      if (bot.notifyFilter?.trim() || bot.excludeFilter?.trim()) {
+        return !matchesBotFilter(body, bot.notifyFilter, bot.excludeFilter ?? "", Boolean(bot.wholeWords));
+      }
       return Boolean(bot.quiet);
     },
     (sender, roomId) => (state.roomNotificationRules?.[roomId]?.messageSound || state.contactSounds?.[sender]?.messageSound || undefined),
@@ -6471,6 +6631,12 @@ function updateNotifications(fresh: boolean) {
     },
     (room, sender) => resolveToastAvatar(room, sender),
     () => koalaActivity?.react("alert"),
+    (room, visibility) => {
+      const target = [...room.messages].reverse().find((m) => m.id && !m.id.startsWith("local-"))?.id;
+      if (!target) return;
+      const owner = registry.connectorForRoom(room.id, room.accountId);
+      void owner.markRead(room.id, target, visibility).catch(() => {});
+    },
   );
 }
 
@@ -6678,16 +6844,35 @@ function updateControls() {
   mute.textContent = room && roomMuted(room) ? t("chat.unmute") : t("chat.mute");
   const roomRule = room ? state.roomNotificationRules?.[room.id] : undefined;
   element("room-notifications-field").hidden = !room || room.invited;
+  element("room-read-mode-field").hidden = !room || room.invited;
+  element("room-bot-field").hidden = !room || room.invited || Boolean(room.direct);
+  element("room-keywords-disclosure").hidden = !room || room.invited;
   element("room-mute-field").hidden = !room || room.invited;
-  element<HTMLSelectElement>("room-notifications").value = roomRule?.mode ?? "";
+  element<HTMLSelectElement>("room-notifications").value = roomRule?.notifyMode ?? roomRule?.mode ?? "";
+  element<HTMLSelectElement>("room-read-mode").value = roomRule?.readMode ?? "";
+  element<HTMLInputElement>("room-bot-toggle").checked = Boolean(roomRule?.isBotRoom);
+  if (room) {
+    const kwInc = element<HTMLInputElement>("room-kw-include");
+    const kwExc = element<HTMLInputElement>("room-kw-exclude");
+    const kwWhole = element<HTMLInputElement>("room-kw-whole-words");
+    if (document.activeElement !== kwInc) kwInc.value = roomRule?.includeKeywords ?? "";
+    if (document.activeElement !== kwExc) kwExc.value = roomRule?.excludeKeywords ?? "";
+    kwWhole.checked = Boolean(roomRule?.wholeWords);
+    const stats = previewKeywordMatches(room.messages, {
+      include: roomRule?.includeKeywords ?? "",
+      exclude: roomRule?.excludeKeywords ?? "",
+      wholeWords: Boolean(roomRule?.wholeWords),
+    }, selectedRoomOwner(room.id).account);
+    element("room-kw-preview").textContent = t("roomRules.previewSummary", { checked: stats.checked, matched: stats.matched, excluded: stats.excluded });
+  }
   const now = new Date();
   const preferences = state.preferences ?? defaultPreferences;
   const quiet = preferences.quietHoursEnabled && isWithinQuietHours(
     now.getHours() * 60 + now.getMinutes(), preferences.quietHoursStart, preferences.quietHoursEnd);
   const muted = room && roomMuted(room);
-  const mode = quiet || muted ? "off" : roomNotificationMode(preferences.desktopNotifications, roomRule, now.getTime());
+  const mode = quiet || muted ? "off" : (roomRule?.notifyMode ?? roomNotificationMode(preferences.desktopNotifications, roomRule, now.getTime()));
   element("room-notification-effective").textContent = t("chat.roomNotificationEffective", {
-    mode: t(mode === "all" ? "settings.notifyAll" : mode === "mentions" ? "settings.notifyMentions" : "settings.notifyOff"),
+    mode: t(mode === "all" ? "settings.notifyAll" : mode === "mentions" ? "settings.notifyMentions" : mode === "keywords" ? "roomRules.notifyKeywords" : "settings.notifyOff"),
   });
   const activeMute = (roomRule?.mutedUntil ?? 0) > now.getTime();
   const currentMute = element<HTMLOptionElement>("room-mute-current");
@@ -7436,6 +7621,24 @@ async function showAttachment(room: string, message: Message, kind: "original" |
         dialog.dataset.chrome = "idle";
       }
     }, 2_200);
+  };
+  const chromeToggle = element<HTMLButtonElement>("attachment-chrome-toggle");
+  const toggleChrome = () => {
+    if (!isFrameless()) return;
+    const nextVisible = dialog.dataset.chrome !== "visible";
+    if (nextVisible) {
+      dialog.dataset.chrome = "visible";
+      if (lightboxIdleTimer !== undefined) { window.clearTimeout(lightboxIdleTimer); lightboxIdleTimer = undefined; }
+    } else {
+      dialog.dataset.chrome = "idle";
+    }
+    chromeToggle.setAttribute("aria-pressed", String(nextVisible));
+  };
+  chromeToggle.onclick = toggleChrome;
+  stage.oncontextmenu = (event) => {
+    if (!isFrameless()) return;
+    event.preventDefault();
+    toggleChrome();
   };
   let imageFitWidth = 0;
   const applyZoom = (next: number, pointer?: { clientX: number; clientY: number }) => {

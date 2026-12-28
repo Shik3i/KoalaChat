@@ -12,6 +12,7 @@ import type { CallServer } from "./rtc-override";
 import type { Appearance } from "./settings";
 import { callSoundEvents, callToneVolume, playSound, soundEvents, soundIds, type SoundEvent, type SoundId } from "./sounds";
 import { scrollIntoNearest } from "./scroll";
+import { rankSettingsEntries, searchSettingsWithFallback, type SettingsSearchEntry } from "./settings-search";
 
 export type RoomSetting = {
   key: string;
@@ -367,32 +368,52 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
 
   const search = $<HTMLInputElement>("#settings-search");
   const results = $("#settings-search-results");
+  let searchSeq = 0;
+  function renderHits(found: SettingsSearchEntry[], open: (section: string) => void) {
+    const buttons = found.map((entry) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "search-hit";
+      button.textContent = entry.label;
+      button.onclick = () => {
+        open(entry.section);
+        for (let node = entry.element.parentElement; node; node = node.parentElement) {
+          if (node instanceof HTMLDetailsElement) node.open = true;
+        }
+        const row = entry.element.closest<HTMLElement>("label, fieldset, details") ?? entry.element;
+        scrollIntoNearest(row, { block: "center" });
+        row.classList.remove("search-flash");
+        void row.offsetWidth;
+        row.classList.add("search-flash");
+      };
+      return button;
+    });
+    results.replaceChildren(...buttons);
+  }
   function searchFields(open: (section: string) => void) {
-    const term = search.value.trim().toLocaleLowerCase();
-    const found: HTMLButtonElement[] = [];
-    if (term.length >= 2) {
-      for (const target of all(".settings-pages :is(.setting-field > span:first-child, .setting-checkbox > span, h3, legend, summary)")) {
-        const text = target.textContent?.trim() ?? "";
-        if (!text.toLocaleLowerCase().includes(term) || target.closest("[data-pref][hidden]")) continue;
-        const section = target.closest<HTMLElement>(".settings-content")!;
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "search-hit";
-        button.textContent = text;
-        button.onclick = () => {
-          open(section.id.replace(/^settings-/u, ""));
-          for (let node = target.parentElement; node; node = node.parentElement) if (node instanceof HTMLDetailsElement) node.open = true;
-          const row = target.closest<HTMLElement>("label, fieldset, details") ?? target;
-          scrollIntoNearest(row, { block: "center" });
-          row.classList.remove("search-flash");
-          void row.offsetWidth;
-          row.classList.add("search-flash");
-        };
-        found.push(button);
-        if (found.length >= 12) break;
-      }
+    const term = search.value.trim();
+    const seq = ++searchSeq;
+    if (term.length < 2) {
+      results.replaceChildren();
+      return;
     }
-    results.replaceChildren(...found);
+    const entries: SettingsSearchEntry[] = [];
+    for (const target of all(".settings-pages :is(.setting-field > span:first-child, .setting-checkbox > span, h3, legend, summary)")) {
+      const label = target.textContent?.trim() ?? "";
+      if (!label || target.closest("[data-pref][hidden]")) continue;
+      const sectionEl = target.closest<HTMLElement>(".settings-content");
+      if (!sectionEl) continue;
+      entries.push({
+        id: `${sectionEl.id}:${entries.length}`,
+        label,
+        section: sectionEl.id.replace(/^settings-/u, ""),
+        element: target,
+      });
+    }
+    renderHits(rankSettingsEntries(term, entries, 16), open);
+    void searchSettingsWithFallback(term, entries, 16).then((asyncHits) => {
+      if (seq === searchSeq && search.value.trim() === term) renderHits(asyncHits, open);
+    });
   }
 
   return { sync, renderRooms, searchFields };

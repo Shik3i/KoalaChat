@@ -8,6 +8,7 @@ export type UpdateManifest = {
   expiresAt: string;
   keyId: string;
   signature: string;
+  commit?: string;
 };
 
 /** Trusted update keys by key id. Rotation ships the next key alongside the current one; removal revokes it. */
@@ -39,12 +40,14 @@ export function compareSemver(a: string, b: string): number {
 }
 
 export function canonicalManifest(
-  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version">,
+  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version" | "commit">,
 ): string {
-  return JSON.stringify({
+  const base: Record<string, string> = {
     expiresAt: manifest.expiresAt, keyId: manifest.keyId, releasedAt: manifest.releasedAt,
     sha512: manifest.sha512, url: manifest.url, version: manifest.version,
-  });
+  };
+  if (typeof manifest.commit === "string" && manifest.commit) base.commit = manifest.commit;
+  return JSON.stringify(base);
 }
 
 function timestamp(value: string): number {
@@ -59,15 +62,18 @@ export function verifySignedUpdateManifest(
   if (manifestJson.length > 16_384) throw new Error("Manifest too large");
   const parsed = JSON.parse(manifestJson) as Partial<UpdateManifest>;
   if (!parsed || typeof parsed !== "object") throw new Error("Invalid manifest");
-  const { version, url, sha512, releasedAt, expiresAt, keyId, signature } = parsed;
+  const { version, url, sha512, releasedAt, expiresAt, keyId, signature, commit } = parsed;
   if (typeof version !== "string" || typeof url !== "string" || typeof sha512 !== "string" ||
       typeof releasedAt !== "string" || typeof expiresAt !== "string" || typeof keyId !== "string" ||
       typeof signature !== "string") throw new Error("Invalid manifest");
+  if (commit !== undefined && (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/iu.test(commit))) {
+    throw new Error("Invalid manifest commit");
+  }
   if (!/^[0-9a-f]{128}$/u.test(sha512)) throw new Error("Invalid checksum");
   const trusted = typeof keys === "string" ? trustedUpdateKeys([keys]) : keys;
   const publicKeyPem = Object.hasOwn(trusted, keyId) ? trusted[keyId] : undefined;
   if (!publicKeyPem) throw new Error("Untrusted or revoked update key");
-  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version }), "utf8"),
+  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version, commit }), "utf8"),
     publicKeyPem, Buffer.from(signature, "base64"));
   if (!valid) throw new Error("Invalid update signature");
   const target = new URL(url);
@@ -78,7 +84,8 @@ export function verifySignedUpdateManifest(
   if (released > now + 5 * 60 * 1000) throw new Error("Manifest is not yet valid");
   if (expires <= now) throw new Error("Update manifest expired");
   if (compareSemver(version, currentVersion) <= 0) throw new Error("Update is not newer than the installed version");
-  return { version, url, sha512, releasedAt, expiresAt, keyId, signature };
+  return commit ? { version, url, sha512, releasedAt, expiresAt, keyId, signature, commit }
+    : { version, url, sha512, releasedAt, expiresAt, keyId, signature };
 }
 
 export function verifyArchiveSha512(bytes: Uint8Array, expectedHex: string): boolean {
@@ -90,6 +97,7 @@ export function verifyArchiveSha512(bytes: Uint8Array, expectedHex: string): boo
 export type DiagnosticMeta = {
   appVersion: string; platform: string; arch: string; electron: string; node: string;
   activeAccounts: number; vaultFileCount: number;
+  commit?: string; builtAt?: string;
 };
 
 const sensitive = /(@[^\s:@]+:[^\s]+|access[_-]?token|storagePassword|https?:\/\/[^\s]+)/iu;
@@ -101,8 +109,11 @@ export function collectRedactedDiagnostics(meta: DiagnosticMeta): string {
     }
   }
   const count = (value: number) => Math.max(0, Math.min(10_000, Math.trunc(Number.isFinite(value) ? value : 0)));
-  return JSON.stringify({
+  const out: Record<string, string | number> = {
     appVersion: meta.appVersion, platform: meta.platform, arch: meta.arch, electron: meta.electron, node: meta.node,
     activeAccounts: count(meta.activeAccounts), vaultFileCount: count(meta.vaultFileCount),
-  }, null, 2);
+  };
+  if (typeof meta.commit === "string" && /^[0-9a-f]{7,40}$/iu.test(meta.commit)) out.commit = meta.commit;
+  if (typeof meta.builtAt === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/u.test(meta.builtAt)) out.builtAt = meta.builtAt;
+  return JSON.stringify(out, null, 2);
 }

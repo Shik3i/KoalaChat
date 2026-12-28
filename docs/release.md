@@ -59,6 +59,13 @@ gh attestation verify <Datei> --repo Shik3i/KoalaChat
 
 Hinweis zur Abgrenzung: Lokale Windows-Releases über `npm run release` entstehen auf dem Rechner des Maintainers und werden durch das Ed25519-signierte `latest-manifest.json` sowie SHA-512-/SHA-256-Prüfsummen abgesichert; GitHub Artifact Attestations liegen ausschließlich für Artefakte vor, die in den genannten GitHub-Actions-Workflows gebaut wurden.
 
+## So prüfst du ein Release
+
+1. **SHA-256 / SHA-512 prüfen:** Vergleiche den Hash der heruntergeladenen Datei mit `.sha256` bzw. dem Feld `sha512` in `latest-manifest.json`.
+2. **Manifest-Signatur prüfen:** `node scripts/verify-release.mjs` bzw. Ed25519-Signatur gegen [release/update-public.pem](../release/update-public.pem) validieren. Neue Manifeste enthalten zusätzlich das signierte Feld `commit` (entspricht `resources/app/build-info.json` und dem Diagnosebericht).
+3. **CI-Attestation prüfen (falls über GitHub Actions gebaut):** `gh attestation verify <Datei> --repo Shik3i/KoalaChat`.
+4. **Grenze:** Reproduzierbare Binär-Hashes liefert ein Electron-Build ohne identische Build-Umgebung nicht. Die In-App-Versionszeile in den Einstellungen dient der Transparenz und ist keine eigene Sicherheitsgrenze.
+
 ## Windows-Codesignatur
 
 Noch offen. Ein selbstsigniertes Zertifikat hilft gegen SmartScreen nicht. Optionen für eine spätere Version:

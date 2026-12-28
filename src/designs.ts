@@ -30,7 +30,7 @@ export const animScrollIds = ["smooth", "spring", "native", "instant"] as const;
 export const animChatSwitchIds = ["crossfade", "slide", "zoom", "none"] as const;
 export const animReactionIds = ["pop", "burst", "float", "none"] as const;
 export const animModalIds = ["spring", "blur", "slide-up", "fade"] as const;
-export const animTypingIds = ["dots", "wave", "pulse", "static"] as const;
+export const animTypingIds = ["dots", "bars", "bar", "cursor", "ring", "static"] as const;
 
 export const motionPresets: ReadonlyArray<{ id: string; preferences: Partial<Preferences> }> = [
   {
@@ -39,7 +39,7 @@ export const motionPresets: ReadonlyArray<{ id: string; preferences: Partial<Pre
       reduceMotion: false, motionScale: "fast",
       animMessageEnter: "fade", animMessageSend: "snap", animMessageDelete: "swipe",
       animMessageEdit: "highlight", animReplyJump: "glow", animScroll: "smooth",
-      animChatSwitch: "crossfade", animReaction: "pop", animModal: "fade", animTyping: "pulse",
+      animChatSwitch: "crossfade", animReaction: "pop", animModal: "fade", animTyping: "bar",
     },
   },
   {
@@ -48,7 +48,7 @@ export const motionPresets: ReadonlyArray<{ id: string; preferences: Partial<Pre
       reduceMotion: false, motionScale: "relaxed",
       animMessageEnter: "glide", animMessageSend: "flight", animMessageDelete: "dissolve",
       animMessageEdit: "shimmer", animReplyJump: "spotlight", animScroll: "smooth",
-      animChatSwitch: "crossfade", animReaction: "float", animModal: "blur", animTyping: "wave",
+      animChatSwitch: "crossfade", animReaction: "float", animModal: "blur", animTyping: "ring",
     },
   },
   {
@@ -57,7 +57,7 @@ export const motionPresets: ReadonlyArray<{ id: string; preferences: Partial<Pre
       reduceMotion: false, motionScale: "normal",
       animMessageEnter: "pop", animMessageSend: "wave", animMessageDelete: "lift",
       animMessageEdit: "flip", animReplyJump: "bounce", animScroll: "spring",
-      animChatSwitch: "slide", animReaction: "burst", animModal: "spring", animTyping: "dots",
+      animChatSwitch: "slide", animReaction: "burst", animModal: "spring", animTyping: "bars",
     },
   },
   {

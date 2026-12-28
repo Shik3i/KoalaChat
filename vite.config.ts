@@ -17,7 +17,12 @@ function pdfResources(): Plugin {
   };
 }
 
+const pkgVersion = JSON.parse(readFileSync("package.json", "utf8")).version as string;
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   plugins: [pdfResources()],
   build: {
     rollupOptions: {

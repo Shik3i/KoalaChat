@@ -380,6 +380,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await alice.running.evaluate(({ dialog }, filePath) => {
         dialog.showSaveDialog = async () => ({ canceled: false, filePath });
       }, exported);
+      await settings.locator('[data-settings-page="data"]').click();
       await settings.getByRole("button", { name: "Exportieren", exact: true }).click();
       await expect.poll(async () => {
         const contents = await readFile(exported, "utf8").catch(() => "");

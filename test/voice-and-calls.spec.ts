@@ -230,6 +230,7 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     // The koala pet in the empty chat view can be switched off under Appearance and comes back.
     await page.locator('[data-settings-page="appearance"]').click();
     await page.locator("#appearance-advanced summary").click();
+    await page.locator("#koala-pet-disclosure summary").click();
     await expect(page.locator("#pref-koala-pet")).toBeChecked();
     await page.locator("#pref-koala-pet").uncheck();
     await expect(page.locator("html")).toHaveAttribute("data-koala-pet", "false");
@@ -343,6 +344,9 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.evaluate((text) =>
       (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
         .koalaPlatform.writeTranscript("Notiz.md", text, false), transcriptText)).rejects.toThrow();
+    if (!(await page.locator("#transcripts-disclosure").evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await page.locator("#transcripts-disclosure > summary").click();
+    }
     await page.locator("#transcript-refresh").click();
     const transcriptItem = page.locator("#transcript-list > li");
     await expect(transcriptItem).toHaveCount(1);
@@ -359,6 +363,9 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await expect(page.locator("#transcript-trash-title")).toHaveText("Papierkorb (1)");
     // A file from before profile tags is nobody's: listed apart, and only assigned on request.
     await writeFile(join(profile, "Anrufe", "2026-11-01-0900-alt.md"), renderTranscript({ meta: { ...transcriptMeta, id: "2026-11-01-0900-alt" }, entries: [] }));
+    if (!(await page.locator("#transcripts-disclosure").evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await page.locator("#transcripts-disclosure > summary").click();
+    }
     await page.locator("#transcript-refresh").click();
     await expect(page.locator("#transcript-unassigned-title")).toHaveText("Ohne Profilzuordnung (1)");
     await expect(page.locator("#transcript-list > li")).toHaveCount(0);
@@ -375,6 +382,9 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.evaluate((text) =>
       (window as unknown as { koalaPlatform: { writeTranscript(name: string, text: string, create: boolean): Promise<string> } })
         .koalaPlatform.writeTranscript("2026-12-18-1800-caller.md", text, true), summarizedText);
+    if (!(await page.locator("#transcripts-disclosure").evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await page.locator("#transcripts-disclosure > summary").click();
+    }
     await page.locator("#transcript-refresh").click();
     const summarizedItem = page.locator("#transcript-list > li", { hasText: "Studio-Absprache" });
     await summarizedItem.getByRole("button", { name: "Sprecher" }).click();

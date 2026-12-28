@@ -1,3 +1,4 @@
+import { evaluateKeywordRule } from "./bots";
 import type { Conversation } from "./connector";
 import { t } from "./i18n";
 import type { Platform } from "./platform";
@@ -10,6 +11,8 @@ export const notificationProfiles = {
   focus: { desktopNotifications: "mentions", notificationSound: false, quietHoursEnabled: false },
   quiet: { desktopNotifications: "all", notificationSound: true, quietHoursEnabled: true },
 } as const satisfies Record<string, Pick<Preferences, "desktopNotifications" | "notificationSound" | "quietHoursEnabled">>;
+
+export type RoomReadMode = "manual" | "auto-private" | "auto-public" | "silent-unread";
 
 export type RoomNotificationRule = {
   mode?: NotificationMode;
@@ -24,6 +27,18 @@ export type RoomNotificationRule = {
   callSound?: SoundId | "";
   /** F-37: "inline" keeps confirmation requests in the chat instead of the overlay (default "modal"). */
   confirm?: "modal" | "inline";
+  /** F-56: mark a group or feed room as a bot room (all non-self senders treated as bots). */
+  isBotRoom?: boolean;
+  /** F-57: notification axis including keyword-only filtering. */
+  notifyMode?: NotificationMode | "keywords";
+  /** F-57: read axis (manual, auto-private, auto-public, silent-unread). */
+  readMode?: RoomReadMode;
+  /** F-58: room-wide keyword include list (OR-matched). */
+  includeKeywords?: string;
+  /** F-58: room-wide keyword exclude list (wins over include). */
+  excludeKeywords?: string;
+  /** F-58: match whole words for keyword rules. */
+  wholeWords?: boolean;
 };
 
 export function roomNotificationMode(globalMode: NotificationMode, rule?: RoomNotificationRule, now = Date.now()): NotificationMode {
@@ -89,14 +104,18 @@ export class NotificationTracker {
     onInApp?: (note: { title: string; body: string; roomId: string; sender: string; mentioned: boolean }) => void,
     resolveAvatar?: (room: Conversation, sender: string) => Promise<string | undefined>,
     onFreshIncoming?: () => void,
+    onAutoRead?: (room: Conversation, visibility: "private" | "public") => void,
   ) {
     if (!fresh) return;
     const muted = new Set(mutedRooms);
     const modeFor = (roomId: string, accountId?: string) => muted.has(roomId) ? "off" :
       roomNotificationMode(prefs.accountNotifications[accountId ?? ""] ?? prefs.desktopNotifications, rules[roomId], now.getTime());
     // A message style of "off" keeps ordinary messages out of the badge; rooms with a mention still count.
-    const counts = (room: Conversation) => prefs.messageStyle !== "off" ||
-      (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight));
+    // F-57: silent-unread rooms keep their sidebar counter, but stay out of the global app badge.
+    const counts = (room: Conversation) => rules[room.id]?.readMode !== "silent-unread" && (
+      prefs.messageStyle !== "off" ||
+      (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight))
+    );
     const unreadTotal = roomList.reduce((sum, room) => sum +
       (muted.has(room.id) || room.pushMuted || rules[room.id]?.mode === "off" ||
       (!rules[room.id]?.mode && prefs.accountNotifications[room.accountId ?? ""] === "off") ||
@@ -155,14 +174,31 @@ export class NotificationTracker {
         if (olderThanWatermark || preStartBacklog) continue;
         if (!locked && !room.invited && !accounts.has(message.sender) &&
             Math.abs(now.getTime() - message.timestamp) < 30_000) onFreshIncoming?.();
+        // F-57: auto-read triggers without needing to open the room (private/local by default).
+        if (!locked && !room.invited && !accounts.has(message.sender) &&
+            (rule?.readMode === "auto-private" || rule?.readMode === "auto-public")) {
+          onAutoRead?.(room, rule.readMode === "auto-public" ? "public" : "private");
+        }
         const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);
         if (locked || focusedOnRoom || room.invited || room.pushMuted || accounts.has(message.sender) ||
             message.missingKeys) continue;
+        if (rule?.readMode === "silent-unread") continue;
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
           shortAccounts.some((short) => message.body.includes(short));
         if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
-        // Per-sender policy (bots): muted unless the owner is mentioned directly or filter matches.
-        if (!mentioned && quietSender(message.sender, room.id, message.body)) continue;
+        // F-57/F-58: direct mention beats keyword filter unless room is completely off.
+        const effectiveRoomNotify = rule?.notifyMode ?? mode;
+        if (effectiveRoomNotify === "off" && !(mentioned && rule?.allowMentions)) continue;
+        const botDecision = quietSender(message.sender, room.id, message.body);
+        if (!mentioned && botDecision) continue;
+        if (!mentioned && (effectiveRoomNotify === "keywords" || rule?.includeKeywords?.trim() || rule?.excludeKeywords?.trim())) {
+          const matchesRoomKw = evaluateKeywordRule(message.body, {
+            include: rule?.includeKeywords ?? "",
+            exclude: rule?.excludeKeywords ?? "",
+            wholeWords: Boolean(rule?.wholeWords),
+          });
+          if (!matchesRoomKw) continue;
+        }
         const effective = mode === "off" && mentioned && rule?.allowMentions ? "mentions" : mode;
         if (effective === "off" || (effective === "mentions" && !mentioned)) continue;
         const style = mentioned ? prefs.mentionStyle : prefs.messageStyle;

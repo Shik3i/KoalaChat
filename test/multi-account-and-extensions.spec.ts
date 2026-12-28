@@ -122,6 +122,7 @@ test("Multi-account connects two homeservers in parallel, switches filter cleanl
     // Connect second Matrix account in parallel
     await page.locator("#open-settings").click();
     await page.locator('[data-settings-page="account"]').click();
+    await page.locator("#extra-account-disclosure summary").click();
     await page.locator("#extra-server").fill(urlB);
     await page.locator("#extra-user").fill("beta");
     await page.locator("#extra-password").fill("secret");

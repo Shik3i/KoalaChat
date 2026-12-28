@@ -9,6 +9,12 @@ export const botFormats = ["rich", "markdown", "plain"] as const;
 export type BotFormat = typeof botFormats[number];
 export const botWaitChoices = [0, 1, 2, 5, 15, 60] as const;
 
+export type KeywordRule = {
+  include: string;
+  exclude: string;
+  wholeWords: boolean;
+};
+
 export type BotSettings = {
   format: BotFormat;
   /** Title line with name, model and run time above a message. */
@@ -22,6 +28,10 @@ export type BotSettings = {
   waitMinutes: number;
   /** Comma-separated keywords or emojis; when non-empty, notifications only fire if a message matches. */
   notifyFilter: string;
+  /** F-58: comma-separated keywords that suppress notifications even if include matches. */
+  excludeFilter?: string;
+  /** F-58: match whole words instead of substrings. */
+  wholeWords?: boolean;
   /** One notification when the bot has finished its run, also while its messages are muted. */
   notifyDone: boolean;
   /** Text the stop button sends while a run is going on; empty hides the button. */
@@ -33,7 +43,7 @@ export type BotSettings = {
 export type Bots = Record<string, BotSettings>;
 
 export const defaultBot: BotSettings = { format: "rich", card: false, collapseStatus: true, quiet: true, subdued: false, waitMinutes: 2, notifyFilter: "",
-  notifyDone: true, stopCommand: "/stop", commands: "" };
+  excludeFilter: "", wholeWords: false, notifyDone: true, stopCommand: "/stop", commands: "" };
 
 export function parseBots(input: unknown): Bots {
   const result: Bots = {};
@@ -49,6 +59,8 @@ export function parseBots(input: unknown): Bots {
       subdued: typeof raw.subdued === "boolean" ? raw.subdued : defaultBot.subdued,
       waitMinutes: (botWaitChoices as readonly number[]).includes(raw.waitMinutes!) ? raw.waitMinutes! : defaultBot.waitMinutes,
       notifyFilter: typeof raw.notifyFilter === "string" ? raw.notifyFilter.slice(0, 500) : defaultBot.notifyFilter,
+      excludeFilter: typeof raw.excludeFilter === "string" ? raw.excludeFilter.slice(0, 500) : "",
+      wholeWords: typeof raw.wholeWords === "boolean" ? raw.wholeWords : false,
       notifyDone: typeof raw.notifyDone === "boolean" ? raw.notifyDone : defaultBot.notifyDone,
       stopCommand: typeof raw.stopCommand === "string" ? raw.stopCommand.trim().slice(0, 100) : defaultBot.stopCommand,
       commands: typeof raw.commands === "string" ? raw.commands.slice(0, 1000) : defaultBot.commands,
@@ -57,11 +69,58 @@ export function parseBots(input: unknown): Bots {
   return result;
 }
 
-export function matchesBotFilter(body: string, filter: string): boolean {
-  const terms = filter.split(/[,;\n]/u).map((part) => part.trim().toLowerCase()).filter(Boolean);
-  if (!terms.length) return false;
+export function parseKeywordList(raw: string): string[] {
+  return raw.split(/[,;\n]/u).map((part) => part.trim().toLowerCase()).filter(Boolean).slice(0, 100);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function matchesTerm(hay: string, term: string, wholeWords: boolean): boolean {
+  if (!wholeWords || !/[\p{L}\p{N}_]/u.test(term)) return hay.includes(term);
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(term)}(?![\\p{L}\\p{N}_])`, "iu").test(hay);
+}
+
+/** F-58: evaluates inclusion and exclusion keyword lists (exclude always wins over include). */
+export function evaluateKeywordRule(body: string, rule: KeywordRule): boolean {
   const hay = body.toLowerCase();
-  return terms.some((term) => hay.includes(term));
+  const excludes = parseKeywordList(rule.exclude);
+  if (excludes.some((term) => matchesTerm(hay, term, rule.wholeWords))) return false;
+  const includes = parseKeywordList(rule.include);
+  if (!includes.length) return true;
+  return includes.some((term) => matchesTerm(hay, term, rule.wholeWords));
+}
+
+export function previewKeywordMatches(
+  messages: readonly Pick<Message, "id" | "body" | "sender">[],
+  rule: KeywordRule,
+  own?: string,
+): { checked: number; matched: number; excluded: number; ids: string[] } {
+  const recent = messages.filter((m) => m.sender !== own && Boolean(m.body?.trim())).slice(-20);
+  const excludes = parseKeywordList(rule.exclude);
+  let matched = 0;
+  let excluded = 0;
+  const ids: string[] = [];
+  for (const m of recent) {
+    const hay = m.body.toLowerCase();
+    if (excludes.some((term) => matchesTerm(hay, term, rule.wholeWords))) {
+      excluded++;
+      continue;
+    }
+    if (evaluateKeywordRule(m.body, rule)) {
+      matched++;
+      ids.push(m.id);
+    }
+  }
+  return { checked: recent.length, matched, excluded, ids };
+}
+
+export function matchesBotFilter(body: string, filter: string, excludeFilter = "", wholeWords = false): boolean {
+  const terms = parseKeywordList(filter);
+  const excludes = parseKeywordList(excludeFilter);
+  if (!terms.length && !excludes.length) return false;
+  return evaluateKeywordRule(body, { include: filter, exclude: excludeFilter, wholeWords });
 }
 
 /** A hint for the person page only; a mark is never set automatically. */
@@ -71,11 +130,30 @@ export function looksLikeBot(userId: string, displayName: string): boolean {
   return word.test(local) || word.test(displayName) || /^(?:bots?|agents?)\./iu.test(domain);
 }
 
-/** The marked bot a chat is a conversation with: the direct partner, or the other side of a two-person room. */
-export function chatBot(room: Conversation, own: string, bots: Bots): string | undefined {
+/** The marked bot a chat is a conversation with: direct partner, 2-person room, or bot room (F-56). */
+export function chatBot(room: Conversation, own: string, bots: Bots, botRooms?: ReadonlySet<string>): string | undefined {
   if (room.direct) return bots[room.direct] ? room.direct : undefined;
+  if (botRooms?.has(room.id)) {
+    const lastOther = room.messages.findLast((m) => m.sender !== own)?.sender;
+    if (lastOther) return lastOther;
+    return room.members?.find((member) => member.userId !== own)?.userId;
+  }
   if (room.memberCount !== 2) return undefined;
   return room.members?.find((member) => member.userId !== own && bots[member.userId])?.userId;
+}
+
+/** F-56: resolves effective bot settings for any sender, honoring room-level bot/feed marking. */
+export function effectiveBotSettings(
+  roomId: string,
+  sender: string,
+  own: string,
+  bots: Bots,
+  botRooms?: ReadonlySet<string>,
+): BotSettings | undefined {
+  if (sender === own) return undefined;
+  if (bots[sender]) return bots[sender];
+  if (botRooms?.has(roomId)) return defaultBot;
+  return undefined;
 }
 
 export type BotSilence = { minutes: number; read: boolean };

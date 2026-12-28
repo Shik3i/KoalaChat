@@ -118,6 +118,20 @@ if (production) {
   console.log("Electron fuses set for the release build.");
 }
 const packageVersion = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
+let buildCommit = process.env.GITHUB_SHA ?? "";
+if (!buildCommit) {
+  try {
+    buildCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  } catch { buildCommit = ""; }
+}
+const builtAt = new Date().toISOString();
+writeFileSync(join(appDir, "build-info.json"), JSON.stringify({
+  version: packageVersion,
+  ...(buildCommit && /^[0-9a-f]{7,40}$/iu.test(buildCommit) ? { commit: buildCommit } : {}),
+  platform: process.platform,
+  arch: process.arch,
+  builtAt,
+}, null, 2) + "\n", "utf8");
 const appIcon = readFileSync(join(appDir, "dist", "brand", "icon.png"));
 const iconFile = join(releaseDir, "KoalaChat.ico");
 let newBinary;
@@ -163,6 +177,7 @@ if (updatePrivateKey && updateUrl) {
     expiresAt: new Date(released.getTime() + lifetimeDays * 86_400_000).toISOString(),
     keyId: updateKeyId(createPublicKey(updatePrivateKey).export({ type: "spki", format: "pem" }).toString()),
     sha512, url: updateUrl.href, version: packageVersion,
+    ...(buildCommit && /^[0-9a-f]{7,40}$/iu.test(buildCommit) ? { commit: buildCommit } : {}),
   };
   const canonical = canonicalManifest(manifest);
   const signature = sign(null, Buffer.from(canonical, "utf8"), updatePrivateKey).toString("base64");

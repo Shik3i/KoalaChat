@@ -22,8 +22,9 @@ export function renderTranscriptSettings(): string {
     `<label class="setting-checkbox"><input id="pref-transcript-section-${section}" type="checkbox"> <span data-i18n="transcripts.template.${section}">${tDynamic(`transcripts.template.${section}`)}</span></label>`).join("");
   return `
       <section id="settings-transcripts" class="settings-content" aria-labelledby="settings-transcripts-heading" hidden>
-        <h3 id="settings-transcripts-heading" class="settings-section-title" data-i18n="transcripts.settingsTitle">${t("transcripts.settingsTitle")}</h3>
-        <p class="setting-hint" data-i18n="transcripts.settingsIntro">${t("transcripts.settingsIntro")}</p>
+        <details id="transcripts-disclosure" class="settings-disclosure">
+          <summary id="settings-transcripts-heading" data-i18n="transcripts.settingsTitle">${t("transcripts.settingsTitle")}</summary>
+          <p class="setting-hint" data-i18n="transcripts.settingsIntro">${t("transcripts.settingsIntro")}</p>
         <div class="settings-card">
           <div class="setting-list">
             <label class="setting-checkbox"><input id="pref-transcript-auto" type="checkbox"> <span data-i18n="transcripts.auto">${t("transcripts.auto")}</span>
@@ -96,6 +97,7 @@ export function renderTranscriptSettings(): string {
             <ul id="transcript-unassigned" class="transcript-list"></ul>
           </details>
         </div>
+        </details>
       </section>`;
 }
 

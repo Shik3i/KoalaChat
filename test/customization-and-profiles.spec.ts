@@ -255,7 +255,7 @@ test("motion & style customization preferences validate and reset cleanly", () =
     animChatSwitch: "slide",
     animReaction: "burst",
     animModal: "blur",
-    animTyping: "wave",
+    animTyping: "bars",
     lockPinHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   });
   expect(prefs.palette).toBe("tokyo");
