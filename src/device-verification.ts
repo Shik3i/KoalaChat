@@ -39,7 +39,7 @@ export function renderVerificationTemplate(): string {
   </dialog>`;
 }
 
-export function bindDeviceVerification(connector: MatrixConnector, platform: Pick<Platform, "readClipboardImage">, signal?: AbortSignal) {
+export function bindDeviceVerification(connector: MatrixConnector, platform: Pick<Platform, "readClipboardImage">, signal?: AbortSignal, onVerified?: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>("#device-verification")!;
   const find = <T extends HTMLElement>(id: string) => dialog.querySelector<T>("#" + id)!;
   const device = find("verification-device");
@@ -118,6 +118,7 @@ export function bindDeviceVerification(connector: MatrixConnector, platform: Pic
     if (!request) return;
     if (request.phase === VerificationPhase.Done) {
       finish(usingQr ? t("verification.finishedQr") : t("verification.finishedSas"));
+      onVerified?.();
       return;
     }
     if (request.phase === VerificationPhase.Cancelled) {

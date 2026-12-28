@@ -513,7 +513,8 @@ let hangupTimer: number | undefined;
 let voiceCall: { owner: MatrixConnector; id: string } | undefined;
 let petAiBusy = false;
 let petBotBusy = false;
-let loginKoala: { dispose(): void } | undefined;
+let loginKoala: { react(name: "happy" | "yes" | "no"): void; dispose(): void } | undefined;
+let wasSyncFresh = false;
 let callDeviceMenuBound = false;
 let callDeafened = false;
 let mutedBeforeDeafen = false;
@@ -669,6 +670,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
         await open(await platform.loginSso!(url));
       } catch {
         loginStatus.textContent = t("login.ssoFailed");
+        loginKoala?.react("no");
       } finally {
         ssoBtn.disabled = false;
       }
@@ -682,7 +684,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       registerButton.disabled = true;
       loginStatus.textContent = t("login.oauthStarted");
       try { await open(await platform.loginSso!(url, true)); }
-      catch { loginStatus.textContent = t("login.ssoFailed"); }
+      catch { loginStatus.textContent = t("login.ssoFailed"); loginKoala?.react("no"); }
       finally { registerButton.disabled = false; }
       return;
     }
@@ -710,6 +712,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
       await open(await request);
     } catch (error) {
       loginStatus.textContent = loginError(error);
+      loginKoala?.react("no");
       passwordInput.focus();
     } finally {
       passwordButton.disabled = false;
@@ -897,6 +900,7 @@ async function open(session: Session) {
   bindUpdateBanner();
   onUpdateFound(({ version, canInstall }) => {
     status(t("update.foundToast", { version }), "info");
+    koalaActivity?.react("happy");
     // The toast shows up on the corner the owner picked, even when the window is hidden.
     void platform.announceUpdate?.(version, canInstall).catch(() => {});
   });
@@ -1246,7 +1250,7 @@ async function open(session: Session) {
     });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
-  const startVerification = bindDeviceVerification(sessionConnector, platform, sessionSignal);
+  const startVerification = bindDeviceVerification(sessionConnector, platform, sessionSignal, () => koalaActivity?.react("happy"));
   trustChip = createTrustChip({
     signal: sessionSignal,
     connector: () => sessionConnector,
@@ -3841,9 +3845,21 @@ function renderSidebar() {
 function showSidebarEmpty(text: string, iconName: Parameters<typeof icon>[0], action?: { label: string; run: () => void }) {
   element("sidebar-empty-text").textContent = text;
   const iconHost = element("sidebar-empty-icon");
-  if (iconHost.dataset.emptyIcon !== iconName) {
-    iconHost.dataset.emptyIcon = iconName;
-    iconHost.innerHTML = icon(iconName);
+  const wantKoala = iconName === "search" && (state.preferences?.koalaPet ?? true);
+  if (iconHost.dataset.emptyIcon !== (wantKoala ? "koala-search" : iconName)) {
+    const prevKoala = iconHost.querySelector<HTMLElement>(".koala-search-empty");
+    if (prevKoala) disposeKoala(prevKoala);
+    iconHost.dataset.emptyIcon = wantKoala ? "koala-search" : iconName;
+    if (wantKoala) {
+      const span = document.createElement("span");
+      span.className = "koala koala-search-empty";
+      span.dataset.koala = "idle";
+      span.setAttribute("aria-hidden", "true");
+      iconHost.replaceChildren(span);
+      upgradeKoala(span).idleGesture("look-around");
+    } else {
+      iconHost.innerHTML = icon(iconName);
+    }
   }
   const button = element<HTMLButtonElement>("sidebar-empty-action");
   button.hidden = !action;
@@ -5071,6 +5087,8 @@ function render() {
   renderSidebar();
   const aiView = view === "ai";
   element("ai-workspace").hidden = !aiView;
+  if (wasSyncFresh && !fresh && roomList.length > 0) koalaActivity?.react("alert");
+  wasSyncFresh = fresh;
   element("sync").textContent = fresh ? t("common.connected") : roomList.length ? t("common.offlineCached") : t("common.syncing");
   element("sync").dataset.connected = String(fresh);
   if (aiView) {

@@ -575,6 +575,10 @@ export class KoalaWalker implements Tickable {
     }
   }
 
+  react(name: "happy" | "yes" | "no") {
+    this.animator.react(name);
+  }
+
   dispose() {
     setAwake(this, false);
     for (const undo of this.cleanup.splice(0)) undo();

@@ -9,6 +9,7 @@ if (bridge) {
   let hit = false;
   let pointer: { x: number; y: number } | undefined;
   let origin: { x: number; y: number; pointer: number } | undefined;
+  let lastDrag: { x: number; at: number } | undefined;
   let moved = false;
   let dragFrame = 0;
   let clickTimer: ReturnType<typeof setTimeout> | undefined;
@@ -38,6 +39,12 @@ if (bridge) {
     if (origin.pointer !== event.pointerId) return;
     if (!moved && Math.hypot(event.screenX - origin.x, event.screenY - origin.y) < 5) return;
     moved = true;
+    const now = performance.now();
+    if (lastDrag && now > lastDrag.at) {
+      const vx = ((event.screenX - lastDrag.x) / (now - lastDrag.at)) * 1000;
+      if (Math.abs(vx) > 380) actor.swing(vx > 0 ? "left" : "right");
+    }
+    lastDrag = { x: event.screenX, at: now };
     host.toggleAttribute("data-drag", true);
     if (!dragFrame) dragFrame = requestAnimationFrame(() => { dragFrame = 0; invoke("move"); });
   });
@@ -50,6 +57,7 @@ if (bridge) {
     if (event.button !== 0 || !actor.sprite.hits(event.clientX, event.clientY)) return;
     hover(event.clientX, event.clientY);
     origin = { x: event.screenX, y: event.screenY, pointer: event.pointerId };
+    lastDrag = { x: event.screenX, at: performance.now() };
     moved = false;
     host.setPointerCapture(event.pointerId);
     invoke("grab");
@@ -57,6 +65,7 @@ if (bridge) {
   const release = (event: PointerEvent) => {
     if (origin?.pointer !== event.pointerId) return;
     origin = undefined;
+    lastDrag = undefined;
     cancelAnimationFrame(dragFrame);
     dragFrame = 0;
     if (moved && event.type === "pointerup") invoke("move");

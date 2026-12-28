@@ -21,7 +21,7 @@ const actors = new WeakMap<HTMLElement, KoalaAnimator>();
 
 function spriteOptions(koala: HTMLElement): SpriteOptions {
   if (koala.closest(".call-koala")) return { scale: "fit", maxScale: 1, crop: VIEW_CROP };
-  if (koala.id === "ai-panel-koala" || koala.closest(".koala-settings-preview")) {
+  if (koala.id === "ai-panel-koala" || koala.closest(".koala-settings-preview") || koala.classList.contains("koala-search-empty")) {
     return { scale: "fit", fitDown: true, maxScale: 1, crop: VIEW_CROP };
   }
   if (koala.classList.contains("koala-large")) return { scale: 1, crop: VIEW_CROP };
@@ -169,6 +169,6 @@ export function bindKoalaPet(button: HTMLButtonElement, click: () => void): Koal
 }
 
 /** The roaming koala of the sign-in screen; dispose when leaving the screen. */
-export function mountLoginKoala(options: WalkerOptions): { dispose(): void } {
+export function mountLoginKoala(options: WalkerOptions): { react(name: "happy" | "yes" | "no"): void; dispose(): void } {
   return new KoalaWalker(options);
 }

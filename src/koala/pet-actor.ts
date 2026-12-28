@@ -73,6 +73,10 @@ export class PetActor {
     });
   }
 
+  swing(side: "left" | "right") {
+    if (!koalaMotionPaused()) this.animator.swing(side);
+  }
+
   setCovering(covering: boolean) {
     if (this.covering === covering) return;
     this.covering = covering;
