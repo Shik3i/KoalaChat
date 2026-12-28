@@ -1,11 +1,11 @@
 # Netzwerkverbindungen
 
-KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrücklich auslöst. Es gibt keine Telemetrie, keine Web-Fonts und keine Bilder von Drittseiten. Die installierte Windows-Version sucht optional nach neuen GitHub-Releases (in den Einstellungen abschaltbar); das portable ZIP sowie macOS prüfen nicht automatisch. Link-Vorschauen und Kartenkacheln sind standardmäßig aus bzw. abschaltbar.
+KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrücklich auslöst. Es gibt keine Telemetrie, keine Web-Fonts und keine Bilder von Drittseiten. Installierte Windows-Versionen sowie beschreibbare, nicht translokierte macOS-`.app`-Bundles suchen optional nach neuen GitHub-Releases (`latest-manifest.json` / `latest-manifest-darwin-arm64.json`, in den Einstellungen abschaltbar); das portable Windows-ZIP lädt Updates nicht automatisch nach. Link-Vorschauen und Kartenkacheln sind abschaltbar.
 
 ## Technische Durchsetzung
 
 - Der Main-Prozess bricht jede Anfrage der Oberfläche ab, die nicht an die App selbst (`koala://app`) oder an die Origin eines angemeldeten Homeservers geht (`desktop/main.cts`, `onBeforeRequest`).
-- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App und aus lokal entschlüsselten `blob:`-Daten (sowie optional OpenStreetMap-Kartenkacheln, falls aktiviert). Schriften sind lokal gebündelt (`font-src 'self'`, Inter); die Oberfläche lädt keine Schriften aus dem Netz. MatrixRTC-/LiveKit-Endpunkte werden nur während aktiver Anrufe freigegeben und beim Auflegen wieder entzogen.
+- Die Content-Security-Policy erlaubt Bilder und Medien nur aus der App (`koala://app`, inkl. profilgebundener lokaler Anpassungsdateien unter `koala://app/custom-asset/...` für eigene Hintergründe, Sounds und opt-in CSS) sowie aus lokal entschlüsselten `blob:`-Daten. Schriften sind lokal gebündelt (`font-src 'self'`, Inter); die Oberfläche lädt keine Schriften aus dem Netz. MatrixRTC-/LiveKit-Endpunkte werden nur während aktiver Anrufe freigegeben und beim Auflegen wieder entzogen.
 - OAuth-/MAS-Endpunkte, Token-Dienste und SFUs fragt der Main-Prozess nur über HTTPS an öffentliche Adressen ab: Der Name wird aufgelöst, private Antworten werden abgelehnt, die Verbindung bleibt auf die geprüfte Adresse gepinnt, Weiterleitungen sind gesperrt (`desktop/net-guard.cts`). Die SFU prüft der Main-Prozess vorab beim Token-Tausch (`checkSfuResolves`); die anschließende WebSocket-Verbindung öffnet Chromium im Renderer allerdings mit eigener Namensauflösung (für `wss:` bleibt die TLS-Zertifikatsprüfung wirksam). LLM-Endpunkte ohne TLS sind nur lokal oder im privaten Netz (ohne Link-Local-/Metadatenbereiche) zulässig.
 - Formatierte Nachrichten werden auf eine Tag-Liste ohne `<img>`, `<iframe>`, `<video>` oder Styles bereinigt. Links in Nachrichten öffnen erst nach Klick im Standardbrowser.
 
@@ -17,10 +17,10 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 | Medien-Speicher, auf den dein Homeserver weiterleitet | Beim Öffnen eines Anhangs | Abruf der verschlüsselten Datei ohne Matrix-Token, nur öffentliche Adressen |
 | Standardbrowser | Klick auf SSO, einen Link, „Was ist Matrix?“ oder einen Standort | Öffnet die Seite außerhalb von KoalaChat |
 | Selbst eingetragene LLM-Endpunkte | Nur nach Einrichtung in den KI-Einstellungen und bei eigener Nutzung. Chatverlauf an nicht lokale Endpunkte erst nach Zustimmung pro Chat und Endpunkt, Transkription erst nach Bestätigung | Modell-Liste, Chat-Anfragen, Transkription |
-| GitHub (ggml-org/whisper.cpp), Hugging Face | Klick auf „Herunterladen“ bei Whisper | Engine und Sprachmodell, mit Größe und SHA-256 geprüft |
+| GitHub (ggml-org/whisper.cpp), Hugging Face | Klick auf „Herunterladen“ bei Whisper oder lokalem Mini-LLM | Engine, optionale VAD-/Qualitätsmodelle (`silero`, `small`, `large-v3-turbo`) bzw. `llama.cpp` + `Qwen3-1.7B-Q4_K_M.gguf`, mit Größe und SHA-256 geprüft |
 | GitHub (tesseract-ocr/tessdata_fast) | Klick auf „Herunterladen“ bei OCR | Sprachmodelle, mit Größe und SHA-256 geprüft |
 | GitHub (Shik3i/KoalaChat) | Klick auf „Nach Erweiterungsupdates suchen“ | Signierte Erweiterungsfreigabe |
-| GitHub Releases (Shik3i/KoalaChat) | Update-Prüfung (`latest-manifest.json`, installierte Windows-Version oder manuell, abschaltbar) sowie macOS-Whisper-Download | Signiertes App-Release bzw. Whisper-Binary für Apple Silicon |
+| GitHub Releases (Shik3i/KoalaChat) | Update-Prüfung (`latest-manifest.json` / `latest-manifest-darwin-arm64.json`, installierte Windows-Version und beschreibbare macOS-Bundles oder manuell, abschaltbar) sowie macOS-Whisper-Download | Signiertes App-Release bzw. Whisper-Binary für Apple Silicon |
 | TURN-Server deines Homeservers | Während eines Anrufs | Medienweiterleitung, falls direkte Verbindung scheitert |
 | LiveKit-/MatrixRTC-SFU deines Homeservers | Während eines MatrixRTC-Anrufs | Ende-zu-Ende-verschlüsselte Gruppenanruf-Medienströme |
 | MatrixRTC-Token-Dienst außerhalb deiner Homeserver-Domain | Nur nach Rückfrage beim Beitritt zu einem solchen Anruf | OpenID-Token gegen SFU-Zugang |

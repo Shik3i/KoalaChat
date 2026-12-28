@@ -12,10 +12,10 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Desktop-Funktionsübersicht](desktop-features.md) | Implementierter Desktop-Umfang und bekannte Grenzen |
 | [KoalaChat unter macOS](macos.md) | Bauen, installieren, Unterschiede zu Windows und offene Abnahme |
 | [Matrix-Funktionsstand](matrix-api.md) | Implementierte Matrix-Abläufe und offene Gegenstellen, darunter eine historische Bestandsaufnahme vom 29. November 2026 |
-| [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 6. Dezember 2026 (v0.6.0) |
+| [Laufzeit und Labor](dependencies.md) | Gepinnte Pakete und Synapse-Image, Versionsabgleich vom 26. Dezember 2026 (Node `26.15.1`, Electron `45.8.2`, Synapse `v1.167.0`) |
 | [Netzwerkverbindungen](network-connections.md) | Welche Dienste KoalaChat wann kontaktiert und wie das erzwungen wird |
 | [Desktop-Release](release.md) | Release-Ablauf (Windows lokal + macOS-Workflow), Schlüsselverwahrung, Rotation und Codesignatur |
-| [Erweiterungen](../extensions/README.md) | Whisper, OCR, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |
+| [Erweiterungen](../extensions/README.md) | Whisper (inkl. VAD-/Qualitätsmodelle), OCR, lokales Mini-LLM, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |
 | [Externe Testkonten](../lab/external-accounts/README.md) | Live-Tests gegen getrennte Konten auf einem externen Homeserver |
 | [Gestaltung der Desktop-Standardansicht](desktop-interface-design.md) | Interaktionsmodell und Sichtbarkeitsregeln der Oberfläche |
 | [Sicherheit](../SECURITY.md) | Schutzmaßnahmen und Meldeweg |
@@ -39,7 +39,7 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Benchmark-Messreihen](performance.md) | 29. November bis 2. Dezember 2026 | Messreihen. Spätere Messungen stehen in den Audits vom 3. Dezember. |
 | [Performance- und Sicherheitsaudit](desktop-performance-security-audit.md) | 3. Dezember 2026 | Erstaudit. Korrekturen siehe Folgeaudit und Meilensteine. |
 | [Folgeaudit](desktop-followup-audit.md) | 3. Dezember 2026 | Behobene Befunde und verbleibende Abnahmegrenzen |
-| [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code |
+| [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code *(historischer Prototyp unter `docs/design/design_handoff_koalachat_redesign/`)* |
 | [Repository-Hygiene](repository-cleanup-2026-12-03.md) | 3. Dezember 2026 | Bestand, Bereinigung, Einstieg und offene Repository-Entscheidungen |
 | [Produkt- und Interface-Audit](product-design-audit-2026-12-04.md) | 4. Dezember 2026 | Feature- und Design-Befunde, Streichliste, Roadmap 0.2 → 1.0, Quick Wins |
 | [Briefing Design-Überarbeitung](design-overhaul-brief-2026-12-04.md) | 4. Dezember 2026 | Ist-Stand nach Audit, Screenshot-Liste, Aufgaben und Randbedingungen für Claude Design |
@@ -49,7 +49,7 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Härtung vor dem Produktivtest](hardening-2026-12-04.md) | 4. Dezember 2026 | OAuth/MAS, Anruf- und Verifizierungs-Interop mit Element, Schlüsselverteilung, Push-Regeln, Grenzen bei Element X |
 | [MatrixRTC-Anrufe](matrixrtc-2026-12-04.md) | 4. Dezember 2026 | Element-Call/Element-X-kompatible Anrufe über LiveKit mit Medien-E2EE, Netzwerkfreigaben, Labor und Interop-Nachweis |
 | [UI- und Bewegungsaudit](ui-motion-audit-2026-12-05.md) | 5. Dezember 2026 | Einfrieren beim ersten Anruf, Bewegung an allen Oberflächen, ruhige Raumliste, Koala-Prüfung mit echten Eingaben |
-| [Gesamtaudit](audit-2026-12-06.md) | 6. Dezember 2026 | Sicherheit, Performance, Edge Cases, Use Cases und Komfort; Profilbilder auf dem Desktop, Standardmenü im Release, offene URL-Prüfungen |
+| [Gesamtaudit](audit-2026-12-06.md) | 6. Dezember 2026 | Sicherheit, Performance, Edge Cases, Use Cases und Komfort; Hinweis: der alte Link auf `production-test-findings.md` ist veraltet (Befunde liegen heute als GitHub Issues vor) |
 | [Performance- und Freeze-Audit](performance-audit-2026-12-06.md) | 6. Dezember 2026 | Streaming-Statistiken (500k+ Nachrichten), asynchroner Tresor, Whisper-Drosselung, Renderer-/GPU-/Leak-Fixes, schwebender Composer und Avatar-Rail |
 | [Audit 0.6.2](audit-2026-12-11.md) | 11. Dezember 2026 | Offene Issues, Sicherheit (S-02/S-03, SFU-Freigabe, App-PIN), große Räume, Ungelesen-Logik, Fensterscrollen, Implementierungsplan |
 | [Umsetzung 0.7.0](implementation-0.7.0-2026-12-11.md) | 11. Dezember 2026 | Was aus dem Audit umgesetzt wurde, Prüfstand und offene Abnahme |
@@ -59,3 +59,4 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Voice-Avatare und Whisper-Qualität](voice-avatare-2026-12-20.md) | 20. Dezember 2026 | Mikrofonzuordnung, Sprechrahmen, Koala-Auswahl und Verbesserungsoptionen für die Transkription |
 | [Whisper-Qualität in 0.11](whisper-qualitaet-0.11.md) | 20. Dezember 2026 | Live-Audioaufbereitung, Modelle, zweiter Durchlauf und Wortfehlermessung |
 | [Performance-, Bug- und Security-Audit](audit-2026-12-26.md) | 26. Dezember 2026 | Lesendes Gesamtaudit (`0.13.3` / `3fee778`): IPC/CSP/SSRF, Lifecycle, Cache, `livekit`-Preload, Benchmarks und Umsetzungsplan |
+| [Dokumentationsaudit](doc-audit-2026-12-28.md) | 28. Dezember 2026 | Prüfung aller 82 `.md`-Dateien & 438 Links sowie Aktualisierungsstand für `0.13.9` / `improve-customization` |

@@ -8,7 +8,7 @@ KoalaChat nutzt eine **zweistufige Overlay-Architektur** nach modernem Best-Prac
    - Funktioniert sofort mit Borderless-Fullscreen- und Fenstermodus-Spielen sowie Multi-Monitor-Setups — ohne DLL-Injektion und mit 0 % Anti-Cheat-Risiko.
 
 2. **Ebene 2 — Optionaler nativer DirectX 11/12 & Vulkan Companion-Hook (Architektur & Wire-Protokoll):**
-   - Das versionierte Binärprotokoll liegt als getestetes Rust-Crate in dieser Datei (`src/lib.rs`).
+   - Das versionierte Binärprotokoll liegt als getestetes Rust-Crate in diesem Ordner (`src/lib.rs`).
    - Transport: Windows Named Pipe `\\.\pipe\koalachat-overlay-v1` (aktueller Benutzer, restriktive DACL).
    - Empfohlene Hook-Bibliotheken für den separaten, signierten Companion-Prozess:
      - **DirectX 11/12:** `IDXGISwapChain::Present` / `IDXGISwapChain1::Present1` (z. B. via `minhook` oder `detours`) + ImGui/Direct2D-Render-Pass.

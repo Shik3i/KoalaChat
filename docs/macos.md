@@ -1,6 +1,6 @@
 # KoalaChat unter macOS
 
-Stand 13. Dezember 2026 (v0.7.2). Der Workflow [macOS build](../.github/workflows/macos.yml) baut `KoalaChat-darwin-arm64.zip` automatisiert auf Apple-Silicon-Runnern und prüft den App-Start mit `scripts/smoke-desktop.mjs`; `whisper-cli-darwin-arm64.tar.gz` entsteht über [Whisper macOS](../.github/workflows/whisper-macos.yml). Die Artefakte werden bei [GitHub Releases](https://github.com/Shik3i/KoalaChat/releases) veröffentlicht (ab `v0.6.0`). Offen ist weiterhin die interaktive Abnahme auf einem physischen Mac.
+Stand 28. Dezember 2026 (v0.13.9, Zweig `improve-customization`; macOS-Release-Stand laut [Release Notes 0.13.9](release-notes/0.13.9.md): `0.13.7`). Der Workflow [macOS build](../.github/workflows/macos.yml) baut `KoalaChat-darwin-arm64.zip` automatisiert auf Apple-Silicon-Runnern und prüft den App-Start mit `scripts/smoke-desktop.mjs`; `whisper-cli-darwin-arm64.tar.gz` entsteht über [Whisper macOS](../.github/workflows/whisper-macos.yml). Die Artefakte werden bei [GitHub Releases](https://github.com/Shik3i/KoalaChat/releases) veröffentlicht (ab `v0.6.0`). Offen ist weiterhin die interaktive Abnahme auf einem physischen Mac.
 
 ## Fertiges Release herunterladen
 
@@ -43,7 +43,7 @@ Die App ist nur ad hoc signiert und nicht notarisiert. Nach dem Entpacken nach �
 | Mikrofon und Kamera | macOS fragt beim ersten Zugriff |
 | Tresor | Schlüssel im Schlüsselbund. Wegen der Ad-hoc-Signatur kann macOS nach jedem neuen Build erneut nach dem Zugriff fragen |
 | Whisper | Läuft auf Apple Silicon mit einem aus whisper.cpp gebauten, in einem sandbox-exec-Profil gestarteten Programm (`scripts/build-whisper-macos.sh`). Auf Intel-Macs nicht verfügbar |
-| Updates | Kein eingebauter Updater; neue Version selbst herunterladen und ersetzen |
+| Updates | Eingebauter In-App-Updater (`desktop/mac-update.cts`, `latest-manifest-darwin-arm64.json`) für beschreibbare `.app`-Bundles außerhalb von `/AppTranslocation/`; schreibgeschützte/translokierte Bundles öffnen die Release-Seite |
 
 ## Offene Abnahme auf echter Hardware
 
