@@ -102,8 +102,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   spoolTranscriptMeta: (session: string, meta: string, expectedFolder?: string) =>
     ipcRenderer.invoke("transcripts:spool-meta", session, meta, expectedFolder),
   listTranscriptSpool: () => ipcRenderer.invoke("transcripts:spool-list"),
-  transcribeSpooled: (session: string, seq: number, language: string, quality?: string, vad?: boolean) =>
-    ipcRenderer.invoke("transcripts:spool-transcribe", session, seq, language, quality, vad),
+  transcribeSpooled: (session: string, seq: number, language: string, quality?: string, vad?: boolean, prompt?: string) =>
+    ipcRenderer.invoke("transcripts:spool-transcribe", session, seq, language, quality, vad, prompt),
   cancelSpooledTranscription: () => ipcRenderer.invoke("transcripts:spool-cancel"),
   dropTranscriptSpool: (session: string, seq?: number) => ipcRenderer.invoke("transcripts:spool-drop", session, seq),
   keepTranscriptAudio: (session: string, seq: number, file: string) => ipcRenderer.invoke("transcripts:audio-keep", session, seq, file),

@@ -850,7 +850,7 @@ async function open() {
     return result;
   });
   ipcMain.handle("transcripts:spool-transcribe", async (event, session: unknown, seq: unknown, language: unknown,
-    quality: unknown = "base", vad: unknown = false) => {
+    quality: unknown = "base", vad: unknown = false, prompt: unknown = "") => {
     validateSender(event);
     const path = spoolPath(session, seq);
     if ((language !== "auto" && language !== "de" && language !== "en") ||
@@ -867,7 +867,7 @@ async function open() {
         if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
         try {
           return await whisper.transcribe(bytes, language, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), "srt",
-            { quality, vad: vad === true });
+            { quality, vad: vad === true, prompt: typeof prompt === "string" ? prompt : undefined });
         } finally { bytes.fill(0); }
       });
     } finally { transcriptJob = undefined; }

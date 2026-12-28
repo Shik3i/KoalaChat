@@ -63,5 +63,28 @@ export function bindLiveTranscript(signal: AbortSignal) {
       if (following) follow();
       else syncJump();
     },
+    markGap(at: number, speaker: string, start: number) {
+      const key = JSON.stringify(["gap", at, speaker]);
+      if (known.has(key)) return;
+      known.add(key);
+      const following = nearEnd();
+      const row = document.createElement("li");
+      row.className = "call-transcript-marker";
+      const when = document.createElement("time");
+      when.dateTime = new Date(at).toISOString();
+      const seconds = Math.max(0, Math.floor((at - start) / 1000));
+      when.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      const speech = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = speaker;
+      speech.append(name, document.createTextNode(` ${t("transcripts.gapSkipped")}`));
+      row.append(when, speech);
+      let index = rows.length;
+      while (index && rows[index - 1].at > at) index--;
+      list.insertBefore(row, rows[index]?.node ?? null);
+      rows.splice(index, 0, { at, node: row });
+      if (following) follow();
+      else syncJump();
+    },
   };
 }

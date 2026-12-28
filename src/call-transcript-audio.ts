@@ -76,6 +76,8 @@ export type SegmenterOptions = {
   minSpeechMs: number;
   /** RMS a frame needs at least to count as speech. */
   minLevel: number;
+  /** Multiplier over the rolling noise floor; lower values catch quieter replies. */
+  noiseFactor?: number;
   tailMs?: number;
   conditionAudio?: boolean;
   cutContextMs?: number;
@@ -92,7 +94,17 @@ export const transcriptSegmenterOptions: SegmenterOptions = {
 };
 
 export const liveTranscriptAudioOptions: Partial<SegmenterOptions> = {
-  pauseMs: 1_800, prerollMs: 360, tailMs: 320, minSpeechMs: 160, conditionAudio: true, cutContextMs: 600,
+  pauseMs: 1_800, softMaxMs: 15_000, softPauseMs: 200, prerollMs: 360, tailMs: 320, minSpeechMs: 120, conditionAudio: true, cutContextMs: 600,
+};
+
+/** Gentler energy gate when Silero VAD runs inside Whisper, avoiding double-clipping of soft/short replies. */
+export const sileroAssistedTranscriptAudioOptions: Partial<SegmenterOptions> = {
+  ...liveTranscriptAudioOptions,
+  minLevel: 0.001,
+  noiseFactor: 2.2,
+  minSpeechMs: 100,
+  prerollMs: 420,
+  tailMs: 360,
 };
 
 /** A 75 Hz high-pass and bounded gain from the latest non-quiet frames, independently per microphone. */
@@ -181,7 +193,7 @@ export class SpeechSegmenter {
     let energy = 0;
     for (const value of frame) energy += value * value;
     const level = Math.sqrt(energy / frame.length);
-    const threshold = Math.max(this.options.minLevel, this.noise * 3);
+    const threshold = Math.max(this.options.minLevel, this.noise * (this.options.noiseFactor ?? 3));
     const speech = level >= threshold;
     // The noise floor follows quiet frames only, so a long speaker does not raise their own threshold.
     if (!speech) this.noise = this.conditioner || this.noise ? this.noise * 0.95 + level * 0.05 : level;

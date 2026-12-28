@@ -49,6 +49,11 @@ export function renderTranscriptSettings(): string {
             <label class="setting-checkbox">
               <input id="pref-transcript-vad" type="checkbox" disabled> <span>${t("transcripts.whisperVad")}</span>
             </label>
+            <p class="setting-hint" id="transcript-base-de-hint" hidden>${t("transcripts.whisperBaseDeHint")}</p>
+            <label class="setting-field"><span>${t("transcripts.whisperGlossary")}</span>
+              <input id="pref-transcript-glossary" type="text" maxlength="220" placeholder="${t("transcripts.whisperGlossaryPlaceholder")}" autocomplete="off">
+              <span class="setting-hint">${t("transcripts.whisperGlossaryHint")}</span>
+            </label>
             <p class="setting-hint" id="transcript-quality-status" role="status"></p>
             <label class="setting-field"><span data-i18n="transcripts.retention">${t("transcripts.retention")}</span>
               <select id="pref-transcript-retention">${retention}</select></label>

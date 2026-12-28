@@ -1138,6 +1138,11 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const transcriptLanguage = $<HTMLSelectElement>("#pref-transcript-language");
   const transcriptQuality = $<HTMLSelectElement>("#pref-transcript-quality");
   const transcriptVad = $<HTMLInputElement>("#pref-transcript-vad");
+  const transcriptGlossary = $<HTMLInputElement>("#pref-transcript-glossary");
+  const transcriptBaseDeHint = $<HTMLElement>("#transcript-base-de-hint");
+  const syncTranscriptBaseHint = () => {
+    transcriptBaseDeHint.hidden = !(transcriptLanguage.value === "de" && transcriptQuality.value === "base");
+  };
   const transcriptRetention = $<HTMLSelectElement>("#pref-transcript-retention");
   const transcriptAudio = $<HTMLSelectElement>("#pref-transcript-audio");
   const transcriptProfile = $<HTMLSelectElement>("#pref-transcript-summary-profile");
@@ -1600,6 +1605,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptLanguage.value = prefs.transcriptLanguage;
     transcriptQuality.value = prefs.transcriptQuality;
     transcriptVad.checked = prefs.transcriptVad;
+    transcriptGlossary.value = prefs.transcriptGlossary;
+    syncTranscriptBaseHint();
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
     transcriptAudio.value = String(prefs.transcriptAudioDays);
     transcriptAudio.dataset.confirmed = transcriptAudio.value;
@@ -1716,6 +1723,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       transcriptLanguage: transcriptLanguage.value,
       transcriptQuality: transcriptQuality.value,
       transcriptVad: transcriptVad.checked,
+      transcriptGlossary: transcriptGlossary.value,
       transcriptRetentionDays: Number(transcriptRetention.value),
       transcriptAudioDays: Number(transcriptAudio.value),
       transcriptSummaryProfile: transcriptProfile.value,
@@ -1863,7 +1871,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (value) preview(value, prefDraft);
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain, callCompression, callClarity,
-      transcriptAuto, transcriptChips, transcriptLanguage, transcriptQuality, transcriptVad, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
+      transcriptAuto, transcriptChips, transcriptLanguage, transcriptQuality, transcriptVad, transcriptGlossary, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
       chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
@@ -1872,6 +1880,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => {
       if (input === launchAtLogin) syncStartMinimizedState();
+      if (input === transcriptLanguage || input === transcriptQuality) syncTranscriptBaseHint();
       preview(draft, readPrefs());
     };
   }

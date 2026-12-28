@@ -175,7 +175,7 @@ export class WhisperExtension {
   }
 
   async transcribe(wav: Uint8Array, language: string, signal: AbortSignal, format: "text" | "srt" = "text",
-    options?: { quality: WhisperQuality; vad: boolean }) {
+    options?: { quality: WhisperQuality; vad: boolean; prompt?: string }) {
     if (this.running || this.installing) throw new Error(mt("extensions.busy"));
     if (wav.byteLength <= 44 || wav.byteLength > 19_200_044 ||
         !Buffer.from(wav.subarray(0, 4)).equals(Buffer.from("RIFF")) ||
@@ -195,21 +195,27 @@ export class WhisperExtension {
       signal.throwIfAborted();
       const lang = ["de", "en", "auto"].includes(language) ? language : "auto";
       const threads = String(Math.max(1, Math.floor(cpus().length / 2)));
+      const prompt = sanitizeWhisperPrompt(options?.prompt);
       return await new Promise<string>((resolve, reject) => {
         const child = this.manifest.platform === "darwin-arm64"
           ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, model),
             "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"]),
+            ...(prompt ? ["--prompt", prompt] : []),
             ...(vad ? ["--vad", "-vm", join(this.path, vad.name), "-vt", "0.35", "-vspd", "120", "-vsd", "600", "-vp", "360"] : [])],
-          { cwd: this.path, stdio: ["pipe", "pipe", "ignore"], signal, env: { PATH: "/usr/bin:/bin" } })
+          { cwd: this.path, stdio: ["pipe", "pipe", "pipe"], signal, env: { PATH: "/usr/bin:/bin" } })
           : spawn(join(__dirname, "whisper-sandbox.exe"), [this.path, lang, format === "srt" ? "timestamps" : "text",
-            options?.quality ?? "base", vad ? "vad" : "no-vad"], {
-            cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], signal,
+            options?.quality ?? "base", vad ? "vad" : "no-vad", ...(prompt ? [prompt] : [])], {
+            cwd: this.path, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], signal,
             env: windowsEnvironment,
           });
         const chunks: Buffer[] = [];
+        let stderrTail = "";
         let total = 0;
         const fail = () => reject(new Error(mt("extensions.transcribeFailed")));
         child.on("error", fail);
+        child.stderr?.on("data", (chunk: Buffer) => {
+          stderrTail = (stderrTail + chunk.toString("utf8")).slice(-400);
+        });
         child.stdout.on("data", (chunk: Buffer) => {
           total += chunk.byteLength;
           if (total > 1_000_000) {
@@ -219,7 +225,13 @@ export class WhisperExtension {
         });
         child.stdin.on("error", () => {});
         child.once("close", (code) => {
-          if (code !== 0) { fail(); return; }
+          if (code !== 0) {
+            if (stderrTail.trim()) {
+              console.warn(`[whisper] exited with code ${code}: ${stderrTail.replace(/\s+/gu, " ").trim().slice(-240)}`);
+            }
+            fail();
+            return;
+          }
           const stdout = Buffer.concat(chunks).toString().trim();
           resolve(format === "srt" ? whisperSubtitles(stdout) : stdout);
         });
@@ -229,6 +241,16 @@ export class WhisperExtension {
       this.running = false;
     }
   }
+}
+
+/** Keeps only harmless glossary/name characters so Whisper --prompt cannot inject flags or break quoting. */
+export function sanitizeWhisperPrompt(raw?: string): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[^\p{L}\p{M}\p{N} ,.\-_:/+']/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 220);
 }
 
 /** The program may read its own folder and nothing else of the user's files, write nowhere and use no network. */

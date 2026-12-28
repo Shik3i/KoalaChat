@@ -144,17 +144,17 @@ internal static class WhisperSandbox
     {
         try
         {
-            if ((args.Length != 2 && args.Length != 3 && args.Length != 5) ||
+            if ((args.Length != 2 && args.Length != 3 && args.Length != 5 && args.Length != 6) ||
                 (args[1] != "auto" && args[1] != "de" && args[1] != "en") ||
                 (args.Length >= 3 && args[2] != "timestamps" && args[2] != "text") ||
-                (args.Length == 5 && args[4] != "vad" && args[4] != "no-vad"))
+                (args.Length >= 5 && args[4] != "vad" && args[4] != "no-vad"))
                 throw new ArgumentException("Expected a Whisper package directory and language");
             string directory = Path.GetFullPath(args[0]);
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Whisper package cannot be a reparse point");
             string executable = Path.Combine(directory, "whisper-cli.exe");
             string modelName;
-            switch (args.Length == 5 ? args[3] : "base")
+            switch (args.Length >= 5 ? args[3] : "base")
             {
                 case "base": modelName = "ggml-base-q5_1.bin"; break;
                 case "small": modelName = "ggml-small-q5_1.bin"; break;
@@ -162,7 +162,8 @@ internal static class WhisperSandbox
                 default: throw new ArgumentException("Unknown Whisper model");
             }
             string model = Path.Combine(directory, modelName);
-            bool vad = args.Length == 5 && args[4] == "vad";
+            bool vad = args.Length >= 5 && args[4] == "vad";
+            string prompt = args.Length == 6 ? SanitizePrompt(args[5]) : "";
             IntPtr sid;
             int result = CreateAppContainerProfile(Identity, "KoalaChat Whisper", "Local speech transcription",
                 IntPtr.Zero, 0, out sid);
@@ -173,7 +174,7 @@ internal static class WhisperSandbox
                 var accountSid = new SecurityIdentifier(sid);
                 EnsureDirectoryAccess(directory, accountSid);
                 EnsurePackageFileAccess(directory, accountSid);
-                return Run(executable, model, directory, args[1], args.Length >= 3 && args[2] == "timestamps", vad, sid);
+                return Run(executable, model, directory, args[1], args.Length >= 3 && args[2] == "timestamps", vad, prompt, sid);
             }
             finally { FreeSid(sid); }
         }
@@ -225,7 +226,31 @@ internal static class WhisperSandbox
         }
     }
 
-    private static int Run(string executable, string model, string directory, string language, bool timestamps, bool vad, IntPtr sid)
+    private static string SanitizePrompt(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        var sb = new StringBuilder(Math.Min(raw.Length, 220));
+        bool lastSpace = true;
+        foreach (char ch in raw)
+        {
+            bool safe = char.IsLetterOrDigit(ch) || ch == ',' || ch == '.' || ch == '-' ||
+                ch == '_' || ch == ':' || ch == '/' || ch == '+' || ch == '\'';
+            if (safe)
+            {
+                sb.Append(ch);
+                lastSpace = false;
+            }
+            else if (!lastSpace)
+            {
+                sb.Append(' ');
+                lastSpace = true;
+            }
+            if (sb.Length >= 220) break;
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static int Run(string executable, string model, string directory, string language, bool timestamps, bool vad, string prompt, IntPtr sid)
     {
         IntPtr job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
         Check(job != IntPtr.Zero, "Create Whisper job");
@@ -272,6 +297,7 @@ internal static class WhisperSandbox
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
                 "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" + (timestamps ? "" : " -nt"));
             if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vt 0.35 -vspd 120 -vsd 600 -vp 360");
+            if (!string.IsNullOrEmpty(prompt)) command.Append(" --prompt \"" + prompt + "\"");
             ProcessInfo process;
             Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true,
                 ExtendedStartupInfo | NoWindow | BelowNormalPriorityClass,

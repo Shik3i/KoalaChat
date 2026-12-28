@@ -47,10 +47,16 @@ test("F-55: settings search finds entries via DE/EN synonyms and typo tolerance"
     { id: "1", label: "Schriftgröße in Nachrichten", section: "appearance", element: dummy },
     { id: "2", label: "Mikrofon für Anrufe", section: "calls", element: dummy },
     { id: "3", label: "App-Sperre (PIN)", section: "security", element: dummy },
+    { id: "4", label: "Design-Pakete", section: "Darstellung", element: dummy },
+    { id: "5", label: "Farbpaletten", section: "Darstellung", element: dummy },
   ];
   expect(rankSettingsEntries("font size", entries)[0]?.id).toBe("1");
   expect(rankSettingsEntries("mikrofn", entries)[0]?.id).toBe("2");
   expect(rankSettingsEntries("pin sperre", entries)[0]?.id).toBe("3");
+  const lookIds = rankSettingsEntries("aussehen", entries).map((entry) => entry.id);
+  expect(lookIds).toContain("4");
+  expect(lookIds).toContain("5");
+  expect(lookIds.slice(0, 2)).toEqual(expect.arrayContaining(["4", "5"]));
 });
 
 test("F-48: private GIF search validates HTTPS, never exports API key", () => {

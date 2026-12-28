@@ -139,6 +139,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       room: deps.roomName(call.roomId), roomId: call.roomId, language, participants: [t("transcripts.me")], profile, folder: destination || undefined,
       quality: deps.preferences().transcriptQuality,
       vad: deps.preferences().transcriptVad,
+      glossary: deps.preferences().transcriptGlossary,
     };
     return file
       ? TranscriptSession.continueFile(platform, file, input, sections, changed)
@@ -206,6 +207,9 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         liveSession = session;
         session.onEntries = (entries) => {
           if (visibleSession === session) liveView?.append(entries, session.meta.start);
+        };
+        session.onFailedChunk = (at, speaker) => {
+          if (visibleSession === session) liveView?.markGap(at, speaker, session.meta.start);
         };
       }
       recent = { callId: call.callId, owner, session, done: false };

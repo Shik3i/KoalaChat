@@ -6,7 +6,7 @@
  * spool, it leaves the spool only after its lines are in the file, and the file remembers which sections it holds,
  * so a crash at any step neither loses a section nor writes its lines twice.
  */
-import { Downsampler, encodeWav, liveTranscriptAudioOptions, speechRate, SpeechSegmenter } from "./call-transcript-audio";
+import { Downsampler, encodeWav, liveTranscriptAudioOptions, sileroAssistedTranscriptAudioOptions, speechRate, SpeechSegmenter } from "./call-transcript-audio";
 import { parseSrt, trimRepeatedContext } from "./call-transcript-text";
 import {
   defaultHeadSections, parseTranscript, renderTranscript, segmentApplied, transcriptId,
@@ -24,6 +24,7 @@ type SpoolMeta = {
   version: 2; file: string; meta: TranscriptMeta; nextSeq: number;
   quality?: "base" | "small" | "turbo";
   vad?: boolean;
+  glossary?: string;
   captureInterrupted?: boolean;
   failed?: { seq: number; tries: number; error: string }[];
 };
@@ -83,6 +84,7 @@ export class TranscriptSession {
   /** M4: new raw lines as they reach the file, for the live suggestions. */
   onLines?: (lines: { at: number; speaker: string; text: string }[]) => void;
   onEntries?: (entries: TranscriptEntry[]) => void;
+  onFailedChunk?: (at: number, speaker: string) => void;
   /** M3: true while the owner keeps section audio; then it moves to the audio store instead of being deleted. */
   keepAudio: () => boolean = () => false;
   /** Called every time the queue settles (also again after "try again" brought a failed section home). */
@@ -101,6 +103,7 @@ export class TranscriptSession {
     room: string; roomId: string; language: TranscriptLanguage; participants: string[]; start?: number; profile?: string; folder?: string;
     quality?: "base" | "small" | "turbo";
     vad?: boolean;
+    glossary?: string;
   }, sections: () => HeadSections = () => defaultHeadSections, changed: () => void = () => {}): Promise<TranscriptSession> {
     const start = input.start ?? Date.now();
     const meta: TranscriptMeta = {
@@ -110,7 +113,7 @@ export class TranscriptSession {
     };
     // Reserve the profile's destination before touching the document. An empty reservation has no audio.
     const session = new TranscriptSession(platform, crypto.randomUUID(),
-      { version: 2, file: "", meta, nextSeq: 0, quality: input.quality, vad: input.vad }, sections, changed);
+      { version: 2, file: "", meta, nextSeq: 0, quality: input.quality, vad: input.vad, glossary: input.glossary }, sections, changed);
     await session.saveSpool(input.folder);
     let file: string;
     try {
@@ -139,7 +142,7 @@ export class TranscriptSession {
       profile: existing.meta.profile ?? fallback.profile };
     const quality = (Object.entries(whisperModels).find(([, label]) => label === meta.transcribedBy)?.[0] ?? "base") as keyof typeof whisperModels;
     const session = new TranscriptSession(platform, crypto.randomUUID(),
-      { version: 2, file, meta, nextSeq: 0, quality, vad: fallback.vad }, sections, changed);
+      { version: 2, file, meta, nextSeq: 0, quality, vad: fallback.vad, glossary: fallback.glossary }, sections, changed);
     session.lineCount = existing.entries.length;
     await session.saveSpool(fallback.folder);
     try { await session.commit(); }
@@ -179,6 +182,7 @@ export class TranscriptSession {
       version: 2, file: stored.file, meta: { ...stored.meta, profile: stored.meta.profile ?? profile },
       quality: stored.version === 2 ? stored.quality : undefined,
       vad: stored.version === 2 ? stored.vad : undefined,
+      glossary: stored.version === 2 ? stored.glossary : undefined,
       captureInterrupted: stored.version === 2 ? stored.captureInterrupted : undefined,
       nextSeq: Math.max(stored.nextSeq ?? 0, ...entry.audio.map((seq) => seq + 1), ...chunks.map((chunk) => chunk.seq + 1)),
     };
@@ -211,7 +215,19 @@ export class TranscriptSession {
   get incomplete() { return this.failures > 0 || this.spool.captureInterrupted === true; }
   get lines() { return this.lineCount; }
   get language() { return this.spool.meta.language; }
+  get usesVad() { return this.spool.vad === true; }
   get recording() { return !this.finished && !this.closed; }
+  private buildPrompt(): string | undefined {
+    const parts: string[] = [];
+    const glossary = this.spool.glossary?.replace(/[\r\n\t]+/gu, " ").trim();
+    if (glossary) parts.push(glossary);
+    const names = this.spool.meta.participants
+      .map((name) => name.trim())
+      .filter((name) => name && name.length <= 40 && !/^(?:ich|me|you|du)$/iu.test(name));
+    if (names.length) parts.push(names.slice(0, 8).join(", "));
+    const joined = parts.join(", ").slice(0, 220).trim();
+    return joined || undefined;
+  }
   async snapshot() { return (await this.read()).entries; }
   markCaptureInterrupted() { this.spool.captureInterrupted = true; }
 
@@ -321,7 +337,8 @@ export class TranscriptSession {
       let tries = 0;
       for (;;) {
         try {
-          srt = await this.platform.transcribeSpooled(this.session, chunk.seq, this.spool.meta.language, this.spool.quality, this.spool.vad);
+          srt = await this.platform.transcribeSpooled(this.session, chunk.seq, this.spool.meta.language,
+            this.spool.quality, this.spool.vad, this.buildPrompt());
           this.error = "";
           break;
         } catch (error) {
@@ -338,6 +355,7 @@ export class TranscriptSession {
         // The section stays in the spool with its audio and waits for another run; the queue goes on.
         this.chunks.shift();
         this.failed.set(chunk.seq, { ...chunk, tries, error: this.error });
+        try { this.onFailedChunk?.(chunk.at, chunk.speaker); } catch { /* live view never holds up the queue */ }
         await this.saveSpool();
         this.changed();
         continue;
@@ -531,7 +549,8 @@ export class CallTranscriber {
         const origin = this.wallAt(data.frame);
         tap.run = {
           origin, nextFrame: data.frame, down: new Downsampler(context.sampleRate),
-          segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples, section.overlapMs), liveTranscriptAudioOptions),
+          segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples, section.overlapMs),
+            this.session.usesVad ? sileroAssistedTranscriptAudioOptions : liveTranscriptAudioOptions),
         };
       }
       const run = tap.run;

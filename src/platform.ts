@@ -116,7 +116,7 @@ export interface Platform {
   spoolTranscriptAudio?(session: string, seq: number, wav: Uint8Array, info: string): Promise<void>;
   spoolTranscriptMeta?(session: string, meta: string, expectedFolder?: string): Promise<void>;
   listTranscriptSpool?(): Promise<TranscriptSpoolEntry[]>;
-  transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en", quality?: "base" | "small" | "turbo", vad?: boolean): Promise<string>;
+  transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en", quality?: "base" | "small" | "turbo", vad?: boolean, prompt?: string): Promise<string>;
   cancelSpooledTranscription?(): Promise<void>;
   /** Without `seq` the whole session leaves the spool. */
   dropTranscriptSpool?(session: string, seq?: number): Promise<void>;

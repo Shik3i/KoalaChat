@@ -220,6 +220,8 @@ export type Preferences = {
   transcriptLanguage: "de" | "en" | "auto";
   transcriptQuality: "base" | "small" | "turbo";
   transcriptVad: boolean;
+  /** Optional comma-separated glossary passed to Whisper as --prompt (names, jargon, product terms). */
+  transcriptGlossary: string;
   /** Days before a transcript goes to the trash; 0 keeps them. */
   transcriptRetentionDays: number;
   /** F-46 M3: days to keep the audio of transcribed sections; 0 (default) keeps none. Over 7 only by explicit choice. */
@@ -387,6 +389,7 @@ export const defaultPreferences: Preferences = {
   transcriptLanguage: "de",
   transcriptQuality: "base",
   transcriptVad: false,
+  transcriptGlossary: "",
   transcriptRetentionDays: 30,
   transcriptAudioDays: 0,
   transcriptChips: true,
@@ -665,6 +668,9 @@ export function parsePreferences(value: unknown): Preferences {
     transcriptLanguage: oneOf(input.transcriptLanguage, ["de", "en", "auto"], "de"),
     transcriptQuality: oneOf(input.transcriptQuality, ["base", "small", "turbo"], "base"),
     transcriptVad: input.transcriptVad === true,
+    transcriptGlossary: typeof input.transcriptGlossary === "string"
+      ? input.transcriptGlossary.replace(/[\r\n\t]+/gu, " ").trim().slice(0, 220)
+      : "",
     transcriptRetentionDays: typeof input.transcriptRetentionDays === "number" &&
       (retentionChoices as readonly number[]).includes(input.transcriptRetentionDays) ? input.transcriptRetentionDays : 30,
     transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&
