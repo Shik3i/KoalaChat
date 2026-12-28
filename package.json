@@ -1,7 +1,28 @@
 {
   "name": "koalachat",
   "version": "0.13.9",
+  "description": "Independent Matrix client for desktop and web — encrypted chats, MatrixRTC calls, local search and an optional local AI workspace.",
+  "license": "Apache-2.0",
+  "author": "Shik3i",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shik3i/KoalaChat.git"
+  },
+  "homepage": "https://github.com/Shik3i/KoalaChat#readme",
+  "bugs": {
+    "url": "https://github.com/Shik3i/KoalaChat/issues"
+  },
+  "keywords": [
+    "matrix",
+    "matrix-client",
+    "electron",
+    "e2ee",
+    "encrypted-chat",
+    "privacy-first",
+    "webrtc",
+    "matrixrtc"
+  ],
   "type": "module",
   "main": "dist-main/main.cjs",
   "engines": {
