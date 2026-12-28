@@ -1,5 +1,10 @@
 # KoalaChat
 
+[![Release](https://img.shields.io/github/v/release/Shik3i/KoalaChat?include_prereleases&label=release)](https://github.com/Shik3i/KoalaChat/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20macOS%20arm64-lightgrey)](#installation)
+[![Node](https://img.shields.io/badge/node-26.15.1-3c873a?logo=node.js&logoColor=white)](.node-version)
+
 Eigenständiger Matrix-Client mit Electron-Desktop für **Windows (x64)** und **macOS (Apple Silicon)**. Vorab-Releases (Alpha) stehen direkt über [GitHub Releases](https://github.com/Shik3i/KoalaChat/releases) bereit. Der Web-Build ist experimentell; Android ist geplant.
 
 Der Desktop bietet verschlüsselte Direktchats und Gruppen, Geräteverifizierung und Schlüsselwiederherstellung, Medien und Sprachnachrichten, verschlüsselte 1:1- und Gruppenanrufe (inkl. MatrixRTC / Element Call), lokale Verlaufssuche, Offline-Sendewarteschlange, Streaming-Raumstatistiken, optionales lokales Whisper & OCR sowie einen optionalen KI-Arbeitsbereich. Alle Funktionen und Grenzen stehen in der [Desktop-Funktionsübersicht](docs/desktop-features.md).
