@@ -33,6 +33,7 @@ class CallPlayback {
   private readonly voice = this.context.createGain();
   private readonly mix = this.context.createGain();
   private readonly boost = this.context.createGain();
+  private readonly deafenGain = this.context.createGain();
   private readonly output = this.context.createGain();
   private readonly callTones = this.context.createGain();
   private readonly clarityDry = this.context.createGain();
@@ -64,10 +65,12 @@ class CallPlayback {
     ceiling.curve = peakCurve;
     ceiling.oversample = "2x";
     this.mix.connect(this.boost).connect(this.limiterInput);
-    ceiling.connect(this.output).connect(this.context.destination);
-    // Call feedback tones bypass deafen output gain so mute/deafen chimes remain audible.
+    // Keep `output` as the single node connected to destination; deafenGain silences call audio
+    // while callTones remain audible when muted/deafened.
+    this.deafenGain.gain.value = globalDeafened ? 0 : 1;
+    ceiling.connect(this.deafenGain).connect(this.output).connect(this.context.destination);
     this.callTones.gain.value = 1;
-    this.callTones.connect(this.context.destination);
+    this.callTones.connect(this.output);
     void this.loadLimiter(ceiling);
     this.output.gain.value = 0;
     this.context.onstatechange = () => this.route();
@@ -95,8 +98,7 @@ class CallPlayback {
 
   setDeafened(deafened: boolean) {
     globalDeafened = deafened;
-    const target = this.managed && !deafened ? 1 : 0;
-    ramp(this.output.gain, target, this.context.currentTime);
+    ramp(this.deafenGain.gain, deafened ? 0 : 1, this.context.currentTime);
   }
 
   setUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {
@@ -119,7 +121,7 @@ class CallPlayback {
     // Keep the native element available while the context starts. Silence it before connecting the graph.
     if (!managed && this.managed) ramp(this.output.gain, 0, this.context.currentTime);
     this.routeChanged(managed);
-    if (managed && !this.managed) ramp(this.output.gain, globalDeafened ? 0 : 1, this.context.currentTime);
+    if (managed && !this.managed) ramp(this.output.gain, 1, this.context.currentTime);
     this.managed = managed;
     return managed;
   }

@@ -355,6 +355,7 @@ async function open() {
     window.focus();
   };
   let petWindow: ReturnType<typeof setupPetWindow> | undefined;
+  let unreadBadgeCount = 0;
   const updateTrayTooltip = () => {
     tray?.setToolTip(unreadBadgeCount > 0 ? `KoalaChat — ${mtp("desktop.badgeUnread", unreadBadgeCount)}` : "KoalaChat");
   };
@@ -1983,7 +1984,6 @@ async function open() {
       height: display.size.height,
     }));
   });
-  let unreadBadgeCount = 0;
   let badgeIconCache: Electron.NativeImage | null = null;
   let lastBadgeVisible = false;
   const updateBadgeOverlay = (force = false) => {

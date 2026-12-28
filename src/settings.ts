@@ -364,12 +364,12 @@ export function renderSettingsTemplate(): string {
             </select>
           </label>
         </div>
+        </details>
         <details id="custom-css-disclosure" class="settings-disclosure">
           <summary data-i18n="settings.customCssTitle">${t("settings.customCssTitle")}</summary>
           <p class="setting-hint" data-i18n="settings.customCssWarning">${t("settings.customCssWarning")}</p>
           <label class="setting-checkbox"><input id="pref-custom-css-enabled" type="checkbox"> <span data-i18n="settings.customCssEnable">${t("settings.customCssEnable")}</span></label>
           <textarea id="pref-custom-css" rows="6" spellcheck="false" placeholder="/* Custom CSS */"></textarea>
-        </details>
         </details>
         <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
         <div class="settings-card" id="profiles-quick-card">
