@@ -40,6 +40,8 @@ import { collectRedactedDiagnostics, compareSemver } from "./updater.cjs";
 import { setupAppUpdate } from "./app-update-host.cjs";
 import { clearMapTileCache, setupMapTiles } from "./map-tiles.cjs";
 import { setupGlobalShortcuts } from "./global-shortcuts.cjs";
+import { setupOverlayWindow } from "./overlay-window.cjs";
+import { CustomAssetsStore } from "./custom-assets.cjs";
 import { setupToastWindow } from "./toast-window.cjs";
 import { setupPetWindow } from "./pet-window.cjs";
 import { parseToastConfig } from "./toast-placement.cjs";
@@ -98,6 +100,28 @@ if (process.env.KOALA_LAB_PROFILE) {
 }
 
 setupTestBackground();
+
+// Apply GPU hardware-acceleration toggle before app.whenReady() takes effect.
+if (!process.env.KOALA_LAB_PROFILE) {
+  try {
+    const earlyStartup = JSON.parse(readFileSync(join(app.getPath("userData"), "desktop-startup.json"), "utf8")) as { disableGpu?: unknown };
+    if (earlyStartup.disableGpu === true) app.disableHardwareAcceleration();
+  } catch { /* no startup config yet */ }
+}
+
+// Capture cold-launch deep links on macOS before app.whenReady() resolves.
+const pendingDeepLinks: string[] = [];
+const isDeepLinkArg = (raw: string) =>
+  /^(?:koalachat|matrix):/iu.test(raw) || /^--action=(?:new-chat|self-chat|lock)$/u.test(raw);
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  const trimmed = url.trim().slice(0, 512);
+  if (isDeepLinkArg(trimmed)) pendingDeepLinks.push(trimmed);
+});
+for (const arg of process.argv.slice(1)) {
+  const trimmed = arg.trim().slice(0, 512);
+  if (isDeepLinkArg(trimmed)) pendingDeepLinks.push(trimmed);
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -163,7 +187,7 @@ async function open() {
   let toastConfig = readToastConfig();
   // Read before BrowserWindow creation so login autostart with startMinimized never flashes a window.
   const startupConfigFile = join(userData, "desktop-startup.json");
-  type StartupConfig = { startMinimized: boolean; closeToTray: boolean; spellcheck: boolean; spellcheckLanguages: string[] };
+  type StartupConfig = { startMinimized: boolean; closeToTray: boolean; spellcheck: boolean; spellcheckLanguages: string[]; disableGpu: boolean };
   const parseStartupConfig = (raw: unknown): StartupConfig => {
     const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const langs = Array.isArray(obj.spellcheckLanguages)
@@ -174,6 +198,7 @@ async function open() {
       closeToTray: obj.closeToTray !== false,
       spellcheck: obj.spellcheck !== false,
       spellcheckLanguages: langs,
+      disableGpu: obj.disableGpu === true,
     };
   };
   let startupConfig: StartupConfig = (() => {
@@ -192,6 +217,7 @@ async function open() {
   // A development run would register the bare Electron binary; portable Windows builds must not touch HKCU Run.
   const autostartUsable = autostart.supported && !process.env.KOALA_LAB_PROFILE && app.isPackaged && !autostartPortable;
   const startHidden = !process.env.KOALA_LAB_PROFILE && startupConfig.startMinimized && autostart.startedAtLogin();
+  const customAssets = new CustomAssetsStore(userData);
   const appIcon = nativeImage.createFromPath(join(assets, "brand", "icon.png"));
   let closeToTray = (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") && startupConfig.closeToTray;
   app.on("before-quit", () => { quitting = true; });
@@ -199,6 +225,14 @@ async function open() {
     const url = new URL(request.url);
     if (url.host !== "app" || request.method !== "GET") return new Response(null, { status: 403 });
     try {
+      const customAssetMatch = /^\/custom-asset\/(wallpaper|sound|css)\/([a-z0-9][a-z0-9._-]{0,80})$/iu.exec(url.pathname);
+      if (customAssetMatch) {
+        if (protectedVault.locked) return new Response(null, { status: 403 });
+        const asset = await customAssets.readAssetAsync(customAssetMatch[1], customAssetMatch[2], active?.keys.state);
+        return asset ? new Response(new Uint8Array(asset.bytes), { headers: {
+          "Content-Type": asset.mime, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        } }) : new Response(null, { status: 404 });
+      }
       const modelPath = /^\/ocr-model\/([\d.]+)\/([a-z]+\.traineddata)$/u.exec(url.pathname);
       if (modelPath) {
         const model = await ocrVersions.get(modelPath[1])?.model(modelPath[2]);
@@ -236,10 +270,14 @@ async function open() {
   const applySpellcheck = () => {
     const ses = window.webContents.session;
     ses.setSpellCheckerEnabled(startupConfig.spellcheck);
-    if (startupConfig.spellcheckLanguages.length > 0 && typeof ses.availableSpellCheckerLanguages !== "undefined") {
-      const available = new Set(ses.availableSpellCheckerLanguages);
-      const valid = startupConfig.spellcheckLanguages.filter((lang) => available.has(lang));
-      if (valid.length > 0) ses.setSpellCheckerLanguages(valid);
+    if (typeof ses.availableSpellCheckerLanguages !== "undefined") {
+      if (startupConfig.spellcheckLanguages.length > 0) {
+        const available = new Set(ses.availableSpellCheckerLanguages);
+        const valid = startupConfig.spellcheckLanguages.filter((lang) => available.has(lang));
+        if (valid.length > 0) ses.setSpellCheckerLanguages(valid);
+      } else {
+        ses.setSpellCheckerLanguages([]);
+      }
     }
   };
   applySpellcheck();
@@ -305,13 +343,22 @@ async function open() {
     window.on("resize", scheduleBoundsSave);
     window.on("move", scheduleBoundsSave);
   }
+  let pendingMaximizeOnShow = Boolean(initialBounds.maximized && startHidden);
   const restoreWindow = () => {
     if (window.isDestroyed()) return;
     if (!window.isVisible()) window.show();
     if (window.isMinimized()) window.restore();
+    if (pendingMaximizeOnShow) {
+      pendingMaximizeOnShow = false;
+      window.maximize();
+    }
     window.focus();
   };
   let petWindow: ReturnType<typeof setupPetWindow> | undefined;
+  let unreadBadgeCount = 0;
+  const updateTrayTooltip = () => {
+    tray?.setToolTip(unreadBadgeCount > 0 ? `KoalaChat — ${mtp("desktop.badgeUnread", unreadBadgeCount)}` : "KoalaChat");
+  };
   const updateTrayMenu = () => {
     tray?.setContextMenu(Menu.buildFromTemplate([
       { label: mt("desktop.trayOpen"), click: restoreWindow },
@@ -320,14 +367,20 @@ async function open() {
       { type: "separator" },
       { label: mt("desktop.trayQuit"), click: () => { quitting = true; app.quit(); } },
     ]));
+    updateTrayTooltip();
   };
   if (!process.env.KOALA_LAB_PROFILE || process.env.KOALA_TEST_TRAY === "1") {
     // The macOS menu bar is 22 points high and opens the menu on click by itself.
     const size = process.platform === "darwin" ? 18 : 32;
     tray = new Tray(appIcon.resize({ width: size, height: size }));
-    tray.setToolTip("KoalaChat");
+    updateTrayTooltip();
     updateTrayMenu();
     if (process.platform !== "darwin") tray.on("click", restoreWindow);
+  }
+  // Never leave startHidden running invisibly when tray is missing or closeToTray is disabled.
+  if (startHidden && (!tray || !closeToTray) && !window.isDestroyed()) {
+    window.minimize();
+    if (!window.isVisible()) window.showInactive();
   }
   if (process.platform === "darwin") setupMacShell(restoreWindow);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -1931,7 +1984,6 @@ async function open() {
       height: display.size.height,
     }));
   });
-  let unreadBadgeCount = 0;
   let badgeIconCache: Electron.NativeImage | null = null;
   let lastBadgeVisible = false;
   const updateBadgeOverlay = (force = false) => {
@@ -1977,6 +2029,7 @@ async function open() {
     const obj = cfg as {
       closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown;
       locale?: unknown; toast?: unknown; spellcheck?: unknown; spellcheckLanguages?: unknown;
+      disableGpu?: unknown;
     };
     let startupDirty = false;
     if (obj.toast && typeof obj.toast === "object" && !Array.isArray(obj.toast)) {
@@ -2011,6 +2064,10 @@ async function open() {
       startupDirty = true;
       applySpellcheck();
     }
+    if (typeof obj.disableGpu === "boolean" && startupConfig.disableGpu !== obj.disableGpu) {
+      startupConfig = { ...startupConfig, disableGpu: obj.disableGpu };
+      startupDirty = true;
+    }
     if (Array.isArray(obj.spellcheckLanguages)) {
       const valid = obj.spellcheckLanguages
         .filter((l): l is string => typeof l === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/u.test(l))
@@ -2044,7 +2101,36 @@ async function open() {
     if (process.env.KOALA_LAB_PROFILE || typeof count !== "number" || !Number.isFinite(count)) return;
     unreadBadgeCount = Math.max(0, Math.min(9999, Math.trunc(count)));
     app.setBadgeCount(unreadBadgeCount);
+    if (tray) updateTrayTooltip();
     updateBadgeOverlay();
+  });
+  ipcMain.handle("assets:save-wallpaper", (event, bytes: unknown, scope: unknown) => {
+    validateSender(event);
+    if (protectedVault.locked || !active) throw new Error("Profile locked or inactive");
+    if (!(bytes instanceof Uint8Array)) throw new Error("Invalid wallpaper bytes");
+    return customAssets.saveWallpaper(bytes, typeof scope === "string" && scope.length <= 256 ? scope : "global", active.keys.state);
+  });
+  ipcMain.handle("assets:remove-wallpaper", (event, file: unknown) => {
+    validateSender(event);
+    if (protectedVault.locked || !active) return;
+    if (typeof file === "string") customAssets.removeWallpaper(file, active.keys.state);
+  });
+  ipcMain.handle("assets:save-sound", (event, name: unknown, bytes: unknown) => {
+    validateSender(event);
+    if (protectedVault.locked || !active) throw new Error("Profile locked or inactive");
+    if (!(bytes instanceof Uint8Array)) throw new Error("Invalid sound bytes");
+    return customAssets.saveSound(typeof name === "string" ? name : "Sound", bytes, active.keys.state);
+  });
+  ipcMain.handle("assets:remove-sound", (event, file: unknown) => {
+    validateSender(event);
+    if (protectedVault.locked || !active) return;
+    if (typeof file === "string") customAssets.removeSound(file, active.keys.state);
+  });
+  ipcMain.handle("assets:save-css", (event, css: unknown) => {
+    validateSender(event);
+    if (protectedVault.locked || !active) throw new Error("Profile locked or inactive");
+    if (typeof css !== "string") throw new Error("Invalid CSS");
+    return customAssets.saveCss(css, active.keys.state);
   });
   const toastPopup = setupToastWindow({
     window, restoreWindow, origin, preload: join(__dirname, "toast-preload.cjs"), config: toastConfig,
@@ -2054,10 +2140,67 @@ async function open() {
     owner: window, origin, preload: join(__dirname, "pet-preload.cjs"), positionFile: join(userData, "desktop-pet-position.json"),
     restoreWindow, updateTray: updateTrayMenu, validateSender,
   });
+  const overlayWindow = setupOverlayWindow({
+    owner: window, origin, preload: join(__dirname, "overlay-preload.cjs"),
+    positionFile: join(userData, "overlay-position.json"), validateSender,
+  });
+  ipcMain.handle("overlay:toggle", (event) => {
+    validateSender(event);
+    return overlayWindow.toggleEnabled();
+  });
+  ipcMain.handle("overlay:toggle-lock", (event) => {
+    validateSender(event);
+    return overlayWindow.toggleLocked();
+  });
   closePopup = setupGlobalShortcuts({
     window, restoreWindow, validateSender, isLocked: () => protectedVault.locked, origin,
     preload: join(__dirname, "quick-preload.cjs"),
+    onOverlayToggle: () => {
+      const enabled = overlayWindow.toggleEnabled();
+      if (!window.isDestroyed()) window.webContents.send("overlay:enabled-changed", enabled);
+    },
   }).closePopup;
+  // OS quick actions & deep-link protocol handlers (skip in lab/portable runs).
+  const sendDeepLink = (raw: string) => {
+    const trimmed = raw.trim().slice(0, 512);
+    if (!isDeepLinkArg(trimmed)) return;
+    restoreWindow();
+    // Never deliver actions or chat targets while the private vault is locked.
+    if (protectedVault.locked) return;
+    if (!window.isDestroyed()) window.webContents.send("platform:deep-link", trimmed);
+  };
+  ipcMain.handle("platform:consume-deep-links", (event) => {
+    validateSender(event);
+    if (protectedVault.locked) return [];
+    return pendingDeepLinks.splice(0, 8);
+  });
+  if (!process.env.KOALA_LAB_PROFILE && app.isPackaged && !autostartPortable) {
+    try {
+      app.setAsDefaultProtocolClient("koalachat");
+      app.setAsDefaultProtocolClient("matrix");
+    } catch { /* OS policy may refuse registration */ }
+  }
+  if (process.platform === "win32" && !process.env.KOALA_LAB_PROFILE && app.isPackaged && !autostartPortable) {
+    try {
+      app.setUserTasks([
+        { program: process.execPath, arguments: "--action=new-chat", iconPath: process.execPath, iconIndex: 0, title: mt("desktop.jumpNewChat"), description: mt("desktop.jumpNewChat") },
+        { program: process.execPath, arguments: "--action=self-chat", iconPath: process.execPath, iconIndex: 0, title: mt("desktop.jumpSelfChat"), description: mt("desktop.jumpSelfChat") },
+        { program: process.execPath, arguments: "--action=lock", iconPath: process.execPath, iconIndex: 0, title: mt("desktop.jumpLock"), description: mt("desktop.jumpLock") },
+      ]);
+    } catch { /* ignore unsupported shell */ }
+  }
+  if (process.platform === "darwin" && app.dock && !process.env.KOALA_LAB_PROFILE) {
+    try {
+      app.dock.setMenu(Menu.buildFromTemplate([
+        { label: mt("desktop.trayOpen"), click: restoreWindow },
+        { label: mt("desktop.jumpSelfChat"), click: () => sendDeepLink("--action=self-chat") },
+        { label: mt("desktop.jumpLock"), click: () => sendDeepLink("--action=lock") },
+      ]));
+    } catch { /* ignore */ }
+  }
+  // Route warm open-url events directly (cold-launch ones were captured before whenReady above).
+  app.removeAllListeners("open-url");
+  app.on("open-url", (event, url) => { event.preventDefault(); sendDeepLink(url); });
   clearPendingUpdate = setupAppUpdate({ window, validateSender }).clearPending;
   setupMapTiles(validateSender);
   ipcMain.handle("platform:diagnostics", (event) => {
@@ -2545,9 +2688,15 @@ async function open() {
       if (name.startsWith(keys.state + "-")) unlinkIfPresent(join(transcriptAudio, name));
     }
     unlinkIfPresent(join(vault, keys.state + "-transcripts-folder"));
+    customAssets.clearProfile(keys.state);
+    unlinkIfPresent(join(userData, "overlay-position.json"));
     forgetSession();
   });
-  app.on("second-instance", restoreWindow);
+  app.on("second-instance", (_event, argv) => {
+    restoreWindow();
+    const link = argv.find((arg) => /^(?:koalachat|matrix):/iu.test(arg) || /^--action=(?:new-chat|self-chat|lock)$/u.test(arg));
+    if (link) sendDeepLink(link);
+  });
   await window.loadURL(entry);
 }
 

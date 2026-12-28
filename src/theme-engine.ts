@@ -37,7 +37,43 @@ const wallpaperGradients: Record<Preferences["chatWallpaper"], string> = {
   warm: "linear-gradient(140deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, #e08d4f 10%, transparent))",
   grid: "linear-gradient(to right, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1px)",
   mesh: "radial-gradient(at 15% 15%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 50%), radial-gradient(at 88% 25%, color-mix(in srgb, #52b7ff 14%, transparent), transparent 48%), radial-gradient(at 55% 88%, color-mix(in srgb, #e06ca8 12%, transparent), transparent 55%)",
+  custom: "",
 };
+
+let lastSavedCss = "";
+let cssRequestToken = 0;
+let cssVersion = 0;
+let userCssLink: HTMLLinkElement | undefined;
+
+export function clearUserStylesheet() {
+  cssRequestToken++;
+  lastSavedCss = "";
+  userCssLink?.remove();
+  userCssLink = undefined;
+}
+
+function applyUserStylesheet(prefs: Preferences) {
+  if (!prefs.customCssEnabled || !prefs.customCss.trim()) {
+    clearUserStylesheet();
+    return;
+  }
+  if (prefs.customCss === lastSavedCss && userCssLink?.isConnected) return;
+  const targetCss = prefs.customCss;
+  const token = ++cssRequestToken;
+  const save = window.koalaPlatform?.saveCustomCss;
+  if (!save) return;
+  void save(targetCss).then((url) => {
+    if (token !== cssRequestToken || !url) return;
+    lastSavedCss = targetCss;
+    if (!userCssLink) {
+      userCssLink = document.createElement("link");
+      userCssLink.id = "koala-user-css";
+      userCssLink.rel = "stylesheet";
+      document.head.append(userCssLink);
+    }
+    userCssLink.href = `${url}?v=${++cssVersion}`;
+  }).catch(() => {});
+}
 
 export function applyThemeV2(prefs: Preferences) {
   const root = document.documentElement;
@@ -48,10 +84,36 @@ export function applyThemeV2(prefs: Preferences) {
   root.dataset.codeFont = prefs.codeFont;
   root.dataset.reduceMotion = String(prefs.reduceMotion);
   root.dataset.koalaPet = String(prefs.koalaPet);
+  root.dataset.powerLevelColors = String(prefs.powerLevelColors);
+  root.dataset.pauseAvatars = String(prefs.pauseAnimatedAvatars);
+  root.dataset.powerSaving = prefs.powerSavingMode;
+  root.dataset.accentGradient = prefs.accentGradient;
+  root.dataset.avatarShape = prefs.avatarShape;
+  const motionScaleFactor = prefs.motionScale === "fast" ? "0.6" : prefs.motionScale === "relaxed" ? "1.4" : "1";
+  style.setProperty("--motion-scale", motionScaleFactor);
+  root.dataset.animEnter = prefs.animMessageEnter;
+  root.dataset.animSend = prefs.animMessageSend;
+  root.dataset.animDelete = prefs.animMessageDelete;
+  root.dataset.animEdit = prefs.animMessageEdit;
+  root.dataset.animReply = prefs.animReplyJump;
+  root.dataset.animScroll = prefs.animScroll;
+  root.dataset.animChatSwitch = prefs.animChatSwitch;
+  root.dataset.animReaction = prefs.animReaction;
+  root.dataset.animModal = prefs.animModal;
+  root.dataset.animTyping = prefs.animTyping;
   setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
   setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
   setOrRemove(style, "--custom-page", prefs.customBg);
-  setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
+  if (prefs.chatWallpaper === "custom" && prefs.customWallpaperFile) {
+    style.setProperty("--chat-wallpaper-bg", `url("koala://app/custom-asset/wallpaper/${prefs.customWallpaperFile}")`);
+    style.setProperty("--wallpaper-blur", `${Math.max(0, Math.min(30, prefs.customWallpaperBlur))}px`);
+    root.dataset.wallpaperFit = prefs.customWallpaperFit;
+  } else {
+    setOrRemove(style, "--chat-wallpaper-bg", wallpaperGradients[prefs.chatWallpaper]);
+    style.setProperty("--wallpaper-blur", "0px");
+    delete root.dataset.wallpaperFit;
+  }
+  applyUserStylesheet(prefs);
   style.setProperty("--wallpaper-dim", String(Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100));
   const backdropBlur = Math.max(0, Math.min(32, prefs.modalBackdropBlur));
   const backdropAlpha = Math.max(0, Math.min(90, prefs.modalBackdropDim)) / 100;
@@ -81,10 +143,14 @@ export type ThemePack = {
 };
 
 const visualPreferenceKeys = [
-  "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
+  "palette", "accentGradient", "avatarShape", "motionScale",
+  "animMessageEnter", "animMessageSend", "animMessageDelete", "animMessageEdit", "animReplyJump",
+  "animScroll", "animChatSwitch", "animReaction", "animModal", "animTyping",
+  "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
-  "wallpaperDim", "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
-  "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "customCssVars",
+  "wallpaperDim", "customWallpaperBlur", "customWallpaperFit",
+  "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",
+  "lineHeight", "codeFontSize", "bubbleRadius", "reduceMotion", "koalaPet", "powerLevelColors", "pauseAnimatedAvatars", "customCssVars",
 ] as const satisfies ReadonlyArray<keyof Preferences>;
 
 function pickVisualPreferences(source: Preferences, base: Preferences): Preferences {

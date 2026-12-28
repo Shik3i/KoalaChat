@@ -40,7 +40,8 @@ export type LinuxAutostartEnv = {
 };
 
 function quoteDesktopExec(execPath: string): string {
-  return `"${execPath.replace(/(["\\$`])/gu, "\\$1")}" ${autostartArgument}`;
+  const escaped = execPath.replace(/(["\\$`])/gu, "\\$1").replace(/%/gu, "%%");
+  return `"${escaped}" ${autostartArgument}`;
 }
 
 export class Autostart {
@@ -53,7 +54,7 @@ export class Autostart {
     linux?: Partial<LinuxAutostartEnv>,
   ) {
     this.linux = {
-      execPath: linux?.execPath ?? process.execPath,
+      execPath: linux?.execPath ?? (process.platform === "linux" && process.env.APPIMAGE ? process.env.APPIMAGE : process.execPath),
       configHome: linux?.configHome ?? (process.env.XDG_CONFIG_HOME || join(homedir(), ".config")),
       exists: linux?.exists ?? existsSync,
       read: linux?.read ?? ((file) => readFileSync(file, "utf8")),
@@ -80,9 +81,7 @@ export class Autostart {
       if (!this.linux.exists!(file)) return false;
       try {
         const text = this.linux.read!(file);
-        return !/^\s*(?:Hidden|X-GNOME-Autostart-enabled)\s*=\s*(?:true|false)\s*$/imu.test(text)
-          ? true
-          : !/^\s*Hidden\s*=\s*true\s*$/imu.test(text) && !/^\s*X-GNOME-Autostart-enabled\s*=\s*false\s*$/imu.test(text);
+        return !/^\s*Hidden\s*=\s*true\s*$/imu.test(text) && !/^\s*X-GNOME-Autostart-enabled\s*=\s*false\s*$/imu.test(text);
       } catch {
         return false;
       }

@@ -6,7 +6,9 @@ import { parseAppearance, type Appearance } from "./settings";
  * are secrets or name accounts, and some protect the owner: a file must never loosen those.
  */
 const deviceOnly = [
-  "lockPinHash", "autoLockMinutes", "launchAtLogin", "startMinimized", "callAudioInput", "callAudioOutput", "callCamera",
+  "lockPinHash", "autoLockMinutes", "launchAtLogin", "startMinimized", "disableGpu",
+  "customCssEnabled", "customCss", "customWallpaperFile", "customSounds", "overlayDisplay", "overlayHookMode",
+  "callAudioInput", "callAudioOutput", "callCamera",
   "callFloatX", "callFloatY",
   "rtcServiceUrl", "allowUnverifiedDevices", "accountNotifications", "readDefaultsVersion", "extensions",
 ] as const satisfies ReadonlyArray<keyof Preferences>;

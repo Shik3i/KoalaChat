@@ -37,9 +37,17 @@ let updateStateHandler: ((state: unknown) => void) | undefined;
 ipcRenderer.on("update:state", (_event, state: unknown) => updateStateHandler?.(state));
 
 let globalCommandHandler: ((name: string) => void) | undefined;
+let deepLinkHandler: ((link: string) => void) | undefined;
+let overlayEnabledHandler: ((enabled: boolean) => void) | undefined;
 let replySubmitHandler: ((reply: unknown) => Promise<boolean>) | undefined;
 ipcRenderer.on("global:command", (_event, name: unknown) => {
   if (typeof name === "string") globalCommandHandler?.(name);
+});
+ipcRenderer.on("platform:deep-link", (_event, link: unknown) => {
+  if (typeof link === "string") deepLinkHandler?.(link);
+});
+ipcRenderer.on("overlay:enabled-changed", (_event, enabled: unknown) => {
+  if (typeof enabled === "boolean") overlayEnabledHandler?.(enabled);
 });
 ipcRenderer.on("global:reply-submit", (_event, reply: unknown) => {
   void Promise.resolve().then(() => replySubmitHandler?.(reply) ?? false).catch(() => false)
@@ -47,8 +55,24 @@ ipcRenderer.on("global:reply-submit", (_event, reply: unknown) => {
 });
 
 contextBridge.exposeInMainWorld("koalaPlatform", {
-  setGlobalShortcuts: (combos: { focus: string; reply: string }) => ipcRenderer.invoke("global:set", combos),
+  setGlobalShortcuts: (combos: Record<string, string>) => ipcRenderer.invoke("global:set", combos),
   onGlobalCommand: (handler: (name: string) => void) => { globalCommandHandler = handler; },
+  onDeepLink: (handler: ((link: string) => void) | undefined) => {
+    deepLinkHandler = typeof handler === "function" ? handler : undefined;
+  },
+  consumeDeepLinks: () => ipcRenderer.invoke("platform:consume-deep-links"),
+  onOverlayEnabledChanged: (handler: ((enabled: boolean) => void) | undefined) => {
+    overlayEnabledHandler = typeof handler === "function" ? handler : undefined;
+  },
+  saveCustomWallpaper: (bytes: Uint8Array, scope?: string) => ipcRenderer.invoke("assets:save-wallpaper", bytes, scope),
+  removeCustomWallpaper: (file: string) => ipcRenderer.invoke("assets:remove-wallpaper", file),
+  saveCustomSound: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("assets:save-sound", name, bytes),
+  removeCustomSound: (file: string) => ipcRenderer.invoke("assets:remove-sound", file),
+  saveCustomCss: (css: string) => ipcRenderer.invoke("assets:save-css", css),
+  configureOverlay: (config: unknown) => ipcRenderer.invoke("overlay:configure", config),
+  updateOverlayState: (state: unknown) => ipcRenderer.invoke("overlay:state", state),
+  toggleOverlay: () => ipcRenderer.invoke("overlay:toggle"),
+  toggleOverlayLock: () => ipcRenderer.invoke("overlay:toggle-lock"),
   onQuickReply: (handler: (reply: unknown) => Promise<boolean>) => { replySubmitHandler = handler; },
   openQuickReply: (context: unknown) => ipcRenderer.invoke("global:reply-context", context),
   setZoom: (percent: number) => {
@@ -148,7 +172,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   },
   configureDesktop: (config: {
     closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean;
-    locale?: string; toast?: unknown; spellcheck?: boolean; spellcheckLanguages?: string[];
+    locale?: string; toast?: unknown; spellcheck?: boolean; spellcheckLanguages?: string[]; disableGpu?: boolean;
   }) => ipcRenderer.invoke("platform:configure-desktop", config),
   desktopCapabilities: () => ipcRenderer.invoke("platform:desktop-capabilities"),
   spellcheckLanguages: () => ipcRenderer.invoke("platform:spellcheck-languages"),

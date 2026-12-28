@@ -32,20 +32,21 @@ export function settle(element: Element, fallbackMs: number): Promise<void> {
  * DOM with `message-dissolved` (display: none) until the timeline drops it after the redaction.
  */
 export async function dissolveMessage(article: HTMLElement): Promise<void> {
-  if (prefersReducedMotion()) {
+  const mode = document.documentElement.dataset.animDelete ?? "dissolve";
+  if (prefersReducedMotion() || mode === "instant") {
     article.classList.add("message-dissolved");
     return;
   }
   article.classList.remove("message-enter");
   article.classList.add("message-dissolving");
-  await settle(article, 460);
+  await settle(article, 560);
   const row = article.closest<HTMLElement>(".timeline-row");
   if (row && row.isConnected) {
     row.style.height = `${row.offsetHeight}px`;
     row.classList.add("row-collapsing");
     void row.offsetHeight;
     row.style.height = "0px";
-    await settle(row, 300);
+    await settle(row, 340);
     row.classList.remove("row-collapsing");
     row.style.height = "";
   }
@@ -91,7 +92,8 @@ let crossFade: ViewTransition | undefined;
  * Without motion (or in a hidden window) `change` simply runs. Resolves when `change` has run.
  */
 export async function crossFadeChat(change: () => void): Promise<void> {
-  if (prefersReducedMotion() || document.hidden || typeof document.startViewTransition !== "function") {
+  const mode = document.documentElement.dataset.animChatSwitch ?? "crossfade";
+  if (prefersReducedMotion() || mode === "none" || document.hidden || typeof document.startViewTransition !== "function") {
     change();
     return;
   }

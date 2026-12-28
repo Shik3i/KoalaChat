@@ -6,11 +6,18 @@ import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
 import { getBuiltinSlashCommands, parseSlashSnippets } from "./extensions";
 import { parseSettingsFile, serializeSettings } from "./settings-file";
-import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t } from "./i18n";
+import { availableLocales, formatClock, formatLongDay, getLocaleMeta, onLocaleChange, setLocale, systemPreferredLocale, t, tDynamic } from "./i18n";
 import { clearMediaCache, clearPersistentMediaCache, mediaCacheStats } from "./media-cache";
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
+import {
+  accentGradientIds, animChatSwitchIds, animMessageDeleteIds, animMessageEditIds,
+  animMessageEnterIds, animMessageSendIds, animModalIds, animReactionIds, animReplyJumpIds,
+  animScrollIds, animTypingIds, avatarShapeIds, motionPresets,
+} from "./designs";
+import { replay } from "./motion";
+import { applyProfileSnapshot, builtinProfiles, captureProfileSnapshot } from "./profiles";
 import { parseThemePack, resetVisualPreferences, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
@@ -19,7 +26,7 @@ import { renderProfileProtection } from "./profile-protection";
 import { bindSettingsExtras, renderCallServer, renderDesignPicker, renderFields, renderSoundSettings, type RoomSettingsHandler } from "./settings-extras";
 import { bindInstallButton } from "./pwa";
 import { bindUpdateSettings } from "./updates";
-import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
+import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutActions, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
 
 const shortcutLabels = {
   palette: "settings.shortcutPalette",
@@ -115,7 +122,7 @@ function renderLanguageOptions(): string {
   return `<option value="system">${sysLabel}</option>${explicit}`;
 }
 
-/** Six pages (redesign task 7); some pages show several sections one below the other. */
+/** Seven pages; some pages show several sections one below the other. */
 const settingsGroups: Record<string, string[]> = {
   appearance: ["appearance", "profiles"],
   behavior: ["behavior"],
@@ -317,8 +324,24 @@ export function renderSettingsTemplate(): string {
               <option value="grid" data-i18n="settings.wallpaperGrid">${t("settings.wallpaperGrid")}</option>
               <option value="mesh" data-i18n="settings.wallpaperMesh">${t("settings.wallpaperMesh")}</option>
               <option value="warm" data-i18n="settings.wallpaperWarm">${t("settings.wallpaperWarm")}</option>
+              <option value="custom" data-i18n="settings.wallpaperCustom">${t("settings.wallpaperCustom")}</option>
             </select>
           </label>
+          <div id="custom-wallpaper-controls" class="custom-asset-row" hidden>
+            <input id="custom-wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+            <button id="custom-wallpaper-upload" type="button" data-i18n="settings.wallpaperUpload">${t("settings.wallpaperUpload")}</button>
+            <button id="custom-wallpaper-remove" type="button" data-i18n="settings.wallpaperRemove">${t("settings.wallpaperRemove")}</button>
+            <label class="setting-field"><span data-i18n="settings.wallpaperBlur">${t("settings.wallpaperBlur")}</span>
+              <input id="pref-wallpaper-blur" type="range" min="0" max="30" step="1" value="0">
+            </label>
+            <label class="setting-field"><span data-i18n="settings.wallpaperFit">${t("settings.wallpaperFit")}</span>
+              <select id="pref-wallpaper-fit">
+                <option value="cover" data-i18n="settings.wallpaperFitCover">${t("settings.wallpaperFitCover")}</option>
+                <option value="contain" data-i18n="settings.wallpaperFitContain">${t("settings.wallpaperFitContain")}</option>
+                <option value="tile" data-i18n="settings.wallpaperFitTile">${t("settings.wallpaperFitTile")}</option>
+              </select>
+            </label>
+          </div>
           <label class="setting-field"><span data-i18n="settings.wallpaperDim">${t("settings.wallpaperDim")}</span>
             <input id="pref-wallpaper-dim" type="range" min="0" max="80" step="5" value="0">
           </label>
@@ -336,7 +359,107 @@ export function renderSettingsTemplate(): string {
         <label class="setting-field"><span data-i18n="settings.customCssVars">${t("settings.customCssVars")}</span>
           <textarea id="pref-custom-css-vars" rows="2" placeholder="--koala-custom: 1"></textarea>
         </label>
+        <div class="setting-list">
+          <label class="setting-checkbox"><input id="pref-power-level-colors" type="checkbox"> <span data-i18n="settings.powerLevelColors">${t("settings.powerLevelColors")}</span></label>
+          <label class="setting-checkbox"><input id="pref-pause-avatars" type="checkbox"> <span data-i18n="settings.pauseAnimatedAvatars">${t("settings.pauseAnimatedAvatars")}</span></label>
+          <label class="setting-field"><span data-i18n="settings.powerSavingMode">${t("settings.powerSavingMode")}</span>
+            <select id="pref-power-saving">
+              <option value="off" data-i18n="settings.powerSavingOff">${t("settings.powerSavingOff")}</option>
+              <option value="auto" data-i18n="settings.powerSavingAuto">${t("settings.powerSavingAuto")}</option>
+              <option value="on" data-i18n="settings.powerSavingOn">${t("settings.powerSavingOn")}</option>
+            </select>
+          </label>
+        </div>
         </details>
+        <details id="custom-css-disclosure" class="settings-disclosure">
+          <summary data-i18n="settings.customCssTitle">${t("settings.customCssTitle")}</summary>
+          <p class="setting-hint" data-i18n="settings.customCssWarning">${t("settings.customCssWarning")}</p>
+          <label class="setting-checkbox"><input id="pref-custom-css-enabled" type="checkbox"> <span data-i18n="settings.customCssEnable">${t("settings.customCssEnable")}</span></label>
+          <textarea id="pref-custom-css" rows="6" spellcheck="false" placeholder="/* Custom CSS */"></textarea>
+        </details>
+        <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
+        <div class="settings-card" id="profiles-quick-card">
+          <div class="custom-appearance-grid">
+            <label class="setting-field"><span data-i18n="customStyle.accentGradient">${t("customStyle.accentGradient")}</span>
+              <select id="pref-accent-gradient">
+                ${accentGradientIds.map((id) => `<option value="${id}" data-i18n="customStyle.gradient.${id}">${tDynamic(`customStyle.gradient.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="customStyle.avatarShape">${t("customStyle.avatarShape")}</span>
+              <select id="pref-avatar-shape">
+                ${avatarShapeIds.map((id) => `<option value="${id}" data-i18n="customStyle.shape.${id}">${tDynamic(`customStyle.shape.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
+          <p class="setting-hint" data-i18n="profiles.hint">${t("profiles.hint")}</p>
+          <div class="profile-chip-row">
+            ${builtinProfiles.map((p) => `<button type="button" data-builtin-profile="${p.id}" data-i18n="${p.labelKey}">${tDynamic(p.labelKey)}</button>`).join("")}
+          </div>
+          <div id="saved-profiles-list" class="profile-chip-row"></div>
+          <div class="custom-asset-row">
+            <input id="saved-profile-name" type="text" maxlength="40" data-i18n-placeholder="profiles.saveName" placeholder="${t("profiles.saveName")}">
+            <button id="saved-profile-add" type="button" data-i18n="profiles.saveCurrent">${t("profiles.saveCurrent")}</button>
+          </div>
+        </div>
+        <h3 data-i18n="motion.title">${t("motion.title")}</h3>
+        <div class="settings-card" id="motion-settings-card">
+          <p class="setting-hint" data-i18n="motion.hint">${t("motion.hint")}</p>
+          <div class="profile-chip-row">
+            ${motionPresets.map((p) => `<button type="button" data-motion-preset="${p.id}" data-i18n="motion.preset.${p.id}">${tDynamic(`motion.preset.${p.id}`)}</button>`).join("")}
+          </div>
+          <div class="anim-grid">
+            <label class="setting-field"><span data-i18n="motion.scale">${t("motion.scale")}</span>
+              <select id="pref-motion-scale">
+                <option value="fast" data-i18n="motion.scaleFast">${t("motion.scaleFast")}</option>
+                <option value="normal" data-i18n="motion.scaleNormal">${t("motion.scaleNormal")}</option>
+                <option value="relaxed" data-i18n="motion.scaleRelaxed">${t("motion.scaleRelaxed")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.enter">${t("motion.enter")}</span>
+              <select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.send">${t("motion.send")}</span>
+              <select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.delete">${t("motion.delete")}</span>
+              <select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.edit">${t("motion.edit")}</span>
+              <select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.reply">${t("motion.reply")}</span>
+              <select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.scroll">${t("motion.scroll")}</span>
+              <select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</span>
+              <select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.reaction">${t("motion.reaction")}</span>
+              <select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.modal">${t("motion.modal")}</span>
+              <select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.typing">${t("motion.typing")}</span>
+              <select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+          </div>
+          <div class="anim-preview-stage">
+            <article id="anim-preview-article" class="message anim-preview-bubble">${t("motion.previewSample")}</article>
+            <button id="anim-preview-react" type="button" class="reaction-chip">👍 1</button>
+            <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
+          <div class="profile-chip-row">
+            <button type="button" data-anim-test="enter">${t("motion.previewEnter")}</button>
+            <button type="button" data-anim-test="send">${t("motion.previewSend")}</button>
+            <button type="button" data-anim-test="delete">${t("motion.previewDelete")}</button>
+            <button type="button" data-anim-test="edit">${t("motion.previewEdit")}</button>
+            <button type="button" data-anim-test="reply">${t("motion.previewReply")}</button>
+            <button type="button" data-anim-test="reaction">${t("motion.previewReaction")}</button>
+          </div>
+        </div>
         <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
         <div class="settings-card">
           <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox" checked> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
@@ -405,6 +528,7 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox" id="row-launch-at-login"><input id="pref-launch-at-login" type="checkbox"> <span data-i18n="settings.launchAtLogin">${t("settings.launchAtLogin")}</span></label>
           <p id="portable-autostart-hint" class="setting-hint" data-i18n="settings.launchAtLoginPortableHint" hidden>${t("settings.launchAtLoginPortableHint")}</p>
           <label class="setting-checkbox" id="row-start-minimized"><input id="pref-start-minimized" type="checkbox"> <span data-i18n="settings.startMinimized">${t("settings.startMinimized")}</span></label>
+          <label class="setting-checkbox" id="row-disable-gpu"><input id="pref-disable-gpu" type="checkbox"> <span data-i18n="settings.disableGpu">${t("settings.disableGpu")}</span></label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
           <label class="setting-field"><span data-i18n="settings.imageZoomAnchor">${t("settings.imageZoomAnchor")}</span>
@@ -427,7 +551,7 @@ export function renderSettingsTemplate(): string {
             <input id="shortcut-${action}" type="text" readonly data-i18n-title="settings.shortcutRecordHint"
               title="${t("settings.shortcutRecordHint")}">
           </label>`).join("")}
-          ${(["focus", "reply"] as const).map((action) => `<label class="setting-field global-shortcut" hidden>
+          ${globalShortcutActions.map((action) => `<label class="setting-field global-shortcut" hidden>
             <span data-i18n="globalShortcuts.${action}">${t(`globalShortcuts.${action}`)}</span>
             <input id="global-shortcut-${action}" type="text" readonly data-i18n-title="globalShortcuts.hint"
               title="${t("globalShortcuts.hint")}">
@@ -507,7 +631,15 @@ export function renderSettingsTemplate(): string {
         <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
         <div class="settings-card">${renderFields("styles")}</div>
         <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
-        <div class="settings-card">${renderSoundSettings()}</div>
+        <div class="settings-card">${renderSoundSettings()}
+          <div id="custom-sounds-box">
+            <h4 data-i18n="customStyle.soundsTitle">${t("customStyle.soundsTitle")}</h4>
+            <p class="setting-hint" data-i18n="customStyle.soundHint">${t("customStyle.soundHint")}</p>
+            <input id="custom-sound-file" type="file" accept="audio/wav,audio/ogg,audio/mpeg,audio/mp4" hidden>
+            <div class="custom-asset-row"><button id="custom-sound-upload" type="button" data-i18n="customStyle.soundUpload">${t("customStyle.soundUpload")}</button></div>
+            <ul id="custom-sound-list" class="custom-sound-list"></ul>
+          </div>
+        </div>
         <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
         <ul id="room-rule-list" class="room-rule-list"></ul>
       </section>
@@ -548,6 +680,59 @@ export function renderSettingsTemplate(): string {
             <label class="setting-checkbox"><input id="pref-call-noise" type="checkbox"> <span data-i18n="settings.callNoise">${t("settings.callNoise")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-echo" type="checkbox"> <span data-i18n="settings.callEcho">${t("settings.callEcho")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
+          </div>
+        </div>
+        <h3 data-i18n="voiceAdvanced.title">${t("voiceAdvanced.title")}</h3>
+        <div class="settings-card">
+          <div class="setting-fields behavior-fields">
+            <label class="setting-field"><span data-i18n="voiceAdvanced.inputMode">${t("voiceAdvanced.inputMode")}</span>
+              <select id="pref-call-input-mode">
+                <option value="vad" data-i18n="voiceAdvanced.modeVad">${t("voiceAdvanced.modeVad")}</option>
+                <option value="ptt" data-i18n="voiceAdvanced.modePtt">${t("voiceAdvanced.modePtt")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="voiceAdvanced.pttKey">${t("voiceAdvanced.pttKey")}</span>
+              <input id="pref-call-ptt-key" type="text" maxlength="24" placeholder="Space">
+            </label>
+            <label class="setting-field"><span data-i18n="voiceAdvanced.pttDelay">${t("voiceAdvanced.pttDelay")}</span>
+              <input id="pref-call-ptt-delay" type="number" min="0" max="500" step="10" value="120">
+            </label>
+          </div>
+        </div>
+        <h3 data-i18n="overlay.title">${t("overlay.title")}</h3>
+        <div class="settings-card" id="overlay-settings-card">
+          <p class="setting-hint" data-i18n="overlay.hint">${t("overlay.hint")}</p>
+          <div class="setting-list">
+            <label class="setting-checkbox"><input id="pref-overlay-enabled" type="checkbox"> <span data-i18n="overlay.enabled">${t("overlay.enabled")}</span></label>
+            <label class="setting-field"><span data-i18n="overlay.corner">${t("overlay.corner")}</span>
+              <select id="pref-overlay-corner">
+                <option value="top-left">${t("settings.toastCornerTopLeft")}</option>
+                <option value="top-right">${t("settings.toastCornerTopRight")}</option>
+                <option value="bottom-left">${t("settings.toastCornerBottomLeft")}</option>
+                <option value="bottom-right">${t("settings.toastCornerBottomRight")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.display">${t("overlay.display")}</span>
+              <select id="pref-overlay-display">
+                <option value="primary">${t("settings.toastDisplayPrimary")}</option>
+                <option value="cursor">${t("settings.toastDisplayCursor")}</option>
+                <option value="window">${t("settings.toastDisplayWindow")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.opacity">${t("overlay.opacity")}</span>
+              <input id="pref-overlay-opacity" type="range" min="30" max="100" step="5" value="90">
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.scale">${t("overlay.scale")}</span>
+              <input id="pref-overlay-scale" type="range" min="75" max="150" step="5" value="100">
+            </label>
+            <label class="setting-checkbox"><input id="pref-overlay-speaking-only" type="checkbox"> <span data-i18n="overlay.speakingOnly">${t("overlay.speakingOnly")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-show-avatars" type="checkbox" checked> <span data-i18n="overlay.showAvatars">${t("overlay.showAvatars")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-locked" type="checkbox" checked> <span data-i18n="overlay.locked">${t("overlay.locked")}</span></label>
+            <label class="setting-checkbox"><input id="pref-overlay-compact" type="checkbox"> <span data-i18n="overlay.compact">${t("overlay.compact")}</span></label>
+          </div>
+          <div class="settings-actions">
+            <button id="overlay-toggle-btn" type="button" data-i18n="overlay.toggleNow">${t("overlay.toggleNow")}</button>
+            <button id="overlay-lock-btn" type="button" data-i18n="overlay.unlockDrag">${t("overlay.unlockDrag")}</button>
           </div>
         </div>
         ${renderCallServer()}
@@ -1165,7 +1350,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       preview(draft, { ...prefDraft, shortcuts: { ...prefDraft.shortcuts, [action]: combo } });
     };
   }
-  for (const action of ["focus", "reply"] as const) {
+  for (const action of globalShortcutActions) {
     const input = $<HTMLInputElement>(`#global-shortcut-${action}`);
     input.closest<HTMLElement>("label")!.hidden = !platform.setGlobalShortcuts;
     input.onkeydown = (event) => {
@@ -1173,7 +1358,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       const combo = clear ? "" : globalShortcutForKey(event);
       if (combo === undefined) return;
       event.preventDefault();
-      if (combo && prefDraft.globalShortcuts[action === "focus" ? "reply" : "focus"] === combo) {
+      if (combo && globalShortcutActions.some((other) => other !== action && prefDraft.globalShortcuts[other] === combo)) {
         status.textContent = t("settings.shortcutInUse");
         return;
       }
@@ -1393,6 +1578,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callGate.checked = prefs.callNoiseGate;
     callGateThreshold.value = String(prefs.callNoiseGateThreshold);
     syncCallGate();
+    syncAdvancedCustomization(prefs);
     transcriptAuto.checked = prefs.transcriptAuto;
     transcriptChips.checked = prefs.transcriptChips;
     transcriptLanguage.value = prefs.transcriptLanguage;
@@ -1410,7 +1596,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     readOnOpen.value = prefs.readOnOpen;
     messageTtl.value = String(prefs.defaultMessageTtl);
     for (const action of shortcutActions) $<HTMLInputElement>(`#shortcut-${action}`).value = shortcutLabel(prefs.shortcuts[action]);
-    for (const action of ["focus", "reply"] as const) {
+    for (const action of globalShortcutActions) {
       const combo = prefs.globalShortcuts[action];
       $<HTMLInputElement>(`#global-shortcut-${action}`).value = combo ? shortcutLabel(combo) : t("globalShortcuts.off");
     }
@@ -1576,6 +1762,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       imageZoomAnchor: imageZoomAnchor.value === "cursor" ? "cursor" : "center",
       sendTyping: sendTyping.checked,
       allowUnverifiedDevices: allowUnverified.checked,
+      ...readAdvancedCustomization(),
     });
   }
 
@@ -1877,4 +2064,323 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     try { await platform.copy(user); status.textContent = t("settings.idCopied"); }
     catch { status.textContent = t("settings.idCopyFailed"); }
   };
+
+  // --- Deep Customization, Profiles, GPU, Push-to-Talk & In-Game Voice Overlay ---
+  const customWallpaperControls = $<HTMLElement>("#custom-wallpaper-controls");
+  const customWallpaperFileInput = $<HTMLInputElement>("#custom-wallpaper-file");
+  const customWallpaperUpload = $<HTMLButtonElement>("#custom-wallpaper-upload");
+  const customWallpaperRemove = $<HTMLButtonElement>("#custom-wallpaper-remove");
+  const wallpaperBlur = $<HTMLInputElement>("#pref-wallpaper-blur");
+  const wallpaperFit = $<HTMLSelectElement>("#pref-wallpaper-fit");
+  const powerLevelColorsBox = $<HTMLInputElement>("#pref-power-level-colors");
+  const pauseAvatarsBox = $<HTMLInputElement>("#pref-pause-avatars");
+  const powerSavingSelect = $<HTMLSelectElement>("#pref-power-saving");
+  const customCssEnabledBox = $<HTMLInputElement>("#pref-custom-css-enabled");
+  const customCssArea = $<HTMLTextAreaElement>("#pref-custom-css");
+  const disableGpuBox = $<HTMLInputElement>("#pref-disable-gpu");
+  const savedProfilesList = $<HTMLElement>("#saved-profiles-list");
+  const savedProfileName = $<HTMLInputElement>("#saved-profile-name");
+  const savedProfileAdd = $<HTMLButtonElement>("#saved-profile-add");
+  const callInputMode = $<HTMLSelectElement>("#pref-call-input-mode");
+  const callPttKey = $<HTMLInputElement>("#pref-call-ptt-key");
+  const callPttDelay = $<HTMLInputElement>("#pref-call-ptt-delay");
+  const overlayEnabledBox = $<HTMLInputElement>("#pref-overlay-enabled");
+  const overlayCorner = $<HTMLSelectElement>("#pref-overlay-corner");
+  const overlayDisplay = $<HTMLSelectElement>("#pref-overlay-display");
+  const accentGradient = $<HTMLSelectElement>("#pref-accent-gradient");
+  const avatarShape = $<HTMLSelectElement>("#pref-avatar-shape");
+  const motionScale = $<HTMLSelectElement>("#pref-motion-scale");
+  const animEnter = $<HTMLSelectElement>("#pref-anim-enter");
+  const animSend = $<HTMLSelectElement>("#pref-anim-send");
+  const animDelete = $<HTMLSelectElement>("#pref-anim-delete");
+  const animEdit = $<HTMLSelectElement>("#pref-anim-edit");
+  const animReply = $<HTMLSelectElement>("#pref-anim-reply");
+  const animScroll = $<HTMLSelectElement>("#pref-anim-scroll");
+  const animChatSwitch = $<HTMLSelectElement>("#pref-anim-chat-switch");
+  const animReaction = $<HTMLSelectElement>("#pref-anim-reaction");
+  const animModal = $<HTMLSelectElement>("#pref-anim-modal");
+  const animTyping = $<HTMLSelectElement>("#pref-anim-typing");
+  const customSoundBox = $<HTMLElement>("#custom-sounds-box");
+  const customSoundFileInput = $<HTMLInputElement>("#custom-sound-file");
+  const customSoundUpload = $<HTMLButtonElement>("#custom-sound-upload");
+  const customSoundList = $<HTMLElement>("#custom-sound-list");
+  if (!platform.saveCustomSound) customSoundBox.hidden = true;
+  if (platform.displays) {
+    void platform.displays().then((list) => {
+      for (const old of Array.from(overlayDisplay.querySelectorAll("option[data-monitor]"))) old.remove();
+      for (const d of list) {
+        const opt = new Option(d.label || d.id, d.id);
+        opt.dataset.monitor = "true";
+        overlayDisplay.append(opt);
+      }
+      overlayDisplay.value = [...overlayDisplay.options].some((o) => o.value === prefDraft.overlayDisplay)
+        ? prefDraft.overlayDisplay : "primary";
+    }).catch(() => {});
+  }
+  function renderCustomSounds(prefs: Preferences) {
+    customSoundList.textContent = "";
+    for (const s of prefs.customSounds) {
+      const li = document.createElement("li");
+      const labelEl = document.createElement("span");
+      labelEl.textContent = `♪ ${s.name}`;
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.textContent = t("customStyle.soundRemove");
+      delBtn.onclick = () => {
+        void platform.removeCustomSound?.(s.file).catch(() => {});
+        const nextSounds = prefDraft.customSounds.filter((item) => item.id !== s.id);
+        preview(draft, { ...prefDraft, customSounds: nextSounds });
+      };
+      li.append(labelEl, delBtn);
+      customSoundList.append(li);
+    }
+  }
+  customSoundUpload.onclick = () => customSoundFileInput.click();
+  customSoundFileInput.onchange = async () => {
+    const fileItem = customSoundFileInput.files?.[0];
+    customSoundFileInput.value = "";
+    if (!fileItem || !platform.saveCustomSound) return;
+    if (fileItem.size > 4 * 1024 * 1024) {
+      status.textContent = t("customStyle.soundInvalid");
+      return;
+    }
+    try {
+      const name = fileItem.name.replace(/\.[^.]+$/u, "").slice(0, 48) || "Sound";
+      const saved = await platform.saveCustomSound(name, new Uint8Array(await fileItem.arrayBuffer()));
+      const nextSounds = [...prefDraft.customSounds, { id: saved.id, name: saved.name, file: saved.file }];
+      preview(draft, { ...prefDraft, customSounds: nextSounds });
+      status.textContent = t("customStyle.soundAdded");
+    } catch {
+      status.textContent = t("customStyle.soundInvalid");
+    }
+  };
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-motion-preset]")) {
+    btn.onclick = () => {
+      const found = motionPresets.find((item) => item.id === btn.dataset.motionPreset);
+      if (found) preview(draft, { ...prefDraft, ...found.preferences });
+    };
+  }
+  const previewArticle = $<HTMLElement>("#anim-preview-article");
+  const previewReact = $<HTMLElement>("#anim-preview-react");
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-anim-test]")) {
+    btn.onclick = () => {
+      const kind = btn.dataset.animTest;
+      if (kind === "enter") { previewArticle.classList.remove("outgoing"); replay(previewArticle, "message-arrive"); }
+      else if (kind === "send") { previewArticle.classList.add("outgoing"); replay(previewArticle, "message-arrive"); }
+      else if (kind === "delete") {
+        previewArticle.classList.remove("message-dissolving");
+        replay(previewArticle, "message-dissolving");
+      } else if (kind === "edit") replay(previewArticle, "message-edited-flash");
+      else if (kind === "reply") replay(previewArticle, "jump-highlight");
+      else if (kind === "reaction") replay(previewReact, "anim-preview");
+    };
+  }
+  const overlayOpacity = $<HTMLInputElement>("#pref-overlay-opacity");
+  const overlayScale = $<HTMLInputElement>("#pref-overlay-scale");
+  const overlaySpeakingOnly = $<HTMLInputElement>("#pref-overlay-speaking-only");
+  const overlayShowAvatars = $<HTMLInputElement>("#pref-overlay-show-avatars");
+  const overlayLocked = $<HTMLInputElement>("#pref-overlay-locked");
+  const overlayCompact = $<HTMLInputElement>("#pref-overlay-compact");
+  const overlayToggleBtn = $<HTMLButtonElement>("#overlay-toggle-btn");
+  const overlayLockBtn = $<HTMLButtonElement>("#overlay-lock-btn");
+  const overlayCard = $<HTMLElement>("#overlay-settings-card");
+  if (!platform.configureOverlay) overlayCard.hidden = true;
+  if (!platform.configureDesktop) $<HTMLElement>("#row-disable-gpu").hidden = true;
+  if (!platform.saveCustomWallpaper) {
+    customWallpaperUpload.hidden = true;
+    customWallpaperRemove.hidden = true;
+  }
+
+  function renderSavedProfiles(prefs: Preferences) {
+    savedProfilesList.textContent = "";
+    for (const prof of prefs.savedProfiles) {
+      const wrap = document.createElement("span");
+      wrap.className = "profile-chip";
+      const applyBtn = document.createElement("button");
+      applyBtn.type = "button";
+      applyBtn.textContent = prof.name;
+      applyBtn.onclick = () => {
+        preview(draft, applyProfileSnapshot(prefDraft, prof.preferences));
+        status.textContent = t("profiles.applied");
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.textContent = "×";
+      delBtn.setAttribute("aria-label", `${t("profiles.delete")}: ${prof.name}`);
+      delBtn.onclick = () => {
+        const nextProfiles = prefDraft.savedProfiles.filter((item) => item.id !== prof.id);
+        preview(draft, { ...prefDraft, savedProfiles: nextProfiles });
+      };
+      wrap.append(applyBtn, delBtn);
+      savedProfilesList.append(wrap);
+    }
+  }
+
+  function syncAdvancedCustomization(prefs: Preferences) {
+    customWallpaperControls.hidden = prefs.chatWallpaper !== "custom";
+    customWallpaperRemove.disabled = !prefs.customWallpaperFile;
+    wallpaperBlur.value = String(prefs.customWallpaperBlur);
+    wallpaperFit.value = prefs.customWallpaperFit;
+    powerLevelColorsBox.checked = prefs.powerLevelColors;
+    pauseAvatarsBox.checked = prefs.pauseAnimatedAvatars;
+    powerSavingSelect.value = prefs.powerSavingMode;
+    customCssEnabledBox.checked = prefs.customCssEnabled;
+    customCssArea.value = prefs.customCss;
+    customCssArea.disabled = !prefs.customCssEnabled;
+    disableGpuBox.checked = prefs.disableGpu;
+    callInputMode.value = prefs.callInputMode;
+    callPttKey.value = prefs.callPttKey;
+    callPttDelay.value = String(prefs.callPttReleaseDelayMs);
+    overlayEnabledBox.checked = prefs.overlayEnabled;
+    overlayCorner.value = prefs.overlayCorner;
+    overlayDisplay.value = [...overlayDisplay.options].some((o) => o.value === prefs.overlayDisplay) ? prefs.overlayDisplay : "primary";
+    accentGradient.value = prefs.accentGradient;
+    avatarShape.value = prefs.avatarShape;
+    motionScale.value = prefs.motionScale;
+    animEnter.value = prefs.animMessageEnter;
+    animSend.value = prefs.animMessageSend;
+    animDelete.value = prefs.animMessageDelete;
+    animEdit.value = prefs.animMessageEdit;
+    animReply.value = prefs.animReplyJump;
+    animScroll.value = prefs.animScroll;
+    animChatSwitch.value = prefs.animChatSwitch;
+    animReaction.value = prefs.animReaction;
+    animModal.value = prefs.animModal;
+    animTyping.value = prefs.animTyping;
+    renderCustomSounds(prefs);
+    overlayOpacity.value = String(prefs.overlayOpacity);
+    overlayScale.value = String(prefs.overlayScale);
+    overlaySpeakingOnly.checked = prefs.overlaySpeakingOnly;
+    overlayShowAvatars.checked = prefs.overlayShowAvatars;
+    overlayLocked.checked = prefs.overlayLocked;
+    overlayCompact.checked = prefs.overlayCompact;
+    overlayLockBtn.textContent = prefs.overlayLocked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
+    renderSavedProfiles(prefs);
+  }
+
+  function readAdvancedCustomization(): Partial<Preferences> {
+    return {
+      customWallpaperFile: prefDraft.customWallpaperFile,
+      customWallpaperBlur: Number(wallpaperBlur.value),
+      customWallpaperFit: wallpaperFit.value as Preferences["customWallpaperFit"],
+      powerLevelColors: powerLevelColorsBox.checked,
+      pauseAnimatedAvatars: pauseAvatarsBox.checked,
+      powerSavingMode: powerSavingSelect.value as Preferences["powerSavingMode"],
+      customCssEnabled: customCssEnabledBox.checked,
+      customCss: customCssArea.value,
+      disableGpu: disableGpuBox.checked,
+      customSounds: prefDraft.customSounds,
+      savedProfiles: prefDraft.savedProfiles,
+      callInputMode: callInputMode.value as Preferences["callInputMode"],
+      callPttKey: callPttKey.value.trim() || "Space",
+      callPttReleaseDelayMs: Math.max(0, Math.min(500, Math.round(Number(callPttDelay.value) || 0))),
+      callInputGain: prefDraft.callInputGain,
+      callStereoMode: prefDraft.callStereoMode,
+      callUserVolumes: prefDraft.callUserVolumes,
+      callUserMuted: prefDraft.callUserMuted,
+      overlayEnabled: overlayEnabledBox.checked,
+      overlayCorner: overlayCorner.value as Preferences["overlayCorner"],
+      overlayDisplay: overlayDisplay.value || "primary",
+      accentGradient: accentGradient.value as Preferences["accentGradient"],
+      avatarShape: avatarShape.value as Preferences["avatarShape"],
+      motionScale: motionScale.value as Preferences["motionScale"],
+      animMessageEnter: animEnter.value as Preferences["animMessageEnter"],
+      animMessageSend: animSend.value as Preferences["animMessageSend"],
+      animMessageDelete: animDelete.value as Preferences["animMessageDelete"],
+      animMessageEdit: animEdit.value as Preferences["animMessageEdit"],
+      animReplyJump: animReply.value as Preferences["animReplyJump"],
+      animScroll: animScroll.value as Preferences["animScroll"],
+      animChatSwitch: animChatSwitch.value as Preferences["animChatSwitch"],
+      animReaction: animReaction.value as Preferences["animReaction"],
+      animModal: animModal.value as Preferences["animModal"],
+      animTyping: animTyping.value as Preferences["animTyping"],
+      overlayOpacity: Number(overlayOpacity.value),
+      overlayScale: Number(overlayScale.value),
+      overlaySpeakingOnly: overlaySpeakingOnly.checked,
+      overlayShowAvatars: overlayShowAvatars.checked,
+      overlayLocked: overlayLocked.checked,
+      overlayCompact: overlayCompact.checked,
+      overlayHookMode: prefDraft.overlayHookMode,
+    };
+  }
+
+  wallpaper.addEventListener("change", () => {
+    customWallpaperControls.hidden = wallpaper.value !== "custom";
+  });
+  customWallpaperUpload.onclick = () => customWallpaperFileInput.click();
+  customWallpaperFileInput.onchange = async () => {
+    const fileItem = customWallpaperFileInput.files?.[0];
+    customWallpaperFileInput.value = "";
+    if (!fileItem || !platform.saveCustomWallpaper) return;
+    if (fileItem.size > 8 * 1024 * 1024) {
+      status.textContent = t("settings.themeInvalid");
+      return;
+    }
+    try {
+      const saved = await platform.saveCustomWallpaper(new Uint8Array(await fileItem.arrayBuffer()), "global");
+      wallpaper.value = "custom";
+      preview(draft, { ...readPrefs(), chatWallpaper: "custom", customWallpaperFile: saved.file });
+    } catch {
+      status.textContent = t("settings.themeInvalid");
+    }
+  };
+  customWallpaperRemove.onclick = () => {
+    const oldFile = prefDraft.customWallpaperFile;
+    if (oldFile) void platform.removeCustomWallpaper?.(oldFile).catch(() => {});
+    preview(draft, { ...readPrefs(), customWallpaperFile: "", chatWallpaper: "none" });
+  };
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-builtin-profile]")) {
+    btn.onclick = () => {
+      const found = builtinProfiles.find((item) => item.id === btn.dataset.builtinProfile);
+      if (!found) return;
+      preview(draft, applyProfileSnapshot(prefDraft, found.preferences));
+      status.textContent = t("profiles.applied");
+    };
+  }
+  savedProfileAdd.onclick = () => {
+    const name = savedProfileName.value.trim().slice(0, 40);
+    if (!name) return;
+    const entry = {
+      id: `p-${crypto.randomUUID().slice(0, 12)}`,
+      name,
+      createdAt: Date.now(),
+      preferences: captureProfileSnapshot(readPrefs()),
+    };
+    const nextList = [...prefDraft.savedProfiles.slice(0, 15), entry];
+    savedProfileName.value = "";
+    preview(draft, { ...prefDraft, savedProfiles: nextList });
+    status.textContent = t("profiles.saved");
+  };
+  for (const ctrl of [
+    wallpaperBlur, wallpaperFit, powerLevelColorsBox, pauseAvatarsBox, powerSavingSelect,
+    customCssEnabledBox, customCssArea, disableGpuBox, callInputMode, callPttKey, callPttDelay,
+    overlayEnabledBox, overlayCorner, overlayDisplay, overlayOpacity, overlayScale,
+    overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact,
+    accentGradient, avatarShape, motionScale, animEnter, animSend, animDelete,
+    animEdit, animReply, animScroll, animChatSwitch, animReaction, animModal, animTyping,
+  ]) {
+    ctrl.onchange = () => {
+      customCssArea.disabled = !customCssEnabledBox.checked;
+      preview(draft, readPrefs());
+    };
+  }
+  let sliderRaf: number | undefined;
+  const scheduleSliderPreview = () => {
+    if (sliderRaf !== undefined) return;
+    sliderRaf = requestAnimationFrame(() => {
+      sliderRaf = undefined;
+      preview(draft, readPrefs());
+    });
+  };
+  wallpaperBlur.oninput = overlayOpacity.oninput = overlayScale.oninput = scheduleSliderPreview;
+  overlayToggleBtn.onclick = () => {
+    overlayEnabledBox.checked = !overlayEnabledBox.checked;
+    preview(draft, readPrefs());
+  };
+  overlayLockBtn.onclick = () => {
+    overlayLocked.checked = !overlayLocked.checked;
+    overlayLockBtn.textContent = overlayLocked.checked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
+    preview(draft, readPrefs());
+  };
+  syncAdvancedCustomization(prefDraft);
 }

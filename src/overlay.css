@@ -1,0 +1,141 @@
+:root {
+  color-scheme: dark;
+  --ov-bg: rgba(18, 19, 28, 0.78);
+  --ov-border: rgba(255, 255, 255, 0.12);
+  --ov-ink: #f4f5fb;
+  --ov-muted: #a6a9c0;
+  --ov-speaking: #3dd598;
+  --ov-danger: #f06565;
+  --ov-accent: #8c7ae6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+}
+
+.overlay-root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  transform-origin: top left;
+}
+
+.overlay-root.compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.overlay-root.unlocked {
+  outline: 1px dashed rgba(140, 122, 230, 0.85);
+  border-radius: 10px;
+  background: rgba(20, 21, 30, 0.25);
+  cursor: move;
+}
+
+.overlay-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ov-muted);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--ov-bg);
+  border: 1px solid var(--ov-border);
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+  background: var(--ov-bg);
+  border: 1.5px solid var(--ov-border);
+  color: var(--ov-ink);
+  backdrop-filter: blur(8px);
+  transition: border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+  max-width: 100%;
+}
+
+.overlay-pill.speaking {
+  border-color: var(--ov-speaking);
+  box-shadow: 0 0 10px rgba(61, 213, 152, 0.45);
+}
+
+.overlay-pill.muted .overlay-name {
+  opacity: 0.72;
+}
+
+.overlay-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--ov-accent);
+  color: #fff;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+}
+
+.overlay-pill.speaking .overlay-avatar {
+  border-color: var(--ov-speaking);
+}
+
+.overlay-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.overlay-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay-badge {
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ov-danger);
+  flex-shrink: 0;
+}
+
+.overlay-root.compact .overlay-pill {
+  padding: 3px 8px 3px 4px;
+  gap: 5px;
+}
+
+.overlay-root.compact .overlay-avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.overlay-root.compact .overlay-name {
+  font-size: 11.5px;
+}

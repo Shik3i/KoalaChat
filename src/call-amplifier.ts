@@ -22,7 +22,9 @@ function ramp(param: AudioParam, value: number, at: number) {
   param.setTargetAtTime(value, at, fadeSeconds);
 }
 
-type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; speech: boolean };
+type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; userGain: GainNode; speech: boolean; userId?: string };
+
+let globalDeafened = false;
 
 class CallPlayback {
   private readonly context = new AudioContext() as SinkContext;
@@ -31,6 +33,7 @@ class CallPlayback {
   private readonly voice = this.context.createGain();
   private readonly mix = this.context.createGain();
   private readonly boost = this.context.createGain();
+  private readonly deafenGain = this.context.createGain();
   private readonly output = this.context.createGain();
   private readonly callTones = this.context.createGain();
   private readonly clarityDry = this.context.createGain();
@@ -62,9 +65,12 @@ class CallPlayback {
     ceiling.curve = peakCurve;
     ceiling.oversample = "2x";
     this.mix.connect(this.boost).connect(this.limiterInput);
-    ceiling.connect(this.output).connect(this.context.destination);
-    this.callTones.gain.value = 1 / curveScale;
-    this.callTones.connect(this.limiterInput);
+    // Keep `output` as the single node connected to destination; deafenGain silences call audio
+    // while callTones remain audible when muted/deafened.
+    this.deafenGain.gain.value = globalDeafened ? 0 : 1;
+    ceiling.connect(this.deafenGain).connect(this.output).connect(this.context.destination);
+    this.callTones.gain.value = 1;
+    this.callTones.connect(this.output);
     void this.loadLimiter(ceiling);
     this.output.gain.value = 0;
     this.context.onstatechange = () => this.route();
@@ -84,6 +90,30 @@ class CallPlayback {
     }
     this.limiterSettled = true;
     this.route();
+  }
+
+  private userVolumes: Record<string, number> = {};
+  private userMuted = new Set<string>();
+  private trackUsers = new Map<MediaStreamTrack, string>();
+
+  setDeafened(deafened: boolean) {
+    globalDeafened = deafened;
+    ramp(this.deafenGain.gain, deafened ? 0 : 1, this.context.currentTime);
+  }
+
+  setUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {
+    this.userVolumes = volumes;
+    this.userMuted = new Set(muted);
+    if (trackUsers) this.trackUsers = trackUsers;
+    const now = this.context.currentTime;
+    for (const [track, input] of this.sources) {
+      const uid = this.trackUsers.get(track) ?? input.userId;
+      input.userId = uid;
+      const isMuted = uid ? this.userMuted.has(uid) : false;
+      const percent = uid && typeof this.userVolumes[uid] === "number" ? this.userVolumes[uid] : 100;
+      const gain = isMuted ? 0 : Math.max(0, Math.min(3, percent / 100));
+      ramp(input.userGain.gain, gain, now);
+    }
   }
 
   private route() {
@@ -123,12 +153,14 @@ class CallPlayback {
     for (const [track, input] of this.sources) {
       if (current.has(track)) continue;
       this.sources.delete(track);
+      this.trackUsers.delete(track);
       ramp(input.voice.gain, 0, now);
       ramp(input.plain.gain, 0, now);
       const timer = setTimeout(() => {
         this.disconnectTimers.delete(timer);
         if (this.context.state === "closed") return;
         input.node.disconnect();
+        input.userGain.disconnect();
         input.voice.disconnect();
         input.plain.disconnect();
       }, settledMs);
@@ -148,10 +180,16 @@ class CallPlayback {
       }
       // MediaStreamAudioSourceNode reads one track. Give it exactly one and reconcile on every subscription change.
       const node = this.context.createMediaStreamSource(new MediaStream([track]));
-      const input: Source = { node, voice: this.context.createGain(), plain: this.context.createGain(), speech };
+      const uid = this.trackUsers.get(track);
+      const userGain = this.context.createGain();
+      const isMuted = uid ? this.userMuted.has(uid) : false;
+      const percent = uid && typeof this.userVolumes[uid] === "number" ? this.userVolumes[uid] : 100;
+      userGain.gain.value = isMuted ? 0 : Math.max(0, Math.min(3, percent / 100));
+      const input: Source = { node, voice: this.context.createGain(), plain: this.context.createGain(), userGain, speech, userId: uid };
       input.voice.gain.value = input.plain.gain.value = 0;
-      node.connect(input.voice).connect(this.voice);
-      node.connect(input.plain).connect(this.mix);
+      node.connect(userGain);
+      userGain.connect(input.voice).connect(this.voice);
+      userGain.connect(input.plain).connect(this.mix);
       ramp(speech ? input.voice.gain : input.plain.gain, 1, now);
       this.sources.set(track, input);
     }
@@ -184,6 +222,7 @@ class CallPlayback {
     this.output.disconnect();
     for (const { node } of this.sources.values()) node.disconnect();
     this.sources.clear();
+    this.trackUsers.clear();
     this.routeChanged(false);
     void this.context.close().catch(() => {});
   }
@@ -192,6 +231,19 @@ class CallPlayback {
 let playback: CallPlayback | undefined;
 
 export function callToneOutput() { return playback?.toneOutput(); }
+
+export function setCallDeafened(deafened: boolean) {
+  globalDeafened = deafened;
+  playback?.setDeafened(deafened);
+}
+
+export function isCallDeafened() {
+  return globalDeafened;
+}
+
+export function setCallUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {
+  playback?.setUserMix(volumes, muted, trackUsers);
+}
 
 export function syncCallPlayback(stream: MediaStream, voice: MediaStreamTrack[], options: CallPlaybackOptions,
   onRoute: (managed: boolean) => void) {

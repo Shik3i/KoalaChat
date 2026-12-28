@@ -187,9 +187,27 @@ export interface Platform {
   /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string;
-    spellcheck?: boolean; spellcheckLanguages?: string[];
+    spellcheck?: boolean; spellcheckLanguages?: string[]; disableGpu?: boolean;
     /** Corner, monitor and lifetime of the desktop toasts. */
     toast?: { corner?: string; display?: string; durationMs?: number } }): Promise<void>;
+  saveCustomWallpaper?(bytes: Uint8Array, scope?: string): Promise<{ file: string; url: string }>;
+  removeCustomWallpaper?(file: string): Promise<void>;
+  saveCustomSound?(name: string, bytes: Uint8Array): Promise<{ id: string; name: string; file: string; url: string }>;
+  removeCustomSound?(file: string): Promise<void>;
+  saveCustomCss?(css: string): Promise<string>;
+  configureOverlay?(config: {
+    enabled: boolean; corner: string; display: string; opacity: number; scale: number;
+    speakingOnly: boolean; showAvatars: boolean; locked: boolean; compact: boolean;
+  }): Promise<void>;
+  updateOverlayState?(state: {
+    active: boolean; roomName: string; muted: boolean; deafened: boolean;
+    participants: Array<{ id: string; name: string; initials: string; avatar?: string; speaking: boolean; muted: boolean; deafened: boolean; self: boolean; koala?: boolean }>;
+  }): Promise<void>;
+  toggleOverlay?(): Promise<boolean>;
+  toggleOverlayLock?(): Promise<boolean>;
+  onOverlayEnabledChanged?(handler: ((enabled: boolean) => void) | undefined): void;
+  onDeepLink?(handler: ((link: string) => void) | undefined): void;
+  consumeDeepLinks?(): Promise<string[]>;
   /** Capabilities supported by the running desktop environment (excludes portable/dev autostart). */
   desktopCapabilities?(): Promise<{ autostart: boolean; startMinimized: boolean; closeToTray: boolean; portable: boolean; platform?: string }>;
   /** Available and active Electron spellchecker dictionary languages. */
@@ -209,8 +227,8 @@ export interface Platform {
   installUpdate?(): Promise<void>;
   onUpdateState?(handler: (state: UpdateState) => void): void;
   /** System-wide shortcuts (desktop only); reports which ones the system accepted. */
-  setGlobalShortcuts?(combos: { focus: string; reply: string }): Promise<{ focus: boolean; reply: boolean }>;
-  onGlobalCommand?(handler: (name: "focus-mention" | "reply-mention") => void): void;
+  setGlobalShortcuts?(combos: Record<string, string>): Promise<Record<string, boolean>>;
+  onGlobalCommand?(handler: (name: "focus-mention" | "reply-mention" | "toggle-mute" | "toggle-deafen" | "toggle-overlay" | "toggle-camera" | "toggle-screen-share" | "hangup" | "ptt-toggle") => void): void;
   /** Opens the small reply window for a mention; without a context the main window comes forward. */
   openQuickReply?(context: QuickReplyContext | null): Promise<void>;
   /** Sends what was typed into the reply window; resolves false when it could not be sent. */

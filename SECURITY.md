@@ -10,6 +10,8 @@
 - Release-Pakete setzen Electron-Fuses (kein `RunAsNode`, keine `NODE_OPTIONS`, kein `--inspect`) und ignorieren Labor- und Test-Umgebungsvariablen.
 - Die Sichtschutz-PIN ist mit PBKDF2-SHA-256 und Salz gespeichert und hat eine wachsende Wartezeit. Sie verdeckt die Oberfläche, verschlüsselt das Profil aber nicht; dafür gibt es den Profilschutz.
 - Große Anhänge werden im Hauptprozess gestreamt entschlüsselt und erst nach bestandener SHA-256-Prüfung unter ihrem Namen abgelegt.
+- Lokale Anpassungsdateien (eigene Hintergründe, Sounds, opt-in Custom CSS) liegen profilgebunden im App-Verzeichnis, werden per Magic-Bytes und Größenlimit geprüft, bei gesperrtem Tresor nicht ausgeliefert und beim Profil-Entfernen gelöscht. Theme-Packs und Einstellungsimporte aktivieren `customCssEnabled`, `customCss` und `overlayDisplay` niemals automatisch.
+- Deep Links (`koalachat://`, `matrix://`), OS-Schnellaktionen und globale Overlay-/Voice-Hotkeys werden bei gesperrtem Profil nicht ausgeführt. Das optionale native DirectX/Vulkan-Overlay existiert derzeit nur als getestetes Protokoll-Crate (`desktop/native/overlay/`) ohne ausgelieferte DLL-Injektion.
 - Diagnoseberichte enthalten keine Matrix-IDs, Tokens, Server-URLs oder Nachrichteninhalte.
 
 ## Schwachstellen melden

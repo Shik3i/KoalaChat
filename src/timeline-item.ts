@@ -20,6 +20,7 @@ export type TimelineItemContext = {
   autoLoadImages(): boolean;
   formattedCache: Map<string, { raw: string; clean: string }>;
   senderName(message: Message): string;
+  senderRole?(room: string, sender: string): "admin" | "mod" | undefined;
   excerpt(message?: Message): string;
   decorateCode(parent: HTMLElement): void;
   showAttachment(room: string, message: Message, kind?: "original" | "preview"): Promise<void>;
@@ -86,6 +87,9 @@ export function createMessageArticle(
   const meta = document.createElement("div");
   meta.className = "message-meta";
   const sender = document.createElement("strong");
+  sender.className = "message-author";
+  const senderRole = context.senderRole?.(room, message.sender);
+  if (senderRole === "admin" || senderRole === "mod") sender.dataset.role = senderRole;
   sender.textContent = context.senderName(message);
   sender.title = message.sender;
   meta.append(sender);
