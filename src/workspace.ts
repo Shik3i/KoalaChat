@@ -307,6 +307,7 @@ export function renderWorkspaceTemplate(): string {
         <span id="call-duration" class="call-duration" hidden></span>
         <span id="call-participants" class="call-count"></span>
         <span id="call-transcript-badge" class="call-transcript-badge" role="status" hidden></span>
+        <span id="call-record-badge" class="call-record-badge" role="status" hidden></span>
         <div class="call-header-actions">
           <button id="call-jump-room" type="button" class="call-head-btn call-jump-btn" data-i18n="calls.jumpToRoom" hidden>${t("calls.jumpToRoom")}</button>
           <button id="call-toggle-stats" type="button" class="call-head-btn" aria-pressed="false" data-i18n-aria-label="callStats.show" data-i18n-title="callStats.show" aria-label="${t("callStats.show")}" title="${t("callStats.show")}" hidden>${icon("activity")}</button>
@@ -400,6 +401,7 @@ export function renderWorkspaceTemplate(): string {
             <p id="call-transcript-hint" class="setting-hint"></p>
           </div>
         </details>
+        <button id="call-record-toggle" type="button" class="call-round call-record-btn" aria-pressed="false" data-i18n-aria-label="recordings.start" data-i18n-title="recordings.start" aria-label="${t("recordings.start")}" title="${t("recordings.start")}" hidden><span class="call-record-dot" aria-hidden="true"></span></button>
         <button id="call-reject" type="button" class="call-round call-round-wide call-danger" data-i18n-title="calls.reject" title="${t("calls.reject")}" hidden>${icon("phone")}<span data-i18n="calls.reject">${t("calls.reject")}</span></button>
         <button id="call-accept" type="button" class="call-round call-round-wide call-accept" data-i18n-title="calls.accept" title="${t("calls.accept")}" hidden>${icon("phone")}<span data-i18n="calls.accept">${t("calls.accept")}</span></button>
         <button id="call-hangup" type="button" class="call-round call-danger" data-i18n-aria-label="calls.hangup" data-i18n-title="calls.hangup" aria-label="${t("calls.hangup")}" title="${t("calls.hangup")}" hidden>${icon("phone")}<span class="sr-only" data-i18n="calls.hangup">${t("calls.hangup")}</span></button>
@@ -409,6 +411,11 @@ export function renderWorkspaceTemplate(): string {
       <span id="call-transcript-result-status" role="status"></span>
       <button id="call-transcript-result-open" type="button" data-i18n="transcripts.openDocument">${t("transcripts.openDocument")}</button>
       <button id="call-transcript-result-close" type="button" data-i18n="common.close">${t("common.close")}</button>
+    </div>
+    <div id="call-record-result" class="pinned-bar" hidden>
+      <span id="call-record-result-status" role="status"></span>
+      <button id="call-record-result-open" type="button" data-i18n="recordings.openFolder">${t("recordings.openFolder")}</button>
+      <button id="call-record-result-close" type="button" data-i18n="common.close">${t("common.close")}</button>
     </div>
     <div id="multiselect-bar" class="pinned-bar" hidden>
       <strong id="multiselect-count"></strong>

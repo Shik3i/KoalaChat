@@ -16,6 +16,7 @@ import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
+import { CallRecordingStore } from "./call-recordings.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import { MiniLlmExtension } from "./mini-llm-extension.cjs";
@@ -689,6 +690,29 @@ async function open() {
     return transcriptProfileTag(active.keys.state);
   }
   const transcripts = new CallTranscriptStore(transcriptFolder, transcriptProfile);
+  const recordings = new CallRecordingStore(transcriptFolder);
+  ipcMain.handle("recordings:start", async (event, room: unknown, start: unknown) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    return recordings.start(typeof room === "string" ? room : "Anruf", typeof start === "number" ? start : Date.now());
+  });
+  ipcMain.handle("recordings:append", async (event, id: unknown, pcm16: unknown) => {
+    validateSender(event);
+    if (typeof id !== "string" || !types.isUint8Array(pcm16)) throw new Error("Invalid recording chunk");
+    await recordings.append(id, pcm16);
+  });
+  ipcMain.handle("recordings:finish", async (event, id: unknown) => {
+    validateSender(event);
+    if (typeof id !== "string") throw new Error("Invalid recording id");
+    return recordings.finish(id);
+  });
+  ipcMain.handle("recordings:open-folder", async (event) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    const error = await shell.openPath(await recordings.folder());
+    if (error) throw new Error(error);
+  });
+  app.on("before-quit", () => { void recordings.closeAll(); });
   const transcriptSpool = join(vault, "transcript-spool");
   mkdirSync(transcriptSpool, { recursive: true, mode: 0o700 });
   let transcriptFolderChanging = false;

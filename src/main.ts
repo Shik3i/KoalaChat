@@ -37,6 +37,8 @@ import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
+import { createCallRecordingUi, type CallRecordingUi } from "./call-recording";
+import { appendGlossaryTerm, buildWordSuggestionPrompt, parseWordSuggestions } from "./call-transcript-words";
 import { icsEvent, localChipModels, type LiveChip, type LiveLine } from "./call-live-chips";
 import { bindTranscriptList } from "./call-transcript-settings";
 import { createTranscriptIndexer, transcriptFileOf } from "./call-transcript-index";
@@ -203,6 +205,7 @@ let threadReplyTo: Message | undefined;
 let activeMediaTab: "images" | "files" | "audio" | "links" = "images";
 let llmUi: LlmController;
 let callTranscripts: CallTranscriptUi | undefined;
+let callRecordings: CallRecordingUi | undefined;
 let transcriptSummarizer: ReturnType<typeof createTranscriptSummarizer> | undefined;
 let commandPalette: { open: () => void };
 let appLocked = false;
@@ -1570,6 +1573,7 @@ async function open(session: Session) {
     await searchIndex.flush();
   });
   callTranscripts?.shutdown();
+  void callRecordings?.stop();
   transcriptSummarizer?.abortAll();
   /**
    * F-46: the profile that writes the head. `none` switches summaries off; an empty choice (the default) uses
@@ -1620,8 +1624,37 @@ async function open(session: Session) {
       const callKoala = document.getElementById("call-koala");
       if (callKoala) callKoala.dataset.transcript = !transcribing ? "" : thinking ? "thinking" : "listening";
     },
+    suggestWord: async ({ word, lineText, contextLines, glossary, signal }) => {
+      const fast = llmUi.fastProfile();
+      if (!fast || !isLocalEndpoint(fast.baseUrl) || !platform.llmQuick) return undefined;
+      const res = await platform.llmQuick({
+        profileId: fast.id,
+        channel: "live-chips",
+        messages: buildWordSuggestionPrompt({ word, lineText, contextLines, glossary }),
+        maxTokens: 64,
+        temperature: 0.2,
+        timeoutMs: 3_500,
+        disableThinking: true,
+        requireLocal: true,
+      });
+      if (signal.aborted) return [];
+      return parseWordSuggestions(res.text, word);
+    },
+    addGlossaryTerm: (term) => {
+      const current = (state.preferences ?? defaultPreferences).transcriptGlossary;
+      const next = appendGlossaryTerm(current, term);
+      if (next !== current) updatePreferences({ transcriptGlossary: next });
+    },
   });
   transcriptUi.bind(sessionSignal);
+  const recordingUi = callRecordings = createCallRecordingUi({
+    platform,
+    roomName: (roomId) => roomList.find((room) => room.id === roomId)?.name || roomId,
+    memberName: (roomId, userId) => callMemberName(userId,
+      roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
+    status,
+  });
+  recordingUi.bind(sessionSignal);
   /**
    * F-46 M4: models for the live chips. Only local endpoints take part in recognition: an online-only setup gets
    * rules and "maybe" chips, never a request per window.
@@ -3371,6 +3404,7 @@ function lockApp() {
   const form = element("app-lock-form");
   overlay.hidden = false;
   callTranscripts?.shutdown();
+  void callRecordings?.stop();
   registry.endCalls();
   resetVoiceRecorder();
   stopAllVoicePlayback();
@@ -5462,6 +5496,7 @@ function renderCallPanel(fresh: boolean) {
     voiceCall = call && callOwner && !appLocked && call.phase !== "ended" ? { owner: callOwner, id: call.callId } : undefined;
   }
   callTranscripts?.update(call, callOwner);
+  callRecordings?.sync(call, callOwner);
   if (appLocked || call?.phase !== "connected") {
     koalaCall?.stop();
     koalaActivity?.set({ call: call?.phase === "ringing" ? (call.direction === "incoming" ? "ringing" : "calling")
@@ -8207,6 +8242,7 @@ function clearTranscription() {
 async function forgetSession() {
   endSessionScope();
   callTranscripts?.shutdown();
+  void callRecordings?.stop();
   transcriptSummarizer?.abortAll();
   clearTranscription();
   resetVoiceRecorder();

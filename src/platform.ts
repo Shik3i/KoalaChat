@@ -117,6 +117,10 @@ export interface Platform {
   spoolTranscriptMeta?(session: string, meta: string, expectedFolder?: string): Promise<void>;
   listTranscriptSpool?(): Promise<TranscriptSpoolEntry[]>;
   transcribeSpooled?(session: string, seq: number, language: "auto" | "de" | "en", quality?: "base" | "small" | "turbo", vad?: boolean, prompt?: string): Promise<string>;
+  startCallRecording?(room: string, start?: number): Promise<{ id: string; file: string; folder: string }>;
+  appendCallRecording?(id: string, pcm16: Uint8Array): Promise<void>;
+  finishCallRecording?(id: string): Promise<{ file: string; folder: string; bytes: number }>;
+  openCallRecordingsFolder?(): Promise<void>;
   cancelSpooledTranscription?(): Promise<void>;
   /** Without `seq` the whole session leaves the spool. */
   dropTranscriptSpool?(session: string, seq?: number): Promise<void>;

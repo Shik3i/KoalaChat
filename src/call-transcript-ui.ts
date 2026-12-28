@@ -51,6 +51,10 @@ export type CallTranscriptUiDeps = {
   chipAction?(chip: LiveChip, call: { roomId: string; callId: string }, window: LiveLine[]): Promise<void>;
   /** M4: the transcript runs (sign on the call koala) or a local model thinks (pet state). */
   petState?(state: { transcribing: boolean; thinking: boolean }): void;
+  /** Optional local mini-LLM phonetic/context suggestions for a clicked word in the live transcript. */
+  suggestWord?(input: { word: string; lineText: string; contextLines: readonly string[]; glossary: string; signal: AbortSignal }): Promise<string[] | undefined>;
+  /** Adds a corrected term to the user's Whisper glossary preference. */
+  addGlossaryTerm?(term: string): void;
 };
 
 export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
@@ -487,7 +491,25 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   }
 
   function bind(signal: AbortSignal) {
-    liveView = bindLiveTranscript(signal);
+    liveView = bindLiveTranscript(signal, {
+      suggestWord: deps.suggestWord && ((input) => deps.suggestWord!({
+        ...input,
+        glossary: visibleSession?.glossary || deps.preferences().transcriptGlossary,
+      })),
+      onWordEdit: ({ at, speaker, oldText, newText, addToGlossary, term }) => {
+        const session = visibleSession;
+        if (session) {
+          void session.updateLine(at, speaker, oldText, newText).catch((error) => deps.status(String(error), "error"));
+        }
+        if (addToGlossary) {
+          deps.addGlossaryTerm?.(term);
+          if (running?.session) {
+            const next = deps.preferences().transcriptGlossary;
+            running.session.setGlossary(next);
+          }
+        }
+      },
+    });
     el("call-transcript-result-open")?.addEventListener("click", () => {
       if (recent && (deps.canShowDocument?.(recent.owner) ?? true)) {
         void deps.platform.openTranscript?.(recent.session.file).catch((error) => deps.status(String(error), "error"));

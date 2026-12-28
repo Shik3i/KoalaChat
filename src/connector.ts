@@ -241,6 +241,8 @@ export type ActiveCallState = {
   rtc?: boolean;
   /** F-46: other participants who announced that they transcribe this call. */
   transcribedBy?: string[];
+  /** Peers who announced local audio recording of this call. */
+  recordedBy?: string[];
   /** MatrixRTC: when each remote user joined this call, to tell a notice of this call from one of an earlier call. */
   joinedAt?: Record<string, number>;
   error?: string;
@@ -333,6 +335,8 @@ export interface Connector {
   selectAudioInput?(deviceId: string): Promise<void>;
   /** F-46: posts the notice that this device starts or stops transcribing the running call. */
   announceCallTranscription?(roomId: string, callId: string, active: boolean, body: string): Promise<void>;
+  /** Posts the notice that this device starts or stops recording call audio locally. */
+  announceCallRecording?(roomId: string, callId: string, active: boolean, body: string): Promise<void>;
   callStreams?(): {
     local?: MediaStream;
     localScreen?: MediaStream;

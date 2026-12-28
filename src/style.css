@@ -2377,6 +2377,53 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 .call-transcript-badge::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 .call-transcript-badge:not([data-paused="true"])::before { animation: call-dot 1.4s var(--ease-out) infinite; }
 .call-transcript-badge[data-paused="true"]::before { opacity: .4; }
+.call-record-badge {
+  display: inline-flex; align-items: center; gap: .3rem;
+  padding: .18rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 600;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+.call-record-btn .call-record-dot {
+  display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--danger);
+}
+.call-record-btn[data-active="true"] {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+}
+.call-record-btn[data-active="true"] .call-record-dot {
+  border-radius: 3px; width: 10px; height: 10px;
+}
+.call-transcript-live { position: relative; }
+.transcript-word {
+  display: inline; padding: 0 1px; margin: 0; border: 0; border-radius: 4px;
+  background: transparent; color: inherit; font: inherit; line-height: inherit;
+  cursor: pointer; text-align: inherit; min-height: 0;
+}
+.transcript-word:hover, .transcript-word:focus-visible {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.transcript-word-popover {
+  position: absolute; z-index: 30; width: min(260px, calc(100% - 16px));
+  padding: 10px; border-radius: var(--radius-md);
+  background: var(--popover); border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+}
+.transcript-word-popover form { display: grid; gap: 6px; }
+.transcript-word-popover input[type="text"] { width: 100%; min-height: 30px; padding: 4px 8px; }
+.transcript-word-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.transcript-word-chips:empty { display: none; }
+.transcript-word-chip {
+  min-height: 24px; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: var(--ink);
+}
+.transcript-word-chip:hover { background: color-mix(in srgb, var(--accent) 26%, var(--surface)); }
+.transcript-word-hint { margin: 0; font-size: 11.5px; }
+.transcript-word-glossary { font-size: 12px; }
+.transcript-word-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .call-transcript-menu[data-active="true"] > summary {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
   background: color-mix(in srgb, var(--danger) 14%, var(--surface));

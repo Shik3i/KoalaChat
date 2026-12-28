@@ -1,6 +1,6 @@
 import { EventStatus, EventType, MatrixError, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { ActiveCallState, AudioDeviceInfo } from "./connector";
-import { noteTranscriptionNotice, transcribersOf, transcriptionField, type TranscriptionNotice } from "./call-transcription-notice";
+import { noteTranscriptionNotice, recordingField, transcribersOf, transcriptionField, type TranscriptionNotice } from "./call-transcription-notice";
 import { t } from "./i18n";
 import { defaultPreferences, type Preferences } from "./preferences";
 import { GroupCallManager } from "./group-calls";
@@ -46,6 +46,7 @@ export class MatrixCallManager {
   private readonly handledEvents = new Set<string>();
   /** Latest transcription notice per room and sender. */
   private readonly transcribers = new Map<string, Map<string, TranscriptionNotice>>();
+  private readonly recorders = new Map<string, Map<string, TranscriptionNotice>>();
   private readonly startedAt = Date.now();
   private readonly group: GroupCallManager;
   private readonly rtc: RtcCallManager;
@@ -69,7 +70,10 @@ export class MatrixCallManager {
       (this.state ? { ...this.state, participants: [...this.state.participants] } : undefined);
     if (!call || call.phase === "ended") return call;
     const transcribedBy = transcribersOf(call, this.transcribers.get(call.roomId));
-    return transcribedBy.length ? { ...call, transcribedBy } : call;
+    const recordedBy = transcribersOf(call, this.recorders.get(call.roomId));
+    return (transcribedBy.length || recordedBy.length)
+      ? { ...call, ...(transcribedBy.length ? { transcribedBy } : {}), ...(recordedBy.length ? { recordedBy } : {}) }
+      : call;
   }
 
   transcriptionMicrophones() { return this.rtc.transcriptionMicrophones(); }
@@ -92,17 +96,30 @@ export class MatrixCallManager {
     });
   }
 
-  private noteTranscription(event: MatrixEvent, roomId: string) {
+  /** Tells the room that this device records call audio locally (or stopped doing so). */
+  async announceRecording(roomId: string, callId: string, active: boolean, body: string): Promise<void> {
+    await this.sendCallEvent(roomId, EventType.RoomMessage, {
+      msgtype: "m.notice", body,
+      [recordingField]: { version: 1, call_id: callId, active },
+    });
+  }
+
+  private noteNoticeField(map: Map<string, Map<string, TranscriptionNotice>>, field: string, event: MatrixEvent, roomId: string) {
     const content = event.getContent() as Record<string, unknown> | undefined;
-    const marker = content?.[transcriptionField] as { call_id?: unknown; active?: unknown } | undefined;
+    const marker = content?.[field] as { call_id?: unknown; active?: unknown } | undefined;
     if (!marker || typeof marker !== "object" || typeof marker.call_id !== "string" || !marker.call_id) return;
     const sender = event.getSender();
     if (!sender || sender === this.account || !event.isEncrypted() || event.isDecryptionFailure()) return;
-    const room = this.transcribers.get(roomId) ?? new Map<string, TranscriptionNotice>();
-    this.transcribers.set(roomId, room);
+    const room = map.get(roomId) ?? new Map<string, TranscriptionNotice>();
+    map.set(roomId, room);
     if (!noteTranscriptionNotice(room, sender, { active: marker.active === true, ts: event.getTs(), callId: marker.call_id.slice(0, 255) })) return;
-    if (this.transcribers.size > 64) this.transcribers.delete(this.transcribers.keys().next().value!);
+    if (map.size > 64) map.delete(map.keys().next().value!);
     this.onUpdate();
+  }
+
+  private noteTranscription(event: MatrixEvent, roomId: string) {
+    this.noteNoticeField(this.transcribers, transcriptionField, event, roomId);
+    this.noteNoticeField(this.recorders, recordingField, event, roomId);
   }
 
   streams(): {

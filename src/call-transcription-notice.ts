@@ -3,6 +3,8 @@ import type { ActiveCallState } from "./connector";
 
 /** Field of an `m.notice` that tells KoalaChat peers a participant transcribes the call; other clients show the notice. */
 export const transcriptionField = "im.koalachat.call.transcription";
+/** Field of an `m.notice` that tells KoalaChat peers a participant records call audio locally. */
+export const recordingField = "im.koalachat.call.recording";
 
 export type TranscriptionNotice = { active: boolean; ts: number; callId: string };
 

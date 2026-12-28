@@ -216,6 +216,26 @@ export class TranscriptSession {
   get lines() { return this.lineCount; }
   get language() { return this.spool.meta.language; }
   get usesVad() { return this.spool.vad === true; }
+  get glossary() { return this.spool.glossary ?? ""; }
+  setGlossary(glossary: string) {
+    this.spool.glossary = glossary.replace(/[\r\n\t]+/gu, " ").trim().slice(0, 220);
+    void this.saveSpool().catch(() => {});
+  }
+  /** Updates a single already-written transcript line in place (used by live inline word correction). */
+  updateLine(at: number, speaker: string, oldText: string, newText: string): Promise<boolean> {
+    if (!this.spool.file) return Promise.resolve(false);
+    return withTranscriptFile(this.spool.file, async () => {
+      const base = await this.read();
+      const idx = base.entries.findIndex((entry) =>
+        !("marker" in entry) && entry.at === at && entry.speaker === speaker && entry.text === oldText);
+      if (idx < 0) return false;
+      const entries = [...base.entries];
+      entries[idx] = { at, speaker, text: newText };
+      const rendered = renderTranscript({ ...base, entries }, this.sections());
+      await this.platform.writeTranscript(this.spool.file, rendered, false);
+      return true;
+    });
+  }
   get recording() { return !this.finished && !this.closed; }
   private buildPrompt(): string | undefined {
     const parts: string[] = [];
