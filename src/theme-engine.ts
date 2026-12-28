@@ -40,32 +40,39 @@ const wallpaperGradients: Record<Preferences["chatWallpaper"], string> = {
   custom: "",
 };
 
-let lastCssRevision = "";
+let lastSavedCss = "";
+let cssRequestToken = 0;
+let cssVersion = 0;
 let userCssLink: HTMLLinkElement | undefined;
+
+export function clearUserStylesheet() {
+  cssRequestToken++;
+  lastSavedCss = "";
+  userCssLink?.remove();
+  userCssLink = undefined;
+}
 
 function applyUserStylesheet(prefs: Preferences) {
   if (!prefs.customCssEnabled || !prefs.customCss.trim()) {
-    userCssLink?.remove();
-    userCssLink = undefined;
-    lastCssRevision = "";
+    clearUserStylesheet();
     return;
   }
-  const revision = `${prefs.customCss.length}:${prefs.customCss.slice(0, 64)}:${prefs.customCss.slice(-64)}`;
-  if (revision === lastCssRevision && userCssLink?.isConnected) return;
-  lastCssRevision = revision;
+  if (prefs.customCss === lastSavedCss && userCssLink?.isConnected) return;
+  const targetCss = prefs.customCss;
+  const token = ++cssRequestToken;
   const save = window.koalaPlatform?.saveCustomCss;
-  if (save) {
-    void save(prefs.customCss).then((url) => {
-      if (!url || !prefs.customCssEnabled) return;
-      if (!userCssLink) {
-        userCssLink = document.createElement("link");
-        userCssLink.id = "koala-user-css";
-        userCssLink.rel = "stylesheet";
-        document.head.append(userCssLink);
-      }
-      userCssLink.href = `${url}?v=${Date.now()}`;
-    }).catch(() => {});
-  }
+  if (!save) return;
+  void save(targetCss).then((url) => {
+    if (token !== cssRequestToken || !url) return;
+    lastSavedCss = targetCss;
+    if (!userCssLink) {
+      userCssLink = document.createElement("link");
+      userCssLink.id = "koala-user-css";
+      userCssLink.rel = "stylesheet";
+      document.head.append(userCssLink);
+    }
+    userCssLink.href = `${url}?v=${++cssVersion}`;
+  }).catch(() => {});
 }
 
 export function applyThemeV2(prefs: Preferences) {

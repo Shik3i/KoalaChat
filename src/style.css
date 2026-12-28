@@ -618,14 +618,28 @@ summary::-webkit-details-marker { display: none; }
 :root[data-wallpaper="mesh"] :is(.conversation, .appearance-preview),
 :root[data-wallpaper="warm"] :is(.conversation, .appearance-preview) { background-size: cover; }
 :root[data-wallpaper="custom"] :is(.conversation, .appearance-preview) {
+  position: relative;
+  isolation: isolate;
+  background-image: none;
+}
+:root[data-wallpaper="custom"] :is(.conversation, .appearance-preview)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(8, 9, 20, var(--wallpaper-dim, 0)), rgba(8, 9, 20, var(--wallpaper-dim, 0))),
+    var(--chat-wallpaper-bg, none);
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
+  filter: blur(var(--wallpaper-blur, 0px));
 }
-:root[data-wallpaper="custom"][data-wallpaper-fit="contain"] :is(.conversation, .appearance-preview) {
+:root[data-wallpaper="custom"][data-wallpaper-fit="contain"] :is(.conversation, .appearance-preview)::before {
   background-size: contain;
 }
-:root[data-wallpaper="custom"][data-wallpaper-fit="tile"] :is(.conversation, .appearance-preview) {
+:root[data-wallpaper="custom"][data-wallpaper-fit="tile"] :is(.conversation, .appearance-preview)::before {
   background-size: auto;
   background-repeat: repeat;
 }
@@ -635,9 +649,10 @@ summary::-webkit-details-marker { display: none; }
 :root[data-power-level-colors="true"] [data-power-role="mod"] { color: #56b6c2; }
 :root[data-pause-avatars="true"] .avatar img,
 :root[data-power-saving="on"] .avatar img { animation-play-state: paused !important; }
-:root[data-power-saving="on"] *::before,
-:root[data-power-saving="on"] *::after,
-:root[data-power-saving="on"] * { transition-duration: 0.01ms !important; }
+:root[data-power-saving="on"] :is(.message, .room-item, .toast, .call-tile, .koala, .avatar) {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
 .profile-chip-row {
   display: flex;
   flex-wrap: wrap;

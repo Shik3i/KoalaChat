@@ -28,11 +28,15 @@ const library = {
 export type CustomSound = { id: string; name: string; file: string };
 export type SoundId = keyof typeof library | "none" | `custom:${string}`;
 export const soundIds: Array<keyof typeof library | "none"> = ["none", ...Object.keys(library) as Array<keyof typeof library>];
-const customAudioPattern = /^custom:([a-z0-9][a-z0-9._-]{0,80})$/iu;
+const customAudioPattern = /^custom:([a-z0-9]{4,24})$/iu;
 let customSoundRegistry = new Map<string, CustomSound>();
+const customBufferCache = new Map<string, AudioBuffer>();
 
 export function setCustomSoundLibrary(sounds: ReadonlyArray<CustomSound>) {
   customSoundRegistry = new Map(sounds.map((s) => [`custom:${s.id}`, s]));
+  for (const key of [...customBufferCache.keys()]) {
+    if (!customSoundRegistry.has(key)) customBufferCache.delete(key);
+  }
 }
 
 export function getCustomSoundLibrary(): CustomSound[] {
@@ -121,9 +125,17 @@ export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?:
     await ctx.resume();
     if (signal?.aborted) return;
     try {
-      const response = await fetch(`koala://app/custom-asset/sound/${encodeURIComponent(entry.file)}`);
-      if (!response.ok) return;
-      const decoded = await ctx.decodeAudioData(await response.arrayBuffer());
+      let decoded = customBufferCache.get(id);
+      if (!decoded) {
+        const response = await fetch(`koala://app/custom-asset/sound/${encodeURIComponent(entry.file)}`);
+        if (!response.ok) return;
+        decoded = await ctx.decodeAudioData(await response.arrayBuffer());
+        if (customBufferCache.size >= 20) {
+          const oldest = customBufferCache.keys().next().value;
+          if (oldest) customBufferCache.delete(oldest);
+        }
+        customBufferCache.set(id, decoded);
+      }
       if (signal?.aborted) return;
       const source = ctx.createBufferSource();
       source.buffer = decoded;
@@ -137,7 +149,13 @@ export async function playSound(id: SoundId, volume = 1, deviceId = "", signal?:
         gain.disconnect();
         signal?.removeEventListener("abort", cancel);
       };
-      source.start();
+      try {
+        source.start();
+      } catch {
+        source.disconnect();
+        gain.disconnect();
+        signal?.removeEventListener("abort", cancel);
+      }
     } catch { /* ignore unreadable custom sound */ }
     return;
   }

@@ -7,7 +7,7 @@ import { parseAppearance, type Appearance } from "./settings";
  */
 const deviceOnly = [
   "lockPinHash", "autoLockMinutes", "launchAtLogin", "startMinimized", "disableGpu",
-  "customCssEnabled", "customWallpaperFile", "customSounds", "overlayHookMode",
+  "customCssEnabled", "customCss", "customWallpaperFile", "customSounds", "overlayDisplay", "overlayHookMode",
   "callAudioInput", "callAudioOutput", "callCamera",
   "callFloatX", "callFloatY",
   "rtcServiceUrl", "allowUnverifiedDevices", "accountNotifications", "readDefaultsVersion", "extensions",

@@ -1,4 +1,4 @@
-import type { Preferences } from "./preferences";
+import { parsePreferences, type Preferences } from "./preferences";
 
 /**
  * Quick-switch layout, visual, and sound profiles.
@@ -148,11 +148,16 @@ export function parseSavedProfiles(raw: unknown): SavedProfile[] {
     for (const [k, v] of Object.entries(obj.preferences as Record<string, unknown>)) {
       if (allowed.has(k)) filtered[k] = v;
     }
+    const validated = parsePreferences(filtered);
+    const sanitized: Record<string, unknown> = {};
+    for (const key of Object.keys(filtered)) {
+      sanitized[key] = validated[key as keyof Preferences];
+    }
     result.push({
       id,
       name,
       createdAt: typeof obj.createdAt === "number" && Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now(),
-      preferences: filtered as ProfileSnapshot,
+      preferences: sanitized as ProfileSnapshot,
     });
   }
   return result;

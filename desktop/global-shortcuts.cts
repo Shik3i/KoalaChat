@@ -85,12 +85,12 @@ export function setupGlobalShortcuts({ window, restoreWindow, validateSender, is
 
   const command = (name: GlobalCommandName) => {
     if (window.isDestroyed()) return;
+    // A locked profile only comes forward; nothing about its chats or overlay is changed elsewhere.
+    if (isLocked()) return restoreWindow();
     if (name === "toggle-overlay" && onOverlayToggle) {
       onOverlayToggle();
       return;
     }
-    // A locked profile only comes forward; nothing about its chats is shown elsewhere.
-    if (isLocked()) return restoreWindow();
     if (name === "focus-mention") restoreWindow();
     window.webContents.send("global:command", name);
   };

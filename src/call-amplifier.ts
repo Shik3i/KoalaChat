@@ -24,6 +24,8 @@ function ramp(param: AudioParam, value: number, at: number) {
 
 type Source = { node: MediaStreamAudioSourceNode; voice: GainNode; plain: GainNode; userGain: GainNode; speech: boolean; userId?: string };
 
+let globalDeafened = false;
+
 class CallPlayback {
   private readonly context = new AudioContext() as SinkContext;
   private readonly sources = new Map<MediaStreamTrack, Source>();
@@ -63,8 +65,9 @@ class CallPlayback {
     ceiling.oversample = "2x";
     this.mix.connect(this.boost).connect(this.limiterInput);
     ceiling.connect(this.output).connect(this.context.destination);
-    this.callTones.gain.value = 1 / curveScale;
-    this.callTones.connect(this.limiterInput);
+    // Call feedback tones bypass deafen output gain so mute/deafen chimes remain audible.
+    this.callTones.gain.value = 1;
+    this.callTones.connect(this.context.destination);
     void this.loadLimiter(ceiling);
     this.output.gain.value = 0;
     this.context.onstatechange = () => this.route();
@@ -86,13 +89,12 @@ class CallPlayback {
     this.route();
   }
 
-  private deafened = false;
   private userVolumes: Record<string, number> = {};
   private userMuted = new Set<string>();
   private trackUsers = new Map<MediaStreamTrack, string>();
 
   setDeafened(deafened: boolean) {
-    this.deafened = deafened;
+    globalDeafened = deafened;
     const target = this.managed && !deafened ? 1 : 0;
     ramp(this.output.gain, target, this.context.currentTime);
   }
@@ -117,7 +119,7 @@ class CallPlayback {
     // Keep the native element available while the context starts. Silence it before connecting the graph.
     if (!managed && this.managed) ramp(this.output.gain, 0, this.context.currentTime);
     this.routeChanged(managed);
-    if (managed && !this.managed) ramp(this.output.gain, this.deafened ? 0 : 1, this.context.currentTime);
+    if (managed && !this.managed) ramp(this.output.gain, globalDeafened ? 0 : 1, this.context.currentTime);
     this.managed = managed;
     return managed;
   }
@@ -149,6 +151,7 @@ class CallPlayback {
     for (const [track, input] of this.sources) {
       if (current.has(track)) continue;
       this.sources.delete(track);
+      this.trackUsers.delete(track);
       ramp(input.voice.gain, 0, now);
       ramp(input.plain.gain, 0, now);
       const timer = setTimeout(() => {
@@ -217,6 +220,7 @@ class CallPlayback {
     this.output.disconnect();
     for (const { node } of this.sources.values()) node.disconnect();
     this.sources.clear();
+    this.trackUsers.clear();
     this.routeChanged(false);
     void this.context.close().catch(() => {});
   }
@@ -227,7 +231,12 @@ let playback: CallPlayback | undefined;
 export function callToneOutput() { return playback?.toneOutput(); }
 
 export function setCallDeafened(deafened: boolean) {
+  globalDeafened = deafened;
   playback?.setDeafened(deafened);
+}
+
+export function isCallDeafened() {
+  return globalDeafened;
 }
 
 export function setCallUserMix(volumes: Record<string, number>, muted: ReadonlyArray<string>, trackUsers?: Map<MediaStreamTrack, string>) {

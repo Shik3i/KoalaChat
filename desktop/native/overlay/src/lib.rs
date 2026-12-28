@@ -103,6 +103,9 @@ impl OverlayFrame {
         }
         let sequence = u64::from_le_bytes(input[6..14].try_into().unwrap());
         let header = input[14];
+        if header & 0b1110_0000 != 0 {
+            return Err("unknown header bits");
+        }
         let corner = match header & 0x03 {
             0 => Corner::TopLeft,
             1 => Corner::TopRight,
@@ -126,6 +129,9 @@ impl OverlayFrame {
                 return Err("truncated participant name length");
             }
             let name_len = input[cursor] as usize;
+            if name_len > 64 {
+                return Err("participant name too long");
+            }
             cursor += 1;
             if cursor + name_len + 1 > input.len() {
                 return Err("truncated participant record");
@@ -134,9 +140,16 @@ impl OverlayFrame {
                 .map_err(|_| "invalid utf-8 name")?
                 .to_string();
             cursor += name_len;
-            let flags = ParticipantFlags(input[cursor]);
+            let raw_flags = input[cursor];
+            if raw_flags & 0b1110_0000 != 0 {
+                return Err("unknown participant flags");
+            }
+            let flags = ParticipantFlags(raw_flags);
             cursor += 1;
             participants.push(OverlayParticipant { name, flags });
+        }
+        if cursor != input.len() {
+            return Err("trailing bytes in overlay frame");
         }
 
         Ok(Self {
@@ -210,5 +223,20 @@ mod tests {
         .unwrap();
         frame[4] = 99;
         assert!(OverlayFrame::decode(&frame).is_err());
+        // Trailing bytes rejected.
+        let mut with_trailing = OverlayFrame {
+            sequence: 2,
+            active: true,
+            corner: Corner::TopLeft,
+            opacity_percent: 90,
+            scale_percent: 100,
+            speaking_only: false,
+            compact: false,
+            participants: vec![],
+        }
+        .encode()
+        .unwrap();
+        with_trailing.push(0x00);
+        assert!(OverlayFrame::decode(&with_trailing).is_err());
     }
 }

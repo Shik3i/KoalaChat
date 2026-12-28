@@ -205,8 +205,9 @@ export interface Platform {
   }): Promise<void>;
   toggleOverlay?(): Promise<boolean>;
   toggleOverlayLock?(): Promise<boolean>;
-  onOverlayEnabledChanged?(handler: (enabled: boolean) => void): void;
-  onDeepLink?(handler: (link: string) => void): void;
+  onOverlayEnabledChanged?(handler: ((enabled: boolean) => void) | undefined): void;
+  onDeepLink?(handler: ((link: string) => void) | undefined): void;
+  consumeDeepLinks?(): Promise<string[]>;
   /** Capabilities supported by the running desktop environment (excludes portable/dev autostart). */
   desktopCapabilities?(): Promise<{ autostart: boolean; startMinimized: boolean; closeToTray: boolean; portable: boolean; platform?: string }>;
   /** Available and active Electron spellchecker dictionary languages. */

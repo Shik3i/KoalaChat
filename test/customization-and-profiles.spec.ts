@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultPreferences, parsePreferences } from "../src/preferences";
 import { applyProfileSnapshot, builtinProfiles, captureProfileSnapshot, parseSavedProfiles } from "../src/profiles";
+import { parseSettingsFile } from "../src/settings-file";
 import { defaultGlobalShortcuts, parseGlobalShortcuts } from "../src/shortcuts";
 import { parseThemePack, resetVisualPreferences } from "../src/theme-engine";
 
@@ -165,4 +166,63 @@ test("overlay config parser validates corners, opacity, and scale bounds", () =>
     locked: false,
     compact: false,
   });
+});
+
+test("settings import keeps customCss, customCssEnabled, and overlayDisplay device-only", () => {
+  const current = {
+    ...defaultPreferences,
+    customCssEnabled: true,
+    customCss: ":root { --accent: teal; }",
+    overlayDisplay: "12345",
+  };
+  const imported = parseSettingsFile({
+    format: "koalachat.settings",
+    version: 1,
+    appearance: { mode: "dark", accent: "violet", density: "comfortable", text: "normal", bubbles: "rounded", font: "system", width: "reading" },
+    preferences: { customCssEnabled: false, customCss: "* { display: none; }", overlayDisplay: "primary", palette: "forest" },
+  }, current);
+  expect(imported).toBeDefined();
+  expect(imported!.preferences.customCssEnabled).toBe(true);
+  expect(imported!.preferences.customCss).toBe(":root { --accent: teal; }");
+  expect(imported!.preferences.overlayDisplay).toBe("12345");
+  expect(imported!.preferences.palette).toBe("forest");
+});
+
+test("parseSavedProfiles validates and clamps profile preference values", () => {
+  const parsed = parseSavedProfiles([
+    { id: "clamped", name: "Clamped", preferences: { overlayOpacity: 9999, overlayScale: 1, palette: "invalid" } },
+  ]);
+  expect(parsed).toHaveLength(1);
+  expect(parsed[0].preferences.overlayOpacity).toBe(100);
+  expect(parsed[0].preferences.overlayScale).toBe(75);
+  expect(parsed[0].preferences.palette).toBe("koala");
+});
+
+test("CustomAssetsStore isolates profiles and cleans up on profile removal", () => {
+  const dir = mkdtempSync(join(tmpdir(), "koala-assets-iso-"));
+  try {
+    const store = new CustomAssetsStore(dir);
+    const pngA = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1]);
+    const pngB = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 2]);
+    const wpA = store.saveWallpaper(pngA, "global", "profile-a");
+    const wpB = store.saveWallpaper(pngB, "global", "profile-b");
+    expect(store.readAsset("wallpaper", wpA.file, "profile-a")).toBeDefined();
+    expect(store.readAsset("wallpaper", wpA.file, "profile-b")).toBeUndefined();
+    expect(store.readAsset("wallpaper", wpB.file, "profile-b")).toBeDefined();
+    store.clearProfile("profile-a");
+    expect(store.readAsset("wallpaper", wpA.file, "profile-a")).toBeUndefined();
+    expect(store.readAsset("wallpaper", wpB.file, "profile-b")).toBeDefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("desktop Jump List / Dock i18n keys exist in both de and en locales", () => {
+  for (const locale of ["de", "en"]) {
+    const json = JSON.parse(readFileSync(join("locales", `${locale}.json`), "utf8")) as { desktop: Record<string, string> };
+    for (const key of ["jumpNewChat", "jumpSelfChat", "jumpLock", "trayOpen", "addToDictionary", "contextCut", "contextCopy", "contextPaste", "contextSelectAll"]) {
+      expect(typeof json.desktop[key], `${locale}.desktop.${key}`).toBe("string");
+      expect(json.desktop[key].length).toBeGreaterThan(0);
+    }
+  }
 });

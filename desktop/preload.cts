@@ -57,8 +57,13 @@ ipcRenderer.on("global:reply-submit", (_event, reply: unknown) => {
 contextBridge.exposeInMainWorld("koalaPlatform", {
   setGlobalShortcuts: (combos: Record<string, string>) => ipcRenderer.invoke("global:set", combos),
   onGlobalCommand: (handler: (name: string) => void) => { globalCommandHandler = handler; },
-  onDeepLink: (handler: (link: string) => void) => { deepLinkHandler = handler; },
-  onOverlayEnabledChanged: (handler: (enabled: boolean) => void) => { overlayEnabledHandler = handler; },
+  onDeepLink: (handler: ((link: string) => void) | undefined) => {
+    deepLinkHandler = typeof handler === "function" ? handler : undefined;
+  },
+  consumeDeepLinks: () => ipcRenderer.invoke("platform:consume-deep-links"),
+  onOverlayEnabledChanged: (handler: ((enabled: boolean) => void) | undefined) => {
+    overlayEnabledHandler = typeof handler === "function" ? handler : undefined;
+  },
   saveCustomWallpaper: (bytes: Uint8Array, scope?: string) => ipcRenderer.invoke("assets:save-wallpaper", bytes, scope),
   removeCustomWallpaper: (file: string) => ipcRenderer.invoke("assets:remove-wallpaper", file),
   saveCustomSound: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("assets:save-sound", name, bytes),

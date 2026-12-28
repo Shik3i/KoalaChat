@@ -87,7 +87,8 @@ import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./u
 import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, matchesBotFilter, parseBots, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
-import { setCallDeafened } from "./call-amplifier";
+import { isCallDeafened, setCallDeafened } from "./call-amplifier";
+import { clearUserStylesheet } from "./theme-engine";
 import { bindCallScreenView, syncCallScreenView } from "./call-screen-view";
 import { bindCallStats, syncCallStats } from "./call-stats-panel";
 import { parseScreenShareMode } from "./screen-share";
@@ -508,8 +509,22 @@ let petAiBusy = false;
 let petBotBusy = false;
 let loginKoala: { dispose(): void } | undefined;
 let callDeviceMenuBound = false;
+let callDeafened = false;
+let mutedBeforeDeafen = false;
+let lastOverlayJson = "";
+let currentBatteryPower = false;
+
+function syncEffectivePowerSaving(prefs: Preferences) {
+  const mode = prefs.powerSavingMode;
+  document.documentElement.dataset.powerSaving =
+    mode === "on" ? "on" : mode === "auto" && currentBatteryPower ? "on" : "off";
+}
 
 function showLogin(prefillServer = "", prefillUser = "") {
+  clearUserStylesheet();
+  platform.onDeepLink?.(undefined);
+  platform.onOverlayEnabledChanged?.(undefined);
+  lastOverlayJson = "";
   disposeKoala(app.querySelector<HTMLElement>(".koala-splash .koala"));
   app.classList.remove("has-sidebar");
   koalaPet?.dispose();
@@ -778,32 +793,50 @@ async function open(session: Session) {
   });
   if (state.preferences.powerSavingMode === "auto") {
     void platform.isOnBattery?.().then((onBattery) => {
-      if (onBattery) document.documentElement.dataset.powerSaving = "on";
+      currentBatteryPower = Boolean(onBattery);
+      if (state?.preferences) syncEffectivePowerSaving(state.preferences);
     }).catch(() => {});
   }
+  syncEffectivePowerSaving(state.preferences);
   platform.onOverlayEnabledChanged?.((enabled) => {
-    if (!state?.preferences) return;
+    if (!state?.preferences || appLocked) return;
     state.preferences = { ...state.preferences, overlayEnabled: enabled };
+    const box = document.getElementById("pref-overlay-enabled") as HTMLInputElement | null;
+    if (box) box.checked = enabled;
     void persist();
   });
-  platform.onDeepLink?.((link) => {
+  const handleDeepLink = (link: string) => {
+    if (appLocked) return;
     if (link === "--action=lock") {
       if (state?.preferences?.lockPinHash) lockApp();
       return;
     }
     if (link === "--action=new-chat") {
-      document.getElementById("open-create-dialog")?.click();
+      element<HTMLDialogElement>("create-dialog").showModal();
       return;
     }
     if (link === "--action=self-chat") {
-      void sessionConnector.openSelfChat?.().then((roomId) => roomId ? select(roomId) : undefined).catch(() => {});
+      void registry.providerForCreate().openSelfChat()
+        .then((roomId) => roomId ? select(roomId) : undefined)
+        .catch(() => status(t("sidebar.roomSelectFailed"), "error"));
       return;
     }
     if (/^matrix:/iu.test(link)) {
-      const m = /^matrix:(?:u|r|roomid)\/([^?#]+)/iu.exec(link);
-      if (m?.[1]) status(decodeURIComponent(m[1]));
+      const m = /^matrix:(?:\/\/)?(?:u|r|roomid)\/([^?#]+)/iu.exec(link);
+      if (m?.[1]) {
+        try {
+          const target = decodeURIComponent(m[1]).trim();
+          const existing = roomList.find((r) => r.id === target);
+          if (existing) void select(existing.id, existing.accountId);
+          else if (/^[#!]/u.test(target)) void registry.providerForCreate().joinByAliasOrId?.(target).then((roomId) => roomId ? select(roomId) : undefined).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+        } catch { /* ignore malformed URI encoding */ }
+      }
     }
-  });
+  };
+  platform.onDeepLink?.(handleDeepLink);
+  void platform.consumeDeepLinks?.().then((links) => {
+    for (const link of links) handleDeepLink(link);
+  }).catch(() => {});
   bindGlobalCommands();
   platform.onOpenRoom?.((roomId) => {
     if (roomList.some((room) => room.id === roomId)) void select(roomId);
@@ -1003,7 +1036,11 @@ async function open(session: Session) {
   });
   let onBatteryPower = false;
   if (platform.isOnBattery) {
-    const refreshBattery = () => void platform.isOnBattery!().then((value) => { onBatteryPower = Boolean(value); }).catch(() => {});
+    const refreshBattery = () => void platform.isOnBattery!().then((value) => {
+      onBatteryPower = Boolean(value);
+      currentBatteryPower = onBatteryPower;
+      if (state?.preferences) syncEffectivePowerSaving(state.preferences);
+    }).catch(() => {});
     refreshBattery();
     const batteryTimer = setInterval(refreshBattery, 60_000);
     sessionSignal.addEventListener("abort", () => clearInterval(batteryTimer), { once: true });
@@ -1320,6 +1357,7 @@ async function open(session: Session) {
         locked: prefs.overlayLocked,
         compact: prefs.overlayCompact,
       });
+      syncEffectivePowerSaving(prefs);
       if ((["linkPreviews", "linkPreviewsEncrypted", "mapPreviews"] as const).some((key) => prefs[key] !== previousPrefs?.[key])) {
         timeline.invalidate();
         threadArticles.clear();
@@ -5274,7 +5312,16 @@ function renderCallPanel(fresh: boolean) {
     element("call-screen-tile").hidden = true;
     syncCallScreenView(undefined);
     participants.replaceChildren();
-    void platform.updateOverlayState?.({ active: false, roomName: "", muted: false, deafened: false, participants: [] }).catch(() => {});
+    if (callDeafened) {
+      callDeafened = false;
+      mutedBeforeDeafen = false;
+      setCallDeafened(false);
+    }
+    const offJson = JSON.stringify({ active: false });
+    if (lastOverlayJson !== offJson) {
+      lastOverlayJson = offJson;
+      void platform.updateOverlayState?.({ active: false, roomName: "", muted: false, deafened: false, participants: [] }).catch(() => {});
+    }
     return;
   }
   if (lastCallViewId !== call.callId) {
@@ -5472,18 +5519,19 @@ function renderCallPanel(fresh: boolean) {
   }
   const outputId = callPreferences.callAudioOutput;
   const callLevel = callPreferences.callOutputVolume / 100;
+  const effectiveCallLevel = isCallDeafened() ? 0 : callLevel;
   if (inCall && !appLocked && streams.remote?.getAudioTracks().length) {
     const speech = callOwner.callVoiceTracks(true).filter(({ id }) => id !== "self").map(({ track }) => track);
     syncCallPlayback(streams.remote, speech, {
       factor: callLevel, deviceId: outputId,
       compression: callPreferences.callSpeechCompression, clarity: callPreferences.callSpeechClarity,
     }, (managed) => {
-      remoteAudio.volume = managed ? 0 : Math.min(1, callLevel);
+      remoteAudio.volume = managed ? 0 : Math.min(1, effectiveCallLevel);
       remoteAudio.dataset.playbackRoute = managed ? "mixed" : "native";
     });
   } else {
     stopAmplifier();
-    remoteAudio.volume = Math.min(1, callLevel);
+    remoteAudio.volume = Math.min(1, effectiveCallLevel);
     remoteAudio.dataset.playbackRoute = "native";
   }
   if (acceptedNow) playCallEventTone("callAccept");
@@ -5538,22 +5586,43 @@ function renderCallPanel(fresh: boolean) {
   element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
   element("call-videos").hidden = !showMainTile;
   callVoiceView?.sync(!appLocked && inCall ? voicePeople : [], callPreferences.callVoiceKoalaUsers);
-  void platform.updateOverlayState?.({
-    active: !appLocked && inCall,
-    roomName,
-    muted: call.mutedAudio,
-    deafened: false,
-    participants: voicePeople.map((person) => ({
+  if (callPreferences.overlayEnabled && platform.updateOverlayState) {
+    const overlayParticipants = voicePeople.map((person) => ({
       id: person.userId,
       name: person.name,
       initials: person.name.split(/\s+/u).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?",
       speaking: person.tile.dataset.voiceSpeaking === "true",
       muted: person.id === "self" ? call.mutedAudio : false,
-      deafened: false,
+      deafened: person.id === "self" ? callDeafened : false,
       self: person.id === "self",
       koala: callPreferences.callVoiceKoalaUsers.includes(person.userId),
-    })),
-  }).catch(() => {});
+    }));
+    // Include self in 1:1 calls so the overlay shows your own mute/deafen/speaking state too.
+    if (!overlayParticipants.some((p) => p.self) && inCall) {
+      overlayParticipants.push({
+        id: callOwner.account,
+        name: t("calls.you"),
+        initials: t("calls.you").slice(0, 2).toUpperCase(),
+        speaking: false,
+        muted: call.mutedAudio,
+        deafened: callDeafened,
+        self: true,
+        koala: callPreferences.callVoiceKoalaUsers.includes(callOwner.account),
+      });
+    }
+    const payload = {
+      active: !appLocked && inCall,
+      roomName,
+      muted: call.mutedAudio,
+      deafened: callDeafened,
+      participants: overlayParticipants,
+    };
+    const nextJson = JSON.stringify(payload);
+    if (nextJson !== lastOverlayJson) {
+      lastOverlayJson = nextJson;
+      void platform.updateOverlayState(payload).catch(() => {});
+    }
+  }
   if (call.phase === "connected" && !appLocked) {
     koalaCall?.set(callOwner.callVoiceTracks());
     koalaActivity?.set({ call: koalaCall?.localSpeaking ? "speaking" : "listening" });
@@ -6154,22 +6223,58 @@ function lastMention() {
 }
 
 function bindGlobalCommands() {
-  let callDeafened = false;
   document.addEventListener("koala:shortcut-rejected", () => status(t("globalShortcuts.rejected"), "error"), { signal: sessionScope.signal });
+  // In-app Push-to-Talk (respects release delay, skips text inputs).
+  let pttActive = false;
+  let pttReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+  const isEditable = (target: EventTarget | null) =>
+    target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
+  window.addEventListener("keydown", (event) => {
+    const prefs = state?.preferences;
+    if (!prefs || prefs.callInputMode !== "ptt" || event.repeat || isEditable(event.target)) return;
+    if (event.code !== prefs.callPttKey && event.key !== prefs.callPttKey) return;
+    const callOwner = registry.activeCallConnector();
+    const activeCall = callOwner?.activeCall();
+    if (!activeCall || activeCall.phase !== "connected") return;
+    clearTimeout(pttReleaseTimer);
+    if (!pttActive && activeCall.mutedAudio) {
+      pttActive = true;
+      void callOwner!.toggleCallAudio?.().catch(() => {});
+    }
+  }, { signal: sessionScope.signal });
+  window.addEventListener("keyup", (event) => {
+    const prefs = state?.preferences;
+    if (!prefs || prefs.callInputMode !== "ptt" || !pttActive) return;
+    if (event.code !== prefs.callPttKey && event.key !== prefs.callPttKey) return;
+    clearTimeout(pttReleaseTimer);
+    pttReleaseTimer = setTimeout(() => {
+      pttActive = false;
+      const callOwner = registry.activeCallConnector();
+      const activeCall = callOwner?.activeCall();
+      if (activeCall && !activeCall.mutedAudio) void callOwner!.toggleCallAudio?.().catch(() => {});
+    }, prefs.callPttReleaseDelayMs);
+  }, { signal: sessionScope.signal });
+  sessionScope.signal.addEventListener("abort", () => clearTimeout(pttReleaseTimer), { once: true });
+
   platform.onGlobalCommand?.((name) => {
     if (name === "toggle-mute" || name === "ptt-toggle") {
       element("call-toggle-mic").click();
       return;
     }
     if (name === "toggle-deafen") {
-      callDeafened = !callDeafened;
-      setCallDeafened(callDeafened);
       const callOwner = registry.activeCallConnector();
       const activeCall = callOwner?.activeCall();
-      if (activeCall && activeCall.mutedAudio !== callDeafened) {
-        element("call-toggle-mic").click();
+      if (!activeCall || activeCall.phase !== "connected") return;
+      callDeafened = !callDeafened;
+      setCallDeafened(callDeafened);
+      if (callDeafened) {
+        mutedBeforeDeafen = activeCall.mutedAudio;
+        if (!activeCall.mutedAudio) void callOwner?.toggleCallAudio?.().catch(() => {});
+      } else if (!mutedBeforeDeafen && activeCall.mutedAudio) {
+        void callOwner?.toggleCallAudio?.().catch(() => {});
       }
       playCallEventTone(callDeafened ? "callMute" : "callUnmute");
+      renderCallPanel(false);
       return;
     }
     if (name === "toggle-camera") {
@@ -7178,6 +7283,10 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
       ? (z, x, y) => platform.mapTile!(z, x, y) : undefined,
     formattedCache,
     senderName,
+    senderRole: (roomId, sender) => {
+      const role = roomList.find((r) => r.id === roomId)?.members?.find((m) => m.userId === sender)?.role;
+      return role === "admin" || role === "mod" ? role : undefined;
+    },
     excerpt,
     decorateCode,
     showAttachment,

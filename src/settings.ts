@@ -612,10 +612,6 @@ export function renderSettingsTemplate(): string {
             <label class="setting-field"><span data-i18n="voiceAdvanced.pttDelay">${t("voiceAdvanced.pttDelay")}</span>
               <input id="pref-call-ptt-delay" type="number" min="0" max="500" step="10" value="120">
             </label>
-            <label class="setting-field"><span data-i18n="voiceAdvanced.inputGain">${t("voiceAdvanced.inputGain")}</span>
-              <input id="pref-call-input-gain" type="range" min="0" max="200" step="5" value="100">
-            </label>
-            <label class="setting-checkbox"><input id="pref-call-stereo" type="checkbox"> <span data-i18n="voiceAdvanced.stereoMode">${t("voiceAdvanced.stereoMode")}</span></label>
           </div>
         </div>
         <h3 data-i18n="overlay.title">${t("overlay.title")}</h3>
@@ -641,13 +637,6 @@ export function renderSettingsTemplate(): string {
             <label class="setting-checkbox"><input id="pref-overlay-show-avatars" type="checkbox" checked> <span data-i18n="overlay.showAvatars">${t("overlay.showAvatars")}</span></label>
             <label class="setting-checkbox"><input id="pref-overlay-locked" type="checkbox" checked> <span data-i18n="overlay.locked">${t("overlay.locked")}</span></label>
             <label class="setting-checkbox"><input id="pref-overlay-compact" type="checkbox"> <span data-i18n="overlay.compact">${t("overlay.compact")}</span></label>
-            <label class="setting-field"><span data-i18n="overlay.hookMode">${t("overlay.hookMode")}</span>
-              <select id="pref-overlay-hook-mode">
-                <option value="auto" data-i18n="overlay.hookAuto">${t("overlay.hookAuto")}</option>
-                <option value="window" data-i18n="overlay.hookWindow">${t("overlay.hookWindow")}</option>
-                <option value="native" data-i18n="overlay.hookNative">${t("overlay.hookNative")}</option>
-              </select>
-            </label>
           </div>
           <div class="settings-actions">
             <button id="overlay-toggle-btn" type="button" data-i18n="overlay.toggleNow">${t("overlay.toggleNow")}</button>
@@ -2003,8 +1992,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callInputMode = $<HTMLSelectElement>("#pref-call-input-mode");
   const callPttKey = $<HTMLInputElement>("#pref-call-ptt-key");
   const callPttDelay = $<HTMLInputElement>("#pref-call-ptt-delay");
-  const callInputGain = $<HTMLInputElement>("#pref-call-input-gain");
-  const callStereo = $<HTMLInputElement>("#pref-call-stereo");
   const overlayEnabledBox = $<HTMLInputElement>("#pref-overlay-enabled");
   const overlayCorner = $<HTMLSelectElement>("#pref-overlay-corner");
   const overlayOpacity = $<HTMLInputElement>("#pref-overlay-opacity");
@@ -2013,7 +2000,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const overlayShowAvatars = $<HTMLInputElement>("#pref-overlay-show-avatars");
   const overlayLocked = $<HTMLInputElement>("#pref-overlay-locked");
   const overlayCompact = $<HTMLInputElement>("#pref-overlay-compact");
-  const overlayHookMode = $<HTMLSelectElement>("#pref-overlay-hook-mode");
   const overlayToggleBtn = $<HTMLButtonElement>("#overlay-toggle-btn");
   const overlayLockBtn = $<HTMLButtonElement>("#overlay-lock-btn");
   const overlayCard = $<HTMLElement>("#overlay-settings-card");
@@ -2043,7 +2029,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       delBtn.onclick = () => {
         const nextProfiles = prefDraft.savedProfiles.filter((item) => item.id !== prof.id);
         preview(draft, { ...prefDraft, savedProfiles: nextProfiles });
-        renderSavedProfiles(prefDraft);
       };
       wrap.append(applyBtn, delBtn);
       savedProfilesList.append(wrap);
@@ -2065,8 +2050,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callInputMode.value = prefs.callInputMode;
     callPttKey.value = prefs.callPttKey;
     callPttDelay.value = String(prefs.callPttReleaseDelayMs);
-    callInputGain.value = String(prefs.callInputGain);
-    callStereo.checked = prefs.callStereoMode;
     overlayEnabledBox.checked = prefs.overlayEnabled;
     overlayCorner.value = prefs.overlayCorner;
     overlayOpacity.value = String(prefs.overlayOpacity);
@@ -2075,7 +2058,6 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     overlayShowAvatars.checked = prefs.overlayShowAvatars;
     overlayLocked.checked = prefs.overlayLocked;
     overlayCompact.checked = prefs.overlayCompact;
-    overlayHookMode.value = prefs.overlayHookMode;
     overlayLockBtn.textContent = prefs.overlayLocked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
     renderSavedProfiles(prefs);
   }
@@ -2095,9 +2077,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       savedProfiles: prefDraft.savedProfiles,
       callInputMode: callInputMode.value as Preferences["callInputMode"],
       callPttKey: callPttKey.value.trim() || "Space",
-      callPttReleaseDelayMs: Number(callPttDelay.value) || 0,
-      callInputGain: Number(callInputGain.value),
-      callStereoMode: callStereo.checked,
+      callPttReleaseDelayMs: Math.max(0, Math.min(500, Math.round(Number(callPttDelay.value) || 0))),
+      callInputGain: prefDraft.callInputGain,
+      callStereoMode: prefDraft.callStereoMode,
       callUserVolumes: prefDraft.callUserVolumes,
       callUserMuted: prefDraft.callUserMuted,
       overlayEnabled: overlayEnabledBox.checked,
@@ -2109,7 +2091,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       overlayShowAvatars: overlayShowAvatars.checked,
       overlayLocked: overlayLocked.checked,
       overlayCompact: overlayCompact.checked,
-      overlayHookMode: overlayHookMode.value as Preferences["overlayHookMode"],
+      overlayHookMode: prefDraft.overlayHookMode,
     };
   }
 
@@ -2121,6 +2103,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const fileItem = customWallpaperFileInput.files?.[0];
     customWallpaperFileInput.value = "";
     if (!fileItem || !platform.saveCustomWallpaper) return;
+    if (fileItem.size > 8 * 1024 * 1024) {
+      status.textContent = t("settings.themeInvalid");
+      return;
+    }
     try {
       const saved = await platform.saveCustomWallpaper(new Uint8Array(await fileItem.arrayBuffer()), "global");
       wallpaper.value = "custom";
@@ -2146,7 +2132,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const name = savedProfileName.value.trim().slice(0, 40);
     if (!name) return;
     const entry = {
-      id: `p-${Date.now().toString(36)}`,
+      id: `p-${crypto.randomUUID().slice(0, 12)}`,
       name,
       createdAt: Date.now(),
       preferences: captureProfileSnapshot(readPrefs()),
@@ -2154,33 +2140,36 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     const nextList = [...prefDraft.savedProfiles.slice(0, 15), entry];
     savedProfileName.value = "";
     preview(draft, { ...prefDraft, savedProfiles: nextList });
-    renderSavedProfiles(prefDraft);
     status.textContent = t("profiles.saved");
   };
   for (const ctrl of [
     wallpaperBlur, wallpaperFit, powerLevelColorsBox, pauseAvatarsBox, powerSavingSelect,
     customCssEnabledBox, customCssArea, disableGpuBox, callInputMode, callPttKey, callPttDelay,
-    callInputGain, callStereo, overlayEnabledBox, overlayCorner, overlayOpacity, overlayScale,
-    overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact, overlayHookMode,
+    overlayEnabledBox, overlayCorner, overlayOpacity, overlayScale,
+    overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact,
   ]) {
     ctrl.onchange = () => {
       customCssArea.disabled = !customCssEnabledBox.checked;
       preview(draft, readPrefs());
     };
   }
-  wallpaperBlur.oninput = overlayOpacity.oninput = overlayScale.oninput = callInputGain.oninput = () => preview(draft, readPrefs());
-  overlayToggleBtn.onclick = () => {
-    void platform.toggleOverlay?.().then((enabled) => {
-      overlayEnabledBox.checked = enabled;
+  let sliderRaf: number | undefined;
+  const scheduleSliderPreview = () => {
+    if (sliderRaf !== undefined) return;
+    sliderRaf = requestAnimationFrame(() => {
+      sliderRaf = undefined;
       preview(draft, readPrefs());
-    }).catch(() => {});
+    });
+  };
+  wallpaperBlur.oninput = overlayOpacity.oninput = overlayScale.oninput = scheduleSliderPreview;
+  overlayToggleBtn.onclick = () => {
+    overlayEnabledBox.checked = !overlayEnabledBox.checked;
+    preview(draft, readPrefs());
   };
   overlayLockBtn.onclick = () => {
-    void platform.toggleOverlayLock?.().then((locked) => {
-      overlayLocked.checked = locked;
-      overlayLockBtn.textContent = locked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
-      preview(draft, readPrefs());
-    }).catch(() => {});
+    overlayLocked.checked = !overlayLocked.checked;
+    overlayLockBtn.textContent = overlayLocked.checked ? t("overlay.unlockDrag") : t("overlay.lockDrag");
+    preview(draft, readPrefs());
   };
   syncAdvancedCustomization(prefDraft);
 }

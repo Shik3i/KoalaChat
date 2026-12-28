@@ -372,7 +372,18 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
   return allowed.includes(value as T) ? value as T : fallback;
 }
 
-/** A number within [min, max]; anything else (including 0) means "follow the default". */
+function truncateUtf8(text: string, maxBytes: number): string {
+  const encoder = new TextEncoder();
+  if (encoder.encode(text).byteLength <= maxBytes) return text;
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (encoder.encode(text.slice(0, mid)).byteLength <= maxBytes) low = mid;
+    else high = mid - 1;
+  }
+  return text.slice(0, low);
+}
 function sized(value: unknown, min: number, max: number, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.round(Math.min(max, Math.max(min, value))) : fallback;
@@ -552,7 +563,7 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.autoLockMinutes : 0,
     customCssVars: typeof input.customCssVars === "string" ? input.customCssVars.slice(0, 4_000) : "",
     customCssEnabled: input.customCssEnabled === true,
-    customCss: typeof input.customCss === "string" ? input.customCss.slice(0, 32_768) : "",
+    customCss: typeof input.customCss === "string" ? truncateUtf8(input.customCss, 64 * 1024) : "",
     customWallpaperFile: typeof input.customWallpaperFile === "string" && /^[a-z0-9][a-z0-9._-]{0,80}$/iu.test(input.customWallpaperFile)
       ? input.customWallpaperFile : "",
     customWallpaperBlur: typeof input.customWallpaperBlur === "number" && Number.isFinite(input.customWallpaperBlur)

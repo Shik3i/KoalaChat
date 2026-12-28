@@ -120,6 +120,10 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
   } catch { /* first run */ }
 
   const displayFor = () => {
+    if (customPos) {
+      const { width, height } = dims();
+      return screen.getDisplayNearestPoint({ x: customPos.x + Math.round(width / 2), y: customPos.y + Math.round(height / 2) });
+    }
     if (config.display === "cursor") return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     if (config.display === "window" && !owner.isDestroyed()) return screen.getDisplayMatching(owner.getBounds());
     if (/^\d{1,20}$/u.test(config.display)) {
@@ -161,6 +165,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
   const ensureVisibility = () => {
     const shouldShow = config.enabled && state.active;
     if (!shouldShow) {
+      grab = undefined;
       if (win && !win.isDestroyed()) win.hide();
       return;
     }
@@ -172,7 +177,6 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
         if (testBackground) win.show();
         else win.showInactive();
       }
-      pushState();
     }
   };
 
@@ -234,6 +238,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
     const cornerChanged = next.corner !== config.corner || next.display !== config.display;
     config = next;
     if (cornerChanged) customPos = undefined;
+    if (config.locked) grab = undefined;
     ensureVisibility();
     pushState();
   });
@@ -249,7 +254,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
           id: typeof p.id === "string" ? p.id.slice(0, 256) : "",
           name: typeof p.name === "string" ? p.name.slice(0, 64) : "",
           initials: typeof p.initials === "string" ? p.initials.slice(0, 4) : "",
-          ...(typeof p.avatar === "string" && p.avatar.length <= 2048 ? { avatar: p.avatar } : {}),
+          ...(typeof p.avatar === "string" && p.avatar.length <= 2048 && /^(?:blob:|koala:\/\/app\/)/u.test(p.avatar) ? { avatar: p.avatar } : {}),
           speaking: p.speaking === true,
           muted: p.muted === true,
           deafened: p.deafened === true,
@@ -316,6 +321,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
     },
     toggleLocked() {
       config = { ...config, locked: !config.locked };
+      if (config.locked) grab = undefined;
       applyHit();
       pushState();
       return config.locked;

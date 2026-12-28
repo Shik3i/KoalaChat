@@ -52,8 +52,10 @@ function render(payload: OverlayPayload) {
   locked = config.locked;
   root.classList.toggle("compact", config.compact);
   root.classList.toggle("unlocked", !config.locked);
+  const factor = Math.max(0.75, Math.min(1.5, config.scale / 100));
   root.style.opacity = String(Math.max(0.3, Math.min(1, config.opacity / 100)));
-  root.style.transform = `scale(${Math.max(0.75, Math.min(1.5, config.scale / 100))})`;
+  root.style.width = `${100 / factor}%`;
+  root.style.transform = `scale(${factor})`;
 
   const list = config.speakingOnly
     ? state.participants.filter((p) => p.speaking || (!config.locked && p.self))
@@ -79,7 +81,7 @@ function render(payload: OverlayPayload) {
     if (config.showAvatars) {
       const av = document.createElement("div");
       av.className = "overlay-avatar";
-      if (person.avatar && /^(?:blob:|koala:\/\/|data:image\/)/u.test(person.avatar)) {
+      if (person.avatar && /^(?:blob:|koala:\/\/app\/)/u.test(person.avatar)) {
         const img = document.createElement("img");
         img.src = person.avatar;
         img.alt = "";
@@ -111,20 +113,40 @@ function render(payload: OverlayPayload) {
   }
 }
 
-root.addEventListener("pointerdown", () => {
-  if (locked) return;
+let activePointerId: number | undefined;
+let dragRaf: number | undefined;
+
+const finishDrag = () => {
+  if (!dragging) return;
+  dragging = false;
+  if (dragRaf !== undefined) {
+    cancelAnimationFrame(dragRaf);
+    dragRaf = undefined;
+  }
+  if (activePointerId !== undefined) {
+    try { root.releasePointerCapture(activePointerId); } catch {}
+    activePointerId = undefined;
+  }
+  void window.koalaOverlay?.drag("end");
+};
+
+root.addEventListener("pointerdown", (event) => {
+  if (locked || dragging) return;
   dragging = true;
+  activePointerId = event.pointerId;
+  try { root.setPointerCapture(event.pointerId); } catch {}
   void window.koalaOverlay?.drag("start");
 });
 window.addEventListener("pointermove", () => {
-  if (!dragging) return;
-  void window.koalaOverlay?.drag("move");
+  if (!dragging || dragRaf !== undefined) return;
+  dragRaf = requestAnimationFrame(() => {
+    dragRaf = undefined;
+    if (dragging) void window.koalaOverlay?.drag("move");
+  });
 });
-window.addEventListener("pointerup", () => {
-  if (!dragging) return;
-  dragging = false;
-  void window.koalaOverlay?.drag("end");
-});
+window.addEventListener("pointerup", finishDrag);
+window.addEventListener("pointercancel", finishDrag);
+window.addEventListener("blur", finishDrag);
 
 window.koalaOverlay?.onUpdate(render);
 void window.koalaOverlay?.ready().then(render).catch(() => {});
