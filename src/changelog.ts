@@ -10,22 +10,36 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.14.1",
+    date: "2026-12-28",
+    items: {
+      de: [
+        "Effekt-Vorschau repariert: lesbare Comboboxen, Dark-Mode-Kontrast, funktionierende Löschen-Animation & Mini-Vorschauen (F-60).",
+        "Neue Tipp-Indikatoren neben Punkten: Equalizer-Balken, Lauflicht, Schreib-Cursor & Ring (F-61).",
+        "Einstellungen entcluttert: neue Gruppe „Daten & Profile“, einklappbare Bereiche, Versions-/Open-Source-Link & Changelog-Dialog (F-54, F-59).",
+        "Bot-/Feed-Räume, zweiachsige Raumregeln (Stiller Unread, Auto-Gelesen) & Keyword-Filter mit Live-Vorschau (F-56–F-58).",
+        "Smarte Settings-Suche, minimalistischere Medienansicht & optionale private GIF-Suche (F-53, F-55, F-48).",
+      ],
+      en: [
+        "Fixed effects preview: readable comboboxes, dark-mode contrast, working delete preview & mini previews (F-60).",
+        "Diversified typing indicators beyond dots: equalizer bars, shimmer bar, cursor & ring (F-61).",
+        "Decluttered settings: new “Data & Profiles” group, collapsible sections, version/open-source link & changelog dialog (F-54, F-59).",
+        "Bot/feed rooms, simplified room rules (silent unread, auto-read) & keyword filters with live preview (F-56–F-58).",
+        "Smart settings search, minimalist media lightbox & optional private GIF search (F-53, F-55, F-48).",
+      ],
+    },
+  },
+  {
     version: "0.14.0",
     date: "2026-12-28",
     items: {
       de: [
         "19 Farbpaletten, 10 Design-Packs, Akzent-Verläufe & Avatar-Formen.",
-        "Anpassbare Animationen mit reparierter Vorschau und neuen Tipp-Indikatoren (Balken, Lauflicht, Cursor, Ring).",
-        "Aufgeräumte Einstellungen mit eigener Gruppe „Daten & Profile“, einklappbaren Bereichen & Versions-Link.",
-        "Bot-/Feed-Räume, vereinfachte Raumregeln (Stiller Unread, Auto-Gelesen) & Keyword-Filter.",
-        "Smarte Settings-Suche, minimalistische Medienansicht & optionale private GIF-Suche.",
+        "10 anpassbare Animations-Kategorien, eigene Hintergründe/Sounds/CSS & In-Game Voice Overlay.",
       ],
       en: [
         "19 palettes, 10 design packs, accent gradients & avatar shapes.",
-        "Custom animations with fixed live preview and diversified typing indicators (bars, shimmer bar, cursor, ring).",
-        "Decluttered settings with new “Data & Profiles” group, collapsible sections & version link.",
-        "Bot/feed rooms, simplified room rules (silent unread, auto-read) & keyword filters.",
-        "Smart settings search, minimalist media lightbox & optional private GIF search.",
+        "10 customizable animation categories, custom wallpapers/sounds/CSS & in-game voice overlay.",
       ],
     },
   },

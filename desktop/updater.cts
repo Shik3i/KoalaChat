@@ -40,14 +40,12 @@ export function compareSemver(a: string, b: string): number {
 }
 
 export function canonicalManifest(
-  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version" | "commit">,
+  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version">,
 ): string {
-  const base: Record<string, string> = {
+  return JSON.stringify({
     expiresAt: manifest.expiresAt, keyId: manifest.keyId, releasedAt: manifest.releasedAt,
     sha512: manifest.sha512, url: manifest.url, version: manifest.version,
-  };
-  if (typeof manifest.commit === "string" && manifest.commit) base.commit = manifest.commit;
-  return JSON.stringify(base);
+  });
 }
 
 function timestamp(value: string): number {
@@ -73,7 +71,7 @@ export function verifySignedUpdateManifest(
   const trusted = typeof keys === "string" ? trustedUpdateKeys([keys]) : keys;
   const publicKeyPem = Object.hasOwn(trusted, keyId) ? trusted[keyId] : undefined;
   if (!publicKeyPem) throw new Error("Untrusted or revoked update key");
-  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version, commit }), "utf8"),
+  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version }), "utf8"),
     publicKeyPem, Buffer.from(signature, "base64"));
   if (!valid) throw new Error("Invalid update signature");
   const target = new URL(url);
