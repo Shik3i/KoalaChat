@@ -10,6 +10,24 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.14.2",
+    date: "2026-12-28",
+    items: {
+      de: [
+        "Design-Pakete & Farbpaletten komplett kompakt als Swatch-Chips — kein Überlauf bei langen Namen wie Deuteranopie/Protanopie mehr.",
+        "Vorgaben je Raum als kompakte einzeilige Akkordeon-Zeilen mit Suchfeld (statt riesiger Karten).",
+        "Töne je Ereignis & Anruf-Server standardmäßig sauber eingeklappt (-1.120 px Scrollhöhe in Benachrichtigungen).",
+        "Modernes Motion Studio: Presets + Tempo oben, interaktive klickbare Live-Vorschau darüber, 2-Spalten-Matrix mit ▶-Buttons.",
+      ],
+      en: [
+        "Compact swatch chips for design packs & palettes — no more overflow on long names like Deuteranopia/Protanopia.",
+        "Per-room overrides rebuilt as compact single-line accordions with live search filter.",
+        "Per-event sounds & call server collapsed by default (-1,120 px shorter notifications page).",
+        "Modern Motion Studio: presets + speed inline, clickable live stage above, compact 2-column matrix with ▶ play buttons.",
+      ],
+    },
+  },
+  {
     version: "0.14.1",
     date: "2026-12-28",
     items: {

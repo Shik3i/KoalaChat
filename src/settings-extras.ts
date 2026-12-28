@@ -96,23 +96,28 @@ export function renderFields(group: FieldGroup): string {
 }
 
 export function renderDesignPicker(): string {
-  const preview = (palette: string) => `<span class="design-preview" data-palette="${palette}" aria-hidden="true"><i class="dp-side"></i><i class="dp-other"></i><i class="dp-own"></i><i class="dp-text">Aa</i></span>`;
+  const swatchDot = (palette: string) => `<span class="palette-swatch" data-palette="${palette}" aria-hidden="true"><i class="ps-bg"></i><i class="ps-panel"></i><i class="ps-accent"></i></span>`;
   const modes = ["system", "light", "dark"].map((mode) =>
     `<button type="button" data-mode-choice="${mode}" aria-pressed="false" data-i18n="settings.appearanceFields.mode.${mode}">${tDynamic(`settings.appearanceFields.mode.${mode}`)}</button>`).join("");
   return `
-    <h3 data-i18n="extras.modeTitle">${tDynamic("extras.modeTitle")}</h3>
-    <div class="segmented" id="mode-choice">${modes}</div>
+    <div class="design-top-row">
+      <div class="design-mode-block">
+        <h3 data-i18n="extras.modeTitle">${tDynamic("extras.modeTitle")}</h3>
+        <div class="segmented" id="mode-choice">${modes}</div>
+      </div>
+      <div class="design-accent-block">
+        <h3 data-i18n="extras.accentTitle">${tDynamic("extras.accentTitle")}</h3>
+        <div class="swatch-row">${accentSwatches.map((color) =>
+          `<button type="button" class="swatch" data-swatch="${color}" aria-label="${color}" title="${color}" aria-pressed="false"></button>`).join("")}
+          <button type="button" id="swatch-default" data-i18n="settings.usePreset">${tDynamic("settings.usePreset")}</button></div>
+      </div>
+    </div>
     <h3 data-i18n="extras.packTitle">${tDynamic("extras.packTitle")}</h3>
-    <p class="setting-hint" data-i18n="extras.packHint">${tDynamic("extras.packHint")}</p>
-    <div class="design-grid">${designPacks.map((pack) =>
-      `<button type="button" class="design-card" data-pack="${pack.id}" data-radius="${pack.preferences.bubbleRadius ?? 0}">${preview(pack.palette)}${label(`extras.pack.${pack.id}`)}</button>`).join("")}</div>
+    <div class="pack-grid">${designPacks.map((pack) =>
+      `<button type="button" class="design-card pack-card" data-pack="${pack.id}" data-radius="${pack.preferences.bubbleRadius ?? 0}">${swatchDot(pack.palette)}<span class="design-card-label" data-i18n="extras.pack.${pack.id}">${tDynamic(`extras.pack.${pack.id}`)}</span></button>`).join("")}</div>
     <h3 data-i18n="extras.paletteTitle">${tDynamic("extras.paletteTitle")}</h3>
-    <div class="design-grid">${paletteIds.map((id) =>
-      `<button type="button" class="design-card" data-palette-choice="${id}" aria-pressed="false">${preview(id)}${label(`extras.palette.${id}`)}</button>`).join("")}</div>
-    <h3 data-i18n="extras.accentTitle">${tDynamic("extras.accentTitle")}</h3>
-    <div class="swatch-row">${accentSwatches.map((color) =>
-      `<button type="button" class="swatch" data-swatch="${color}" aria-label="${color}" title="${color}" aria-pressed="false"></button>`).join("")}
-      <button type="button" id="swatch-default" data-i18n="settings.usePreset">${tDynamic("settings.usePreset")}</button></div>
+    <div class="palette-grid">${paletteIds.map((id) =>
+      `<button type="button" class="design-card palette-chip" data-palette-choice="${id}" aria-pressed="false" title="${tDynamic(`extras.palette.${id}`)}">${swatchDot(id)}<span class="design-card-label" data-i18n="extras.palette.${id}">${tDynamic(`extras.palette.${id}`)}</span></button>`).join("")}</div>
     <p id="contrast-warning" class="setting-hint contrast-warning" role="status" hidden></p>`;
 }
 
@@ -125,14 +130,15 @@ export function setCallServerProvider(provider: () => Promise<CallServer>) {
 
 export function renderCallServer(): string {
   return `<div id="call-server" hidden>
-    <h3>${label("callServer.title")}</h3>
-    <div class="settings-card">
+    <details id="call-server-disclosure" class="settings-disclosure">
+      <summary data-i18n="callServer.title">${tDynamic("callServer.title")}</summary>
       <p id="call-server-found" class="setting-hint" aria-live="polite"></p>
-      <label class="setting-field">${label("callServer.own")}<input id="call-server-url" type="url" spellcheck="false" placeholder="https://livekit.example.org/livekit/jwt"></label>
-      <div class="settings-actions"><button id="call-server-check" type="button" data-i18n="callServer.check">${tDynamic("callServer.check")}</button></div>
+      <label class="setting-field">${label("callServer.own")}
+        <span class="setting-control-row"><input id="call-server-url" type="url" spellcheck="false" placeholder="https://livekit.example.org/livekit/jwt"><button id="call-server-check" type="button" data-i18n="callServer.check">${tDynamic("callServer.check")}</button></span>
+      </label>
       <p id="call-server-result" class="setting-hint" aria-live="polite"></p>
       <p class="setting-hint" data-i18n="callServer.hint">${tDynamic("callServer.hint")}</p>
-    </div>
+    </details>
   </div>`;
 }
 
@@ -255,35 +261,75 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
     };
   }
 
+  let roomFilterTerm = "";
+  const openRoomKeys = new Set<string>();
   function renderRooms() {
     const handler = context.rooms;
     if (!handler) return;
     const rooms = handler.list();
     const rules = $("#room-rule-list");
-    rules.replaceChildren(...rooms.map((room) => {
+    const filterHost = dialog.querySelector<HTMLInputElement>("#room-rule-filter");
+    if (filterHost) {
+      filterHost.hidden = rooms.length <= 4;
+      filterHost.oninput = () => { roomFilterTerm = filterHost.value.trim().toLocaleLowerCase(); renderRooms(); };
+    }
+    const visible = roomFilterTerm ? rooms.filter((r) => r.name.toLocaleLowerCase().includes(roomFilterTerm)) : rooms;
+    rules.replaceChildren(...visible.map((room) => {
       const item = document.createElement("li");
+      item.className = "room-rule-item";
+      const details = document.createElement("details");
+      details.className = "room-rule-row";
+      details.open = openRoomKeys.has(room.key);
+      details.ontoggle = () => { if (details.open) openRoomKeys.add(room.key); else openRoomKeys.delete(room.key); };
+
+      const muted = (room.rule?.mutedUntil ?? 0) > Date.now();
+      const modeKey = room.rule?.notifyMode ?? room.rule?.mode ?? "inherit";
+      const summary = document.createElement("summary");
       const name = document.createElement("strong");
       name.textContent = room.name;
+      name.title = room.name;
+      const badge = document.createElement("span");
+      const badgeParts: string[] = [];
+      if (muted) badgeParts.push(tDynamic("extras.muteActive"));
+      else if (modeKey !== "inherit") badgeParts.push(modeKey === "keywords" ? tDynamic("roomRules.notifyKeywords") : tDynamic(`extras.roomMode.${modeKey}`));
+      else badgeParts.push(tDynamic("extras.roomMode.inherit"));
+      if (room.rule?.silent) badgeParts.push(tDynamic("extras.roomSilent"));
+      if (room.rule?.isBotRoom) badgeParts.push("Bot");
+      if (room.rule?.readMode === "silent-unread") badgeParts.push("Silent");
+      badge.className = "room-rule-badge" + (muted || modeKey === "off" ? " is-muted" : modeKey !== "inherit" ? " is-custom" : "");
+      badge.textContent = badgeParts.join(" · ");
+      summary.append(name, badge);
+
+      const field = (key: string, control: HTMLElement) => {
+        const labelEl = document.createElement("label");
+        labelEl.className = "room-rule-field";
+        const span = document.createElement("span");
+        span.textContent = tDynamic(key);
+        labelEl.append(span, control);
+        return labelEl;
+      };
       const choose = (key: string, options: Array<[string, string]>, value: string, apply: (next: string) => Partial<RoomNotificationRule>) => {
         const select = document.createElement("select");
         select.setAttribute("aria-label", `${room.name}: ${tDynamic(key)}`);
         select.append(...options.map(([id, text]) => new Option(tDynamic(text), id)));
         select.value = value;
         select.onchange = () => void handler.setRule(room.key, apply(select.value)).then(renderRooms);
-        return select;
+        return field(key, select);
       };
       const check = (key: "silent" | "allowMentions", text: string) => {
         const wrap = document.createElement("label");
-        wrap.className = "setting-checkbox";
+        wrap.className = "setting-checkbox room-rule-check";
         const input = document.createElement("input");
         input.type = "checkbox";
         input.checked = Boolean(room.rule?.[key]);
-        input.onchange = () => void handler.setRule(room.key, { [key]: input.checked || undefined });
+        input.onchange = () => void handler.setRule(room.key, { [key]: input.checked || undefined }).then(renderRooms);
         wrap.append(input, document.createTextNode(" " + tDynamic(text)));
         return wrap;
       };
-      const muted = (room.rule?.mutedUntil ?? 0) > Date.now();
-      item.append(name,
+
+      const body = document.createElement("div");
+      body.className = "room-rule-body";
+      body.append(
         choose("extras.newRoomMode", ["inherit", "all", "mentions", "off"].map((id) => [id, `extras.roomMode.${id}`]),
           room.rule?.mode ?? "inherit", (next) => ({ mode: next === "inherit" ? undefined : next as RoomNotificationRule["mode"] })),
         choose("extras.mute", [["0", "extras.muteOff"], ...(muted ? [["current", "extras.muteActive"] as [string, string]] : []),
@@ -293,7 +339,14 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
           room.rule?.messageSound ?? "", (next) => ({ messageSound: (next || undefined) as RoomNotificationRule["messageSound"] })),
         choose("extras.roomConfirm", [["modal", "extras.roomConfirmModal"], ["inline", "extras.roomConfirmInline"]],
           room.rule?.confirm ?? "modal", (next) => ({ confirm: next === "inline" ? "inline" : undefined })),
-        check("silent", "extras.roomSilent"), check("allowMentions", "extras.roomAllowMentions"));
+      );
+      const checks = document.createElement("div");
+      checks.className = "room-rule-checks";
+      checks.append(check("silent", "extras.roomSilent"), check("allowMentions", "extras.roomAllowMentions"));
+      body.append(checks);
+
+      details.append(summary, body);
+      item.append(details);
       return item;
     }));
     const storage = $("#room-storage-list");

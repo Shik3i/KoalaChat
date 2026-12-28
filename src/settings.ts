@@ -401,73 +401,44 @@ export function renderSettingsTemplate(): string {
           <textarea id="pref-custom-css" rows="6" spellcheck="false" placeholder="/* Custom CSS */"></textarea>
         </details>
         <h3 data-i18n="motion.title">${t("motion.title")}</h3>
-        <div class="settings-card" id="motion-settings-card">
-          <p class="setting-hint" data-i18n="motion.hint">${t("motion.hint")}</p>
-          <div class="profile-chip-row">
-            ${motionPresets.map((p) => `<button type="button" data-motion-preset="${p.id}" data-i18n="motion.preset.${p.id}">${tDynamic(`motion.preset.${p.id}`)}</button>`).join("")}
-          </div>
-          <div class="anim-grid">
-            <label class="setting-field"><span data-i18n="motion.scale">${t("motion.scale")}</span>
+        <div class="settings-card motion-studio" id="motion-settings-card">
+          <div class="motion-studio-bar">
+            <div class="profile-chip-row motion-presets">
+              ${motionPresets.map((p) => `<button type="button" data-motion-preset="${p.id}" data-i18n="motion.preset.${p.id}">${tDynamic(`motion.preset.${p.id}`)}</button>`).join("")}
+            </div>
+            <label class="motion-speed-inline"><span data-i18n="motion.scale">${t("motion.scale")}</span>
               <select id="pref-motion-scale">
                 <option value="fast" data-i18n="motion.scaleFast">${t("motion.scaleFast")}</option>
                 <option value="normal" data-i18n="motion.scaleNormal">${t("motion.scaleNormal")}</option>
                 <option value="relaxed" data-i18n="motion.scaleRelaxed">${t("motion.scaleRelaxed")}</option>
               </select>
             </label>
-            <label class="setting-field"><span data-i18n="motion.enter">${t("motion.enter")}</span>
-              <select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.send">${t("motion.send")}</span>
-              <select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.delete">${t("motion.delete")}</span>
-              <select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.edit">${t("motion.edit")}</span>
-              <select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.reply">${t("motion.reply")}</span>
-              <select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.scroll">${t("motion.scroll")}</span>
-              <select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</span>
-              <select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.reaction">${t("motion.reaction")}</span>
-              <select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.modal">${t("motion.modal")}</span>
-              <select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select>
-            </label>
-            <label class="setting-field"><span data-i18n="motion.typing">${t("motion.typing")}</span>
-              <select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select>
-            </label>
           </div>
           <div class="anim-preview-stage" aria-live="polite">
             <div class="anim-preview-row">
-              <article id="anim-preview-article" class="message anim-preview-bubble">${t("motion.previewSample")}</article>
-              <button id="anim-preview-react" type="button" class="reaction-chip">👍 1</button>
+              <article id="anim-preview-article" class="message anim-preview-bubble" data-anim-test="enter" title="${t("motion.previewEnter")}">${t("motion.previewSample")}</article>
+              <button id="anim-preview-react" type="button" class="reaction-chip" data-anim-test="reaction" title="${t("motion.previewReaction")}">👍 1</button>
               <span class="anim-preview-typing-wrap"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span><span data-i18n="settings.sampleTyping">${t("settings.sampleTyping")}</span></span>
             </div>
             <div class="anim-preview-minis">
-              <div class="anim-preview-mini"><div id="anim-preview-scroll" class="anim-preview-scrollbox"><div>1 · Eukalyptus</div><div>2 · Koala</div><div>3 · Chat</div></div></div>
-              <div class="anim-preview-mini"><span id="anim-preview-switch" class="anim-preview-switch-label">#general</span></div>
-              <div class="anim-preview-mini"><span id="anim-preview-modal" class="anim-preview-modal-pill">Dialog</span></div>
+              <button type="button" class="anim-preview-mini" data-anim-test="scroll"><div id="anim-preview-scroll" class="anim-preview-scrollbox"><div>1 · Eukalyptus</div><div>2 · Koala</div><div>3 · Chat</div></div></button>
+              <button type="button" class="anim-preview-mini" data-anim-test="chatSwitch"><span id="anim-preview-switch" class="anim-preview-switch-label">#general</span></button>
+              <button type="button" class="anim-preview-mini" data-anim-test="modal"><span id="anim-preview-modal" class="anim-preview-modal-pill">Dialog</span></button>
             </div>
           </div>
-          <div class="profile-chip-row">
-            <button type="button" data-anim-test="enter">${t("motion.previewEnter")}</button>
-            <button type="button" data-anim-test="send">${t("motion.previewSend")}</button>
-            <button type="button" data-anim-test="delete">${t("motion.previewDelete")}</button>
-            <button type="button" data-anim-test="edit">${t("motion.previewEdit")}</button>
-            <button type="button" data-anim-test="reply">${t("motion.previewReply")}</button>
-            <button type="button" data-anim-test="reaction">${t("motion.previewReaction")}</button>
-            <button type="button" data-anim-test="scroll">${t("motion.previewScroll")}</button>
-            <button type="button" data-anim-test="chatSwitch">${t("motion.previewChatSwitch")}</button>
-            <button type="button" data-anim-test="modal">${t("motion.previewModal")}</button>
+          <div class="anim-grid motion-matrix">
+            <div class="motion-row"><label for="pref-anim-enter" data-i18n="motion.enter">${t("motion.enter")}</label><select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="enter" aria-label="${t("motion.previewEnter")}" title="${t("motion.previewEnter")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-send" data-i18n="motion.send">${t("motion.send")}</label><select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="send" aria-label="${t("motion.previewSend")}" title="${t("motion.previewSend")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-delete" data-i18n="motion.delete">${t("motion.delete")}</label><select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="delete" aria-label="${t("motion.previewDelete")}" title="${t("motion.previewDelete")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-edit" data-i18n="motion.edit">${t("motion.edit")}</label><select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="edit" aria-label="${t("motion.previewEdit")}" title="${t("motion.previewEdit")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-reply" data-i18n="motion.reply">${t("motion.reply")}</label><select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reply" aria-label="${t("motion.previewReply")}" title="${t("motion.previewReply")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-reaction" data-i18n="motion.reaction">${t("motion.reaction")}</label><select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reaction" aria-label="${t("motion.previewReaction")}" title="${t("motion.previewReaction")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-scroll" data-i18n="motion.scroll">${t("motion.scroll")}</label><select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="scroll" aria-label="${t("motion.previewScroll")}" title="${t("motion.previewScroll")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-chat-switch" data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</label><select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="chatSwitch" aria-label="${t("motion.previewChatSwitch")}" title="${t("motion.previewChatSwitch")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-modal" data-i18n="motion.modal">${t("motion.modal")}</label><select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="modal" aria-label="${t("motion.previewModal")}" title="${t("motion.previewModal")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-typing" data-i18n="motion.typing">${t("motion.typing")}</label><select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select><span class="motion-play-spacer" aria-hidden="true"></span></div>
           </div>
+          <p class="setting-hint motion-hint-foot" data-i18n="motion.hint">${t("motion.hint")}</p>
         </div>
         <details id="koala-pet-disclosure" class="settings-disclosure">
           <summary data-i18n="settings.petSection">${t("settings.petSection")}</summary>
@@ -649,8 +620,9 @@ export function renderSettingsTemplate(): string {
         </section>
         <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
         <div class="settings-card">${renderFields("styles")}</div>
-        <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
-        <div class="settings-card">${renderSoundSettings()}
+        <details id="sound-settings-disclosure" class="settings-disclosure">
+          <summary data-i18n="extras.soundTitle">${t("extras.soundTitle")}</summary>
+          ${renderSoundSettings()}
           <div id="custom-sounds-box">
             <h4 data-i18n="customStyle.soundsTitle">${t("customStyle.soundsTitle")}</h4>
             <p class="setting-hint" data-i18n="customStyle.soundHint">${t("customStyle.soundHint")}</p>
@@ -658,8 +630,11 @@ export function renderSettingsTemplate(): string {
             <div class="custom-asset-row"><button id="custom-sound-upload" type="button" data-i18n="customStyle.soundUpload">${t("customStyle.soundUpload")}</button></div>
             <ul id="custom-sound-list" class="custom-sound-list"></ul>
           </div>
+        </details>
+        <div class="room-rules-head">
+          <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
+          <input id="room-rule-filter" class="room-rule-filter" type="search" data-i18n-placeholder="common.search" placeholder="${t("common.search")}" hidden>
         </div>
-        <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
         <ul id="room-rule-list" class="room-rule-list"></ul>
       </section>
       <section id="settings-calls" class="settings-content" aria-labelledby="settings-calls-heading" hidden>
@@ -2241,7 +2216,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       replay(previewModal, "anim-modal-play");
     }
   };
-  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-anim-test]")) {
+  for (const btn of dialog.querySelectorAll<HTMLElement>("[data-anim-test]")) {
     btn.onclick = () => runAnimTest(btn.dataset.animTest ?? "");
   }
   for (const [el, kind] of [
