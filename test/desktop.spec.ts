@@ -549,7 +549,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
       await expect(alice.page.locator(`#timeline [data-event-id="${event}"]`)).toBeFocused();
     });
     await test.step("Edit the original encrypted reply while preserving the regular draft", async () => {
-      const before = bob.page.locator("#timeline article").filter({ hasText: replyText });
+      const before = bob.page.locator("#timeline article[data-event-id]").filter({ hasText: replyText });
       editedReplyId = await before.getAttribute("data-event-id");
       const mine = bob.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
       const theirs = alice.page.locator(`#timeline [data-event-id="${editedReplyId}"]`);
