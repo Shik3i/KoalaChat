@@ -359,14 +359,17 @@ export function renderWorkspaceTemplate(): string {
       </div>
       <div id="call-voice-rail" class="call-voice-rail" role="group" data-i18n-aria-label="calls.voiceAvatars" aria-label="${t("calls.voiceAvatars")}" hidden></div>
       <div id="call-live-chips" class="call-live-chips" role="group" data-i18n-aria-label="chips.groupAria" aria-label="${t("chips.groupAria")}" hidden></div>
-      <details id="call-transcript-live" class="call-transcript-live" hidden>
-        <summary data-i18n="transcripts.liveTitle">${t("transcripts.liveTitle")}</summary>
-        <p id="call-transcript-live-status" class="setting-hint" role="status"></p>
-        <div class="call-transcript-scroll" id="call-transcript-scroll" tabindex="0" role="region" aria-label="${t("transcripts.liveTitle")}" data-i18n-aria-label="transcripts.liveTitle">
-          <ol id="call-transcript-lines"></ol>
-        </div>
-        <button id="call-transcript-jump" type="button" class="link-button" data-i18n="transcripts.jumpLive" hidden>${t("transcripts.jumpLive")}</button>
-      </details>
+      <div id="call-transcript-live" class="call-transcript-live" hidden>
+        <details open>
+          <summary>${icon("chevronDown")}<span data-i18n="transcripts.liveTitle">${t("transcripts.liveTitle")}</span></summary>
+          <p id="call-transcript-live-status" class="setting-hint" role="status"></p>
+          <div class="call-transcript-scroll" id="call-transcript-scroll" tabindex="0" role="region" aria-label="${t("transcripts.liveTitle")}" data-i18n-aria-label="transcripts.liveTitle">
+            <ol id="call-transcript-lines"></ol>
+          </div>
+          <button id="call-transcript-jump" type="button" class="link-button" data-i18n="transcripts.jumpLive" hidden>${t("transcripts.jumpLive")}</button>
+        </details>
+        <button id="call-transcript-live-hide" type="button" class="call-head-btn" data-i18n-aria-label="transcripts.liveHide" data-i18n-title="transcripts.liveHide" aria-label="${t("transcripts.liveHide")}" title="${t("transcripts.liveHide")}">${icon("close")}</button>
+      </div>
       <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
         <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
         <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
@@ -396,6 +399,7 @@ export function renderWorkspaceTemplate(): string {
               <button id="call-transcript-toggle" type="button"></button>
               <button id="call-transcript-pause" type="button" hidden></button>
               <button id="call-transcript-mark" type="button" data-i18n="transcripts.mark" data-i18n-title="transcripts.markHint" title="${t("transcripts.markHint")}" hidden>${t("transcripts.mark")}</button>
+              <button id="call-transcript-live-toggle" type="button" hidden></button>
             </div>
             <p id="call-transcript-hint" class="setting-hint"></p>
           </div>

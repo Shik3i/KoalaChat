@@ -2358,7 +2358,8 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   font-size: .82rem;
 }
 .call-device-menu[open] > .call-device-popover { animation: reveal-up var(--dur-fast) var(--ease-out); }
-.call-panel[data-view="floating"] .call-device-popover { left: auto; right: 0; translate: none; }
+.call-panel:is([data-view="floating"], [data-view="compact"]) .call-device-popover { left: auto; right: 0; translate: none; }
+.call-device-popover[data-below="true"] { top: calc(100% + var(--space-2)); bottom: auto; }
 .call-device-popover label > span { color: var(--muted); }
 /* F-46: call transcript. The badge is the visible sign for everyone in the call, own or announced by a peer. */
 .call-transcript-badge {
@@ -2387,6 +2388,7 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 .call-transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .call-transcript-popover p:empty { display: none; }
 .call-transcript-live {
+  position: relative;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
@@ -2394,7 +2396,15 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   background: var(--surface);
 }
 .call-panel[data-view="compact"] .call-transcript-live { flex: 1 0 100%; }
-.call-transcript-live summary { cursor: pointer; font-weight: 600; }
+.call-transcript-live summary {
+  display: flex; align-items: center; gap: var(--space-1);
+  min-height: 1.75rem; padding-inline-end: 2.25rem;
+  border-radius: var(--radius-sm); font-weight: 600;
+}
+.call-transcript-live summary svg { width: 1rem; height: 1rem; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.call-transcript-live details:not([open]) > summary svg { transform: rotate(-90deg); }
+.call-transcript-live summary:hover svg { color: var(--ink); }
+#call-transcript-live-hide { position: absolute; inset-block-start: var(--space-2); inset-inline-end: var(--space-2); }
 .call-transcript-live .setting-hint { margin: var(--space-1) 0; }
 .call-transcript-scroll {
   max-height: min(28vh, 15rem);

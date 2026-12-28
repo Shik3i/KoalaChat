@@ -36,6 +36,7 @@ import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
+import { bindCallMenuPlacement } from "./call-menu";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
 import { icsEvent, localChipModels, type LiveChip, type LiveLine } from "./call-live-chips";
 import { bindTranscriptList } from "./call-transcript-settings";
@@ -1607,6 +1608,7 @@ async function open(session: Session) {
     memberName: (roomId, userId) => callMemberName(userId,
       roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
     status,
+    setLiveView: (transcriptLiveView) => updatePreferences({ transcriptLiveView }),
     summaryProfile,
     saved: (file) => {
       void transcriptList.refresh().catch(() => {});
@@ -2337,6 +2339,7 @@ async function open(session: Session) {
     else void panel.requestFullscreen?.().catch(() => {});
   };
   bindCallPanelInteractions();
+  bindCallMenuPlacement(element<HTMLDetailsElement>("call-device-menu"));
   if (!callDeviceMenuBound) {
     callDeviceMenuBound = true;
     document.addEventListener("pointerdown", (event) => {

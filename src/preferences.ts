@@ -40,6 +40,8 @@ export type ModalBackdropStyle = "frost" | "blur" | "dim";
 export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
 export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
 
+export type TranscriptLiveView = "open" | "collapsed" | "hidden";
+
 export type Preferences = {
   language: string;
   callAudioInput: string;
@@ -226,6 +228,8 @@ export type Preferences = {
   transcriptAudioDays: number;
   /** F-46 M4: live suggestions (chips) while a transcript runs; they never act without a click. */
   transcriptChips: boolean;
+  /** The live text in the call panel: open, folded to its heading, or hidden until the transcript menu shows it again. */
+  transcriptLiveView: TranscriptLiveView;
   /** AI profile that writes the head; empty writes none. */
   transcriptSummaryProfile: string;
   /** Sections of the head, in the fixed order of the template. */
@@ -390,6 +394,7 @@ export const defaultPreferences: Preferences = {
   transcriptRetentionDays: 30,
   transcriptAudioDays: 0,
   transcriptChips: true,
+  transcriptLiveView: "open",
   transcriptSummaryProfile: "",
   transcriptSections: { ...defaultHeadSections },
 };
@@ -670,6 +675,7 @@ export function parsePreferences(value: unknown): Preferences {
     transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&
       (audioRetentionChoices as readonly number[]).includes(input.transcriptAudioDays) ? input.transcriptAudioDays : 0,
     transcriptChips: input.transcriptChips !== false,
+    transcriptLiveView: oneOf(input.transcriptLiveView, ["open", "collapsed", "hidden"], "open"),
     transcriptSummaryProfile: typeof input.transcriptSummaryProfile === "string" ? input.transcriptSummaryProfile.slice(0, 200) : "",
     transcriptSections: Object.fromEntries(headSections.map((section) => {
       const saved = (input.transcriptSections as Record<string, unknown> | undefined)?.[section];
