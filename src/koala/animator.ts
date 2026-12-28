@@ -17,7 +17,7 @@
  * - everything runs from the animation clock in `step`; there are no timers that could fire into a
  *   state that has moved on.
  */
-import { prefersReducedMotion } from "../motion";
+import { koalaMotionPaused } from "../motion";
 import { CLIP_NAMES, clipDuration, clipInfo, timeOf, type ClipName } from "./atlas";
 import { KoalaSprite, setAwake, type PlayOptions, type Tickable } from "./sprite";
 
@@ -153,7 +153,7 @@ export class KoalaAnimator implements Tickable {
   }
 
   idleGesture(clip: "idle-blink" | "idle-ear-twitch" | "look-around") {
-    if (this.goal() === "idle" && !prefersReducedMotion()) this.play(clip);
+    if (this.goal() === "idle" && !koalaMotionPaused()) this.play(clip);
   }
 
   setDirectedAct(active: boolean) {
@@ -170,7 +170,7 @@ export class KoalaAnimator implements Tickable {
 
   /** Joins or leaves the shared ticker; reduced motion shows a still pose of the target state. */
   wake() {
-    if (prefersReducedMotion()) {
+    if (koalaMotionPaused()) {
       setAwake(this, false);
       this.onMotionReduced?.();
       const still = this.stillFor(this.goal());
@@ -259,7 +259,7 @@ export class KoalaAnimator implements Tickable {
 
   /** Advances the state machine and the sprite; used directly by drivers such as the walker. */
   step(dt: number) {
-    if (prefersReducedMotion()) return;
+    if (koalaMotionPaused()) return;
     this.clock += dt;
     const clip = this.sprite.clip;
     const time = this.sprite.time;
@@ -323,6 +323,11 @@ export class KoalaAnimator implements Tickable {
       return;
     }
     if (RECOVER.has(c)) {
+      // Focusing a password/PIN field interrupts recovery immediately for privacy charm.
+      if (goal === "cover") {
+        this.enter("cover-eyes");
+        return;
+      }
       if (c === "dizzy") {
         if (this.clock - this.dizzySince >= DIZZY_TIME && this.atExit()) this.enter("getup");
       } else if (s.finished) {

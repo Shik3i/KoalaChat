@@ -16,11 +16,7 @@ function mascot() {
   const art = document.createElement("img");
   art.src = new URL("koala/koala-still.png", document.baseURI).href;
   art.alt = "";
-  const headset = document.createElement("i");
-  headset.className = "call-voice-headset";
-  const mouth = document.createElement("i");
-  mouth.className = "call-voice-mouth";
-  koala.append(art, headset, mouth);
+  koala.append(art);
   return koala;
 }
 

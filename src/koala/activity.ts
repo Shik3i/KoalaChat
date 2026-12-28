@@ -2,6 +2,7 @@ import type { KoalaActivity } from "../../desktop/pet-contract.cjs";
 
 type PetInputs = {
   locked: boolean;
+  quiet: boolean;
   call?: "ringing" | "calling" | "speaking" | "listening";
   recording: boolean;
   thinking: boolean;
@@ -12,7 +13,7 @@ const idleMs = 300_000;
 
 /** Persistent signals take precedence over a stale reaction. Timers use wall time in the tray. */
 export class KoalaActivityController {
-  private inputs: PetInputs = { locked: false, recording: false, thinking: false, remoteTyping: false };
+  private inputs: PetInputs = { locked: false, quiet: false, recording: false, thinking: false, remoteTyping: false };
   private typingUntil = 0;
   private pulse?: { activity: "alert" | "happy"; until: number };
   private lastActive = Date.now();
@@ -67,12 +68,12 @@ export class KoalaActivityController {
     clearTimeout(this.timer);
     const now = Date.now();
     if (this.pulse && this.pulse.until <= now) this.pulse = undefined;
-    const { locked, call, recording, thinking, remoteTyping } = this.inputs;
+    const { locked, quiet, call, recording, thinking, remoteTyping } = this.inputs;
     const active = locked ? "sleep"
       : call === "ringing" || call === "calling" ? call
       : recording ? "speaking"
       : call ?? this.pulse?.activity ?? (this.typingUntil > now ? "typing" : thinking ? "thinking"
-        : remoteTyping ? "listening" : now < this.lastActive + idleMs ? "idle" : "sleep");
+        : remoteTyping ? "listening" : quiet ? "sleep" : now < this.lastActive + idleMs ? "idle" : "sleep");
     if (active !== this.current || locked !== this.wasLocked) {
       this.current = active;
       this.wasLocked = locked;

@@ -16,7 +16,7 @@
  */
 import { prefersReducedMotion } from "../motion";
 import { KoalaAnimator, type Edge } from "./animator";
-import { CELL, CLIP_NAMES, GROUND, clipInfo, prefetch, sheet, type ClipName } from "./atlas";
+import { CELL, GROUND, clipInfo, prefetch, sheet, type ClipName } from "./atlas";
 import { KoalaSprite, setAwake, type Tickable } from "./sprite";
 
 export type WalkerOptions = {
@@ -168,9 +168,8 @@ export class KoalaWalker implements Tickable {
     if (!prefersReducedMotion()) {
       this.sprite.canvas.style.visibility = "hidden";
       setAwake(this, true);
-      prefetch([...ENTRANCE, "walk-start", "walk", "walk-stop", "idle-blink", "cover-eyes", "cover-eyes-exit", "grabbed", "fall-start", "dizzy"]);
-      // Everything the sign-in koala can play; phone and agent clips stay unloaded here.
-      prefetch(CLIP_NAMES.filter((clip) => !/^(call-|talking|hangup|agent-)/.test(clip)));
+      // Prefetch core sign-in clips only; huge rare sheets (cover-eyes, look-around, sleep) load lazily on demand.
+      prefetch([...ENTRANCE, "walk-start", "walk", "walk-stop", "idle-blink", "idle-ear-twitch", "grabbed", "fall-start", "land", "getup"]);
     }
   }
 

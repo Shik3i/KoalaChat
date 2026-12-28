@@ -1,5 +1,5 @@
 import type { KoalaActivity, PetAct } from "../../desktop/pet-contract.cjs";
-import { prefersReducedMotion } from "../motion";
+import { koalaMotionPaused } from "../motion";
 import { KoalaAnimator } from "./animator";
 import { prefetch } from "./atlas";
 import { nextPetAct, petActs, petActSeconds, travelFacing } from "./pet-acts";
@@ -15,6 +15,7 @@ export class PetActor {
   private current?: KoalaActivity;
   private revision = -1;
   private lastHeld = false;
+  private covering = false;
   private act?: PetAct;
   private actTime = 0;
   private idleWait = 0;
@@ -27,7 +28,7 @@ export class PetActor {
     this.animator.onClip = (clip) => { host.dataset.clip = clip; };
     this.animator.onStep = (seconds) => this.advanceAct(seconds);
     this.animator.onMotionReduced = () => this.setAct(undefined);
-    prefetch(["idle", "idle-blink", "idle-ear-twitch", "agent-speak", "yes", "happy", "no", "sleep", "wake", "grabbed"]);
+    prefetch(["idle", "idle-blink", "idle-ear-twitch", "agent-speak", "yes", "happy", "no", "grabbed"]);
   }
 
   set(activity: KoalaActivity, revision = 0, held = false, fixedVariant?: number) {
@@ -45,7 +46,7 @@ export class PetActor {
     if (release) this.animator.reset();
     if (changed) this.animator.clearReaction();
     this.animator.set({
-      held, sleeping: activity === "sleep", speaking: activity === "speaking", moving: activity === "walking",
+      held, covering: this.covering, sleeping: activity === "sleep", speaking: activity === "speaking", moving: activity === "walking",
       call: activity === "ringing" ? "in" : activity === "calling" ? "out" : undefined,
     });
     this.animator.nudge();
@@ -72,8 +73,18 @@ export class PetActor {
     });
   }
 
+  setCovering(covering: boolean) {
+    if (this.covering === covering) return;
+    this.covering = covering;
+    if (covering) {
+      this.idleWait = 0;
+      this.setAct(undefined);
+    }
+    this.animator.set({ covering });
+  }
+
   setAct(act: PetAct | undefined) {
-    if (act && (this.current !== "idle" || this.lastHeld || prefersReducedMotion())) return;
+    if (act && (this.current !== "idle" || this.lastHeld || this.covering || koalaMotionPaused())) return;
     const previous = this.act;
     if (previous?.name === act?.name && previous?.variant === act?.variant && previous?.facing === act?.facing) return;
     this.act = act;
@@ -104,7 +115,7 @@ export class PetActor {
         this.animator.facing = travelFacing(progress, act.facing);
         this.animator.set({ moving: (progress > .10 && progress < .35) || (progress > .61 && progress < .88) });
       }
-    } else if (this.ambient && this.current === "idle" && !this.lastHeld && this.animator.current === "idle") {
+    } else if (this.ambient && this.current === "idle" && !this.lastHeld && !this.covering && this.animator.current === "idle") {
       this.idleWait += seconds;
       if (this.idleWait >= this.nextIdle) {
         const next = nextPetAct(this.repertoire++);

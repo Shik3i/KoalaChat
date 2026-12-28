@@ -346,7 +346,8 @@ export function renderWorkspaceTemplate(): string {
         <div id="call-group-participants" class="call-group-participants" hidden></div>
         <div id="call-videos" class="call-videos" hidden>
           <figure class="call-tile call-tile-main">
-            <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span><span id="call-koala-sign" class="koala-sign" data-i18n="transcripts.koalaSign" hidden>${t("transcripts.koalaSign")}</span></div>
+            <div id="call-koala" class="call-koala" hidden><span class="koala" data-koala="calling" aria-hidden="true"></span></div>
+            <span id="call-koala-sign" class="koala-sign" data-i18n="transcripts.koalaSign" hidden>${t("transcripts.koalaSign")}</span>
             <video id="call-remote-video" autoplay muted playsinline></video>
             <figcaption id="call-remote-name" class="call-tile-name"></figcaption>
           </figure>
@@ -617,7 +618,7 @@ export function renderWorkspaceTemplate(): string {
       </form>
     </section>
     <aside id="ai-panel" class="side-panel ai-panel" data-i18n-aria-label="assistant.panelAria" aria-label="${t("assistant.panelAria")}" hidden>
-      <header class="dialog-head"><h3 data-i18n="assistant.panelTitle">${t("assistant.panelTitle")}</h3><button id="close-ai-panel" type="button" class="icon-button" data-i18n-aria-label="assistant.closePanel" aria-label="${t("assistant.closePanel")}">${icon("close")}</button></header>
+      <header class="dialog-head ai-panel-head"><span id="ai-panel-koala" class="koala" data-koala="idle" aria-hidden="true"></span><h3 data-i18n="assistant.panelTitle">${t("assistant.panelTitle")}</h3><button id="close-ai-panel" type="button" class="icon-button" data-i18n-aria-label="assistant.closePanel" aria-label="${t("assistant.closePanel")}">${icon("close")}</button></header>
       <div class="ai-panel-settings">
         <label><span data-i18n="assistant.profileLabel">${t("assistant.profileLabel")}</span><select id="ai-panel-profile"></select></label>
         <label><span data-i18n="smart.fastModelLabel">${t("smart.fastModelLabel")}</span><select id="ai-panel-fast-profile"></select></label>

@@ -2,6 +2,7 @@ import type { ToastKind } from "./toast";
 import type { Conversation } from "./connector";
 import { format } from "./format";
 import { t } from "./i18n";
+import { setKoalaState, upgradeKoala } from "./koala";
 import { isLocalEndpoint, type AssistantContextScope, type RoomTranscriptLine } from "./llm";
 import type { AssistantContextInfo, LlmController } from "./llm-ui";
 import type { DiscoveredLlmEndpoint } from "./platform";
@@ -483,6 +484,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
   const open = () => {
     if (!deps.selected()) return;
     panel().hidden = false;
+    setPanelKoala("idle");
     deps.onToggle(true);
     render();
   };
@@ -491,6 +493,13 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     panel().hidden = true;
     byId("toggle-ai-panel").setAttribute("aria-expanded", "false");
     deps.onToggle(false);
+  };
+
+  const setPanelKoala = (state: "idle" | "speaking" | "happy" | "no") => {
+    const el = document.getElementById("ai-panel-koala");
+    if (!el) return;
+    upgradeKoala(el);
+    setKoalaState(el, state);
   };
 
   /** `transcript` replaces the room history (e.g. only a message and what led up to it) and disables older matches. */
@@ -504,6 +513,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     list.push(entry);
     if (list.length > maxEntriesPerRoom) list.splice(0, list.length - maxEntriesPerRoom);
     open();
+    setPanelKoala("speaking");
     const runGeneration = generation;
     const related = !options.transcript && llm.contextScope() === "related" ? await deps.related(room, question).catch(() => []) : [];
     if (runGeneration !== generation) return;
@@ -514,6 +524,8 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
       entry.answer = text;
       entry.done = done;
       if (error) entry.error = error;
+      if (done) setPanelKoala(error ? "no" : "happy");
+      else setPanelKoala("speaking");
       if (deps.selected()?.id === room.id) schedulePanelRender();
     }, (info) => {
       entry.profileName = info.profile.name;
@@ -522,6 +534,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     });
     if (!started && runGeneration === generation) {
       entry.done = true;
+      setPanelKoala("no");
       if (!entry.error && !entry.answer) list.splice(list.indexOf(entry), 1);
       render();
     }

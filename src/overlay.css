@@ -98,6 +98,14 @@ html, body {
   overflow: hidden;
   border: 2px solid transparent;
 }
+.overlay-koala-portrait {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 34%;
+  image-rendering: pixelated;
+  transform: scale(1.45);
+}
 
 .overlay-pill.speaking .overlay-avatar {
   border-color: var(--ov-speaking);

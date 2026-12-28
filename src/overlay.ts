@@ -86,8 +86,14 @@ function render(payload: OverlayPayload) {
         img.src = person.avatar;
         img.alt = "";
         av.append(img);
+      } else if (person.koala) {
+        const img = document.createElement("img");
+        img.src = new URL("koala/koala-still.png", document.baseURI).href;
+        img.alt = "";
+        img.className = "overlay-koala-portrait";
+        av.append(img);
       } else {
-        av.textContent = person.koala ? "🐨" : (person.initials || person.name.slice(0, 2).toUpperCase());
+        av.textContent = person.initials || person.name.slice(0, 2).toUpperCase();
       }
       pill.append(av);
     }

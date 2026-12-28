@@ -21,6 +21,9 @@ const actors = new WeakMap<HTMLElement, KoalaAnimator>();
 
 function spriteOptions(koala: HTMLElement): SpriteOptions {
   if (koala.closest(".call-koala")) return { scale: "fit", maxScale: 1, crop: VIEW_CROP };
+  if (koala.id === "ai-panel-koala" || koala.closest(".koala-settings-preview")) {
+    return { scale: "fit", fitDown: true, maxScale: 1, crop: VIEW_CROP };
+  }
   if (koala.classList.contains("koala-large")) return { scale: 1, crop: VIEW_CROP };
   return { scale: 0.5, crop: VIEW_CROP };
 }
@@ -145,6 +148,7 @@ export function hasLiveVideo(stream: MediaStream | null | undefined): boolean {
 
 export type KoalaPet = {
   set(activity: KoalaActivity, revision?: number): void;
+  setCovering(covering: boolean): void;
   dispose(): void;
 };
 
@@ -156,6 +160,7 @@ export function bindKoalaPet(button: HTMLButtonElement, click: () => void): Koal
   button.addEventListener("click", click);
   return {
     set: (activity, revision) => actor.set(activity, revision),
+    setCovering: (covering) => actor.setCovering(covering),
     dispose() {
       button.removeEventListener("click", click);
       actor.dispose();

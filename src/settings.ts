@@ -2,6 +2,7 @@ import { renderTranscriptSettings } from "./call-transcript-settings";
 import { headSections } from "./call-transcript-doc";
 import { confirmAction } from "./confirm-dialog";
 import { appVersion, openChangelogDialog } from "./changelog";
+import { setKoalaState, upgradeKoala } from "./koala";
 import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
 import { bindExtensionCards } from "./extension-cards";
@@ -442,6 +443,10 @@ export function renderSettingsTemplate(): string {
         </div>
         <details id="koala-pet-disclosure" class="settings-disclosure">
           <summary data-i18n="settings.petSection">${t("settings.petSection")}</summary>
+          <div class="koala-settings-preview">
+            <span id="settings-koala-preview" class="koala" data-koala="idle" aria-hidden="true"></span>
+            <button id="settings-koala-wave" type="button" data-i18n="koala.petLabel">${t("koala.petLabel")}</button>
+          </div>
           <label class="setting-checkbox"><input id="pref-koala-pet" type="checkbox" checked> <span data-i18n="settings.koalaPet">${t("settings.koalaPet")}</span></label>
           <div id="desktop-pet-settings">
             <label class="setting-checkbox"><input id="pref-desktop-pet" type="checkbox"> <span data-i18n="settings.desktopPet">${t("settings.desktopPet")}</span></label>
@@ -2172,6 +2177,18 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     btn.onclick = () => {
       const found = motionPresets.find((item) => item.id === btn.dataset.motionPreset);
       if (found) preview(draft, { ...prefDraft, ...found.preferences });
+    };
+  }
+  const koalaDisclosure = dialog.querySelector<HTMLDetailsElement>("#koala-pet-disclosure");
+  const koalaPreviewEl = dialog.querySelector<HTMLElement>("#settings-koala-preview");
+  const koalaWaveBtn = dialog.querySelector<HTMLButtonElement>("#settings-koala-wave");
+  if (koalaDisclosure && koalaPreviewEl && koalaWaveBtn) {
+    koalaDisclosure.addEventListener("toggle", () => {
+      if (koalaDisclosure.open) upgradeKoala(koalaPreviewEl);
+    });
+    koalaWaveBtn.onclick = () => {
+      upgradeKoala(koalaPreviewEl);
+      setKoalaState(koalaPreviewEl, "happy");
     };
   }
   const versionLink = dialog.querySelector<HTMLButtonElement>("#settings-version-link");

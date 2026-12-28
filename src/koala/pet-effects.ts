@@ -77,17 +77,17 @@ export function drawPetEffect(ctx: CanvasRenderingContext2D, activity: KoalaActi
       break;
     }
     case "thinking": {
-      rect(145, 75, 5, 4, color);
-      rect(154, 67, 7, 5, color);
-      panel(161, 36, 44, 29, ivory);
+      rect(152, 72, 5, 4, color);
+      rect(160, 64, 7, 5, color);
+      panel(165, 34, 44, 29, ivory);
       if (variant === 0) {
-        for (let i = 0; i < 3; i++) rect(170 + i * 10, 48, 5, 5, Math.floor(phase * 9) % 3 === i ? "#70877d" : "#47475f");
+        for (let i = 0; i < 3; i++) rect(174 + i * 10, 46, 5, 5, Math.floor(phase * 9) % 3 === i ? "#70877d" : "#47475f");
       } else if (variant === 1) {
-        star(181, 49, "#836a94", reduced ? 5 : 4 + Math.round((1 + Math.sin(beat * 2)) * 2));
-        rect(181, 56, 4, 3, "#836a94");
+        star(185, 47, "#836a94", reduced ? 5 : 4 + Math.round((1 + Math.sin(beat * 2)) * 2));
+        rect(185, 54, 4, 3, "#836a94");
       } else {
-        rect(169, 48, 28, 5, "#a29bbb");
-        rect(169, 48, 5 + Math.floor(phase * 23), 5, "#667a73");
+        rect(173, 46, 28, 5, "#a29bbb");
+        rect(173, 46, 5 + Math.floor(phase * 23), 5, "#667a73");
       }
       break;
     }

@@ -9,6 +9,12 @@ export function prefersReducedMotion(): boolean {
     (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
+/** True when the animated pixel koala canvas should rest (reduce motion, power saving, or paused avatars). */
+export function koalaMotionPaused(): boolean {
+  const ds = document.documentElement.dataset;
+  return prefersReducedMotion() || ds.powerSaving === "on" || ds.pauseAvatars === "true";
+}
+
 /** Resolves after the element's animation or transition ends, or after `fallbackMs` at the latest. */
 export function settle(element: Element, fallbackMs: number): Promise<void> {
   return new Promise((resolve) => {

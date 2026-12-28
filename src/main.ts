@@ -506,6 +506,10 @@ let koalaPet: KoalaPet | undefined;
 let koalaActivity: KoalaActivityController | undefined;
 let koalaCall: KoalaCallActivity | undefined;
 let callVoiceView: ReturnType<typeof bindCallVoiceView> | undefined;
+let activeSpeakers = new Set<string>();
+let lastOverlayState: { active: boolean; roomName: string; muted: boolean; deafened: boolean; participants: Array<{ id: string; name: string; initials: string; speaking: boolean; muted: boolean; deafened: boolean; self: boolean; koala: boolean; voiceId: string }> } | undefined;
+let lastCallPhase: string | undefined;
+let hangupTimer: number | undefined;
 let voiceCall: { owner: MatrixConnector; id: string } | undefined;
 let petAiBusy = false;
 let petBotBusy = false;
@@ -544,7 +548,7 @@ function showLogin(prefillServer = "", prefillUser = "") {
   ].join("");
   app.innerHTML = `
     <section class="login">
-      <img class="login-mascot" src="/brand/mascot.webp" alt="" width="110" height="110">
+      <img class="login-mascot" src="/koala/koala-still.png" alt="" width="110" height="110">
       <h1>${esc(t("common.appName"))}</h1>
       <p class="login-intro" data-i18n="login.intro">${esc(t("login.intro"))}</p>
       <form id="login-form" novalidate>
@@ -918,10 +922,37 @@ async function open(session: Session) {
     renderCallPanel(lastCallFresh);
   });
   callVoiceView = voiceView;
+  activeSpeakers = new Set();
+  lastOverlayState = undefined;
+  lastCallPhase = undefined;
+  if (hangupTimer !== undefined) { window.clearTimeout(hangupTimer); hangupTimer = undefined; }
   const callActivity = new KoalaCallActivity((speakers) => {
+    activeSpeakers = new Set(speakers);
     voiceView.setSpeaking(speakers);
-    if (registry.activeCallConnector()?.activeCall()?.phase === "connected") {
+    const activeCallNow = registry.activeCallConnector()?.activeCall();
+    if (activeCallNow?.phase === "connected") {
       activity.set({ call: speakers.has("self") ? "speaking" : "listening" });
+      const callKoalaEl = element("call-koala");
+      if (!callKoalaEl.hidden) {
+        callKoalaEl.dataset.speaking = speakers.size > 0 ? "true" : "false";
+      }
+      if (lastOverlayState && state.preferences?.overlayEnabled && platform.updateOverlayState) {
+        const nextPayload = {
+          active: lastOverlayState.active,
+          roomName: lastOverlayState.roomName,
+          muted: lastOverlayState.muted,
+          deafened: lastOverlayState.deafened,
+          participants: lastOverlayState.participants.map(({ voiceId, ...rest }) => ({
+            ...rest,
+            speaking: speakers.has(voiceId),
+          })),
+        };
+        const nextJson = JSON.stringify(nextPayload);
+        if (nextJson !== lastOverlayJson) {
+          lastOverlayJson = nextJson;
+          void platform.updateOverlayState(nextPayload).catch(() => {});
+        }
+      }
     }
   });
   koalaCall = callActivity;
@@ -931,6 +962,24 @@ async function open(session: Session) {
   for (const event of ["pointerdown", "keydown", "wheel"] as const) {
     window.addEventListener(event, () => activity.nudge(), { signal: sessionSignal, passive: true });
   }
+  // Phase 1.4: privacy cover-eyes on PIN, vault, and recovery key fields too.
+  const sensitiveFieldIds = new Set(["lock-pin-input", "vault-passphrase", "recovery-input", "recovery-generated"]);
+  document.addEventListener("focusin", (event) => {
+    const id = (event.target as HTMLElement | null)?.id ?? "";
+    if (sensitiveFieldIds.has(id)) pet.setCovering(true);
+  }, { signal: sessionSignal });
+  document.addEventListener("focusout", (event) => {
+    const id = (event.target as HTMLElement | null)?.id ?? "";
+    if (sensitiveFieldIds.has(id)) pet.setCovering(false);
+  }, { signal: sessionSignal });
+  // Phase 2.10: sync quiet-hours sleep hint calmly with the mascot.
+  const syncQuietSleep = () => {
+    const p = state.preferences ?? defaultPreferences;
+    const now = new Date();
+    const quiet = p.quietHoursEnabled && isWithinQuietHours(now.getHours() * 60 + now.getMinutes(), p.quietHoursStart, p.quietHoursEnd);
+    activity.set({ quiet });
+  };
+  syncQuietSleep();
   platform.onDesktopPetEnabled?.((desktopPet) => {
     updatePreferences({ desktopPet });
     const control = element<HTMLInputElement>("pref-desktop-pet");
@@ -5738,17 +5787,28 @@ function renderCallPanel(fresh: boolean) {
       name: callMemberName(peerId, member?.displayName), avatarUrl: member?.avatarUrl, hasVideo: remoteHasVideo || remoteDirectIsScreen });
   }
   const callKoala = element("call-koala");
-  callKoala.hidden = remoteHasVideo || showPeerVoice;
+  const peerUsesKoala = Boolean(peerId && callPreferences.callVoiceKoalaUsers.includes(peerId));
+  callKoala.hidden = remoteHasVideo || (showPeerVoice && !peerUsesKoala);
+  callKoala.dataset.speaking = call.phase === "connected" && activeSpeakers.size > 0 ? "true" : "false";
   setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));
+  // Trigger a short farewell pose when a call transitions cleanly from connected/calling to ended.
+  if (lastCallPhase && lastCallPhase !== "ended" && call.phase === "ended") {
+    if (hangupTimer !== undefined) window.clearTimeout(hangupTimer);
+    callKoala.hidden = false;
+    setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, "ended");
+    hangupTimer = window.setTimeout(() => { hangupTimer = undefined; }, 1600);
+  }
+  lastCallPhase = call.phase;
   element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
   element("call-videos").hidden = !showMainTile;
   callVoiceView?.sync(!appLocked && inCall ? voicePeople : [], callPreferences.callVoiceKoalaUsers);
   if (callPreferences.overlayEnabled && platform.updateOverlayState) {
     const overlayParticipants = voicePeople.map((person) => ({
       id: person.userId,
+      voiceId: person.id,
       name: person.name,
       initials: person.name.split(/\s+/u).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?",
-      speaking: person.tile.dataset.voiceSpeaking === "true",
+      speaking: activeSpeakers.has(person.id) || person.tile.dataset.voiceSpeaking === "true",
       muted: person.id === "self" ? call.mutedAudio : false,
       deafened: person.id === "self" ? callDeafened : false,
       self: person.id === "self",
@@ -5758,21 +5818,29 @@ function renderCallPanel(fresh: boolean) {
     if (!overlayParticipants.some((p) => p.self) && inCall) {
       overlayParticipants.push({
         id: callOwner.account,
+        voiceId: "self",
         name: t("calls.you"),
         initials: t("calls.you").slice(0, 2).toUpperCase(),
-        speaking: false,
+        speaking: activeSpeakers.has("self"),
         muted: call.mutedAudio,
         deafened: callDeafened,
         self: true,
         koala: callPreferences.callVoiceKoalaUsers.includes(callOwner.account),
       });
     }
-    const payload = {
+    lastOverlayState = {
       active: !appLocked && inCall,
       roomName,
       muted: call.mutedAudio,
       deafened: callDeafened,
       participants: overlayParticipants,
+    };
+    const payload = {
+      active: lastOverlayState.active,
+      roomName: lastOverlayState.roomName,
+      muted: lastOverlayState.muted,
+      deafened: lastOverlayState.deafened,
+      participants: overlayParticipants.map(({ voiceId: _v, ...rest }) => rest),
     };
     const nextJson = JSON.stringify(payload);
     if (nextJson !== lastOverlayJson) {

@@ -96,8 +96,8 @@ export function seamless(from: ClipName, to: ClipName): boolean {
 type Entry = { bitmap: ImageBitmap | null; bytes: number; used: number; loading?: Promise<void> };
 const sheets = new Map<ClipName, Entry>();
 const listeners = new Set<() => void>();
-/** Decoded sheets kept around (bytes); the active clips of all views are never released. */
-const BUDGET = 32 * 1024 * 1024;
+/** Decoded sheets kept around (bytes); desktop keeps 64 MiB so call/pet loops don't thrash. */
+const BUDGET = 64 * 1024 * 1024;
 let decoded = 0;
 
 function notify() {
