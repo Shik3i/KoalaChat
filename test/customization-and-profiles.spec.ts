@@ -219,10 +219,55 @@ test("CustomAssetsStore isolates profiles and cleans up on profile removal", () 
 
 test("desktop Jump List / Dock i18n keys exist in both de and en locales", () => {
   for (const locale of ["de", "en"]) {
-    const json = JSON.parse(readFileSync(join("locales", `${locale}.json`), "utf8")) as { desktop: Record<string, string> };
+    const json = JSON.parse(readFileSync(join("locales", `${locale}.json`), "utf8")) as {
+      desktop: Record<string, string>;
+      extras: { palette: Record<string, string>; pack: Record<string, string> };
+      motion: Record<string, unknown>;
+      customStyle: Record<string, unknown>;
+    };
     for (const key of ["jumpNewChat", "jumpSelfChat", "jumpLock", "trayOpen", "addToDictionary", "contextCut", "contextCopy", "contextPaste", "contextSelectAll"]) {
       expect(typeof json.desktop[key], `${locale}.desktop.${key}`).toBe("string");
       expect(json.desktop[key].length).toBeGreaterThan(0);
     }
+    for (const pal of ["oled", "nord", "tokyo", "catppuccin", "gruvbox", "rosepine", "dracula", "sakura", "deuteranopia", "protanopia", "tritanopia"]) {
+      expect(typeof json.extras.palette[pal], `${locale}.extras.palette.${pal}`).toBe("string");
+    }
+    for (const pk of ["midnight-oled", "studio", "sakura", "cyber", "eucalyptus"]) {
+      expect(typeof json.extras.pack[pk], `${locale}.extras.pack.${pk}`).toBe("string");
+    }
+    expect(typeof json.motion.title).toBe("string");
+    expect(typeof json.customStyle.soundsTitle).toBe("string");
   }
+});
+
+test("motion & style customization preferences validate and reset cleanly", () => {
+  const prefs = parsePreferences({
+    palette: "tokyo",
+    accentGradient: "indigo-cyan",
+    avatarShape: "squircle",
+    motionScale: "fast",
+    animMessageEnter: "pop",
+    animMessageSend: "wave",
+    animMessageDelete: "swipe",
+    animMessageEdit: "flip",
+    animReplyJump: "bounce",
+    animScroll: "spring",
+    animChatSwitch: "slide",
+    animReaction: "burst",
+    animModal: "blur",
+    animTyping: "wave",
+    lockPinHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  });
+  expect(prefs.palette).toBe("tokyo");
+  expect(prefs.accentGradient).toBe("indigo-cyan");
+  expect(prefs.avatarShape).toBe("squircle");
+  expect(prefs.animMessageDelete).toBe("swipe");
+  expect(prefs.animScroll).toBe("spring");
+  const reset = resetVisualPreferences(prefs);
+  expect(reset.palette).toBe("koala");
+  expect(reset.accentGradient).toBe("none");
+  expect(reset.avatarShape).toBe("circle");
+  expect(reset.animMessageEnter).toBe("glide");
+  expect(reset.animMessageDelete).toBe("dissolve");
+  expect(reset.lockPinHash).toBe("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
 });

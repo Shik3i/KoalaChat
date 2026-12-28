@@ -334,7 +334,14 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
     for (const button of all("[data-swatch]")) button.setAttribute("aria-pressed", String(button.dataset.swatch === prefs.customAccent));
     for (const row of all("[data-sound-event]")) {
       const choice = prefs.sounds[row.dataset.soundEvent as SoundEvent];
-      row.querySelector<HTMLSelectElement>("[data-sound]")!.value = choice.sound;
+      const select = row.querySelector<HTMLSelectElement>("[data-sound]")!;
+      for (const old of Array.from(select.querySelectorAll("option[data-custom-sound]"))) old.remove();
+      for (const custom of prefs.customSounds) {
+        const opt = new Option(`♪ ${custom.name}`, `custom:${custom.id}`);
+        opt.dataset.customSound = "true";
+        select.append(opt);
+      }
+      select.value = [...select.options].some((o) => o.value === choice.sound) ? choice.sound : "none";
       row.querySelector<HTMLInputElement>("[data-volume]")!.value = String(choice.volume);
     }
     requestAnimationFrame(() => checkContrast(prefs));

@@ -37,15 +37,22 @@ export class EndGlide {
     this.frame = undefined;
   }
 
-  /** Glides from `distance` pixels above the end; without motion, or over long ways, it starts closer or jumps. */
+  /** Glides from `distance` pixels above the end; respects `data-anim-scroll` (smooth/spring/native/instant). */
   start(distance: number) {
     const end = this.end();
+    const mode = document.documentElement.dataset.animScroll ?? "smooth";
     const from = Math.max(0, end - Math.min(distance, this.scroller.clientHeight));
     this.cancel();
-    if (prefersReducedMotion() || document.hidden || end - from < 1) {
+    if (prefersReducedMotion() || mode === "instant" || document.hidden || end - from < 1) {
       this.scroller.scrollTop = this.scroller.scrollHeight;
       return;
     }
+    if (mode === "native") {
+      this.scroller.scrollTo({ top: this.scroller.scrollHeight, behavior: "smooth" });
+      return;
+    }
+    const tau = mode === "spring" ? 55 : glideTau;
+    let velocity = 0;
     this.move(from);
     let last = performance.now();
     const step = (now: number) => {
@@ -55,12 +62,23 @@ export class EndGlide {
       const target = this.end();
       const elapsed = Math.min(50, Math.max(1, now - last));
       last = now;
-      this.position += (target - this.position) * (1 - Math.exp(-elapsed / glideTau));
-      if (Math.abs(target - this.position) < 0.6) {
-        this.scroller.scrollTop = this.scroller.scrollHeight;
-        return;
+      if (mode === "spring") {
+        const dt = elapsed / 1000;
+        const displacement = target - this.position;
+        velocity += (displacement * 180 - velocity * 19) * dt;
+        this.position += velocity * dt;
+        if (Math.abs(target - this.position) < 0.6 && Math.abs(velocity) < 5) {
+          this.scroller.scrollTop = this.scroller.scrollHeight;
+          return;
+        }
+      } else {
+        this.position += (target - this.position) * (1 - Math.exp(-elapsed / tau));
+        if (Math.abs(target - this.position) < 0.6) {
+          this.scroller.scrollTop = this.scroller.scrollHeight;
+          return;
+        }
       }
-      this.move(this.position);
+      this.move(Math.min(this.scroller.scrollHeight, Math.max(0, this.position)));
       this.frame = requestAnimationFrame(step);
     };
     this.frame = requestAnimationFrame(step);

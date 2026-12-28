@@ -11,8 +11,14 @@ import { clearMediaCache, clearPersistentMediaCache, mediaCacheStats } from "./m
 import { notificationProfiles, playNotificationChime } from "./notifications";
 import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, parsePreferences, type NotificationMode, type Preferences } from "./preferences";
-import { parseThemePack, resetVisualPreferences, serializeThemePack } from "./theme-engine";
+import {
+  accentGradientIds, animChatSwitchIds, animMessageDeleteIds, animMessageEditIds,
+  animMessageEnterIds, animMessageSendIds, animModalIds, animReactionIds, animReplyJumpIds,
+  animScrollIds, animTypingIds, avatarShapeIds, motionPresets,
+} from "./designs";
+import { replay } from "./motion";
 import { applyProfileSnapshot, builtinProfiles, captureProfileSnapshot } from "./profiles";
+import { parseThemePack, resetVisualPreferences, serializeThemePack } from "./theme-engine";
 import { icon } from "./workspace";
 import { bindCallDeviceTests } from "./call-settings";
 import { setNoiseGateThreshold } from "./noise-gate";
@@ -116,7 +122,7 @@ function renderLanguageOptions(): string {
   return `<option value="system">${sysLabel}</option>${explicit}`;
 }
 
-/** Six pages (redesign task 7); some pages show several sections one below the other. */
+/** Seven pages; some pages show several sections one below the other. */
 const settingsGroups: Record<string, string[]> = {
   appearance: ["appearance", "profiles"],
   behavior: ["behavior"],
@@ -373,6 +379,18 @@ export function renderSettingsTemplate(): string {
         </details>
         <h3 data-i18n="profiles.title">${t("profiles.title")}</h3>
         <div class="settings-card" id="profiles-quick-card">
+          <div class="custom-appearance-grid">
+            <label class="setting-field"><span data-i18n="customStyle.accentGradient">${t("customStyle.accentGradient")}</span>
+              <select id="pref-accent-gradient">
+                ${accentGradientIds.map((id) => `<option value="${id}" data-i18n="customStyle.gradient.${id}">${tDynamic(`customStyle.gradient.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="customStyle.avatarShape">${t("customStyle.avatarShape")}</span>
+              <select id="pref-avatar-shape">
+                ${avatarShapeIds.map((id) => `<option value="${id}" data-i18n="customStyle.shape.${id}">${tDynamic(`customStyle.shape.${id}`)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
           <p class="setting-hint" data-i18n="profiles.hint">${t("profiles.hint")}</p>
           <div class="profile-chip-row">
             ${builtinProfiles.map((p) => `<button type="button" data-builtin-profile="${p.id}" data-i18n="${p.labelKey}">${tDynamic(p.labelKey)}</button>`).join("")}
@@ -381,6 +399,65 @@ export function renderSettingsTemplate(): string {
           <div class="custom-asset-row">
             <input id="saved-profile-name" type="text" maxlength="40" data-i18n-placeholder="profiles.saveName" placeholder="${t("profiles.saveName")}">
             <button id="saved-profile-add" type="button" data-i18n="profiles.saveCurrent">${t("profiles.saveCurrent")}</button>
+          </div>
+        </div>
+        <h3 data-i18n="motion.title">${t("motion.title")}</h3>
+        <div class="settings-card" id="motion-settings-card">
+          <p class="setting-hint" data-i18n="motion.hint">${t("motion.hint")}</p>
+          <div class="profile-chip-row">
+            ${motionPresets.map((p) => `<button type="button" data-motion-preset="${p.id}" data-i18n="motion.preset.${p.id}">${tDynamic(`motion.preset.${p.id}`)}</button>`).join("")}
+          </div>
+          <div class="anim-grid">
+            <label class="setting-field"><span data-i18n="motion.scale">${t("motion.scale")}</span>
+              <select id="pref-motion-scale">
+                <option value="fast" data-i18n="motion.scaleFast">${t("motion.scaleFast")}</option>
+                <option value="normal" data-i18n="motion.scaleNormal">${t("motion.scaleNormal")}</option>
+                <option value="relaxed" data-i18n="motion.scaleRelaxed">${t("motion.scaleRelaxed")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.enter">${t("motion.enter")}</span>
+              <select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.send">${t("motion.send")}</span>
+              <select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.delete">${t("motion.delete")}</span>
+              <select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.edit">${t("motion.edit")}</span>
+              <select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.reply">${t("motion.reply")}</span>
+              <select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.scroll">${t("motion.scroll")}</span>
+              <select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</span>
+              <select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.reaction">${t("motion.reaction")}</span>
+              <select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.modal">${t("motion.modal")}</span>
+              <select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+            <label class="setting-field"><span data-i18n="motion.typing">${t("motion.typing")}</span>
+              <select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select>
+            </label>
+          </div>
+          <div class="anim-preview-stage">
+            <article id="anim-preview-article" class="message anim-preview-bubble">${t("motion.previewSample")}</article>
+            <button id="anim-preview-react" type="button" class="reaction-chip">👍 1</button>
+            <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
+          <div class="profile-chip-row">
+            <button type="button" data-anim-test="enter">${t("motion.previewEnter")}</button>
+            <button type="button" data-anim-test="send">${t("motion.previewSend")}</button>
+            <button type="button" data-anim-test="delete">${t("motion.previewDelete")}</button>
+            <button type="button" data-anim-test="edit">${t("motion.previewEdit")}</button>
+            <button type="button" data-anim-test="reply">${t("motion.previewReply")}</button>
+            <button type="button" data-anim-test="reaction">${t("motion.previewReaction")}</button>
           </div>
         </div>
         <h3 data-i18n="settings.petSection">${t("settings.petSection")}</h3>
@@ -554,7 +631,15 @@ export function renderSettingsTemplate(): string {
         <h3 data-i18n="extras.styleTitle">${t("extras.styleTitle")}</h3>
         <div class="settings-card">${renderFields("styles")}</div>
         <h3 data-i18n="extras.soundTitle">${t("extras.soundTitle")}</h3>
-        <div class="settings-card">${renderSoundSettings()}</div>
+        <div class="settings-card">${renderSoundSettings()}
+          <div id="custom-sounds-box">
+            <h4 data-i18n="customStyle.soundsTitle">${t("customStyle.soundsTitle")}</h4>
+            <p class="setting-hint" data-i18n="customStyle.soundHint">${t("customStyle.soundHint")}</p>
+            <input id="custom-sound-file" type="file" accept="audio/wav,audio/ogg,audio/mpeg,audio/mp4" hidden>
+            <div class="custom-asset-row"><button id="custom-sound-upload" type="button" data-i18n="customStyle.soundUpload">${t("customStyle.soundUpload")}</button></div>
+            <ul id="custom-sound-list" class="custom-sound-list"></ul>
+          </div>
+        </div>
         <h3 data-i18n="extras.roomsTitle">${t("extras.roomsTitle")}</h3>
         <ul id="room-rule-list" class="room-rule-list"></ul>
       </section>
@@ -625,6 +710,13 @@ export function renderSettingsTemplate(): string {
                 <option value="top-right">${t("settings.toastCornerTopRight")}</option>
                 <option value="bottom-left">${t("settings.toastCornerBottomLeft")}</option>
                 <option value="bottom-right">${t("settings.toastCornerBottomRight")}</option>
+              </select>
+            </label>
+            <label class="setting-field"><span data-i18n="overlay.display">${t("overlay.display")}</span>
+              <select id="pref-overlay-display">
+                <option value="primary">${t("settings.toastDisplayPrimary")}</option>
+                <option value="cursor">${t("settings.toastDisplayCursor")}</option>
+                <option value="window">${t("settings.toastDisplayWindow")}</option>
               </select>
             </label>
             <label class="setting-field"><span data-i18n="overlay.opacity">${t("overlay.opacity")}</span>
@@ -1994,6 +2086,95 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callPttDelay = $<HTMLInputElement>("#pref-call-ptt-delay");
   const overlayEnabledBox = $<HTMLInputElement>("#pref-overlay-enabled");
   const overlayCorner = $<HTMLSelectElement>("#pref-overlay-corner");
+  const overlayDisplay = $<HTMLSelectElement>("#pref-overlay-display");
+  const accentGradient = $<HTMLSelectElement>("#pref-accent-gradient");
+  const avatarShape = $<HTMLSelectElement>("#pref-avatar-shape");
+  const motionScale = $<HTMLSelectElement>("#pref-motion-scale");
+  const animEnter = $<HTMLSelectElement>("#pref-anim-enter");
+  const animSend = $<HTMLSelectElement>("#pref-anim-send");
+  const animDelete = $<HTMLSelectElement>("#pref-anim-delete");
+  const animEdit = $<HTMLSelectElement>("#pref-anim-edit");
+  const animReply = $<HTMLSelectElement>("#pref-anim-reply");
+  const animScroll = $<HTMLSelectElement>("#pref-anim-scroll");
+  const animChatSwitch = $<HTMLSelectElement>("#pref-anim-chat-switch");
+  const animReaction = $<HTMLSelectElement>("#pref-anim-reaction");
+  const animModal = $<HTMLSelectElement>("#pref-anim-modal");
+  const animTyping = $<HTMLSelectElement>("#pref-anim-typing");
+  const customSoundBox = $<HTMLElement>("#custom-sounds-box");
+  const customSoundFileInput = $<HTMLInputElement>("#custom-sound-file");
+  const customSoundUpload = $<HTMLButtonElement>("#custom-sound-upload");
+  const customSoundList = $<HTMLElement>("#custom-sound-list");
+  if (!platform.saveCustomSound) customSoundBox.hidden = true;
+  if (platform.displays) {
+    void platform.displays().then((list) => {
+      for (const old of Array.from(overlayDisplay.querySelectorAll("option[data-monitor]"))) old.remove();
+      for (const d of list) {
+        const opt = new Option(d.label || d.id, d.id);
+        opt.dataset.monitor = "true";
+        overlayDisplay.append(opt);
+      }
+      overlayDisplay.value = [...overlayDisplay.options].some((o) => o.value === prefDraft.overlayDisplay)
+        ? prefDraft.overlayDisplay : "primary";
+    }).catch(() => {});
+  }
+  function renderCustomSounds(prefs: Preferences) {
+    customSoundList.textContent = "";
+    for (const s of prefs.customSounds) {
+      const li = document.createElement("li");
+      const labelEl = document.createElement("span");
+      labelEl.textContent = `♪ ${s.name}`;
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.textContent = t("customStyle.soundRemove");
+      delBtn.onclick = () => {
+        void platform.removeCustomSound?.(s.file).catch(() => {});
+        const nextSounds = prefDraft.customSounds.filter((item) => item.id !== s.id);
+        preview(draft, { ...prefDraft, customSounds: nextSounds });
+      };
+      li.append(labelEl, delBtn);
+      customSoundList.append(li);
+    }
+  }
+  customSoundUpload.onclick = () => customSoundFileInput.click();
+  customSoundFileInput.onchange = async () => {
+    const fileItem = customSoundFileInput.files?.[0];
+    customSoundFileInput.value = "";
+    if (!fileItem || !platform.saveCustomSound) return;
+    if (fileItem.size > 4 * 1024 * 1024) {
+      status.textContent = t("customStyle.soundInvalid");
+      return;
+    }
+    try {
+      const name = fileItem.name.replace(/\.[^.]+$/u, "").slice(0, 48) || "Sound";
+      const saved = await platform.saveCustomSound(name, new Uint8Array(await fileItem.arrayBuffer()));
+      const nextSounds = [...prefDraft.customSounds, { id: saved.id, name: saved.name, file: saved.file }];
+      preview(draft, { ...prefDraft, customSounds: nextSounds });
+      status.textContent = t("customStyle.soundAdded");
+    } catch {
+      status.textContent = t("customStyle.soundInvalid");
+    }
+  };
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-motion-preset]")) {
+    btn.onclick = () => {
+      const found = motionPresets.find((item) => item.id === btn.dataset.motionPreset);
+      if (found) preview(draft, { ...prefDraft, ...found.preferences });
+    };
+  }
+  const previewArticle = $<HTMLElement>("#anim-preview-article");
+  const previewReact = $<HTMLElement>("#anim-preview-react");
+  for (const btn of dialog.querySelectorAll<HTMLButtonElement>("[data-anim-test]")) {
+    btn.onclick = () => {
+      const kind = btn.dataset.animTest;
+      if (kind === "enter") { previewArticle.classList.remove("outgoing"); replay(previewArticle, "message-arrive"); }
+      else if (kind === "send") { previewArticle.classList.add("outgoing"); replay(previewArticle, "message-arrive"); }
+      else if (kind === "delete") {
+        previewArticle.classList.remove("message-dissolving");
+        replay(previewArticle, "message-dissolving");
+      } else if (kind === "edit") replay(previewArticle, "message-edited-flash");
+      else if (kind === "reply") replay(previewArticle, "jump-highlight");
+      else if (kind === "reaction") replay(previewReact, "anim-preview");
+    };
+  }
   const overlayOpacity = $<HTMLInputElement>("#pref-overlay-opacity");
   const overlayScale = $<HTMLInputElement>("#pref-overlay-scale");
   const overlaySpeakingOnly = $<HTMLInputElement>("#pref-overlay-speaking-only");
@@ -2052,6 +2233,21 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callPttDelay.value = String(prefs.callPttReleaseDelayMs);
     overlayEnabledBox.checked = prefs.overlayEnabled;
     overlayCorner.value = prefs.overlayCorner;
+    overlayDisplay.value = [...overlayDisplay.options].some((o) => o.value === prefs.overlayDisplay) ? prefs.overlayDisplay : "primary";
+    accentGradient.value = prefs.accentGradient;
+    avatarShape.value = prefs.avatarShape;
+    motionScale.value = prefs.motionScale;
+    animEnter.value = prefs.animMessageEnter;
+    animSend.value = prefs.animMessageSend;
+    animDelete.value = prefs.animMessageDelete;
+    animEdit.value = prefs.animMessageEdit;
+    animReply.value = prefs.animReplyJump;
+    animScroll.value = prefs.animScroll;
+    animChatSwitch.value = prefs.animChatSwitch;
+    animReaction.value = prefs.animReaction;
+    animModal.value = prefs.animModal;
+    animTyping.value = prefs.animTyping;
+    renderCustomSounds(prefs);
     overlayOpacity.value = String(prefs.overlayOpacity);
     overlayScale.value = String(prefs.overlayScale);
     overlaySpeakingOnly.checked = prefs.overlaySpeakingOnly;
@@ -2084,7 +2280,20 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callUserMuted: prefDraft.callUserMuted,
       overlayEnabled: overlayEnabledBox.checked,
       overlayCorner: overlayCorner.value as Preferences["overlayCorner"],
-      overlayDisplay: prefDraft.overlayDisplay,
+      overlayDisplay: overlayDisplay.value || "primary",
+      accentGradient: accentGradient.value as Preferences["accentGradient"],
+      avatarShape: avatarShape.value as Preferences["avatarShape"],
+      motionScale: motionScale.value as Preferences["motionScale"],
+      animMessageEnter: animEnter.value as Preferences["animMessageEnter"],
+      animMessageSend: animSend.value as Preferences["animMessageSend"],
+      animMessageDelete: animDelete.value as Preferences["animMessageDelete"],
+      animMessageEdit: animEdit.value as Preferences["animMessageEdit"],
+      animReplyJump: animReply.value as Preferences["animReplyJump"],
+      animScroll: animScroll.value as Preferences["animScroll"],
+      animChatSwitch: animChatSwitch.value as Preferences["animChatSwitch"],
+      animReaction: animReaction.value as Preferences["animReaction"],
+      animModal: animModal.value as Preferences["animModal"],
+      animTyping: animTyping.value as Preferences["animTyping"],
       overlayOpacity: Number(overlayOpacity.value),
       overlayScale: Number(overlayScale.value),
       overlaySpeakingOnly: overlaySpeakingOnly.checked,
@@ -2145,8 +2354,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   for (const ctrl of [
     wallpaperBlur, wallpaperFit, powerLevelColorsBox, pauseAvatarsBox, powerSavingSelect,
     customCssEnabledBox, customCssArea, disableGpuBox, callInputMode, callPttKey, callPttDelay,
-    overlayEnabledBox, overlayCorner, overlayOpacity, overlayScale,
+    overlayEnabledBox, overlayCorner, overlayDisplay, overlayOpacity, overlayScale,
     overlaySpeakingOnly, overlayShowAvatars, overlayLocked, overlayCompact,
+    accentGradient, avatarShape, motionScale, animEnter, animSend, animDelete,
+    animEdit, animReply, animScroll, animChatSwitch, animReaction, animModal, animTyping,
   ]) {
     ctrl.onchange = () => {
       customCssArea.disabled = !customCssEnabledBox.checked;

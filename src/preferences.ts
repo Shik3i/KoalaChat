@@ -4,7 +4,12 @@ import { defaultHeadSections, headSections, retentionChoices, audioRetentionChoi
 import type { DesktopPetSettings, PetLevel, PetSize } from "../desktop/pet-contract.cjs";
 import { parseSlashSnippets, type SlashSnippet } from "./extensions";
 import { foldCase, getLocale, isSupportedLanguageSetting, setDateTimeFormats, type DateFormat, type TimeFormat } from "./i18n";
-import { paletteIds, type PaletteId } from "./designs";
+import {
+  accentGradientIds, animChatSwitchIds, animMessageDeleteIds, animMessageEditIds,
+  animMessageEnterIds, animMessageSendIds, animModalIds, animReactionIds, animReplyJumpIds,
+  animScrollIds, animTypingIds, avatarShapeIds, motionScaleIds, paletteIds,
+  type AccentGradientId, type AvatarShapeId, type MotionScaleId, type PaletteId,
+} from "./designs";
 import { noiseGateRange } from "./noise-gate";
 import { notifyStyles, type NotifyStyle } from "./notifications";
 import { defaultSounds, parseSounds, setCustomSoundLibrary, type CustomSound, type SoundSettings } from "./sounds";
@@ -121,6 +126,19 @@ export type Preferences = {
   reduceMotion: boolean;
   /** Colour palette of the design (see designs.ts). */
   palette: PaletteId;
+  accentGradient: AccentGradientId;
+  avatarShape: AvatarShapeId;
+  motionScale: MotionScaleId;
+  animMessageEnter: typeof animMessageEnterIds[number];
+  animMessageSend: typeof animMessageSendIds[number];
+  animMessageDelete: typeof animMessageDeleteIds[number];
+  animMessageEdit: typeof animMessageEditIds[number];
+  animReplyJump: typeof animReplyJumpIds[number];
+  animScroll: typeof animScrollIds[number];
+  animChatSwitch: typeof animChatSwitchIds[number];
+  animReaction: typeof animReactionIds[number];
+  animModal: typeof animModalIds[number];
+  animTyping: typeof animTypingIds[number];
   /** Font of the interface itself; messages follow `fontFamily`. */
   uiFont: FontFamilyChoice;
   /** Sizes in px and line height in percent; 0 follows the design. */
@@ -281,6 +299,19 @@ export const defaultPreferences: Preferences = {
   bubbleRadius: 0,
   reduceMotion: false,
   palette: "koala",
+  accentGradient: "none",
+  avatarShape: "circle",
+  motionScale: "normal",
+  animMessageEnter: "glide",
+  animMessageSend: "flight",
+  animMessageDelete: "dissolve",
+  animMessageEdit: "highlight",
+  animReplyJump: "glow",
+  animScroll: "smooth",
+  animChatSwitch: "crossfade",
+  animReaction: "pop",
+  animModal: "spring",
+  animTyping: "dots",
   uiFont: "default",
   uiFontSize: 0,
   messageFontSize: 0,
@@ -529,6 +560,19 @@ export function parsePreferences(value: unknown): Preferences {
       ? Math.max(4, Math.min(22, Math.round(input.bubbleRadius))) : 0,
     reduceMotion: typeof input.reduceMotion === "boolean" ? input.reduceMotion : defaultPreferences.reduceMotion,
     palette: oneOf(input.palette, paletteIds, "koala"),
+    accentGradient: oneOf(input.accentGradient, accentGradientIds, "none"),
+    avatarShape: oneOf(input.avatarShape, avatarShapeIds, "circle"),
+    motionScale: oneOf(input.motionScale, motionScaleIds, "normal"),
+    animMessageEnter: oneOf(input.animMessageEnter, animMessageEnterIds, "glide"),
+    animMessageSend: oneOf(input.animMessageSend, animMessageSendIds, "flight"),
+    animMessageDelete: oneOf(input.animMessageDelete, animMessageDeleteIds, "dissolve"),
+    animMessageEdit: oneOf(input.animMessageEdit, animMessageEditIds, "highlight"),
+    animReplyJump: oneOf(input.animReplyJump, animReplyJumpIds, "glow"),
+    animScroll: oneOf(input.animScroll, animScrollIds, "smooth"),
+    animChatSwitch: oneOf(input.animChatSwitch, animChatSwitchIds, "crossfade"),
+    animReaction: oneOf(input.animReaction, animReactionIds, "pop"),
+    animModal: oneOf(input.animModal, animModalIds, "spring"),
+    animTyping: oneOf(input.animTyping, animTypingIds, "dots"),
     uiFont: fontFamilies.has(input.uiFont as FontFamilyChoice) ? input.uiFont as FontFamilyChoice : "default",
     uiFontSize: sized(input.uiFontSize, 12, 18),
     messageFontSize: sized(input.messageFontSize, 12, 22),

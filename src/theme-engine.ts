@@ -87,6 +87,20 @@ export function applyThemeV2(prefs: Preferences) {
   root.dataset.powerLevelColors = String(prefs.powerLevelColors);
   root.dataset.pauseAvatars = String(prefs.pauseAnimatedAvatars);
   root.dataset.powerSaving = prefs.powerSavingMode;
+  root.dataset.accentGradient = prefs.accentGradient;
+  root.dataset.avatarShape = prefs.avatarShape;
+  const motionScaleFactor = prefs.motionScale === "fast" ? "0.6" : prefs.motionScale === "relaxed" ? "1.4" : "1";
+  style.setProperty("--motion-scale", motionScaleFactor);
+  root.dataset.animEnter = prefs.animMessageEnter;
+  root.dataset.animSend = prefs.animMessageSend;
+  root.dataset.animDelete = prefs.animMessageDelete;
+  root.dataset.animEdit = prefs.animMessageEdit;
+  root.dataset.animReply = prefs.animReplyJump;
+  root.dataset.animScroll = prefs.animScroll;
+  root.dataset.animChatSwitch = prefs.animChatSwitch;
+  root.dataset.animReaction = prefs.animReaction;
+  root.dataset.animModal = prefs.animModal;
+  root.dataset.animTyping = prefs.animTyping;
   setOrRemove(style, "--own-bubble", prefs.customOwnBubble);
   setOrRemove(style, "--other-bubble", prefs.customOtherBubble);
   setOrRemove(style, "--custom-page", prefs.customBg);
@@ -129,7 +143,10 @@ export type ThemePack = {
 };
 
 const visualPreferenceKeys = [
-  "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
+  "palette", "accentGradient", "avatarShape", "motionScale",
+  "animMessageEnter", "animMessageSend", "animMessageDelete", "animMessageEdit", "animReplyJump",
+  "animScroll", "animChatSwitch", "animReaction", "animModal", "animTyping",
+  "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
   "wallpaperDim", "customWallpaperBlur", "customWallpaperFit",
   "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim", "fontFamily", "uiFont", "codeFont", "uiFontSize", "messageFontSize",

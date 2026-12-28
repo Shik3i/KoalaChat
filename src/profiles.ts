@@ -7,7 +7,10 @@ import { parsePreferences, type Preferences } from "./preferences";
  */
 
 export const profilePreferenceKeys = [
-  "palette", "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
+  "palette", "accentGradient", "avatarShape", "motionScale",
+  "animMessageEnter", "animMessageSend", "animMessageDelete", "animMessageEdit", "animReplyJump",
+  "animScroll", "animChatSwitch", "animReaction", "animModal", "animTyping",
+  "chatStyle", "ownSide", "ownBubble", "metaPlacement", "sidebarWidth", "groupMessages",
   "customAccent", "customOwnBubble", "customOtherBubble", "customBg", "chatWallpaper",
   "wallpaperDim", "customWallpaperBlur", "customWallpaperFit",
   "modalBackdropStyle", "modalBackdropBlur", "modalBackdropDim",
