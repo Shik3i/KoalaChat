@@ -406,8 +406,11 @@ export class GroupCallManager {
     if (peer.offering || connection.localDescription || this.account >= participant.userId) return;
     peer.offering = true;
     try {
+      const isStale = () => this.session !== session || connection.connectionState === "closed";
       await this.attachMedia(session, connection);
+      if (isStale()) return;
       const sdp = await this.localDescription(connection, await connection.createOffer());
+      if (isStale()) return;
       await this.send(session, "offer", { target: participant.memberId, sdp });
     } finally {
       peer.offering = false;

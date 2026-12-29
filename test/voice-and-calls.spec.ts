@@ -351,13 +351,16 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     const transcriptItem = page.locator("#transcript-list > li");
     await expect(transcriptItem).toHaveCount(1);
     await expect(transcriptItem).toContainText("Anruf: E2EE Studio");
+    await transcriptItem.locator("details.transcript-more > summary").click();
     await transcriptItem.getByRole("button", { name: "Behalten", exact: true }).click();
     await expect(transcriptItem).toContainText("behalten");
     expect(await readFile(join(profile, "Anrufe", savedName), "utf8")).toContain("keep: true");
+    await transcriptItem.locator("details.transcript-more > summary").click();
     await transcriptItem.getByRole("button", { name: "Umbenennen" }).click();
     await transcriptItem.getByRole("textbox").fill("Studio-Termin");
     await transcriptItem.getByRole("textbox").press("Enter");
     await expect(transcriptItem).toContainText("Studio-Termin");
+    await transcriptItem.locator("details.transcript-more > summary").click();
     await transcriptItem.getByRole("button", { name: "Papierkorb" }).click();
     await expect(page.locator("#transcript-list > li")).toHaveCount(0);
     await expect(page.locator("#transcript-trash-title")).toHaveText("Papierkorb (1)");
@@ -387,12 +390,15 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     }
     await page.locator("#transcript-refresh").click();
     const summarizedItem = page.locator("#transcript-list > li", { hasText: "Studio-Absprache" });
+    await summarizedItem.locator("details.transcript-more > summary").click();
     await summarizedItem.getByRole("button", { name: "Sprecher" }).click();
     await summarizedItem.getByRole("textbox", { name: "Neuer Name für SPEAKER_1" }).fill("Caller");
     await summarizedItem.getByRole("button", { name: "Namen speichern" }).click();
     await expect.poll(async () => readFile(join(profile, "Anrufe", "2026-12-18-1800-caller.md"), "utf8")).toContain("**Caller:** Rohsatz bleibt privat");
     const sendsBeforeShare = encryptedSends.length;
-    await page.locator("#transcript-list > li", { hasText: "Studio-Absprache" }).getByRole("button", { name: "In den Chat teilen" }).click();
+    const shareItem = page.locator("#transcript-list > li", { hasText: "Studio-Absprache" });
+    await shareItem.locator("details.transcript-more > summary").click();
+    await shareItem.getByRole("button", { name: "In den Chat teilen" }).click();
     const preview = page.locator("#transcript-share-preview");
     await expect(preview).toContainText("Termin für das Studio steht.");
     await expect(preview).not.toContainText("Rohsatz");
@@ -400,7 +406,8 @@ test("Voice recording, encrypted voice upload/playback, microphone denial, and e
     await page.locator("dialog.transcript-share").getByRole("button", { name: "Abbrechen" }).click();
     await expect(preview).toHaveCount(0);
     expect(encryptedSends.length).toBe(sendsBeforeShare);
-    await page.locator("#transcript-list > li", { hasText: "Studio-Absprache" }).getByRole("button", { name: "In den Chat teilen" }).click();
+    await shareItem.locator("details.transcript-more > summary").click();
+    await shareItem.getByRole("button", { name: "In den Chat teilen" }).click();
     await page.locator("dialog.transcript-share").getByRole("button", { name: "Posten" }).click();
     await expect(page.locator("#transcript-list-status")).toContainText("gepostet");
     await expect.poll(() => encryptedSends.length).toBe(sendsBeforeShare + 1);

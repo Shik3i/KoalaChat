@@ -1516,15 +1516,15 @@ async function open() {
           mt(ok ? "desktop.ssoSuccessTitle" : "desktop.ssoCancelledTitle")}</h1>${ok ? `<p>${mt("desktop.ssoSuccessBody")}</p>` : ""}</html>`;
         callbackServer = createServer((req, res) => {
           const url = new URL(req.url || "/", "http://127.0.0.1");
-          if (url.pathname !== "/callback") {
+          const expectedPath = metadata ? "/callback" : `/callback/${state}`;
+          if (url.pathname !== expectedPath) {
             res.writeHead(404).end();
             return;
           }
           const valid = metadata
             ? url.searchParams.get("state") === state && Boolean(url.searchParams.get("code"))
-            : url.searchParams.get("nonce") === state && Boolean(url.searchParams.get("loginToken"));
-          if ((metadata && url.searchParams.get("state") !== state) ||
-              (!metadata && url.searchParams.get("nonce") !== state)) {
+            : Boolean(url.searchParams.get("loginToken"));
+          if (metadata && url.searchParams.get("state") !== state) {
             // Not our request (stale tab or a forged redirect): ignore it and keep waiting.
             res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page(false));
             return;
@@ -1538,7 +1538,7 @@ async function open() {
         callbackServer.listen(0, "127.0.0.1", () => {
           void (async () => {
             const port = (callbackServer!.address() as { port: number }).port;
-            redirectUri = `http://127.0.0.1:${port}/callback`;
+            redirectUri = metadata ? `http://127.0.0.1:${port}/callback` : `http://127.0.0.1:${port}/callback/${state}`;
             let target: string;
             if (metadata) {
               const clientId = await registerClient(metadata, redirectUri, oauthClients);
@@ -1551,8 +1551,7 @@ async function open() {
                 clientId, redirectUri, scope: deviceScope(deviceId), state, challenge: pkce.challenge, locale: getMainLocale(), create,
               });
             } else {
-              const ssoRedirect = `${redirectUri}?nonce=${encodeURIComponent(state)}`;
-              target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(ssoRedirect)}`;
+              target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUri)}`;
             }
             if (cancelled) return;
             if (process.env.KOALA_TEST_BROWSER_LOGIN_FILE && process.env.KOALA_LAB_PROFILE) {

@@ -166,21 +166,24 @@ export class MatrixCallManager {
   }
 
   async joinGroup(roomId: string, kind: "audio" | "video"): Promise<void> {
-    if (this.startingCall || this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (this.state && this.state.phase !== "ended")) {
+    if (this.startingCall) return;
+    if (this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (this.state && this.state.phase !== "ended")) {
       throw new Error(t("calls.alreadyActive"));
     }
     this.startingCall = true;
+    let useRtc: boolean;
     try {
       // MatrixRTC (Element Call, Element X) when a call runs there or our server has an SFU.
-      if (await this.rtc.usable(roomId)) {
-        this.group.dismiss();
-        await this.rtc.join(roomId, kind);
-        return;
-      }
-      await this.group.join(roomId, kind);
+      useRtc = await this.rtc.usable(roomId);
     } finally {
       this.startingCall = false;
     }
+    if (useRtc) {
+      this.group.dismiss();
+      await this.rtc.join(roomId, kind);
+      return;
+    }
+    await this.group.join(roomId, kind);
   }
 
   private assertEncryptedRoom(roomId: string): Room {
@@ -394,63 +397,66 @@ export class MatrixCallManager {
   }
 
   async startCall(roomId: string, kind: "audio" | "video"): Promise<void> {
+    if (this.startingCall) return;
     const active = this.activeCall();
-    if (this.startingCall || this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (active && active.phase !== "ended")) {
+    if (this.mediaRequest || this.group.isOpening() || this.rtc.isOpening() || (active && active.phase !== "ended")) {
       throw new Error(t("calls.alreadyActive"));
     }
     this.assertEncryptedRoom(roomId);
     this.startingCall = true;
+    let useRtc: boolean;
     try {
-      if (await this.rtc.usable(roomId)) {
-        await this.rtc.join(roomId, kind, { ring: !this.rtc.available(roomId) });
-        return;
-      }
-      const callId = crypto.randomUUID();
-      const stream = await this.acquireCallMedia(kind === "video");
-      if (!stream) return;
-      this.localStream = stream;
-      this.cameraTrack = stream.getVideoTracks()[0];
-      this.state = {
-        roomId,
-        callId,
-        direction: "outgoing",
-        kind,
-        phase: "ringing",
-        mutedAudio: false,
-        mutedVideo: kind !== "video",
-        screenSharing: false,
-        participants: [this.account],
-      };
-      const call = this.state;
-      this.onUpdate();
-      try {
-        const pc = await this.createPeer(roomId, callId);
-        if (this.state !== call) { pc.close(); return; }
-        this.peer = pc;
-        for (const track of stream.getTracks()) pc.addTrack(track, stream);
-        if (kind === "audio") pc.addTransceiver("video", { direction: "sendrecv" });
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        if (this.state !== call) return;
-        await this.sendCallEvent(roomId, "m.call.invite", {
-          call_id: callId,
-          party_id: "koala",
-          version: 1,
-          lifetime: callTtlMs,
-          "im.koalachat.call.kind": kind,
-          offer: { type: offer.type, sdp: offer.sdp ?? "" },
-        }, () => this.state === call);
-        if (this.state === call) {
-          this.publishedDescription = callId;
-          await this.flushCandidates(roomId, callId);
-        }
-      } catch (error) {
-        if (this.state !== call) return;
-        this.cleanup(error instanceof Error ? error.message : t("calls.callFailed"));
-        throw error;
-      }
+      useRtc = await this.rtc.usable(roomId);
     } finally {
       this.startingCall = false;
+    }
+    if (useRtc) {
+      await this.rtc.join(roomId, kind, { ring: !this.rtc.available(roomId) });
+      return;
+    }
+    const callId = crypto.randomUUID();
+    const stream = await this.acquireCallMedia(kind === "video");
+    if (!stream) return;
+    this.localStream = stream;
+    this.cameraTrack = stream.getVideoTracks()[0];
+    this.state = {
+      roomId,
+      callId,
+      direction: "outgoing",
+      kind,
+      phase: "ringing",
+      mutedAudio: false,
+      mutedVideo: kind !== "video",
+      screenSharing: false,
+      participants: [this.account],
+    };
+    const call = this.state;
+    this.onUpdate();
+    try {
+      const pc = await this.createPeer(roomId, callId);
+      if (this.state !== call) { pc.close(); return; }
+      this.peer = pc;
+      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (kind === "audio") pc.addTransceiver("video", { direction: "sendrecv" });
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (this.state !== call) return;
+      await this.sendCallEvent(roomId, "m.call.invite", {
+        call_id: callId,
+        party_id: "koala",
+        version: 1,
+        lifetime: callTtlMs,
+        "im.koalachat.call.kind": kind,
+        offer: { type: offer.type, sdp: offer.sdp ?? "" },
+      }, () => this.state === call);
+      if (this.state === call) {
+        this.publishedDescription = callId;
+        await this.flushCandidates(roomId, callId);
+      }
+    } catch (error) {
+      if (this.state !== call) return;
+      this.cleanup(error instanceof Error ? error.message : t("calls.callFailed"));
+      throw error;
     }
   }
 
