@@ -10,6 +10,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.15.2",
+    date: "2026-12-29",
+    items: {
+      de: [
+        "Anruf-Aufnahme: Start-/Stop-Meldungen erscheinen nicht mehr als Chat-Nachrichten, sondern nur noch als Hinweis im Anruf (genau wie bei der Mitschrift).",
+        "Anruf-Ansicht: doppeltes übereinanderliegendes Koala-Maskottchen bei aktiviertem Koala-Avatar im 1:1-Anruf behoben.",
+        "Aufnahme-Mixer neu aufgebaut: nutzt jetzt dieselben `AudioWorklet`-Taps pro Spur (`call-transcript-tap.js`) wie die Live-Mitschrift, sodass eigene Stimme und Gegenüber zuverlässig und synchron auf der gemeinsamen 16-kHz-Clock aufgenommen werden.",
+        "Noisegate & Audio-Härtung: Sperrdämpfung auf -60 dB vertieft, `outputs[0]`-Guard und `sampleRate`-Fallback mit Warnlog ergänzt, `callInputGain` beim Mikrofontest übergeben, sowie Track-Fehler-Absicherung in `call-amplifier.ts` und AudioContext-Cleanup in `voice-recorder.ts`.",
+        "Abhängigkeiten & CI aktualisiert (`vite` 8.4.6, `synapse` v1.167.1, `livekit-server` v1.14.1, `MAS` 1.31.1, `actions/checkout` 7.0.1, `actions/setup-node` 7.2.0).",
+      ],
+      en: [
+        "Call recording notices: start/stop notices are now hidden from the chat timeline and shown strictly as an in-call badge (matching live transcription).",
+        "Call view: fixed duplicate stacked koala mascots when the peer uses the koala avatar in a 1:1 call.",
+        "Call recording mixer rebuilt: now uses per-track `AudioWorklet` taps (`call-transcript-tap.js`) matching live transcription so both your own microphone and remote voices mix reliably on a shared 16 kHz clock.",
+        "Noise gate & audio hardening: deepened floor attenuation to -60 dB, added empty-output guard and `sampleRate` fallback with warning log, passed `callInputGain` in the mic test, guarded `createMediaStreamSource` in `call-amplifier.ts`, and closed leaked `AudioContext` on setup errors in `voice-recorder.ts`.",
+        "Dependencies & CI updated (`vite` 8.4.6, `synapse` v1.167.1, `livekit-server` v1.14.1, `MAS` 1.31.1, `actions/checkout` 7.0.1, `actions/setup-node` 7.2.0).",
+      ],
+    },
+  },
+  {
     version: "0.15.1",
     date: "2026-12-29",
     items: {

@@ -4,8 +4,9 @@ KoalaChat pflegt die ausführlichen Release Notes pro Version unter [`docs/relea
 
 ## Aktuelle Version
 
+- **[0.15.2 Alpha](docs/release-notes/0.15.2.md)** (29. Dezember 2026) — Versteckte In-Call-Aufnahmehinweise, doppeltes Koala-Maskottchen entfernt, `AudioWorklet`-basierter Aufnahme-Mixer (eigene Stimme + Gegenüber), Noisegate-Härtung (-60 dB), Audio-Cleanup sowie aktualisierte Abhängigkeiten & CI-Actions.
 - **[0.15.1 Alpha](docs/release-notes/0.15.1.md)** (29. Dezember 2026) — Markdown-Modal, Audio-Wiedergabe/-Export und aufgeräumtes Menü für gespeicherte Mitschriften, behobenes Extensions-Layout, Wellen 1–2 des Pre-1.0-Audits (Sicherheit, Datenverlust, Isolation, Calls), Updater-SHA-512-Re-Verify und ~64 MiB kleineres Desktop-Paket.
-- **Laufende Arbeit auf `main` (unveröffentlicht nach `0.15.1`):** Siehe `git log` sowie die offenen Issues ([#83](https://github.com/Shik3i/KoalaChat/issues/83), [#84](https://github.com/Shik3i/KoalaChat/issues/84), [#85](https://github.com/Shik3i/KoalaChat/issues/85), [#94](https://github.com/Shik3i/KoalaChat/issues/94)–[#98](https://github.com/Shik3i/KoalaChat/issues/98)).
+- **Laufende Arbeit auf `main` (unveröffentlicht nach `0.15.2`):** Siehe `git log` sowie die offenen Issues ([#83](https://github.com/Shik3i/KoalaChat/issues/83), [#84](https://github.com/Shik3i/KoalaChat/issues/84), [#85](https://github.com/Shik3i/KoalaChat/issues/85), [#94](https://github.com/Shik3i/KoalaChat/issues/94)–[#98](https://github.com/Shik3i/KoalaChat/issues/98)).
 
 ## Vorherige Releases
 

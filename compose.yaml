@@ -49,14 +49,14 @@ services:
       retries: 30
   mas-keys:
     profiles: [mas]
-    image: ghcr.io/element-hq/matrix-authentication-service:1.31.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.31.1
     command: ["config", "generate", "-o", "/keys/generated.yaml"]
     user: "0:0"
     volumes:
       - mas-keys:/keys
   mas:
     profiles: [mas]
-    image: ghcr.io/element-hq/matrix-authentication-service:1.31.0
+    image: ghcr.io/element-hq/matrix-authentication-service:1.31.1
     command: ["server", "-c", "/keys/generated.yaml", "-c", "/lab/mas.yaml"]
     volumes:
       - ./lab:/lab:ro
@@ -135,7 +135,7 @@ services:
         aliases: [koalachat-rtc.test]
   livekit:
     profiles: [rtc]
-    image: livekit/livekit-server:v1.14.0
+    image: livekit/livekit-server:v1.14.1
     command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
     ports:
       - "127.0.0.1:7880:7880"
