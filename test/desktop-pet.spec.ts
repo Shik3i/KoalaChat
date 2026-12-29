@@ -166,6 +166,9 @@ test("desktop pet validates IPC, renders its pose and restores a clamped drag po
     });
     await owner.evaluate((settings) => window.koalaPlatform.configureDesktopPet!({ ...settings, reduceMotion: false }), config);
     await owner.evaluate(() => window.koalaPlatform.setKoalaActivity!("idle", false));
+    await expect(touring.locator("#pet")).toHaveAttribute("data-activity", "idle");
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
+      Boolean(BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith("/pet.html"))?.isVisible()))).toBe(true);
     const menu = () => touring.evaluate(() =>
       (window as Window & { koalaPetOverlay: PetOverlay }).koalaPetOverlay.command("menu"));
     await menu();
