@@ -1,6 +1,6 @@
 # Matrix Client-Server API in KoalaChat
 
-Übersicht für den Desktop-Entwicklungsstand vom 29. Dezember 2026 (`0.14.2`, Zweig `main`). Abnahme gilt jeweils für die ausgeführte Gegenstelle und den geprüften Ablauf. Details zu Oberfläche und Grenzen stehen in der [Desktop-Funktionsübersicht](desktop-features.md). Die [Abnahmematrix](parity.md) enthält die plattformspezifischen Prüffälle.
+Übersicht für den Desktop-Entwicklungsstand vom 29. Dezember 2026 (`0.15.0`, Zweig `main`). Abnahme gilt jeweils für die ausgeführte Gegenstelle und den geprüften Ablauf. Details zu Oberfläche und Grenzen stehen in der [Desktop-Funktionsübersicht](desktop-features.md). Die [Abnahmematrix](parity.md) enthält die plattformspezifischen Prüffälle.
 
 | Bereich | Implementierter Desktop-Ablauf | Eigene Abnahme |
 | --- | --- | --- |
