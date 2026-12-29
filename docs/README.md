@@ -26,8 +26,8 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | Dokument | Stand |
 | --- | --- |
 | [Plattformparität und Abnahme](parity.md) | Abnahmematrix mit Labornachweis vom 29. November 2026 und geplanten Prüffällen |
-| [Implementierungsplan](implementation-plan.md) | Phasenplan ab dem Desktop-Audit vom 29. November 2026 mit Umsetzungsvermerken |
-| [Nächste Desktop-Meilensteine](desktop-next-roadmap.md) | Reihenfolge vor der Alpha und Status der Auditkorrekturen, Stand 3. Dezember 2026 |
+| [Implementierungsplan](implementation-plan.md) | *Historischer Planstand* ab dem Desktop-Audit vom 29. November 2026 mit Umsetzungsvermerken |
+| [Nächste Desktop-Meilensteine](desktop-next-roadmap.md) | *Historischer Planstand* vor der Alpha (Stand 3. Dezember 2026); aktueller Plan steht in der Feature-Roadmap unten |
 | [Feature-Roadmap & Entscheidungen](feature-roadmap-2026-12-29.md) | Phasenplan 1–6 aus dem 119-Punkte-Audit (inkl. Verwerfung von Vulkan/DX11-Overlay & Stereo-Mikro), Stand 29. Dezember 2026 |
 
 ## Laufender Produktivtest
@@ -41,7 +41,7 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Benchmark-Messreihen](performance.md) | 29. November bis 2. Dezember 2026 | Messreihen. Spätere Messungen stehen in den Audits vom 3. Dezember. |
 | [Performance- und Sicherheitsaudit](desktop-performance-security-audit.md) | 3. Dezember 2026 | Erstaudit. Korrekturen siehe Folgeaudit und Meilensteine. |
 | [Folgeaudit](desktop-followup-audit.md) | 3. Dezember 2026 | Behobene Befunde und verbleibende Abnahmegrenzen |
-| [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code *(historischer Prototyp unter `docs/design/design_handoff_koalachat_redesign/`)* |
+| [Design-Übergabe](design-handoff.md) | 3. Dezember 2026 | Design-System in Claude, UI-Screenshots, Rückweg in den Code *(README unter `docs/design/design_handoff_koalachat_redesign/` erhalten; 5,15-MiB-Prototyp am 29. Dezember 2026 entfernt)* |
 | [Repository-Hygiene](repository-cleanup-2026-12-03.md) | 3. Dezember 2026 | Bestand, Bereinigung, Einstieg und offene Repository-Entscheidungen |
 | [Produkt- und Interface-Audit](product-design-audit-2026-12-04.md) | 4. Dezember 2026 | Feature- und Design-Befunde, Streichliste, Roadmap 0.2 → 1.0, Quick Wins |
 | [Briefing Design-Überarbeitung](design-overhaul-brief-2026-12-04.md) | 4. Dezember 2026 | Ist-Stand nach Audit, Screenshot-Liste, Aufgaben und Randbedingungen für Claude Design |
@@ -64,3 +64,4 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Dokumentationsaudit](doc-audit-2026-12-28.md) | 28. Dezember 2026 | Prüfung aller 82 `.md`-Dateien & 438 Links sowie Aktualisierungsstand für `0.13.9` / `improve-customization` |
 | [Audit: Whisper, NL-Suche & Embedded Mini-LLM](ai-whisper-search-audit-2026-12-29.md) | 29. Dezember 2026 | Befunde, Phasenplan und Umsetzung zu Whisper-Qualität, natürlicher Chat-/Einstellungssuche und GBNF/Caching für das Embedded-Modell |
 | [Audit: Extensions, Updates & Modbarkeit](extension-modding-audit-2026-12-29.md) | 29. Dezember 2026 | Befunde zu `extensions:update` (`mini-llm`), Resume/Retry, Schema v2, `statfs`, `ExtensionHost` und sicherer Community-Modbarkeit |
+| [Dokumentations- und Repository-Hygiene](doc-hygiene-2026-12-29.md) | 29. Dezember 2026 | Linkprüfung (91 `.md`-Dateien), Entfernung des 5,15-MiB-Redesign-Prototyps und Abgleich der lebenden Doku auf `0.14.2` |

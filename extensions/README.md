@@ -1,6 +1,6 @@
 # KoalaChat-Erweiterungen
 
-Zwei Arten: **native Erweiterungen** mit eigener Laufzeit (Whisper, OCR – dieser Ordner, signierter Katalog) und **mitgelieferte Renderer-Erweiterungen** ohne fremden Code, die unter Einstellungen → Erweiterungen schaltbar sind. Vorlage und Regeln für Letztere: [QR-Codes – Beispielerweiterung](../src/extensions/qr-code/README.md).
+Zwei Arten: **native Erweiterungen** mit eigener Laufzeit (Whisper, OCR, Mini-LLM – dieser Ordner, signierter Katalog) und **mitgelieferte Renderer-Erweiterungen** ohne fremden Code, die unter Einstellungen → Erweiterungen schaltbar sind. Vorlagen: [QR-Codes](../src/extensions/qr-code/README.md) und [Lesbarkeits-Schriften](../src/extensions/accessibility-fonts/README.md). Anleitung für eigene Beiträge: [Community-Erweiterungen entwickeln](../docs/community-extensions.md).
 
 ## Richtlinie für große optionale Pakete
 
@@ -17,6 +17,24 @@ Die Desktop-App enthält den KoalaChat-Adapter und den freigegebenen Katalog. Si
 Der Installer prüft Archivgröße und SHA-256 vor dem Entpacken, entpackt nur die benötigten Dateien und prüft jede Datei erneut. Das Modell wird separat geprüft. Bei einer Reparatur oder einem Update wird ein vorhandenes Modell mit demselben SHA-256 wiederverwendet. Whisper bleibt standardmäßig deaktiviert und verarbeitet Audio nach Aktivierung lokal über stdin.
 
 Der eigene Windows-Launcher startet die geprüfte Engine in einem AppContainer ohne Netzwerkfähigkeiten (`BELOW_NORMAL_PRIORITY_CLASS`, begrenzte Thread-Anzahl, gecachte Hash-/ACL-Prüfung). Innerhalb des KoalaChat-Profils erhält der Container nur für das Whisper-Paket Leserechte. Der Launcher begrenzt das Jobobjekt auf einen Prozess mit Speicherlimit und gibt nur Standard-Eingabe, -Ausgabe und -Fehlerausgabe weiter. Bei Abbruch schließt das Jobobjekt den laufenden Prozess. Die CI-Probe prüft, dass ein privater Testpfad und ein laufender Loopback-TCP-Dienst für den Worker unerreichbar sind. Unter macOS startet die Engine im `sandbox-exec`-Profil ohne Netzwerkzugriff.
+
+## Optionale Whisper-Modelle (`whisperModels`) und macOS-Pin (`macWhisper`)
+
+Zusätzlich zum Standardmodell `ggml-base-q5_1.bin` pinnt [`extensions/catalog.json`](catalog.json) folgende optional abrufbare Dateien:
+
+- `vad`: `ggml-silero-v6.2.0.bin` (`885.098` Bytes) aus `ggml-org/whisper-vad` für Sprachaktivitätserkennung.
+- `small`: `ggml-small-q5_1.bin` (`190.085.487` Bytes) aus `ggerganov/whisper.cpp`.
+- `turbo`: `ggml-large-v3-turbo-q5_0.bin` (`574.041.195` Bytes) aus `ggerganov/whisper.cpp`.
+- `macWhisper`: `whisper-cli-darwin-arm64.tar.gz` (`1.053.769` Bytes) aus dem Release `v0.5.5` von `Shik3i/KoalaChat`.
+
+## Lokales Mini-LLM (`miniLlm`)
+
+Für optionale lokale Kurz-Aufgaben (z. B. `smartReplies`, `wordSuggestions`, `yesNo` mit GBNF-Grammatiken) auf Windows x64 pinnt [`extensions/catalog.json`](catalog.json):
+
+- Laufzeit: `llama-b13718-bin-win-cpu-x64.zip` (`27.791.604` Bytes) aus [`ggml-org/llama.cpp` b13718](https://github.com/ggml-org/llama.cpp/releases/tag/b13718).
+- Standardmodell: `Qwen3-1.7B-Q4_K_M.gguf` (`1.107.409.472` Bytes) aus `unsloth/Qwen3-1.7B-GGUF`.
+
+Beide werden wie Whisper erst auf Klick heruntergeladen und vor dem Start per Dateigröße und SHA-256 geprüft. Hinweise zu offenen Update-Verbesserungen (u. a. `miniLlm` in `extensions:update`) stehen im [Extension-Audit](../docs/extension-modding-audit-2026-12-29.md).
 
 ## Signierte Paketfreigaben
 

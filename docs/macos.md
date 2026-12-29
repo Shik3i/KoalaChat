@@ -1,6 +1,6 @@
 # KoalaChat unter macOS
 
-Stand 28. Dezember 2026 (v0.13.9, Zweig `improve-customization`; macOS-Release-Stand laut [Release Notes 0.13.9](release-notes/0.13.9.md): `0.13.7`). Der Workflow [macOS build](../.github/workflows/macos.yml) baut `KoalaChat-darwin-arm64.zip` automatisiert auf Apple-Silicon-Runnern und prüft den App-Start mit `scripts/smoke-desktop.mjs`; `whisper-cli-darwin-arm64.tar.gz` entsteht über [Whisper macOS](../.github/workflows/whisper-macos.yml). Die Artefakte werden bei [GitHub Releases](https://github.com/Shik3i/KoalaChat/releases) veröffentlicht (ab `v0.6.0`). Offen ist weiterhin die interaktive Abnahme auf einem physischen Mac.
+Stand 29. Dezember 2026 (v0.14.2, Zweig `main`; siehe [Release Notes 0.14.2](release-notes/0.14.2.md)). Der Workflow [macOS build](../.github/workflows/macos.yml) baut `KoalaChat-darwin-arm64.zip` automatisiert auf Apple-Silicon-Runnern und prüft den App-Start mit `scripts/smoke-desktop.mjs`; `whisper-cli-darwin-arm64.tar.gz` entsteht über [Whisper macOS](../.github/workflows/whisper-macos.yml). Die Artefakte werden bei [GitHub Releases](https://github.com/Shik3i/KoalaChat/releases) veröffentlicht (ab `v0.6.0`). Offen ist weiterhin die interaktive Abnahme auf einem physischen Mac.
 
 ## Fertiges Release herunterladen
 

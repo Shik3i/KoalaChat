@@ -43,6 +43,7 @@ Homeserver `http://127.0.0.1:8008`, Benutzer `alice`, Laborpasswort `alice-koala
 - [Repository-Regeln für Coding-Agenten](AGENTS.md)
 - [Architektur](docs/architecture.md) und [Matrix-Funktionsstand](docs/matrix-api.md)
 - [KoalaChat unter macOS](docs/macos.md), [Desktop-Release](docs/release.md) und [Netzwerkverbindungen](docs/network-connections.md)
+- [Erweiterungen](extensions/README.md) und [Community-Erweiterungen entwickeln](docs/community-extensions.md)
 - [Plattformparität und Abnahme](docs/parity.md), [Implementierungsplan](docs/implementation-plan.md) und [Benchmark-Messreihen](docs/performance.md)
 - [Alle Dokumente mit Stand](docs/README.md), darunter Roadmap und datierte Audits
 - [Sicherheitsmeldungen](SECURITY.md) und [Apache-2.0-Lizenz](LICENSE)

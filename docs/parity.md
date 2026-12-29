@@ -48,7 +48,7 @@ Desktop zuerst, danach Web und Android. Alle drei Plattformen übernehmen die ge
 | Classic-Workflows und Android-Plattform | Android | Versionsabhängige Element-Funktionen, Android-OS, Push | Threads, Räume mit niedriger Priorität, Nachrichtenbearbeitung, Gerätestatus, Umgang mit Mediendateien, Share-Sheet, Benachrichtigungskanäle und Hintergrund-Sync zwischen Referenzen vergleichen. Auf echten Geräten testen. Nach Web-Freigabe. |
 | Externe Abnahme | Desktop, danach Web und Android | `matrix.org`, dedizierte externe Konten, MAS/OIDC | Erkennung, Anmeldung, Sync, Gerätewechsel, Recovery und interoperable E2EE. Offen. |
 
-## Web und Desktop (Stand 0.13.9 / `improve-customization`)
+## Web und Desktop (Stand 0.14.2 / `main`)
 
 Gleicher Renderer, unterschiedliche Plattformschicht: Desktop nutzt die Preload-Bridge ([desktop/preload.cts](../desktop/preload.cts)), Web die Browser-Schicht ([src/web-platform.ts](../src/web-platform.ts)). Was dort fehlt, blendet die Oberfläche aus. Grundlage für [#23](https://github.com/Shik3i/KoalaChat/issues/23) und [#14](https://github.com/Shik3i/KoalaChat/issues/14).
 

@@ -29,7 +29,9 @@ Die Workflows unter `.github/workflows/` starten nur noch von Hand (Actions → 
 
 `KoalaChat-Setup-x64.exe` entsteht beim Paketieren aus [desktop/native/setup.cs](../desktop/native/setup.cs) mit dem C#-Compiler von Windows, ohne weitere Werkzeuge. Ein Doppelklick installiert pro Benutzer nach `%LOCALAPPDATA%\Programs\KoalaChat`, legt Verknüpfungen in Startmenü und Desktop an, trägt KoalaChat unter „Installierte Apps“ ein und startet es. Eine installierte Kopie sucht selbst nach neuen GitHub-Releases (abschaltbar), prüft Signatur und SHA-512 des ZIP und ersetzt sich beim Beenden; das Profil bleibt. Das portable ZIP verweist nur auf die Release-Seite. Installationen bis 0.4.0 kennen den Updater nicht und brauchen einmal den neuen Installer. Das Manifest gilt standardmäßig 90 Tage; danach nimmt der Updater das Release nicht mehr an. Deinstallieren über „Installierte Apps“; das Profil unter `%APPDATA%` bleibt erhalten. `/silent`, `/dir=<Pfad>` und `/noshortcuts` dienen automatischen Prüfungen. Das ZIP bleibt als portable Variante und enthält genau einen Ordner.
 
-Das Update-Manifest signiert weiterhin das ZIP; für den Installer gibt es die SHA-256-Datei.
+Das Update-Manifest signiert weiterhin das ZIP; für den Installer gibt es die SHA-256-Datei. Ein gepackter Portable-Build schaltet auf lokalen Datenmodus um, sobald neben der ausführbaren Datei ein `data/`-Ordner oder eine `portable.flag`-Datei liegt.
+
+Unter **macOS (arm64)** übernimmt [desktop/mac-update.cts](../desktop/mac-update.cts) die In-Place-Aktualisierung anhand von `latest-manifest-darwin-arm64.json` (Ed25519-Signatur + SHA-512), sofern das `.app`-Bundle beschreibbar ist und nicht unter `/AppTranslocation/` läuft. Andernfalls öffnet der Updater die Release-Seite im Browser.
 
 ## Schlüssel
 
