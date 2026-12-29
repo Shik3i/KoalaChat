@@ -325,14 +325,21 @@ app.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
     if (link.href.startsWith("https://matrix.to/#/")) {
       const parts = link.href.slice("https://matrix.to/#/".length).split("/");
-      const targetRoom = parts[0] ? decodeURIComponent(parts[0]) : "";
-      const targetEvent = parts[1] ? decodeURIComponent(parts[1]) : "";
+      let targetRoom = "";
+      let targetEvent = "";
+      try {
+        targetRoom = parts[0] ? decodeURIComponent(parts[0]) : "";
+        targetEvent = parts[1] ? decodeURIComponent(parts[1]) : "";
+      } catch {
+        targetRoom = "";
+        targetEvent = "";
+      }
       if (targetRoom && roomList.some((r) => r.id === targetRoom)) {
         void select(targetRoom).then(() => { if (targetEvent) void jumpToMessage(targetEvent); });
         return;
       }
     }
-    void platform.openLink(link.href).catch(() => status(t("chat.openLinkFailed"), "error"));
+    openSafeExternalLink(link.href, link.textContent?.trim() || undefined);
     return;
   }
   if (selectedMessageIds.size > 0 && selected) {
@@ -888,9 +895,11 @@ async function open(session: Session) {
   }).catch(() => {});
   bindGlobalCommands();
   platform.onOpenRoom?.((roomId) => {
+    if (appLocked) return;
     if (roomList.some((room) => room.id === roomId)) void select(roomId);
   });
   platform.onOpenUpdate?.(() => {
+    if (appLocked) return;
     openSettingsAt("security");
     document.getElementById("update-settings")?.scrollIntoView({ block: "start" });
   });
@@ -8079,6 +8088,24 @@ function veilMessage(article: HTMLElement, id: string, topic: string) {
   article.prepend(veil);
 }
 
+function openSafeExternalLink(url: string, displayText?: string) {
+  const check = assessLinkSafety(url, displayText);
+  if (!check.safe) {
+    const labels = check.issues.map((issue) => t(
+      issue === "punycode" ? "phase1.linkSafetyPunycode"
+        : issue === "raw-ip" ? "phase1.linkSafetyIp" : "phase1.linkSafetyMismatch",
+    )).join(", ");
+    void confirmAction(t("phase1.linkSafetyBody", { issues: labels, host: check.host }), {
+      title: t("phase1.linkSafetyTitle"),
+      confirmLabel: t("phase1.linkSafetyOpen"),
+    }).then((ok) => {
+      if (ok) void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
+    });
+    return;
+  }
+  void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
+}
+
 function renderMessageArticle(room: string, message: Message, quoted?: Message, grouped?: boolean): HTMLElement {
   const kwTerms = parseKeywordTerms(state.preferences?.keywordHighlights ?? "");
   const accountId = selected?.id === room ? selected.accountId : undefined;
@@ -8177,23 +8204,7 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     },
     isRoomEncrypted: (targetRoom) => !roomList.find((r) => r.id === targetRoom)?.unencrypted,
     bot: (sender) => state.bots?.[sender],
-    openExternalLink: (url) => {
-      const check = assessLinkSafety(url);
-      if (!check.safe) {
-        const labels = check.issues.map((issue) => t(
-          issue === "punycode" ? "phase1.linkSafetyPunycode"
-            : issue === "raw-ip" ? "phase1.linkSafetyIp" : "phase1.linkSafetyMismatch",
-        )).join(", ");
-        void confirmAction(t("phase1.linkSafetyBody", { issues: labels, host: check.host }), {
-          title: t("phase1.linkSafetyTitle"),
-          confirmLabel: t("phase1.linkSafetyOpen"),
-        }).then((ok) => {
-          if (ok) void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
-        });
-        return;
-      }
-      void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
-    },
+    openExternalLink: (url) => openSafeExternalLink(url),
     member: (targetRoom, userId) => {
       const info = roomList.find((r) => r.id === targetRoom)?.members?.find((m) => m.userId === userId);
       return info ? { name: info.displayName || userId, avatarUrl: info.avatarUrl } : undefined;

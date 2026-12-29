@@ -19,11 +19,30 @@ function pdfResources(): Plugin {
 
 const pkgVersion = JSON.parse(readFileSync("package.json", "utf8")).version as string;
 
+const webCspMeta =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; " +
+  "connect-src 'self' https: wss: http: ws:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'";
+
+function webCspFallback(): Plugin {
+  return {
+    name: "web-csp-fallback",
+    apply: "build",
+    transformIndexHtml(html, ctx) {
+      if (!ctx.path.endsWith("index.html")) return html;
+      return html.replace(
+        "<head>",
+        `<head>\n    <meta http-equiv="Content-Security-Policy" content="${webCspMeta}">`,
+      );
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
   },
-  plugins: [pdfResources()],
+  plugins: [pdfResources(), webCspFallback()],
   build: {
     rollupOptions: {
       input: { app: "index.html", pet: "pet.html", overlay: "overlay.html" },

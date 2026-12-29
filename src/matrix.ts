@@ -253,8 +253,11 @@ export class MatrixConnector implements ChatProvider {
       : undefined;
     const { baseUrl, userId, deviceId, accessToken } = session;
     const client = createClient({ baseUrl, userId, deviceId, accessToken,
-      fetchFn: createGuardedFetch((roomId) => unlockedPlaintextRooms.has(roomId) &&
-        !client.getRoom(roomId)?.currentState.getStateEvents(EventType.RoomEncryption, ""),
+      fetchFn: createGuardedFetch((roomId) => {
+        const room = client.getRoom(roomId);
+        return Boolean(room && unlockedPlaintextRooms.has(roomId) &&
+          !room.currentState.getStateEvents(EventType.RoomEncryption, ""));
+      },
       tokens, new URL(baseUrl).origin),
       logger, timelineSupport: true,
       verificationMethods: [

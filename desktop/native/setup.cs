@@ -257,10 +257,29 @@ static class Setup
         if (failure != null) throw new InvalidOperationException(failure.Message, failure);
     }
 
+    static bool IsPortableTarget(string target)
+    {
+        return File.Exists(Path.Combine(target, "portable.flag")) || Directory.Exists(Path.Combine(target, "data"));
+    }
+
+    static string NormalizeTarget(string target)
+    {
+        string full = Path.GetFullPath(target);
+        string root = Path.GetPathRoot(full);
+        if (!string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return full;
+    }
+
     // Unpacks next to the target first and swaps directories afterwards, so an interrupted or failed
     // update leaves the previous version in place.
     static long Install(Stream source, string target, bool shortcuts, Action<int> progress)
     {
+        target = NormalizeTarget(target);
+        if (IsPortableTarget(target))
+            throw new InvalidOperationException(Text(
+                "In diesem Ordner liegt eine portable Installation mit lokalen Daten (portable.flag / data/). Bitte einen anderen Ordner wählen oder die portable ZIP-Datei aktualisieren.",
+                "This folder holds a portable installation with local data (portable.flag / data/). Please choose another folder or update the portable ZIP."));
         string staging = target + ".staging";
         string previous = target + ".previous";
         if (Directory.Exists(previous) && !File.Exists(Path.Combine(target, Binary)))
@@ -288,9 +307,21 @@ static class Setup
                 if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Invalid package entry");
                 if (relative.EndsWith("/")) { Directory.CreateDirectory(path); continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                if (entry.Length < 0 || size + entry.Length > MaxExtractedBytes) throw new InvalidOperationException("Invalid package size");
-                entry.ExtractToFile(path, true);
-                size += entry.Length;
+                if (entry.Length < 0 || entry.Length > MaxExtractedBytes - size) throw new InvalidOperationException("Invalid package size");
+                long written = 0;
+                using (Stream input = entry.Open())
+                using (FileStream output = File.Open(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    byte[] buffer = new byte[81920];
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        written += read;
+                        if (written > MaxExtractedBytes - size) throw new InvalidOperationException("Invalid package size");
+                        output.Write(buffer, 0, read);
+                    }
+                }
+                size += written;
                 if (progress != null && done % 25 == 0) progress(Math.Min(99, done * 100 / archive.Entries.Count));
             }
         }
@@ -360,8 +391,13 @@ static class Setup
 
     static int Remove(string target, bool silent, bool shortcuts, bool relocated)
     {
+        target = NormalizeTarget(target);
         if (!File.Exists(Path.Combine(target, Binary)))
             throw new InvalidOperationException(Text("Hier ist kein KoalaChat installiert: ", "KoalaChat is not installed here: ") + target);
+        if (IsPortableTarget(target))
+            throw new InvalidOperationException(Text(
+                "Portable Installation erkannt (portable.flag / data/). Entferne nur die Programmdateien manuell, damit deine lokalen Daten erhalten bleiben.",
+                "Portable installation detected (portable.flag / data/). Remove program files manually so your local data is kept."));
         // A program cannot delete its own folder: continue from a copy in the temporary directory.
         string self = Assembly.GetExecutingAssembly().Location;
         if (!relocated && self.StartsWith(target + "\\", StringComparison.OrdinalIgnoreCase))
@@ -371,7 +407,8 @@ static class Setup
                     Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
             string copy = Path.Combine(Path.GetTempPath(), "KoalaChat-Uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
             File.Copy(self, copy);
-            string arguments = "/uninstall /relocated \"/dir=" + target + "\"" + (silent ? " /silent" : "") + (shortcuts ? "" : " /noshortcuts");
+            string safeTarget = target.TrimEnd('\\');
+            string arguments = "/uninstall /relocated \"/dir=" + safeTarget + "\"" + (silent ? " /silent" : "") + (shortcuts ? "" : " /noshortcuts");
             Process.Start(new ProcessStartInfo(copy, arguments) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
             return 0;
         }

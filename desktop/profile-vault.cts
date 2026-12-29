@@ -357,6 +357,21 @@ export class ProfileVault {
     });
   }
 
+  async drainAll(): Promise<void> {
+    while (this.writeDrains.size > 0) {
+      await Promise.allSettled([...this.writeDrains.values()]);
+    }
+  }
+
+  cancelPrefix(prefix: string): void {
+    for (const [path, job] of this.pendingWrites.entries()) {
+      if (!path.startsWith(prefix)) continue;
+      this.pendingWrites.delete(path);
+      const err = new Error("Profile removed");
+      for (const w of job.waiters) w.reject(err);
+    }
+  }
+
   private async drainWrites(path: string) {
     try {
       while (this.pendingWrites.has(path)) {

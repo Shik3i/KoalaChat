@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type Point } from "electron";
+import { BrowserWindow, ipcMain, powerMonitor, screen, type IpcMainInvokeEvent, type Point } from "electron";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { testBackground } from "./test-background.cjs";
 
@@ -301,12 +301,23 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
     }
   });
 
+  const clearOverlay = () => {
+    grab = undefined;
+    state = { active: false, roomName: "", muted: false, deafened: false, participants: [] };
+    if (win && !win.isDestroyed()) {
+      win.hide();
+      if (ready) win.webContents.send("overlay:state", { config, state });
+    }
+  };
+  const onLockScreen = () => clearOverlay();
+  powerMonitor.on("lock-screen", onLockScreen);
   const relayout = () => { if (!grab) layout(); };
   screen.on("display-added", relayout);
   screen.on("display-removed", relayout);
   screen.on("display-metrics-changed", relayout);
   owner.once("closed", () => {
     win?.destroy();
+    powerMonitor.off("lock-screen", onLockScreen);
     screen.off("display-added", relayout);
     screen.off("display-removed", relayout);
     screen.off("display-metrics-changed", relayout);
@@ -326,6 +337,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
       pushState();
       return config.locked;
     },
+    clear: clearOverlay,
     getConfig: () => config,
     destroy: () => win?.destroy(),
   };

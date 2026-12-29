@@ -238,8 +238,8 @@ async function open() {
     try {
       const customAssetMatch = /^\/custom-asset\/(wallpaper|sound|css)\/([a-z0-9][a-z0-9._-]{0,80})$/iu.exec(url.pathname);
       if (customAssetMatch) {
-        if (protectedVault.locked) return new Response(null, { status: 403 });
-        const asset = await customAssets.readAssetAsync(customAssetMatch[1], customAssetMatch[2], active?.keys.state);
+        if (!active || protectedVault.locked) return new Response(null, { status: 403 });
+        const asset = await customAssets.readAssetAsync(customAssetMatch[1], customAssetMatch[2], active.keys.state);
         return asset ? new Response(new Uint8Array(asset.bytes), { headers: {
           "Content-Type": asset.mime, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         } }) : new Response(null, { status: 404 });
@@ -399,7 +399,7 @@ async function open() {
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const allowedOrigin = details?.requestingUrl?.startsWith(origin + "/") || contents.getURL() === entry;
-    callback(contents === window.webContents && allowedOrigin &&
+    callback(!protectedVault.locked && contents === window.webContents && allowedOrigin &&
       (permission === "media" || permission === "display-capture" || permission === "speaker-selection"));
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
@@ -1154,9 +1154,14 @@ async function open() {
   let closePopup: (() => void) | undefined;
   let closeToast: (() => void) | undefined;
   let clearPendingUpdate: (() => void) | undefined;
+  let overlayWindow: ReturnType<typeof setupOverlayWindow> | undefined;
   function clearSessionMemory() {
     closePopup?.();
     closeToast?.();
+    overlayWindow?.clear();
+    approvedCallHosts.clear();
+    pendingDeepLinks.length = 0;
+    void recordings.closeAll().catch(() => {});
     clearMapTileCache();
     profileAbort.abort();
     profileAbort = new AbortController();
@@ -1190,12 +1195,17 @@ async function open() {
   ipcMain.handle("profile-protection:enable", async (event, passphrase: unknown, recovery: unknown) => {
     validateSender(event);
     if (!active || loggingIn || attachmentWritePath || vaultMigrating || refreshing.size > 0 ||
+        transcriptMetaWrites > 0 || transcriptFolderChanging || whisperJob || transcriptJob || transcriptRefineJob ||
         typeof passphrase !== "string" || typeof recovery !== "string") {
       throw new Error(mt("vault.setupFailed"));
     }
     requireSecureStorage();
     vaultMigrating = true;
-    try { await protectedVault.enable(passphrase, recovery); }
+    try {
+      await mediaCacheWrites;
+      await protectedVault.drainAll();
+      await protectedVault.enable(passphrase, recovery);
+    }
     finally {
       vaultMigrating = false;
       if (protectedVault.configured) lockProtectedProfile();
@@ -2244,23 +2254,23 @@ async function open() {
     owner: window, origin, preload: join(__dirname, "pet-preload.cjs"), positionFile: join(userData, "desktop-pet-position.json"),
     restoreWindow, updateTray: updateTrayMenu, validateSender,
   });
-  const overlayWindow = setupOverlayWindow({
+  overlayWindow = setupOverlayWindow({
     owner: window, origin, preload: join(__dirname, "overlay-preload.cjs"),
     positionFile: join(userData, "overlay-position.json"), validateSender,
   });
   ipcMain.handle("overlay:toggle", (event) => {
     validateSender(event);
-    return overlayWindow.toggleEnabled();
+    return overlayWindow!.toggleEnabled();
   });
   ipcMain.handle("overlay:toggle-lock", (event) => {
     validateSender(event);
-    return overlayWindow.toggleLocked();
+    return overlayWindow!.toggleLocked();
   });
   closePopup = setupGlobalShortcuts({
     window, restoreWindow, validateSender, isLocked: () => protectedVault.locked, origin,
     preload: join(__dirname, "quick-preload.cjs"),
     onOverlayToggle: () => {
-      const enabled = overlayWindow.toggleEnabled();
+      const enabled = overlayWindow!.toggleEnabled();
       if (!window.isDestroyed()) window.webContents.send("overlay:enabled-changed", enabled);
     },
   }).closePopup;
@@ -2770,7 +2780,9 @@ async function open() {
       throw new Error("Cannot remove profile right now");
     }
     const keys = active.keys;
+    protectedVault.cancelPrefix(join(vault, keys.state));
     await mediaCacheWrites;
+    await protectedVault.drainAll();
     validateSender(event);
     if (!active || active.keys.state !== keys.state || loggingIn || vaultMigrating || attachmentWritePath ||
         transcriptFolderChanging || transcriptMetaWrites > 0 || whisperJob || transcriptJob || transcriptRefineJob) {
