@@ -27,4 +27,6 @@ jobs:
       - run: git diff --check
       - run: npm run typecheck
       - run: npm run build
-      - run: npx playwright test --project=unit --project=unit-audio --workers=4 --reporter=line
+      # Electron specs need an X server on the Ubuntu runner; xvfb provides the virtual display.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+      - run: xvfb-run -a npx playwright test --project=unit --project=unit-audio --workers=4 --reporter=line
