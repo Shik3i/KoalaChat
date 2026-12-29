@@ -342,7 +342,8 @@ export interface Connector {
     localScreen?: MediaStream;
     remote?: MediaStream;
     remoteScreen?: MediaStream;
-    group?: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream }[];
+    remoteMicMuted?: boolean;
+    group?: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; micMuted?: boolean }[];
   };
   /** Maximum upload size reported by the Matrix server (`m.upload.size`), if known. */
   uploadLimit?(): number | undefined;
@@ -354,6 +355,7 @@ export interface Connector {
   endPoll?(roomId: string, pollEventId: string): Promise<void>;
   sendLocation?(roomId: string, lat: number, lon: number, label?: string): Promise<void>;
   updateRoomProfile?(roomId: string, name: string, topic: string, joinRule?: "invite" | "public", historyVisibility?: "shared" | "joined" | "invited"): Promise<void>;
+  updateRoomAvatar?(roomId: string, avatar: { bytes: Uint8Array; mime: string; name: string }): Promise<void>;
   banMember?(roomId: string, userId: string, reason?: string): Promise<void>;
   unbanMember?(roomId: string, userId: string): Promise<void>;
   ignoredUsers?(): string[];

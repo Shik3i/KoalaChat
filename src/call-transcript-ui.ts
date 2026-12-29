@@ -5,7 +5,7 @@
 import type { ActiveCallState } from "./connector";
 import type { MatrixConnector } from "./matrix";
 import type { Platform, PublicLlmProfile } from "./platform";
-import type { Preferences } from "./preferences";
+import type { Preferences, TranscriptLiveView } from "./preferences";
 import {
   parseFrontMatter, isOwnTranscript, parseTranscript, renderTranscript, retentionPlan, updateFrontMatter,
   type HeadSections, type TranscriptLanguage,
@@ -14,6 +14,7 @@ import { summarizeTranscript, type ChatMessage } from "./call-transcript-summary
 import { isLocalEndpoint } from "./llm";
 import { CallTranscriber, TranscriptSession, transcriptionSupported, withTranscriptFile, type CallAudioSources } from "./call-transcription";
 import { t } from "./i18n";
+import { bindCallMenuPlacement } from "./call-menu";
 import { bindLiveTranscript } from "./call-transcript-live";
 import { LiveChipEngine, type LiveChip, type LiveChipOptions, type LiveLine } from "./call-live-chips";
 
@@ -40,6 +41,8 @@ export type CallTranscriptUiDeps = {
   roomName(roomId: string): string;
   memberName(roomId: string, userId: string): string;
   status(message: string, kind?: "error"): void;
+  /** Keeps how the live text is shown (open, folded, hidden) for this and later calls. */
+  setLiveView?(view: TranscriptLiveView): void;
   /** Profile chosen for the head, to say in the panel whether the text leaves the device afterwards. */
   summaryProfile?(): PublicLlmProfile | undefined;
   /** A transcript file is complete; the summary may follow. */
@@ -448,17 +451,22 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       visibleSession = shown;
       liveView?.clear();
       if (shown) {
-        liveView?.open();
         void shown.snapshot().then((entries) => {
           if (visibleSession === shown) liveView?.append(entries, shown.meta.start);
         }).catch(() => {});
       }
     }
+    const live = deps.preferences().transcriptLiveView;
     liveView?.render(Boolean(shown),
       own && !running?.session.lines && !running?.session.pending && !running?.session.error && !running?.transcriber.paused &&
         !running?.reconnecting && !running?.transcriber.captureSuspended
         ? t("transcripts.waitingSpeech") : recent?.done && !running
-          ? t(recent.session.incomplete ? "transcripts.documentIncomplete" : "transcripts.documentReady") : state);
+          ? t(recent.session.incomplete ? "transcripts.documentIncomplete" : "transcripts.documentReady") : state, live);
+    const liveToggle = el("call-transcript-live-toggle");
+    if (liveToggle) {
+      liveToggle.hidden = !shown;
+      liveToggle.textContent = t(live === "hidden" ? "transcripts.liveShow" : "transcripts.liveHide");
+    }
     const result = el("call-transcript-result");
     if (result) {
       result.hidden = !showRecent || inCall;
@@ -491,7 +499,16 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   }
 
   function bind(signal: AbortSignal) {
+    bindCallMenuPlacement(el<HTMLDetailsElement>("call-transcript-menu"), signal);
+    const setLiveView = (view: TranscriptLiveView) => { deps.setLiveView?.(view); render(); };
     liveView = bindLiveTranscript(signal, {
+      setView: (view) => {
+        setLiveView(view);
+        if (view !== "hidden") return;
+        // The button that was just pressed is gone: go on at the menu, which brings the text back.
+        el("call-transcript-menu").querySelector("summary")?.focus();
+        deps.status(t("transcripts.liveHidden"));
+      },
       suggestWord: deps.suggestWord && ((input) => deps.suggestWord!({
         ...input,
         glossary: visibleSession?.glossary || deps.preferences().transcriptGlossary,
@@ -510,6 +527,11 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
         }
       },
     });
+    const liveToggle = el("call-transcript-live-toggle");
+    if (liveToggle) {
+      liveToggle.onclick = () =>
+        setLiveView(deps.preferences().transcriptLiveView === "hidden" ? "open" : "hidden");
+    }
     el("call-transcript-result-open")?.addEventListener("click", () => {
       if (recent && (deps.canShowDocument?.(recent.owner) ?? true)) {
         void deps.platform.openTranscript?.(recent.session.file).catch((error) => deps.status(String(error), "error"));
@@ -765,6 +787,8 @@ export function createTranscriptSummarizer(deps: {
   confirmOnline?(profile: PublicLlmProfile): Promise<boolean>;
   complete(profileId: string, messages: ChatMessage[], overrides: { maxTokens: number; temperature: number }, signal?: AbortSignal): Promise<string>;
   status(message: string, kind?: "error"): void;
+  /** Keeps how the live text is shown (open, folded, hidden) for this and later calls. */
+  setLiveView?(view: TranscriptLiveView): void;
   changed(): void;
 }) {
   const running = new Map<string, AbortController>();

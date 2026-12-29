@@ -8,6 +8,8 @@ export type SettingsSearchEntry = {
   label: string;
   section: string;
   element: HTMLElement;
+  /** Optional helper/description text adjacent to the control (`.setting-hint`). */
+  description?: string;
 };
 
 export type SemanticScorer = (query: string, entries: readonly SettingsSearchEntry[]) => Promise<Map<string, number> | undefined>;
@@ -24,18 +26,28 @@ const synonymGroups: readonly (readonly string[])[] = [
   ["aussehen", "darstellung", "appearance", "optik", "oberfläche", "ui", "look", "stil", "style", "layout", "dichte", "kompakt", "farbe", "farbschema", "theme", "palette", "dunkel", "hell", "dark", "light", "design", "akzent", "accent", "verlauf", "gradient", "hintergrund", "wallpaper"],
   ["avatar", "form", "profilbild", "kreis", "squircle", "shape"],
   ["animation", "effekt", "bewegung", "motion", "geschwindigkeit", "speed", "tipp", "schreibt", "typing", "punkte", "balken", "cursor", "ring", "löschen", "delete"],
-  ["ton", "sound", "audio", "lautstärke", "volume", "klingel", "klingelton", "ringtone", "geräusch", "music", "chime", "ausgabe", "eingabe"],
+  ["ton", "sound", "audio", "lautstärke", "volume", "klingel", "klingelton", "ringtone", "auflegen", "hangup", "beenden", "besetzt", "geräusch", "music", "chime", "melodie", "ausgabe", "eingabe"],
   ["benachrichtigung", "notification", "meldung", "popup", "toast", "ruhezeit", "quiet", "stumm", "mute", "dnd"],
-  ["mikrofon", "mic", "lautsprecher", "speaker", "kopfhörer", "kamera", "cam", "video", "anruf", "call", "sprach", "voice", "stimme", "rauschen", "noise", "noisegate", "hall", "ptt", "push-to-talk", "overlay"],
+  ["mikrofon", "mic", "lautsprecher", "speaker", "kopfhörer", "headset", "kamera", "cam", "video", "anruf", "call", "sprach", "voice", "stimme", "rauschen", "noise", "noisegate", "hall", "ptt", "push-to-talk"],
+  ["overlay", "ingame", "in-game", "spiel", "hud", "anzeige", "einblendung"],
   ["sicherheit", "security", "datenschutz", "privacy", "pin", "passcode", "sperre", "bildschirmsperre", "lock", "passwort", "tresor", "vault", "gerät", "device", "verifizieren", "verify", "schlüssel", "recovery", "backup"],
-  ["profil", "profile", "export", "import", "daten", "data", "einstellungen", "speichern", "datei"],
+  ["profil", "profile", "export", "import", "daten", "data", "einstellungen", "speichern", "datei", "cache", "speicher", "löschen", "aufräumen", "storage"],
   ["konto", "account", "login", "abmelden", "ausloggen", "logout", "konto wechseln", "zusatzkonto", "homeserver", "matrix"],
   ["tastatur", "shortcut", "hotkey", "kürzel", "taste", "sendetaste", "enter"],
-  ["erweiterung", "extension", "ki", "ai", "llm", "whisper", "ocr", "mitschrift", "transkript", "transcript", "untertitel", "spracherkennung", "aufnahme", "aufnehmen", "glossar", "fachbegriffe", "snippet", "slash"],
+  ["erweiterung", "extension", "ki", "ai", "llm", "embedded", "lokal", "whisper", "ocr", "mitschrift", "transkript", "transcript", "protokoll", "zusammenfassung", "summary", "untertitel", "spracherkennung", "aufnahme", "aufnehmen", "record", "recording", "glossar", "wörterbuch", "fachbegriffe", "snippet", "slash"],
   ["vorschau", "preview", "link", "karte", "map", "gif", "emoji", "suche", "search", "bilder", "medien"],
   ["sprache", "language", "deutsch", "english", "datum", "zeit", "format"],
+  ["zoom", "skalierung", "scale", "größe", "barrierefreiheit", "accessibility", "kontrast", "contrast", "reduziert", "reduced"],
   ["update", "version", "diagnose", "open source", "github", "lizenz", "changelog", "neu", "release"],
 ];
+
+const queryStopwords = new Set([
+  "wie", "wo", "was", "kann", "ich", "man", "mir", "mein", "meine", "meinen", "der", "die", "das",
+  "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "ist", "sind", "wird", "mache",
+  "machen", "ändere", "ändern", "stelle", "stellen", "einstellen", "aktivieren", "deaktivieren",
+  "ausschalten", "anschalten", "und", "oder", "für", "auf", "aus", "mit", "bei", "von", "zu", "im", "in",
+  "how", "where", "what", "can", "the", "and", "for", "with", "change", "set", "turn", "enable", "disable", "find",
+]);
 
 const synonymLookup = new Map<string, Set<string>>();
 for (const group of synonymGroups) {
@@ -99,23 +111,28 @@ export function rankSettingsEntries(
 ): SettingsSearchEntry[] {
   const foldedQuery = fold(query);
   if (foldedQuery.length < 2) return [];
-  const tokens = foldedQuery.split(/\s+/u).filter((t) => t.length >= 2);
-  if (!tokens.length) return [];
+  const rawTokens = foldedQuery.split(/\s+/u).filter((t) => t.length >= 2);
+  if (!rawTokens.length) return [];
+  const filteredTokens = rawTokens.filter((t) => !queryStopwords.has(t));
+  const tokens = filteredTokens.length ? filteredTokens : rawTokens;
 
   const scored: Array<{ entry: SettingsSearchEntry; score: number }> = [];
   for (const entry of entries) {
     const label = fold(entry.label);
-    const hay = `${label} ${fold(entry.section)}`;
+    const description = entry.description ? fold(entry.description) : "";
+    const hay = `${label} ${description} ${fold(entry.section)}`;
     const hayWords = hay.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     let score = 0;
     if (label === foldedQuery) score += 120;
     else if (label.startsWith(foldedQuery)) score += 70;
     else if (label.includes(foldedQuery)) score += 50;
+    else if (description && description.includes(foldedQuery)) score += 32;
     else if (hay.includes(foldedQuery)) score += 25;
 
     let matchedTokens = 0;
     for (const token of tokens) {
       if (label.includes(token)) { score += 18; matchedTokens++; continue; }
+      if (description && description.includes(token)) { score += 13; matchedTokens++; continue; }
       if (hay.includes(token)) { score += 10; matchedTokens++; continue; }
       const synonyms = expandToken(token);
       if (synonyms.some((syn) => label.includes(syn))) { score += 9; matchedTokens++; continue; }

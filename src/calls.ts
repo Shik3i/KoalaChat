@@ -8,7 +8,7 @@ import { RtcCallManager, type RtcTokenFetcher } from "./rtc-calls";
 import { webRtcReady } from "./webrtc-warmup";
 import { withCallTimeout } from "./call-timeout";
 import { captureScreen } from "./screen-share";
-import { gateMicrophone, setNoiseGateThreshold } from "./noise-gate";
+import { gateMicrophone, gainMicrophone, setMicInputGain, setNoiseGateThreshold } from "./noise-gate";
 import { statEntries, type StatsSource } from "./call-stats";
 
 const callTtlMs = 60_000;
@@ -60,7 +60,7 @@ export class MatrixCallManager {
   ) {
     this.group = new GroupCallManager(client, account, onUpdate,
       (video) => this.acquireMediaWithTimeout(video), (constraints) => this.captureMicrophone(constraints),
-      () => this.fetchIceServers());
+      () => this.fetchIceServers(), () => this.devicePreferences.forceTurnRelay);
     this.rtc = new RtcCallManager(client, account, onUpdate, (video) => this.acquireMediaWithTimeout(video),
       (constraints) => this.captureMicrophone(constraints), rtcToken, rtcWellKnown);
   }
@@ -128,7 +128,8 @@ export class MatrixCallManager {
     remote?: MediaStream;
     remoteScreen?: MediaStream;
     remoteCameraActive?: boolean;
-    group: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean }[];
+    remoteMicMuted?: boolean;
+    group: { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean; micMuted?: boolean }[];
   } {
     if (this.rtc.activeCall()) return this.rtc.streams();
     return this.group.activeCall()
@@ -198,7 +199,10 @@ export class MatrixCallManager {
 
   private async createPeer(roomId: string, callId: string): Promise<RTCPeerConnection> {
     const [iceServers] = await Promise.all([this.fetchIceServers(), webRtcReady()]);
-    const pc = new RTCPeerConnection({ iceServers });
+    const pc = new RTCPeerConnection({
+      iceServers,
+      ...(this.devicePreferences.forceTurnRelay ? { iceTransportPolicy: "relay" as const } : {}),
+    });
     pc.ontrack = (event) => {
       if (this.peer !== pc) return;
       if (!this.remoteStream) this.remoteStream = new MediaStream();
@@ -313,8 +317,9 @@ export class MatrixCallManager {
   /** Every microphone of a call comes from here, at the start and after a change of device. */
   private readonly captureMicrophone = async (audio: MediaTrackConstraints, video: boolean | MediaTrackConstraints = false) => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio, video });
-    const { callNoiseGate, callNoiseGateThreshold } = this.devicePreferences;
-    return callNoiseGate ? gateMicrophone(stream, callNoiseGateThreshold) : stream;
+    const { callNoiseGate, callNoiseGateThreshold, callInputGain } = this.devicePreferences;
+    if (callNoiseGate) return gateMicrophone(stream, callNoiseGateThreshold, undefined, callInputGain);
+    return gainMicrophone(stream, callInputGain);
   };
 
   /** Applies changed microphone settings (device and processing) to the running call with at most one re-acquire. */
@@ -322,8 +327,10 @@ export class MatrixCallManager {
     const previous = this.devicePreferences;
     this.devicePreferences = preferences;
     setNoiseGateThreshold(preferences.callNoiseGateThreshold);
+    setMicInputGain(preferences.callInputGain);
     const deviceChanged = preferences.callAudioInput !== previous.callAudioInput;
-    if (deviceChanged || (["callNoiseGate", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain"] as const)
+    const gainEdge = (previous.callInputGain === 100) !== (preferences.callInputGain === 100);
+    if (deviceChanged || (!preferences.callNoiseGate && gainEdge) || (["callNoiseGate", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain"] as const)
       .some((key) => previous[key] !== preferences[key])) {
       await this.selectAudioInput(deviceChanged ? preferences.callAudioInput : (this.selectedAudioDeviceId ?? ""));
     }
@@ -565,7 +572,7 @@ export class MatrixCallManager {
         return false;
       }
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
-      display = await captureScreen(false);
+      display = await captureScreen(true);
       const screenTrack = display.getVideoTracks()[0];
       if (!screenTrack || this.screenRequest !== request) return false;
       this.screenStream = display;

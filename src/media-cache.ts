@@ -194,16 +194,121 @@ async function loadCachedUrl(
 
 const compressibleTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-export async function maybeCompressImage(file: File, enabled: boolean): Promise<File> {
+/** Losslessly strips JPEG APP1 (EXIF/XMP/GPS), APP2 (ICC stays optional? keep APP0/APP2), APP12, APP13 (IPTC) and COM segments. */
+export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
+  const parts: Uint8Array[] = [bytes.subarray(0, 2)];
+  let pos = 2;
+  let removed = false;
+  while (pos + 1 < bytes.length) {
+    if (bytes[pos] !== 0xff) break;
+    let markerStart = pos;
+    while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+    if (pos >= bytes.length) break;
+    const marker = bytes[pos++];
+    // Start of Scan (DA) or End of Image (D9): copy the rest verbatim.
+    if (marker === 0xda || marker === 0xd9) {
+      parts.push(bytes.subarray(markerStart));
+      pos = bytes.length;
+      break;
+    }
+    // Standalone markers without length
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      parts.push(bytes.subarray(markerStart, pos));
+      continue;
+    }
+    if (pos + 2 > bytes.length) break;
+    const length = (bytes[pos] << 8) | bytes[pos + 1];
+    if (length < 2 || pos + length > bytes.length) {
+      parts.push(bytes.subarray(markerStart));
+      pos = bytes.length;
+      break;
+    }
+    const segEnd = pos + length;
+    // Strip APP1 (0xE1: EXIF/GPS/XMP), APP12 (0xEC), APP13 (0xED: IPTC), COM (0xFE).
+    if (marker === 0xe1 || marker === 0xec || marker === 0xed || marker === 0xfe) {
+      removed = true;
+    } else {
+      parts.push(bytes.subarray(markerStart, segEnd));
+    }
+    pos = segEnd;
+  }
+  if (!removed) return bytes;
+  const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+/** True when a PNG contains metadata chunks (eXIf, tEXt, zTXt, iTXt, tIME). */
+function pngHasMetadata(bytes: Uint8Array): boolean {
+  if (bytes.length < 16 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return false;
+  let pos = 8;
+  while (pos + 8 <= bytes.length) {
+    const len = ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+    const type = String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]);
+    if (type === "eXIf" || type === "tEXt" || type === "zTXt" || type === "iTXt" || type === "tIME") return true;
+    if (type === "IEND" || pos + 12 + len > bytes.length) break;
+    pos += 12 + len;
+  }
+  return false;
+}
+
+/** Re-encodes image files to drop EXIF/GPS/XMP metadata when requested; JPEG is stripped losslessly. */
+export async function stripImageMetadata(file: File, enabled: boolean): Promise<File> {
   if (!enabled || !compressibleTypes.has(file.type)) return file;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (file.type === "image/jpeg") {
+      const cleaned = stripJpegMetadata(bytes);
+      if (cleaned === bytes) return file;
+      const copy = new Uint8Array(cleaned.byteLength);
+      copy.set(cleaned);
+      return new File([copy], file.name, { type: file.type, lastModified: file.lastModified });
+    }
+    if (file.type === "image/png" && !pngHasMetadata(bytes)) return file;
+    const sourceUrl = URL.createObjectURL(file);
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const element = new Image();
+        element.onload = () => resolve(element);
+        element.onerror = () => reject(new Error("decode failed"));
+        element.src = sourceUrl;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) return file;
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, file.type, 0.92));
+      canvas.width = 0;
+      canvas.height = 0;
+      if (!blob || blob.type !== file.type) return file;
+      return new File([blob], file.name, { type: file.type, lastModified: file.lastModified });
+    } finally {
+      URL.revokeObjectURL(sourceUrl);
+    }
+  } catch {
+    return file;
+  }
+}
+
+export async function maybeCompressImage(file: File, enabled: boolean, stripMetadata = true): Promise<File> {
+  const prepared = await stripImageMetadata(file, stripMetadata);
+  if (!enabled || !compressibleTypes.has(prepared.type)) return prepared;
+  try {
+    const bytes = new Uint8Array(await prepared.arrayBuffer());
     const [width, height] = checkImageDimensions(bytes);
-    if (width <= maxCompressEdge && height <= maxCompressEdge) return file;
+    if (width <= maxCompressEdge && height <= maxCompressEdge) return prepared;
     const scale = maxCompressEdge / Math.max(width, height);
     const targetWidth = Math.max(1, Math.round(width * scale));
     const targetHeight = Math.max(1, Math.round(height * scale));
-    const sourceUrl = URL.createObjectURL(file);
+    const sourceUrl = URL.createObjectURL(prepared);
     try {
       const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const element = new Image();
@@ -215,18 +320,18 @@ export async function maybeCompressImage(file: File, enabled: boolean): Promise<
       canvas.width = targetWidth;
       canvas.height = targetHeight;
       const context = canvas.getContext("2d");
-      if (!context) return file;
+      if (!context) return prepared;
       context.drawImage(image, 0, 0, targetWidth, targetHeight);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.86));
       canvas.width = 0;
       canvas.height = 0;
-      if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
-      const baseName = file.name.replace(/\.[^.]+$/u, "") || "bild";
-      return new File([blob], `${baseName}.webp`, { type: "image/webp", lastModified: file.lastModified });
+      if (!blob || blob.type !== "image/webp" || blob.size >= prepared.size) return prepared;
+      const baseName = prepared.name.replace(/\.[^.]+$/u, "") || "bild";
+      return new File([blob], `${baseName}.webp`, { type: "image/webp", lastModified: prepared.lastModified });
     } finally {
       URL.revokeObjectURL(sourceUrl);
     }
   } catch {
-    return file;
+    return prepared;
   }
 }

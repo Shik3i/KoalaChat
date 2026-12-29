@@ -26,6 +26,7 @@ type GroupSession = {
   peers: Map<string, Peer>;
   kind: "audio" | "video";
   iceServers: RTCIceServer[];
+  forceTurnRelay?: boolean;
   outbound: Promise<void>;
   audioChange?: Promise<void>;
   pendingAudioTrack?: MediaStreamTrack;
@@ -51,6 +52,7 @@ export class GroupCallManager {
     private readonly acquire: (video: boolean) => Promise<MediaStream>,
     private readonly captureMicrophone: (constraints: MediaTrackConstraints) => Promise<MediaStream>,
     private readonly iceServers: () => Promise<RTCIceServer[]>,
+    private readonly forceTurnRelay: () => boolean = () => false,
   ) {}
 
   isOpening(): boolean { return Boolean(this.opening); }
@@ -180,7 +182,7 @@ export class GroupCallManager {
       }
       const session: GroupSession = {
         announcement, memberId: crypto.randomUUID(), local, audio: new MediaStream(),
-        peers: new Map(), kind, iceServers, outbound: Promise.resolve(),
+        peers: new Map(), kind, iceServers, forceTurnRelay: this.forceTurnRelay(), outbound: Promise.resolve(),
       };
       this.session = session;
       this.dismiss();
@@ -325,7 +327,7 @@ export class GroupCallManager {
         await Promise.all(replaceVideo(camera));
         return false;
       }
-      display = await captureScreen(false);
+      display = await captureScreen(true);
       const track = display.getVideoTracks()[0];
       if (this.session !== session || !track) return false;
       session.screen = display;
@@ -364,7 +366,10 @@ export class GroupCallManager {
       if (peer.participant.userId === participant.userId) this.removePeer(session, id);
     }
     if (session.peers.size >= maxPeers) return;
-    const connection = new RTCPeerConnection({ iceServers: session.iceServers });
+    const connection = new RTCPeerConnection({
+      iceServers: session.iceServers,
+      ...(session.forceTurnRelay ? { iceTransportPolicy: "relay" as const } : {}),
+    });
     const peer: Peer = { participant, connection, stream: new MediaStream() };
     session.peers.set(participant.memberId, peer);
     connection.ontrack = ({ track }) => {

@@ -40,6 +40,9 @@ export type ModalBackdropStyle = "frost" | "blur" | "dim";
 export type FontFamilyChoice = "default" | "system" | "rounded" | "humanist" | "serif" | "verdana" | "mono";
 export type CodeFontChoice = "mono-system" | "cascadia" | "consolas" | "courier" | "fira" | "jetbrains";
 
+export type TranscriptLiveView = "open" | "collapsed" | "hidden";
+export type NotificationPreviewMode = "full" | "name" | "none";
+
 export type Preferences = {
   language: string;
   callAudioInput: string;
@@ -93,6 +96,8 @@ export type Preferences = {
   allowUnverifiedDevices: boolean;
   desktopNotifications: NotificationMode;
   notificationPreview: boolean;
+  /** Three-level toast/notification privacy: full text, sender/room name only, or neutral label. */
+  notificationPreviewMode: NotificationPreviewMode;
   /** Desktop notifications: which corner of which monitor, and how long they stay. */
   toastCorner: ToastCorner;
   /** "primary", "cursor", "window" or the id of one monitor as text. */
@@ -214,6 +219,31 @@ export type Preferences = {
   extensions: Record<string, boolean>;
   /** Message notifications per account; a missing account follows `desktopNotifications`. */
   accountNotifications: Record<string, NotificationMode>;
+  /** Privacy & Power-User controls (Phase 1 roadmap). */
+  forceTurnRelay: boolean;
+  stripMediaMetadata: boolean;
+  contentProtection: boolean;
+  blurOnUnfocus: boolean;
+  developerMode: boolean;
+  spellcheckLanguages: string[];
+  /** Optional per-room custom wallpaper asset filenames (keyed by roomId). */
+  roomWallpapers: Record<string, string>;
+  /** Phase 2-4 roadmap controls: accessibility, calls, badges, battery, streamer, sync, proxy, cache. */
+  uiSaturation: number;
+  focusRingBoost: boolean;
+  autoplayGifs: "always" | "hover" | "never";
+  mirrorLocalVideo: boolean;
+  badgeIgnoreMuted: boolean;
+  badgeMentionsOnly: boolean;
+  flashFrameOnMessage: boolean;
+  pausePetOnBattery: boolean;
+  streamerMode: boolean;
+  syncPreferencesEnabled: boolean;
+  mediaCacheLimitMb: number;
+  onboardingDismissed: boolean;
+  proxyRules: string;
+  quickReactions: string[];
+  contactNotes: Record<string, string>;
   /** F-46: start the transcript by itself once a call is connected. */
   transcriptAuto: boolean;
   /** Language Whisper is told for the whole call; `auto` jumps between languages on short sections. */
@@ -228,6 +258,8 @@ export type Preferences = {
   transcriptAudioDays: number;
   /** F-46 M4: live suggestions (chips) while a transcript runs; they never act without a click. */
   transcriptChips: boolean;
+  /** The live text in the call panel: open, folded to its heading, or hidden until the transcript menu shows it again. */
+  transcriptLiveView: TranscriptLiveView;
   /** AI profile that writes the head; empty writes none. */
   transcriptSummaryProfile: string;
   /** Sections of the head, in the fixed order of the template. */
@@ -278,6 +310,7 @@ export const defaultPreferences: Preferences = {
   allowUnverifiedDevices: false,
   desktopNotifications: "all",
   notificationPreview: true,
+  notificationPreviewMode: "full",
   toastCorner: "bottom-right",
   toastDisplay: "primary",
   toastSeconds: 6,
@@ -385,6 +418,28 @@ export const defaultPreferences: Preferences = {
   slashSnippets: [],
   extensions: {},
   accountNotifications: {},
+  forceTurnRelay: false,
+  stripMediaMetadata: true,
+  contentProtection: false,
+  blurOnUnfocus: false,
+  developerMode: false,
+  spellcheckLanguages: [],
+  roomWallpapers: {},
+  uiSaturation: 100,
+  focusRingBoost: false,
+  autoplayGifs: "always",
+  mirrorLocalVideo: true,
+  badgeIgnoreMuted: false,
+  badgeMentionsOnly: false,
+  flashFrameOnMessage: false,
+  pausePetOnBattery: true,
+  streamerMode: false,
+  syncPreferencesEnabled: false,
+  mediaCacheLimitMb: 256,
+  onboardingDismissed: false,
+  proxyRules: "",
+  quickReactions: ["👍", "❤️", "😂", "😮", "😢"],
+  contactNotes: {},
   transcriptAuto: false,
   transcriptLanguage: "de",
   transcriptQuality: "base",
@@ -393,6 +448,7 @@ export const defaultPreferences: Preferences = {
   transcriptRetentionDays: 30,
   transcriptAudioDays: 0,
   transcriptChips: true,
+  transcriptLiveView: "open",
   transcriptSummaryProfile: "",
   transcriptSections: { ...defaultHeadSections },
 };
@@ -522,6 +578,9 @@ export function parsePreferences(value: unknown): Preferences {
       ? input.desktopNotifications as NotificationMode : defaultPreferences.desktopNotifications,
     notificationPreview: typeof input.notificationPreview === "boolean"
       ? input.notificationPreview : defaultPreferences.notificationPreview,
+    notificationPreviewMode: input.notificationPreviewMode === "full" || input.notificationPreviewMode === "name" || input.notificationPreviewMode === "none"
+      ? input.notificationPreviewMode
+      : (input.notificationPreview === false ? "none" : "full"),
     toastCorner: oneOf(input.toastCorner, toastCornerChoices, defaultPreferences.toastCorner),
     toastDisplay: typeof input.toastDisplay === "string" && /^(?:primary|cursor|window|\d{1,20})$/u.test(input.toastDisplay)
       ? input.toastDisplay : defaultPreferences.toastDisplay,
@@ -664,6 +723,35 @@ export function parsePreferences(value: unknown): Preferences {
     slashSnippets: parseSlashSnippets(input.slashSnippets),
     extensions: parseExtensionSwitches(input.extensions),
     accountNotifications: parseAccountNotifications(input.accountNotifications),
+    forceTurnRelay: input.forceTurnRelay === true,
+    stripMediaMetadata: input.stripMediaMetadata !== false,
+    contentProtection: input.contentProtection === true,
+    blurOnUnfocus: input.blurOnUnfocus === true,
+    developerMode: input.developerMode === true,
+    spellcheckLanguages: Array.isArray(input.spellcheckLanguages)
+      ? input.spellcheckLanguages.filter((l): l is string => typeof l === "string" && /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/u.test(l)).slice(0, 8)
+      : [],
+    roomWallpapers: parseRoomWallpapers(input.roomWallpapers),
+    uiSaturation: typeof input.uiSaturation === "number" && Number.isFinite(input.uiSaturation)
+      ? Math.max(0, Math.min(100, Math.round(input.uiSaturation))) : 100,
+    focusRingBoost: input.focusRingBoost === true,
+    autoplayGifs: oneOf(input.autoplayGifs, ["always", "hover", "never"], "always"),
+    mirrorLocalVideo: input.mirrorLocalVideo !== false,
+    badgeIgnoreMuted: input.badgeIgnoreMuted === true,
+    badgeMentionsOnly: input.badgeMentionsOnly === true,
+    flashFrameOnMessage: input.flashFrameOnMessage === true,
+    pausePetOnBattery: input.pausePetOnBattery !== false,
+    streamerMode: input.streamerMode === true,
+    syncPreferencesEnabled: input.syncPreferencesEnabled === true,
+    mediaCacheLimitMb: typeof input.mediaCacheLimitMb === "number" && Number.isFinite(input.mediaCacheLimitMb)
+      ? Math.max(64, Math.min(1024, Math.round(input.mediaCacheLimitMb))) : 256,
+    onboardingDismissed: input.onboardingDismissed === true,
+    proxyRules: typeof input.proxyRules === "string" && (input.proxyRules.trim() === "" || /^(?:https?|socks[45]):\/\/[a-z0-9._\-\[\]:]+$/iu.test(input.proxyRules.trim()))
+      ? input.proxyRules.trim().slice(0, 256) : "",
+    quickReactions: Array.isArray(input.quickReactions)
+      ? input.quickReactions.filter((r): r is string => typeof r === "string" && r.trim().length > 0 && r.length <= 16).slice(0, 5)
+      : ["👍", "❤️", "😂", "😮", "😢"],
+    contactNotes: parseContactNotes(input.contactNotes),
     transcriptAuto: input.transcriptAuto === true,
     transcriptLanguage: oneOf(input.transcriptLanguage, ["de", "en", "auto"], "de"),
     transcriptQuality: oneOf(input.transcriptQuality, ["base", "small", "turbo"], "base"),
@@ -676,6 +764,7 @@ export function parsePreferences(value: unknown): Preferences {
     transcriptAudioDays: typeof input.transcriptAudioDays === "number" &&
       (audioRetentionChoices as readonly number[]).includes(input.transcriptAudioDays) ? input.transcriptAudioDays : 0,
     transcriptChips: input.transcriptChips !== false,
+    transcriptLiveView: oneOf(input.transcriptLiveView, ["open", "collapsed", "hidden"], "open"),
     transcriptSummaryProfile: typeof input.transcriptSummaryProfile === "string" ? input.transcriptSummaryProfile.slice(0, 200) : "",
     transcriptSections: Object.fromEntries(headSections.map((section) => {
       const saved = (input.transcriptSections as Record<string, unknown> | undefined)?.[section];
@@ -793,6 +882,37 @@ export function applyPreferences(prefs: Preferences) {
     delete root.dataset.customAccent;
   }
   applyThemeV2(prefs);
+  root.dataset.blurUnfocus = String(prefs.blurOnUnfocus);
+  root.dataset.devMode = String(prefs.developerMode);
+  root.dataset.focusRingBoost = String(prefs.focusRingBoost);
+  root.dataset.mirrorLocalVideo = String(prefs.mirrorLocalVideo);
+  root.dataset.streamerMode = String(prefs.streamerMode);
+  root.dataset.autoplayGifs = prefs.autoplayGifs;
+  if (prefs.uiSaturation < 100) root.style.setProperty("--ui-saturation", `${prefs.uiSaturation}%`);
+  else root.style.removeProperty("--ui-saturation");
+}
+
+function parseContactNotes(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [uid, note] of Object.entries(value as Record<string, unknown>).slice(0, 200)) {
+    if (uid.startsWith("@") && uid.length <= 255 && typeof note === "string") {
+      const clean = note.trim().slice(0, 500);
+      if (clean) out[uid] = clean;
+    }
+  }
+  return out;
+}
+
+function parseRoomWallpapers(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [roomId, file] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
+    if (typeof roomId === "string" && roomId.length <= 255 && typeof file === "string" && file.length <= 160 && /^[a-z0-9._-]+$/iu.test(file)) {
+      out[roomId] = file;
+    }
+  }
+  return out;
 }
 
 function parseCustomSounds(value: unknown): CustomSound[] {

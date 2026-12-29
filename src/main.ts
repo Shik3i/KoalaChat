@@ -22,7 +22,9 @@ import { confirmAction } from "./confirm-dialog";
 import { ConfirmOverlay, ConfirmRequestError, pendingConfirmations } from "./confirm-requests";
 import { buildTranslateMessages, formatContextTime, isLocalEndpoint, parseAssistantCommand, sanitizeQuickOutput, selectKeywordMatches, type RoomTranscriptLine } from "./llm";
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
-import { hybridRrf, SemanticIndex, type SemanticHit } from "./semantic-index";
+import { hybridRrf, SemanticIndex, cosineInt8, quantizeVector, embeddingInput, type SemanticHit } from "./semantic-index";
+import { parseNaturalSearch } from "./nl-search-parser";
+import { registerSettingsSemanticScorer } from "./settings-search";
 import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
@@ -36,6 +38,7 @@ import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
+import { bindCallMenuPlacement } from "./call-menu";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
 import { createCallRecordingUi, type CallRecordingUi } from "./call-recording";
 import { appendGlossaryTerm, buildWordSuggestionPrompt, parseWordSuggestions } from "./call-transcript-words";
@@ -52,7 +55,11 @@ import { RecentGifStore } from "./recent-gifs";
 import { downloadGifBytes, searchGifs } from "./gif-search";
 import { appVersion, changelogStartupAction, openChangelogDialog } from "./changelog";
 import { appendCall, createCallTracker, formatDuration, type CallLogEntry } from "./call-history";
-import { callToneOutput, syncCallPlayback, stopAmplifier } from "./call-amplifier";
+import { callToneOutput, holdCallToneTail, setCallUserMix, syncCallPlayback, stopAmplifier } from "./call-amplifier";
+import { assessLinkSafety } from "./link-safety";
+import { formatChatExport, type ChatExportFormat } from "./chat-export";
+import { filterIncomingSyncedPreferences, pickSyncablePreferences, syncedPrefsAccountDataType } from "./prefs-sync";
+import { RoomHistory } from "./room-history";
 import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
@@ -513,6 +520,21 @@ let activeSpeakers = new Set<string>();
 let lastOverlayState: { active: boolean; roomName: string; muted: boolean; deafened: boolean; participants: Array<{ id: string; name: string; initials: string; speaking: boolean; muted: boolean; deafened: boolean; self: boolean; koala: boolean; voiceId: string }> } | undefined;
 let lastCallPhase: string | undefined;
 let hangupTimer: number | undefined;
+const roomHistory = new RoomHistory();
+let navigatingHistory = false;
+const recentLongTasks: Array<{ at: string; durationMs: number }> = [];
+if (typeof PerformanceObserver !== "undefined") {
+  try {
+    const obs = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.duration < 200) continue;
+        recentLongTasks.push({ at: new Date().toISOString(), durationMs: Math.round(entry.duration) });
+        if (recentLongTasks.length > 40) recentLongTasks.shift();
+      }
+    });
+    obs.observe({ type: "longtask", buffered: false });
+  } catch { /* unsupported in this environment */ }
+}
 let voiceCall: { owner: MatrixConnector; id: string } | undefined;
 let petAiBusy = false;
 let petBotBusy = false;
@@ -789,7 +811,10 @@ async function open(session: Session) {
     closeToTray: state.preferences.closeToTray,
     startMinimized: state.preferences.startMinimized,
     spellcheck: state.preferences.spellcheck,
+    spellcheckLanguages: state.preferences.spellcheckLanguages,
     disableGpu: state.preferences.disableGpu,
+    contentProtection: state.preferences.contentProtection,
+    proxyRules: state.preferences.proxyRules,
     locale: activeLocale,
   });
   void platform.configureOverlay?.({
@@ -927,11 +952,32 @@ async function open(session: Session) {
     else selected.add(userId);
     updatePreferences({ callVoiceKoalaUsers: [...selected].slice(-256) });
     renderCallPanel(lastCallFresh);
+  }, {
+    isSelf: (userId) => userId === voiceCall?.owner.account,
+    getVolume: (userId) => (state.preferences ?? defaultPreferences).callUserVolumes[userId] ?? 100,
+    isMuted: (userId) => (state.preferences ?? defaultPreferences).callUserMuted.includes(userId),
+    setVolume: (userId, volume) => {
+      const current = state.preferences ?? defaultPreferences;
+      const next = { ...current.callUserVolumes, [userId]: volume };
+      if (volume === 100) delete next[userId];
+      updatePreferences({ callUserVolumes: next });
+      setCallUserMix(next, current.callUserMuted);
+    },
+    setMuted: (userId, muted) => {
+      const current = state.preferences ?? defaultPreferences;
+      const set = new Set(current.callUserMuted);
+      if (muted) set.add(userId);
+      else set.delete(userId);
+      const nextMuted = [...set].slice(-128);
+      updatePreferences({ callUserMuted: nextMuted });
+      setCallUserMix(current.callUserVolumes, nextMuted);
+    },
   });
   callVoiceView = voiceView;
   activeSpeakers = new Set();
   lastOverlayState = undefined;
   lastCallPhase = undefined;
+  roomHistory.clear();
   if (hangupTimer !== undefined) { window.clearTimeout(hangupTimer); hangupTimer = undefined; }
   const callActivity = new KoalaCallActivity((speakers) => {
     activeSpeakers = new Set(speakers);
@@ -1242,7 +1288,7 @@ async function open(session: Session) {
   void recentGifs.load();
   attachmentQueue = new AttachmentQueue(platform, routeConnector, stateKey, state.attachments ??= {}, persist, updateControls,
     (room) => roomStateKey(room.id, room.accountId),
-    (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages)),
+    (file) => maybeCompressImage(file, Boolean(state.preferences?.compressImages), state.preferences?.stripMediaMetadata !== false),
     async (item, saveEdited) => {
       const { openImageEditor } = await import("./image-editor");
       await openImageEditor({ ...item, onSave: saveEdited, onError: status });
@@ -1320,6 +1366,15 @@ async function open(session: Session) {
       const volume = isCall ? callToneVolume(prefs.callOutputVolume, eventVol) : prefs.notificationVolume * eventVol / 10_000;
       void playSound(sound, volume, isCall ? prefs.callAudioOutput : "").catch(() => {});
     },
+    contactNote: (userId) => (state.preferences ?? defaultPreferences).contactNotes[userId] ?? "",
+    setContactNote: (userId, note) => {
+      const current = state.preferences ?? defaultPreferences;
+      const next = { ...current.contactNotes };
+      const clean = note.trim().slice(0, 500);
+      if (clean) next[userId] = clean;
+      else delete next[userId];
+      updatePreferences({ contactNotes: next });
+    },
   });
   diagnosticsReport = async () => {
     const [base, account, devices, whisper, ocr] = await Promise.all([
@@ -1347,6 +1402,7 @@ async function open(session: Session) {
         outputSwitchFailed: outputFailed || undefined,
         volumePercent: state.preferences?.callOutputVolume,
       },
+      longTasks: recentLongTasks.slice(-20),
       recentProblems: recentProblems(),
     }, null, 2);
   };
@@ -1391,7 +1447,7 @@ async function open(session: Session) {
         element<HTMLSelectElement>("ephemeral-ttl").value = String(prefs.defaultMessageTtl);
       }
       if (prefs.callAudioInput !== previousPrefs?.callAudioInput ||
-          (["callNoiseGate", "callNoiseGateThreshold", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain"] as const)
+          (["callNoiseGate", "callNoiseGateThreshold", "callNoiseSuppression", "callEchoCancellation", "callAutomaticGain", "callInputGain"] as const)
             .some((key) => prefs[key] !== previousPrefs?.[key])) {
         void registry.activeCallConnector()?.updateCallAudioProcessing(prefs)
           .catch(() => status(t("calls.permissionDenied"), "error"));
@@ -1401,9 +1457,15 @@ async function open(session: Session) {
         launchAtLogin: prefs.launchAtLogin,
         startMinimized: prefs.startMinimized,
         spellcheck: prefs.spellcheck,
+        spellcheckLanguages: prefs.spellcheckLanguages,
         disableGpu: prefs.disableGpu,
+        contentProtection: prefs.contentProtection,
+        proxyRules: prefs.proxyRules,
         locale: getLocale(),
       });
+      if (prefs.syncPreferencesEnabled && connector.setAccountSetting) {
+        void connector.setAccountSetting(syncedPrefsAccountDataType, pickSyncablePreferences(prefs) as Record<string, unknown>).catch(() => {});
+      }
       void platform.configureOverlay?.({
         enabled: prefs.overlayEnabled,
         corner: prefs.overlayCorner,
@@ -1491,6 +1553,13 @@ async function open(session: Session) {
       ...extensionHost.commands(),
       { id: "cmd:llm-cfg", label: t("commands.manageAiEndpoints"), hint: t("commands.aiPresetsHint"), keywords: "api key", run: () => llmUi.openSettingsDialog() },
       { id: "cmd:unread", label: t("unreadOverview.title"), hint: shortcutLabel((state.preferences ?? defaultPreferences).shortcuts.unread), keywords: "unread ungelesen inbox eingang übersicht overview", run: () => unreadOverview?.open() },
+      {
+        id: "cmd:drafts",
+        label: t("optionA.draftsTitle"),
+        hint: t("optionA.draftsHint"),
+        keywords: "drafts entwürfe entwurf ungesendet unsent",
+        run: () => openDraftsOverview(),
+      },
       { id: "cmd:self", label: t("commands.selfChat"), hint: t("commands.e2eeHint"), run: () => { void element("open-self-chat").click(); } },
       { id: "cmd:diagnostics", label: t("diagnostics.save"), hint: t("diagnostics.saveHint"), keywords: "diagnose diagnostics log bug fehler", run: () => void saveDiagnostics() },
       { id: "cmd:changelog", label: t("changelog.open"), hint: `v${appVersion()}`, keywords: "changelog release notes neu update version", run: () => openChangelogDialog(platform) },
@@ -1611,6 +1680,7 @@ async function open(session: Session) {
     memberName: (roomId, userId) => callMemberName(userId,
       roomList.find((room) => room.id === roomId)?.members?.find((member) => member.userId === userId)?.displayName),
     status,
+    setLiveView: (transcriptLiveView) => updatePreferences({ transcriptLiveView }),
     summaryProfile,
     saved: (file) => {
       void transcriptList.refresh().catch(() => {});
@@ -1634,6 +1704,7 @@ async function open(session: Session) {
         maxTokens: 64,
         temperature: 0.2,
         timeoutMs: 3_500,
+        grammar: "wordSuggestions",
         disableThinking: true,
         requireLocal: true,
       });
@@ -1673,6 +1744,7 @@ async function open(session: Session) {
           temperature: 0,
           maxTokens: 4,
           timeoutMs: 1_200,
+          grammar: "yesNo",
           disableThinking: true,
           requireLocal: true,
         });
@@ -2073,6 +2145,159 @@ async function open(session: Session) {
     await persist().catch(() => status(t("composer.draftSaveFailed"), "error"));
     render();
   };
+  const roomWallpaperInput = element<HTMLInputElement>("room-wallpaper-input");
+  element("room-wallpaper-set").onclick = () => roomWallpaperInput.click();
+  roomWallpaperInput.onchange = async () => {
+    const file = roomWallpaperInput.files?.[0];
+    roomWallpaperInput.value = "";
+    if (!file || !selected || !platform.saveCustomWallpaper) return;
+    try {
+      const saved = await platform.saveCustomWallpaper(new Uint8Array(await file.arrayBuffer()), selected.id);
+      const next = { ...(state.preferences ?? defaultPreferences).roomWallpapers, [selected.id]: saved.file };
+      updatePreferences({ roomWallpapers: next });
+      render();
+    } catch {
+      status(t("composer.draftSaveFailed"), "error");
+    }
+  };
+  element("room-wallpaper-reset").onclick = () => {
+    if (!selected) return;
+    const current = state.preferences ?? defaultPreferences;
+    const oldFile = current.roomWallpapers[selected.id];
+    const next = { ...current.roomWallpapers };
+    delete next[selected.id];
+    updatePreferences({ roomWallpapers: next });
+    if (oldFile) void platform.removeCustomWallpaper?.(oldFile).catch(() => {});
+    render();
+  };
+  element("dev-json-close").onclick = () => element<HTMLDialogElement>("dev-json-dialog").close();
+  const exportRoom = (fmt: ChatExportFormat) => {
+    if (!selected) return;
+    const out = formatChatExport(selected.name, selected.id, selected.messages, fmt, (msg) => senderName(msg));
+    void platform.download(out.fileName, new TextEncoder().encode(out.content))
+      .then(() => status(t("roadmap.exportDone", { file: out.fileName }), "success"))
+      .catch(() => status(t("composer.draftSaveFailed"), "error"));
+  };
+  element("room-export-json").onclick = () => exportRoom("json");
+  element("room-export-html").onclick = () => exportRoom("html");
+  element("room-export-txt").onclick = () => exportRoom("txt");
+  const roomAvatarInput = element<HTMLInputElement>("room-avatar-input");
+  element("room-avatar-set").onclick = () => roomAvatarInput.click();
+  roomAvatarInput.onchange = async () => {
+    const file = roomAvatarInput.files?.[0];
+    roomAvatarInput.value = "";
+    if (!file || !selected) return;
+    const owner = registry.connectorForRoom(selected.id, selected.accountId);
+    if (!owner.updateRoomAvatar) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      await owner.updateRoomAvatar(selected.id, { bytes, mime: file.type || "image/png", name: file.name });
+      status(t("optionA.roomAvatarDone"), "success");
+    } catch {
+      status(t("optionA.roomAvatarFailed"), "error");
+    }
+  };
+  element("drafts-close").onclick = () => element<HTMLDialogElement>("drafts-dialog").close();
+  function openDraftsOverview() {
+    const dialog = element<HTMLDialogElement>("drafts-dialog");
+    const list = element("drafts-list");
+    const empty = element("drafts-empty");
+    const rows = Object.entries(state.drafts ?? {})
+      .filter(([, draft]) => typeof draft?.text === "string" && draft.text.trim().length > 0)
+      .map(([roomKey, draft]) => {
+        const room = roomList.find((r) => roomStateKey(r.id, r.accountId) === roomKey || r.id === roomKey);
+        return { room, roomKey, text: draft.text.trim() };
+      })
+      .filter((entry): entry is { room: Conversation; roomKey: string; text: string } => Boolean(entry.room));
+    empty.hidden = rows.length > 0;
+    list.replaceChildren(...rows.map(({ room, text }) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "entry";
+      const title = document.createElement("strong");
+      title.textContent = room.name;
+      const preview = document.createElement("span");
+      preview.className = "result-preview";
+      preview.textContent = text.length > 100 ? `${text.slice(0, 100)}…` : text;
+      btn.append(title, preview);
+      btn.onclick = () => {
+        dialog.close();
+        void select(room.id, room.accountId).catch(() => {});
+      };
+      li.append(btn);
+      return li;
+    }));
+    dialog.showModal();
+  }
+  const dictateRecorder = new VoiceRecorder();
+  const dictateBtn = element<HTMLButtonElement>("dictate-draft");
+  let dictating = false;
+  dictateBtn.onclick = async () => {
+    if (!selected?.canSend || !whisperEnabled || !platform.transcribeWhisper) return;
+    if (!dictating) {
+      try {
+        await dictateRecorder.start();
+        dictating = true;
+        dictateBtn.setAttribute("aria-pressed", "true");
+        dictateBtn.title = t("optionA.dictateStop");
+      } catch (error) {
+        status(error instanceof Error ? error.message : t("voice.micDenied"), "error");
+      }
+      return;
+    }
+    dictating = false;
+    dictateBtn.setAttribute("aria-pressed", "false");
+    dictateBtn.title = t("optionA.dictateDraft");
+    try {
+      const recorded = await dictateRecorder.finishPreview();
+      if (!recorded?.file?.size) return;
+      status(t("optionA.dictateWorking"));
+      const rawBytes = new Uint8Array(await recorded.file.arrayBuffer());
+      URL.revokeObjectURL(recorded.previewUrl);
+      const wav = await toSpeechWav(rawBytes);
+      const prefs = state.preferences ?? defaultPreferences;
+      const text = (await platform.transcribeWhisper(wav, prefs.transcriptLanguage, "text")).trim();
+      if (!text) { status(t("optionA.dictateEmpty")); return; }
+      const draft = element<HTMLTextAreaElement>("draft");
+      draft.value = draft.value.trim() ? `${draft.value.trimEnd()} ${text}` : text;
+      draft.dispatchEvent(new Event("input"));
+      draft.focus();
+      status(t("optionA.dictateDone"), "success");
+    } catch {
+      status(t("extensions.transcribeFailed"), "error");
+    }
+  };
+  const syncWindowFocus = () => {
+    document.documentElement.dataset.windowFocused = String(document.hasFocus());
+  };
+  syncWindowFocus();
+  window.addEventListener("focus", syncWindowFocus, { signal: sessionSignal });
+  window.addEventListener("blur", syncWindowFocus, { signal: sessionSignal });
+  if (navigator.mediaDevices?.addEventListener) {
+    navigator.mediaDevices.addEventListener("devicechange", () => {
+      if (registry.activeCallConnector()?.activeCall()) {
+        status(t("roadmap.audioHotplug"));
+      }
+    }, { signal: sessionSignal });
+  }
+  window.addEventListener("keydown", (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === "ArrowLeft") {
+      const prev = roomHistory.back();
+      if (prev) { event.preventDefault(); navigatingHistory = true; void select(prev.roomId, prev.accountId).finally(() => { navigatingHistory = false; }); }
+    } else if (event.key === "ArrowRight") {
+      const next = roomHistory.forward();
+      if (next) { event.preventDefault(); navigatingHistory = true; void select(next.roomId, next.accountId).finally(() => { navigatingHistory = false; }); }
+    }
+  }, { signal: sessionSignal });
+  if (state.preferences?.syncPreferencesEnabled && connector.accountSetting) {
+    const remote = filterIncomingSyncedPreferences(connector.accountSetting(syncedPrefsAccountDataType));
+    if (Object.keys(remote).length) {
+      state.preferences = parsePreferences({ ...state.preferences, ...remote });
+      applyPreferences(state.preferences);
+    }
+  }
   element("pin-room").onclick = async () => {
     const room = selected;
     if (!room || room.invited) return;
@@ -2370,6 +2595,7 @@ async function open(session: Session) {
     else void panel.requestFullscreen?.().catch(() => {});
   };
   bindCallPanelInteractions();
+  bindCallMenuPlacement(element<HTMLDetailsElement>("call-device-menu"), sessionSignal);
   if (!callDeviceMenuBound) {
     callDeviceMenuBound = true;
     document.addEventListener("pointerdown", (event) => {
@@ -3482,10 +3708,51 @@ async function assistantRelated(room: Conversation, question: string): Promise<R
     .map((doc) => ({ time: formatContextTime(doc.timestamp, getLocale()), from: doc.senderName || doc.sender, own: doc.sender === owner.account, text: doc.body }));
 }
 
+let settingsEmbedEngine = "";
+const settingsEmbedCache = new Map<string, { scale: number; vector: Int8Array }>();
+
 function syncSemanticIndex() {
   if (!semanticIndex || !llmProfilesLoaded) return;
   const profile = llmUi.embeddingProfile();
   semanticIndex.setEngine(profile ? { profileId: profile.id, model: profile.embeddingModel } : undefined);
+  const engineKey = profile ? `${profile.id}:${profile.embeddingModel}` : "";
+  if (engineKey !== settingsEmbedEngine) {
+    settingsEmbedEngine = engineKey;
+    settingsEmbedCache.clear();
+  }
+  if (profile && platform.llmEmbed) {
+    registerSettingsSemanticScorer(async (query, entries) => {
+      const qVecs = await platform.llmEmbed!({
+        profileId: profile.id,
+        inputs: [embeddingInput(profile.embeddingModel, "query", query.slice(0, 200))],
+        priority: "high",
+      });
+      if (!qVecs[0]) return undefined;
+      const q = quantizeVector(qVecs[0]);
+      const missing = entries.filter((e) => !settingsEmbedCache.has(`${e.id}:${e.label}`));
+      if (missing.length) {
+        for (let i = 0; i < missing.length; i += 32) {
+          const batch = missing.slice(i, i + 32);
+          const vecs = await platform.llmEmbed!({
+            profileId: profile.id,
+            inputs: batch.map((e) => embeddingInput(profile.embeddingModel, "document", `${e.label} ${e.description ?? ""}`.slice(0, 300))),
+            priority: "background",
+          });
+          batch.forEach((entry, idx) => {
+            if (vecs[idx]) settingsEmbedCache.set(`${entry.id}:${entry.label}`, quantizeVector(vecs[idx]));
+          });
+        }
+      }
+      const scores = new Map<string, number>();
+      for (const entry of entries) {
+        const vec = settingsEmbedCache.get(`${entry.id}:${entry.label}`);
+        if (vec) scores.set(entry.id, cosineInt8(q, vec));
+      }
+      return scores;
+    });
+  } else {
+    registerSettingsSemanticScorer(undefined);
+  }
   semanticIndex.ingest(roomList);
 }
 
@@ -3931,30 +4198,70 @@ function renderHistorySearch(term: string) {
   element<HTMLButtonElement>("search-reset-filters").hidden = count === 0;
   const dateFrom = dateFromVal ? new Date(dateFromVal + "T00:00:00").getTime() : undefined;
   const dateTo = dateToVal ? new Date(dateToVal + "T23:59:59.999").getTime() : undefined;
+  // Natural-language query parsing (DE/EN relative dates, media intent, sender, room) merged with explicit UI filters.
+  const typedQuery = element<HTMLInputElement>("filter").value.trim() || term.trim();
+  const parsedNl = parseNaturalSearch(typedQuery);
+  const inferredRoomId = !roomSelect.value && parsedNl.room
+    ? roomList.find((r) => foldCase(r.name).includes(foldCase(parsedNl.room!)))?.id
+    : undefined;
+  const effectiveRoomId = roomSelect.value || inferredRoomId || undefined;
+  const effectiveSender = senderFilter.trim() || parsedNl.sender || undefined;
+  const effectiveMediaOnly = mediaOnly || Boolean(parsedNl.mediaOnly);
+  const effectiveDateFrom = dateFrom && Number.isFinite(dateFrom) ? dateFrom : parsedNl.dateFrom;
+  const effectiveDateTo = dateTo && Number.isFinite(dateTo) ? dateTo : parsedNl.dateTo;
+  const effectiveTerm = parsedNl.hasInferredFilter ? parsedNl.text : term;
   element("search-stats").textContent = t("sidebar.searchStats", { count: searchIndex.size });
   const accountId = registry.accountFilter === "all" ? undefined : registry.accountFilter;
-  const results = searchIndex.query(term, {
+  const results = searchIndex.query(effectiveTerm, {
     accountId,
-    roomId: roomSelect.value || undefined,
-    sender: senderFilter || undefined,
-    mediaOnly,
-    dateFrom: dateFrom && Number.isFinite(dateFrom) ? dateFrom : undefined,
-    dateTo: dateTo && Number.isFinite(dateTo) ? dateTo : undefined,
+    roomId: effectiveRoomId,
+    sender: effectiveSender,
+    mediaOnly: effectiveMediaOnly,
+    dateFrom: effectiveDateFrom,
+    dateTo: effectiveDateTo,
   }, 80);
-  // Local semantic matches only for plain text queries over chats the owner made semantically searchable.
-  const semanticFilters = { roomId: roomSelect.value || undefined, accountId };
-  const semanticKey = JSON.stringify([term.trim(), semanticFilters.roomId, accountId]);
-  const plainQuery = term.trim().length >= 3 && !senderFilter.trim() && !mediaOnly && !dateFromVal && !dateToVal;
-  // Embed what the owner typed (case and accents intact); the keyword search above uses the folded term.
-  const typedQuery = element<HTMLInputElement>("filter").value.trim() || term.trim();
-  if (plainQuery && semanticIndex?.available && semanticIndex.enabledRoomCount()) requestSemanticSearch(typedQuery, semanticKey, semanticFilters);
-  const keywordIds = new Set(results.map((match) => `${match.accountId ?? ""}\u0000${match.roomId}\u0000${match.eventId}`));
-  const semanticMatches = plainQuery && semanticSearch?.key === semanticKey
+  // Local semantic search stays active even when structured filters are inferred or set; filters apply after scoring.
+  const semanticFilters = { roomId: effectiveRoomId, accountId };
+  const semanticQuery = (parsedNl.hasInferredFilter ? parsedNl.text : typedQuery).trim();
+  const semanticKey = JSON.stringify([semanticQuery, semanticFilters.roomId, accountId]);
+  const semanticEligible = semanticQuery.length >= 3;
+  if (semanticEligible && semanticIndex?.available && semanticIndex.enabledRoomCount()) {
+    requestSemanticSearch(semanticQuery, semanticKey, semanticFilters);
+  }
+  const matchesExtraFilters = (doc: { sender: string; senderName: string; hasAttachment: boolean; timestamp: number }) => {
+    if (effectiveMediaOnly && !doc.hasAttachment) return false;
+    if (effectiveDateFrom !== undefined && doc.timestamp < effectiveDateFrom) return false;
+    if (effectiveDateTo !== undefined && doc.timestamp > effectiveDateTo) return false;
+    if (effectiveSender) {
+      const needle = foldCase(effectiveSender);
+      if (!foldCase(doc.senderName).includes(needle) && !foldCase(doc.sender).includes(needle)) return false;
+    }
+    return true;
+  };
+  const docKey = (doc: { accountId?: string; roomId: string; eventId: string }) => `${doc.accountId ?? ""}\u0000${doc.roomId}\u0000${doc.eventId}`;
+  const rawSemanticDocs = semanticEligible && semanticSearch?.key === semanticKey
     ? semanticSearch.hits.flatMap((hit) => {
       const doc = searchIndex.getDoc(hit.roomId, hit.eventId, hit.accountId);
-      return doc && !keywordIds.has(`${doc.accountId ?? ""}\u0000${doc.roomId}\u0000${doc.eventId}`) ? [{ doc, score: hit.score }] : [];
+      return doc && matchesExtraFilters(doc) ? [{ doc, score: hit.score }] : [];
     })
     : [];
+  const keywordIds = new Set(results.map(docKey));
+  const fusedDocs = rawSemanticDocs.length && results.length
+    ? hybridRrf(
+      [results.map((doc) => ({ id: docKey(doc), doc })), rawSemanticDocs.map(({ doc }) => ({ id: docKey(doc), doc }))],
+      (item) => item.id,
+      60,
+      80,
+    ).map((item) => item.doc)
+    : results;
+  const displayResults = fusedDocs.length ? fusedDocs.map((doc) => {
+    const existing = results.find((r) => docKey(r) === docKey(doc));
+    if (existing) return existing;
+    const text = doc.body.replace(/\s+/gu, " ").trim();
+    return { ...doc, snippet: text.length > 120 ? `${text.slice(0, 120)}…` : (text || doc.attachmentName || doc.roomName) };
+  }) : results;
+  const shownIds = new Set(displayResults.map(docKey));
+  const semanticMatches = rawSemanticDocs.filter(({ doc }) => !shownIds.has(docKey(doc)));
   element("rooms").hidden = element("contact-list").hidden = true;
   element("rooms-label").hidden = true;
   const empty = element("sidebar-empty");
@@ -3997,7 +4304,7 @@ function renderHistorySearch(term: string) {
     };
     return chip;
   }));
-  element("history-search-results").replaceChildren(...results.map((match) => {
+  element("history-search-results").replaceChildren(...displayResults.map((match) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "entry search-result";
@@ -4470,6 +4777,7 @@ async function select(room: string, accountId?: string) {
   }
   state.selected = room;
   state.selectedAccount = owner.account;
+  if (!navigatingHistory) roomHistory.push({ roomId: room, accountId: owner.account });
   if (owner.ready) owner.ensureRoomMembers(room);
   if (opening && selected && view !== "ai") {
     await crossFadeChat(render);
@@ -4965,6 +5273,27 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
           .catch(() => status(t("chat.copyFailed"), "error")),
       });
     }
+    if (state.preferences?.developerMode) {
+      items.push({
+        label: t("phase1.devCopyEventId"),
+        run: () => void platform.copy(message.id).then(() => status(t("phase1.devCopied"), "success")).catch(() => {}),
+      });
+      items.push({
+        label: t("phase1.devCopyRoomId"),
+        run: () => void platform.copy(room).then(() => status(t("phase1.devCopied"), "success")).catch(() => {}),
+      });
+      items.push({
+        label: t("phase1.devCopySenderId"),
+        run: () => void platform.copy(message.sender).then(() => status(t("phase1.devCopied"), "success")).catch(() => {}),
+      });
+      items.push({
+        label: t("phase1.devViewSource"),
+        run: () => {
+          element("dev-json-pre").textContent = JSON.stringify({ roomId: room, ...message }, null, 2);
+          element<HTMLDialogElement>("dev-json-dialog").showModal();
+        },
+      });
+    }
     if (llmUi?.hasProfiles()) {
       items.push({
         label: t("timeline.aiExplain"),
@@ -5292,6 +5621,7 @@ function sendVisibleReceipt() {
 let lastAudioDevicesCallId = "";
 let lastEndedCallId = "";
 let lastRingingCallId = "";
+let connectingCallId = "";
 let connectedCallId = "";
 let outgoingRingingCallId = "";
 let lastAcceptedCallId = "";
@@ -5313,7 +5643,8 @@ function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: 
     void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, accept.volume), "sparkle", undefined, callToneOutput(), true).catch(() => {});
   }
   if (!document.hasFocus() && prefs.callStyle !== "off" && prefs.callStyle !== "badge") {
-    const title = prefs.callStyle === "preview" && prefs.notificationPreview ? roomName : t("common.appName");
+    const mode = prefs.notificationPreviewMode ?? (prefs.notificationPreview ? "full" : "none");
+    const title = prefs.callStyle === "preview" && mode !== "none" ? roomName : t("common.appName");
     void platform.notify?.(title, message, call.roomId, { initials: toastInitials(roomName) });
   }
 }
@@ -5325,8 +5656,21 @@ function playCallEventTone(event: CallToneEvent) {
   const prefs = state.preferences ?? defaultPreferences;
   const choice = prefs.sounds[event];
   if (choice.sound === "none" || choice.volume <= 0) return;
-  const output = event === "callEnd" || event === "callBusy" ? undefined : callToneOutput();
-  void playCallTone(prefs.callAudioOutput, callToneVolume(prefs.callOutputVolume, choice.volume), choice.sound, undefined, output, true).catch(() => {});
+  const output = callToneOutput();
+  if (output && (event === "callEnd" || event === "callBusy")) {
+    // Keep the already-open headset AudioContext alive briefly after disconnecting media
+    // so hang-up/busy tones play immediately without a setSinkId/resume reopen drop.
+    holdCallToneTail(1200);
+  }
+  const volume = callToneVolume(prefs.callOutputVolume, choice.volume);
+  void playCallTone(prefs.callAudioOutput, volume, choice.sound, undefined, output, true).catch((err) => {
+    // Fallback to the default standalone AudioContext if the call graph rejected the tone.
+    if (output && (event === "callEnd" || event === "callBusy")) {
+      void playCallTone("", volume, choice.sound, undefined, undefined, true).catch(() => {});
+    } else {
+      console.warn("[audio] call tone failed:", event, err instanceof Error ? err.name : String(err));
+    }
+  });
 }
 
 /** Hanging up, cancelling or declining is heard at once, not only when the other side or the server confirms it.
@@ -5334,6 +5678,7 @@ function playCallEventTone(event: CallToneEvent) {
 function endCallSound(call: { callId: string; phase: string } | undefined) {
   if (!call || call.phase === "ended" || lastEndedCallId === call.callId) return;
   lastEndedCallId = call.callId;
+  connectingCallId = "";
   connectedCallId = "";
   outgoingRingingCallId = "";
   playCallEventTone("callEnd");
@@ -5530,15 +5875,24 @@ function renderCallPanel(fresh: boolean) {
     outputFailed = "";
     if (connectedCallId && lastEndedCallId !== connectedCallId) {
       lastEndedCallId = connectedCallId;
+      connectingCallId = "";
       connectedCallId = "";
       outgoingRingingCallId = "";
       playCallEventTone("callEnd");
     } else if (outgoingRingingCallId && lastEndedCallId !== outgoingRingingCallId) {
       lastEndedCallId = outgoingRingingCallId;
+      connectingCallId = "";
       outgoingRingingCallId = "";
       connectedCallId = "";
       playCallEventTone("callBusy");
+    } else if (connectingCallId && lastEndedCallId !== connectingCallId) {
+      lastEndedCallId = connectingCallId;
+      connectingCallId = "";
+      connectedCallId = "";
+      outgoingRingingCallId = "";
+      playCallEventTone("callEnd");
     } else {
+      connectingCallId = "";
       connectedCallId = "";
       outgoingRingingCallId = "";
     }
@@ -5609,10 +5963,11 @@ function renderCallPanel(fresh: boolean) {
     ringAllowed = !silenced && callPreferences.callRing && !rule?.silent && (style === "sound" || style === "preview");
     if (!silenced && !document.hasFocus() && style !== "off" && style !== "badge") {
       const callRoom = roomList.find((r) => r.id === call.roomId);
-      const title = style === "preview" && callPreferences.notificationPreview ? roomName : t("common.appName");
+      const previewMode = callPreferences.notificationPreviewMode ?? (callPreferences.notificationPreview ? "full" : "none");
+      const title = style === "preview" && previewMode !== "none" ? roomName : t("common.appName");
       const initials = toastInitials(roomName);
       void Promise.race([
-        style === "preview" && callPreferences.notificationPreview
+        style === "preview" && previewMode !== "none"
           ? resolveToastAvatar(callRoom) : Promise.resolve(undefined),
         new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
       ]).then((avatar) => void platform.notify?.(title, t("extras.incomingCall"), call.roomId, { avatar, initials }));
@@ -5636,12 +5991,16 @@ function renderCallPanel(fresh: boolean) {
     play();
     ringTimer = window.setInterval(play, 3_000);
   } else if (!ringNow) stopRinging();
+  if (call.phase === "connecting") {
+    connectingCallId = call.callId;
+  }
   if (call.direction === "outgoing" && (call.phase === "ringing" || call.phase === "connecting")) {
     outgoingRingingCallId = call.callId;
   }
   let acceptedNow = false;
   if (call.phase === "connected") {
     if (lastEndedCallId === call.callId) lastEndedCallId = "";
+    connectingCallId = "";
     connectedCallId = call.callId;
     outgoingRingingCallId = "";
     if (lastAcceptedCallId !== call.callId) {
@@ -5653,12 +6012,17 @@ function renderCallPanel(fresh: boolean) {
     lastEndedCallId = call.callId;
     if (acceptedLocallyCallId === call.callId) acceptedLocallyCallId = "";
     if (connectedCallId === call.callId) {
+      connectingCallId = "";
       connectedCallId = "";
       outgoingRingingCallId = "";
       playCallEventTone("callEnd");
     } else if (outgoingRingingCallId === call.callId) {
+      connectingCallId = "";
       outgoingRingingCallId = "";
       playCallEventTone("callBusy");
+    } else if (connectingCallId === call.callId) {
+      connectingCallId = "";
+      playCallEventTone("callEnd");
     }
   }
   const ended = call.phase === "ended";
@@ -5742,7 +6106,7 @@ function renderCallPanel(fresh: boolean) {
   }
   const callRoom = roomList.find((r) => r.id === call.roomId);
   const voicePeople: CallVoiceParticipant[] = [];
-  for (const { id, userId, stream, cameraActive } of streams.group ?? []) {
+  for (const { id, userId, stream, cameraActive, micMuted } of streams.group ?? []) {
     let tile = Array.from(participants.children).find((child) =>
       (child as HTMLElement).dataset.participant === id) as HTMLElement | undefined;
     if (!tile) {
@@ -5774,13 +6138,22 @@ function renderCallPanel(fresh: boolean) {
     }
     const tileHasVideo = cameraActive !== false && hasLiveVideo(stream);
     tile.querySelector("video")!.hidden = !tileHasVideo;
-    voicePeople.push({ id, userId, name, tile, avatarUrl: member?.avatarUrl, hasVideo: tileHasVideo });
+    voicePeople.push({ id, userId, name, tile, avatarUrl: member?.avatarUrl, hasVideo: tileHasVideo, micMuted });
   }
   const outputId = callPreferences.callAudioOutput;
   const callLevel = callPreferences.callOutputVolume / 100;
   const effectiveCallLevel = isCallDeafened() ? 0 : callLevel;
   if (inCall && !appLocked && streams.remote?.getAudioTracks().length) {
-    const speech = callOwner.callVoiceTracks(true).filter(({ id }) => id !== "self").map(({ track }) => track);
+    const speechEntries = callOwner.callVoiceTracks(true).filter(({ id }) => id !== "self");
+    const speech = speechEntries.map(({ track }) => track);
+    const trackUsers = new Map<MediaStreamTrack, string>();
+    for (const entry of streams.group ?? []) {
+      for (const t of entry.stream.getAudioTracks()) trackUsers.set(t, entry.userId);
+    }
+    if (!call.group) {
+      const peer = call.participants.find((uid) => uid !== callOwner.account);
+      if (peer) for (const t of streams.remote.getAudioTracks()) trackUsers.set(t, peer);
+    }
     syncCallPlayback(streams.remote, speech, {
       factor: callLevel, deviceId: outputId,
       compression: callPreferences.callSpeechCompression, clarity: callPreferences.callSpeechClarity,
@@ -5788,6 +6161,7 @@ function renderCallPanel(fresh: boolean) {
       remoteAudio.volume = managed ? 0 : Math.min(1, effectiveCallLevel);
       remoteAudio.dataset.playbackRoute = managed ? "mixed" : "native";
     });
+    setCallUserMix(callPreferences.callUserVolumes, callPreferences.callUserMuted, trackUsers);
   } else {
     stopAmplifier();
     remoteAudio.volume = Math.min(1, effectiveCallLevel);
@@ -5837,7 +6211,8 @@ function renderCallPanel(fresh: boolean) {
   if (peerId && showPeerVoice) {
     const member = callRoom?.members?.find(({ userId }) => userId === peerId);
     voicePeople.unshift({ id: "direct", userId: peerId, tile: element("call-videos").querySelector<HTMLElement>(".call-tile-main")!,
-      name: callMemberName(peerId, member?.displayName), avatarUrl: member?.avatarUrl, hasVideo: remoteHasVideo || remoteDirectIsScreen });
+      name: callMemberName(peerId, member?.displayName), avatarUrl: member?.avatarUrl, hasVideo: remoteHasVideo || remoteDirectIsScreen,
+      micMuted: streams.remoteMicMuted });
   }
   const callKoala = element("call-koala");
   const peerUsesKoala = Boolean(peerId && callPreferences.callVoiceKoalaUsers.includes(peerId));
@@ -5862,7 +6237,7 @@ function renderCallPanel(fresh: boolean) {
       name: person.name,
       initials: person.name.split(/\s+/u).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?",
       speaking: activeSpeakers.has(person.id) || person.tile.dataset.voiceSpeaking === "true",
-      muted: person.id === "self" ? call.mutedAudio : false,
+      muted: person.id === "self" ? call.mutedAudio : Boolean(person.micMuted),
       deafened: person.id === "self" ? callDeafened : false,
       self: person.id === "self",
       koala: callPreferences.callVoiceKoalaUsers.includes(person.userId),
@@ -6054,6 +6429,12 @@ function renderMemberPanel() {
       modBtn.textContent = isMod ? t("panels.revokeMod") : t("panels.makeMod");
       modBtn.onclick = () => void owner.setMemberPowerLevel(room.id, member.userId, isMod ? 0 : 50)
         .catch(() => status(t("panels.permissionFailed"), "error"));
+      const adminBtn = document.createElement("button");
+      adminBtn.type = "button";
+      const isAdmin = member.powerLevel >= 100;
+      adminBtn.textContent = isAdmin ? t("roadmap.revokeAdmin") : t("roadmap.makeAdmin");
+      adminBtn.onclick = () => void owner.setMemberPowerLevel(room.id, member.userId, isAdmin ? 50 : 100)
+        .catch(() => status(t("panels.permissionFailed"), "error"));
       const kickBtn = document.createElement("button");
       kickBtn.type = "button";
       kickBtn.className = "danger";
@@ -6066,7 +6447,7 @@ function renderMemberPanel() {
       banBtn.textContent = t("panels.ban");
       banBtn.onclick = () => void owner.banMember(room.id, member.userId)
         .catch(() => status(t("panels.banFailed"), "error"));
-      actions.append(modBtn, kickBtn, banBtn);
+      actions.append(modBtn, adminBtn, kickBtn, banBtn);
       li.append(actions);
     }
     return li;
@@ -6969,6 +7350,23 @@ function updateControls() {
   element("room-bot-field").hidden = !room || room.invited || Boolean(room.direct);
   element("room-keywords-disclosure").hidden = !room || room.invited;
   element("room-mute-field").hidden = !room || room.invited;
+  const roomPrefs = state.preferences ?? defaultPreferences;
+  const roomAvatarField = element("room-avatar-field");
+  roomAvatarField.hidden = !room || room.invited || !room.canEditRoom;
+  const roomWallpaperField = element("room-wallpaper-field");
+  roomWallpaperField.hidden = !room || room.invited || !platform.saveCustomWallpaper;
+  const activeRoomWallpaper = room ? roomPrefs.roomWallpapers[room.id] : undefined;
+  element("room-wallpaper-reset").hidden = !activeRoomWallpaper;
+  if (activeRoomWallpaper) {
+    document.documentElement.style.setProperty("--custom-wallpaper-url", `url("koala://app/custom-asset/wallpaper/${encodeURIComponent(activeRoomWallpaper)}")`);
+    document.documentElement.dataset.chatWallpaper = "custom";
+  } else if (roomPrefs.customWallpaperFile) {
+    document.documentElement.style.setProperty("--custom-wallpaper-url", `url("koala://app/custom-asset/wallpaper/${encodeURIComponent(roomPrefs.customWallpaperFile)}")`);
+    document.documentElement.dataset.chatWallpaper = roomPrefs.chatWallpaper;
+  } else {
+    document.documentElement.style.removeProperty("--custom-wallpaper-url");
+    document.documentElement.dataset.chatWallpaper = roomPrefs.chatWallpaper;
+  }
   element<HTMLSelectElement>("room-notifications").value = roomRule?.notifyMode ?? roomRule?.mode ?? "";
   element<HTMLSelectElement>("room-read-mode").value = roomRule?.readMode ?? "";
   element<HTMLInputElement>("room-bot-toggle").checked = Boolean(roomRule?.isBotRoom);
@@ -7045,6 +7443,9 @@ function updateControls() {
   element("export-chat").hidden = !room?.messages.length;
   element<HTMLButtonElement>("record-voice").disabled = Boolean(whyNot);
   explainDisabled(element("record-voice"), whyNot, t("composer.recordVoice"));
+  const dictateButton = element<HTMLButtonElement>("dictate-draft");
+  dictateButton.hidden = !whisperEnabled || !platform.transcribeWhisper;
+  dictateButton.disabled = Boolean(whyNot);
   const sendButton = element<HTMLButtonElement>("send");
   const canQueueFollowUp = Boolean(sending && activeSendOp && !activeSendOp.editOf && !activeSendOp.asFile &&
     !current?.editing && room?.canSend && active?.text.trim());
@@ -7674,6 +8075,20 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
     isRoomEncrypted: (targetRoom) => !roomList.find((r) => r.id === targetRoom)?.unencrypted,
     bot: (sender) => state.bots?.[sender],
     openExternalLink: (url) => {
+      const check = assessLinkSafety(url);
+      if (!check.safe) {
+        const labels = check.issues.map((issue) => t(
+          issue === "punycode" ? "phase1.linkSafetyPunycode"
+            : issue === "raw-ip" ? "phase1.linkSafetyIp" : "phase1.linkSafetyMismatch",
+        )).join(", ");
+        void confirmAction(t("phase1.linkSafetyBody", { issues: labels, host: check.host }), {
+          title: t("phase1.linkSafetyTitle"),
+          confirmLabel: t("phase1.linkSafetyOpen"),
+        }).then((ok) => {
+          if (ok) void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
+        });
+        return;
+      }
       void platform.openLink(url).catch(() => status(t("chat.openLinkFailed"), "error"));
     },
     member: (targetRoom, userId) => {

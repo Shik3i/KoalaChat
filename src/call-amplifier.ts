@@ -49,6 +49,8 @@ class CallPlayback {
   private routeChanged: (managed: boolean) => void = () => {};
   private resume?: Promise<void>;
   private managed = false;
+  private toneTailUntil = 0;
+  private retireTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
     const filter = this.context.createBiquadFilter();
@@ -127,6 +129,45 @@ class CallPlayback {
   }
 
   toneOutput() { return this.managed ? this.callTones : undefined; }
+
+  /** Keeps the destination alive briefly after call sources stop so a hang-up/busy tone finishes cleanly. */
+  holdToneTail(ms: number) {
+    this.toneTailUntil = Math.max(this.toneTailUntil, Date.now() + ms);
+  }
+
+  /** Stops call media immediately; closes the AudioContext immediately unless a tone tail is still playing. */
+  retire(): boolean {
+    if (this.retireTimer !== undefined) { clearTimeout(this.retireTimer); this.retireTimer = undefined; }
+    const remaining = this.managed ? this.toneTailUntil - Date.now() : 0;
+    this.context.onstatechange = null;
+    for (const timer of this.disconnectTimers) clearTimeout(timer);
+    this.disconnectTimers.clear();
+    for (const { node, userGain, voice, plain } of this.sources.values()) {
+      node.disconnect();
+      userGain.disconnect();
+      voice.disconnect();
+      plain.disconnect();
+    }
+    this.sources.clear();
+    this.trackUsers.clear();
+    this.deafenGain.gain.value = 0;
+    this.managed = false;
+    this.routeChanged(false);
+    if (remaining > 0) {
+      // Keep `this.output` → `context.destination` active so `callTones` finishes cleanly on the headset.
+      this.retireTimer = setTimeout(() => {
+        this.retireTimer = undefined;
+        this.output.gain.value = 0;
+        this.output.disconnect();
+        void this.context.close().catch(() => {});
+      }, remaining + 80);
+      return true;
+    }
+    this.output.gain.value = 0;
+    this.output.disconnect();
+    void this.context.close().catch(() => {});
+    return false;
+  }
 
   private setCompression(active: boolean) {
     const { audioWorklet, currentTime } = this.context;
@@ -215,22 +256,34 @@ class CallPlayback {
   }
 
   stop() {
+    if (this.retireTimer !== undefined) { clearTimeout(this.retireTimer); this.retireTimer = undefined; }
     this.context.onstatechange = null;
     for (const timer of this.disconnectTimers) clearTimeout(timer);
     this.disconnectTimers.clear();
     this.output.gain.value = 0;
     this.output.disconnect();
-    for (const { node } of this.sources.values()) node.disconnect();
+    for (const { node, userGain, voice, plain } of this.sources.values()) {
+      node.disconnect();
+      userGain.disconnect();
+      voice.disconnect();
+      plain.disconnect();
+    }
     this.sources.clear();
     this.trackUsers.clear();
+    this.managed = false;
     this.routeChanged(false);
     void this.context.close().catch(() => {});
   }
 }
 
 let playback: CallPlayback | undefined;
+const retiringPlaybacks = new Set<CallPlayback>();
 
 export function callToneOutput() { return playback?.toneOutput(); }
+
+export function holdCallToneTail(ms = 1200) {
+  playback?.holdToneTail(ms);
+}
 
 export function setCallDeafened(deafened: boolean) {
   globalDeafened = deafened;
@@ -248,6 +301,8 @@ export function setCallUserMix(volumes: Record<string, number>, muted: ReadonlyA
 export function syncCallPlayback(stream: MediaStream, voice: MediaStreamTrack[], options: CallPlaybackOptions,
   onRoute: (managed: boolean) => void) {
   if (!globalThis.AudioContext) { onRoute(false); return false; }
+  for (const retiring of retiringPlaybacks) retiring.stop();
+  retiringPlaybacks.clear();
   try {
     playback ??= new CallPlayback();
     return playback.set(stream, voice, options, onRoute);
@@ -259,6 +314,11 @@ export function syncCallPlayback(stream: MediaStream, voice: MediaStreamTrack[],
 }
 
 export function stopAmplifier() {
-  playback?.stop();
+  if (!playback) return;
+  const active = playback;
   playback = undefined;
+  if (active.retire()) {
+    retiringPlaybacks.add(active);
+    setTimeout(() => { retiringPlaybacks.delete(active); }, 2_000);
+  }
 }

@@ -13,6 +13,13 @@ export type WhisperManifest = {
 export type OcrManifest = {
   id: "ocr"; version: string; repository: string; files: ExtensionAsset[];
 };
+export type MiniLlmModelOption = {
+  id: string;
+  label: string;
+  recommended?: boolean;
+  modelUrl: string;
+  model: ExtensionAsset;
+};
 export type MiniLlmManifest = {
   id: "mini-llm";
   version: string;
@@ -21,6 +28,8 @@ export type MiniLlmManifest = {
   modelUrl: string;
   model: ExtensionAsset;
   files: ExtensionAsset[];
+  /** Optional selectable GGUF models pinned by SHA-256 in signed catalogs. */
+  models?: MiniLlmModelOption[];
   /** Optional embedding GGUF model served from the same embedded runtime. */
   embeddingModel?: ExtensionAsset & { url: string };
 };
@@ -99,6 +108,19 @@ export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "w
   for (const file of manifest.files) {
     if (!file || !safeAssetName(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 ||
         file.size > 200_000_000 || !sha256.test(file.sha256)) return false;
+  }
+  if (manifest.models !== undefined) {
+    if (!Array.isArray(manifest.models) || manifest.models.length > 8) return false;
+    for (const opt of manifest.models) {
+      if (!opt || typeof opt.id !== "string" || !/^[a-z0-9._-]{2,48}$/iu.test(opt.id) ||
+          typeof opt.label !== "string" || !opt.label.trim() || opt.label.length > 80 ||
+          !opt.model || !safeAssetName(opt.model.name) || !opt.model.name.endsWith(".gguf") ||
+          !allowedMiniLlmModel.test(opt.modelUrl) ||
+          !Number.isSafeInteger(opt.model.size) || opt.model.size <= 0 || opt.model.size > 4_000_000_000 ||
+          !sha256.test(opt.model.sha256)) {
+        return false;
+      }
+    }
   }
   if (manifest.embeddingModel !== undefined) {
     const emb = manifest.embeddingModel;

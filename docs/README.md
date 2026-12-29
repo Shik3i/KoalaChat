@@ -16,6 +16,7 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Netzwerkverbindungen](network-connections.md) | Welche Dienste KoalaChat wann kontaktiert und wie das erzwungen wird |
 | [Desktop-Release](release.md) | Release-Ablauf (Windows lokal + macOS-Workflow), Schlüsselverwahrung, Rotation und Codesignatur |
 | [Erweiterungen](../extensions/README.md) | Whisper (inkl. VAD-/Qualitätsmodelle), OCR, lokales Mini-LLM, signierter Erweiterungskatalog und Herkunft der Upstream-Dateien |
+| [Community-Erweiterungen entwickeln](community-extensions.md) | Entwickler-Leitfaden für sichere Renderer-Erweiterungen, Asset-/Modell-Pakete und PR-Checkliste |
 | [Externe Testkonten](../lab/external-accounts/README.md) | Live-Tests gegen getrennte Konten auf einem externen Homeserver |
 | [Gestaltung der Desktop-Standardansicht](desktop-interface-design.md) | Interaktionsmodell und Sichtbarkeitsregeln der Oberfläche |
 | [Sicherheit](../SECURITY.md) | Schutzmaßnahmen und Meldeweg |
@@ -27,6 +28,7 @@ Einstieg ist das [README](../README.md). Diese Übersicht ordnet die Dokumente n
 | [Plattformparität und Abnahme](parity.md) | Abnahmematrix mit Labornachweis vom 29. November 2026 und geplanten Prüffällen |
 | [Implementierungsplan](implementation-plan.md) | Phasenplan ab dem Desktop-Audit vom 29. November 2026 mit Umsetzungsvermerken |
 | [Nächste Desktop-Meilensteine](desktop-next-roadmap.md) | Reihenfolge vor der Alpha und Status der Auditkorrekturen, Stand 3. Dezember 2026 |
+| [Feature-Roadmap & Entscheidungen](feature-roadmap-2026-12-29.md) | Phasenplan 1–6 aus dem 119-Punkte-Audit (inkl. Verwerfung von Vulkan/DX11-Overlay & Stereo-Mikro), Stand 29. Dezember 2026 |
 
 ## Laufender Produktivtest
 
@@ -60,3 +62,5 @@ Befunde aus dem Alltag stehen als Issues im Tracker, nicht als Dokument im Repo:
 | [Whisper-Qualität in 0.11](whisper-qualitaet-0.11.md) | 20. Dezember 2026 | Live-Audioaufbereitung, Modelle, zweiter Durchlauf und Wortfehlermessung |
 | [Performance-, Bug- und Security-Audit](audit-2026-12-26.md) | 26. Dezember 2026 | Lesendes Gesamtaudit (`0.13.3` / `3fee778`): IPC/CSP/SSRF, Lifecycle, Cache, `livekit`-Preload, Benchmarks und Umsetzungsplan |
 | [Dokumentationsaudit](doc-audit-2026-12-28.md) | 28. Dezember 2026 | Prüfung aller 82 `.md`-Dateien & 438 Links sowie Aktualisierungsstand für `0.13.9` / `improve-customization` |
+| [Audit: Whisper, NL-Suche & Embedded Mini-LLM](ai-whisper-search-audit-2026-12-29.md) | 29. Dezember 2026 | Befunde, Phasenplan und Umsetzung zu Whisper-Qualität, natürlicher Chat-/Einstellungssuche und GBNF/Caching für das Embedded-Modell |
+| [Audit: Extensions, Updates & Modbarkeit](extension-modding-audit-2026-12-29.md) | 29. Dezember 2026 | Befunde zu `extensions:update` (`mini-llm`), Resume/Retry, Schema v2, `statfs`, `ExtensionHost` und sicherer Community-Modbarkeit |

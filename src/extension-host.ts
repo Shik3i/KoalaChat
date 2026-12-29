@@ -82,6 +82,8 @@ export type ExtensionCapability = "no-network" | "no-send" | "no-keys";
 export type KoalaExtension = {
   /** Stable id, also the settings key. Lowercase, digits and dashes. */
   id: string;
+  /** Optional host API version (currently 1). */
+  apiVersion?: 1;
   name(): string;
   description(): string;
   /** One line for the extension card; falls back to the description. */

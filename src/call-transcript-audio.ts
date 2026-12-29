@@ -22,13 +22,16 @@ export class Downsampler {
   push(input: Float32Array): Float32Array {
     const output = new Float32Array(Math.ceil((input.length + this.ratio) / this.ratio));
     let written = 0;
+    const half = this.ratio * 0.5;
     for (let i = 0; i < input.length; i++) {
-      // Box filter over the input samples that fall into one output sample, enough against aliasing for speech.
-      this.sum += input[i];
-      this.count++;
+      // Triangular-weighted window across each output interval attenuates high-frequency aliasing better than a flat box filter.
+      const weight = 1 - Math.abs(this.position + 0.5 - half) / (half + 0.5);
+      const w = weight > 0.05 ? weight : 0.05;
+      this.sum += input[i] * w;
+      this.count += w;
       this.position++;
       if (this.position >= this.ratio) {
-        output[written++] = this.sum / this.count;
+        output[written++] = this.sum / (this.count || 1);
         this.position -= this.ratio;
         this.sum = 0;
         this.count = 0;

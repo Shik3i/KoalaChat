@@ -526,6 +526,12 @@ export function renderSettingsTemplate(): string {
           <label class="setting-checkbox" id="row-disable-gpu"><input id="pref-disable-gpu" type="checkbox"> <span data-i18n="settings.disableGpu">${t("settings.disableGpu")}</span></label>
           <label class="setting-checkbox"><input id="pref-auto-load-images" type="checkbox" checked> <span data-i18n="settings.autoLoadImages">${t("settings.autoLoadImages")}</span></label>
           <label class="setting-checkbox"><input id="pref-compress-images" type="checkbox"> <span data-i18n="settings.compressImages">${t("settings.compressImages")}</span></label>
+          <label class="setting-checkbox"><input id="pref-strip-metadata" type="checkbox" checked> <span data-i18n="phase1.stripMediaMetadata">${t("phase1.stripMediaMetadata")}</span></label>
+          <p class="setting-hint" data-i18n="phase1.stripMediaMetadataHint">${t("phase1.stripMediaMetadataHint")}</p>
+          <div id="spellcheck-languages-row" class="setting-field" hidden>
+            <span data-i18n="phase1.spellcheckLanguages">${t("phase1.spellcheckLanguages")}</span>
+            <div id="spellcheck-languages-list" class="spellcheck-lang-list"></div>
+          </div>
           <label class="setting-field"><span data-i18n="settings.imageZoomAnchor">${t("settings.imageZoomAnchor")}</span>
             <select id="pref-image-zoom-anchor">
               <option value="center" data-i18n="settings.imageZoomCenter">${t("settings.imageZoomCenter")}</option>
@@ -584,6 +590,13 @@ export function renderSettingsTemplate(): string {
               </div>
             </fieldset>
             <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> <span data-i18n="settings.notifyPreview">${t("settings.notifyPreview")}</span></label>
+            <label class="setting-field"><span data-i18n="phase1.notifyPreviewMode">${t("phase1.notifyPreviewMode")}</span>
+              <select id="pref-notification-preview-mode">
+                <option value="full" data-i18n="phase1.notifyPreviewFull">${t("phase1.notifyPreviewFull")}</option>
+                <option value="name" data-i18n="phase1.notifyPreviewName">${t("phase1.notifyPreviewName")}</option>
+                <option value="none" data-i18n="phase1.notifyPreviewNone">${t("phase1.notifyPreviewNone")}</option>
+              </select>
+            </label>
             <label class="setting-checkbox"><input id="pref-notification-sound" type="checkbox" checked> <span data-i18n="settings.notifySound">${t("settings.notifySound")}</span></label>
             <label class="setting-field"><span data-i18n="settings.notificationVolume">${t("settings.notificationVolume")}</span>
               <input id="pref-notification-volume" type="range" min="0" max="100">
@@ -679,6 +692,11 @@ export function renderSettingsTemplate(): string {
             <label class="setting-checkbox"><input id="pref-call-noise" type="checkbox"> <span data-i18n="settings.callNoise">${t("settings.callNoise")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-echo" type="checkbox"> <span data-i18n="settings.callEcho">${t("settings.callEcho")}</span></label>
             <label class="setting-checkbox"><input id="pref-call-gain" type="checkbox"> <span data-i18n="settings.callGain">${t("settings.callGain")}</span></label>
+            <label class="setting-field"><span data-i18n="phase1.callInputGain">${t("phase1.callInputGain")}</span>
+              <span class="range-field"><input id="pref-call-input-gain" type="range" min="0" max="200" step="5" value="100"><output id="pref-call-input-gain-label" for="pref-call-input-gain" class="range-value">100 %</output></span>
+            </label>
+            <label class="setting-checkbox"><input id="pref-force-turn" type="checkbox"> <span data-i18n="phase1.forceTurnRelay">${t("phase1.forceTurnRelay")}</span></label>
+            <p class="setting-hint" data-i18n="phase1.forceTurnRelayHint">${t("phase1.forceTurnRelayHint")}</p>
           </div>
         </div>
         <details id="voice-advanced-disclosure" class="settings-disclosure">
@@ -773,6 +791,7 @@ export function renderSettingsTemplate(): string {
               <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
               <button type="button" id="whisper-toggle" hidden></button>
               <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="whisper-model-catalog" class="model-catalog-grid"></div>
               <div id="whisper-workbench" class="dialog-form" hidden>
                 <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>
                   <input id="whisper-file" type="file" accept="audio/*,.webm,.ogg,.wav,.mp3,.m4a">
@@ -830,6 +849,9 @@ export function renderSettingsTemplate(): string {
               <button type="button" id="mini-llm-test" data-i18n="smart.fastModelProbe" hidden>${t("smart.fastModelProbe")}</button>
               <button type="button" id="mini-llm-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
               <p id="mini-llm-test-status" class="setting-hint" role="status"></p>
+              <h4 class="model-catalog-title" data-i18n="modelCatalog.title">${t("modelCatalog.title")}</h4>
+              <p class="setting-hint" data-i18n="modelCatalog.hint">${t("modelCatalog.hint")}</p>
+              <div id="mini-llm-catalog" class="model-catalog-grid"></div>
             </section>
             </div>
             <div class="ext-detail" data-ext-detail="snippets" hidden>
@@ -928,6 +950,37 @@ export function renderSettingsTemplate(): string {
             </div>
           </div>
           <label class="setting-checkbox"><input id="pref-allow-unverified" type="checkbox"> <span data-i18n="settings.allowUnverified">${t("settings.allowUnverified")}</span></label>
+          <label class="setting-checkbox" id="row-content-protection"><input id="pref-content-protection" type="checkbox"> <span data-i18n="phase1.contentProtection">${t("phase1.contentProtection")}</span></label>
+          <p class="setting-hint" data-i18n="phase1.contentProtectionHint">${t("phase1.contentProtectionHint")}</p>
+          <label class="setting-checkbox"><input id="pref-blur-unfocus" type="checkbox"> <span data-i18n="phase1.blurOnUnfocus">${t("phase1.blurOnUnfocus")}</span></label>
+          <p class="setting-hint" data-i18n="phase1.blurOnUnfocusHint">${t("phase1.blurOnUnfocusHint")}</p>
+          <label class="setting-checkbox"><input id="pref-developer-mode" type="checkbox"> <span data-i18n="phase1.developerMode">${t("phase1.developerMode")}</span></label>
+          <p class="setting-hint" data-i18n="phase1.developerModeHint">${t("phase1.developerModeHint")}</p>
+          <label class="setting-checkbox"><input id="pref-streamer-mode" type="checkbox"> <span data-i18n="roadmap.streamerMode">${t("roadmap.streamerMode")}</span></label>
+          <p class="setting-hint" data-i18n="roadmap.streamerModeHint">${t("roadmap.streamerModeHint")}</p>
+          <label class="setting-checkbox"><input id="pref-sync-prefs" type="checkbox"> <span data-i18n="roadmap.syncPreferences">${t("roadmap.syncPreferences")}</span></label>
+          <p class="setting-hint" data-i18n="roadmap.syncPreferencesHint">${t("roadmap.syncPreferencesHint")}</p>
+          <label class="setting-checkbox"><input id="pref-focus-ring-boost" type="checkbox"> <span data-i18n="roadmap.focusRingBoost">${t("roadmap.focusRingBoost")}</span></label>
+          <label class="setting-field"><span data-i18n="roadmap.uiSaturation">${t("roadmap.uiSaturation")}</span>
+            <span class="range-field"><input id="pref-ui-saturation" type="range" min="0" max="100" step="5" value="100"><output id="pref-ui-saturation-label" for="pref-ui-saturation" class="range-value">100 %</output></span>
+          </label>
+          <label class="setting-field"><span data-i18n="roadmap.autoplayGifs">${t("roadmap.autoplayGifs")}</span>
+            <select id="pref-autoplay-gifs">
+              <option value="always" data-i18n="roadmap.autoplayAlways">${t("roadmap.autoplayAlways")}</option>
+              <option value="hover" data-i18n="roadmap.autoplayHover">${t("roadmap.autoplayHover")}</option>
+              <option value="never" data-i18n="roadmap.autoplayNever">${t("roadmap.autoplayNever")}</option>
+            </select>
+          </label>
+          <label class="setting-checkbox"><input id="pref-badge-mentions-only" type="checkbox"> <span data-i18n="roadmap.badgeMentionsOnly">${t("roadmap.badgeMentionsOnly")}</span></label>
+          <label class="setting-checkbox"><input id="pref-pause-pet-battery" type="checkbox" checked> <span data-i18n="roadmap.pausePetOnBattery">${t("roadmap.pausePetOnBattery")}</span></label>
+          <label class="setting-checkbox"><input id="pref-mirror-local-video" type="checkbox" checked> <span data-i18n="roadmap.mirrorLocalVideo">${t("roadmap.mirrorLocalVideo")}</span></label>
+          <label class="setting-field"><span data-i18n="roadmap.proxyLabel">${t("roadmap.proxyLabel")}</span>
+            <input id="pref-proxy-rules" type="text" maxlength="256" spellcheck="false" data-i18n-placeholder="roadmap.proxyPlaceholder" placeholder="${t("roadmap.proxyPlaceholder")}">
+          </label>
+          <p class="setting-hint" data-i18n="roadmap.proxyHint">${t("roadmap.proxyHint")}</p>
+          <label class="setting-field"><span data-i18n="roadmap.mediaCacheLimit">${t("roadmap.mediaCacheLimit")}</span>
+            <span class="range-field"><input id="pref-media-cache-limit" type="range" min="64" max="1024" step="64" value="256"><output id="pref-media-cache-limit-label" for="pref-media-cache-limit" class="range-value">256 MiB</output></span>
+          </label>
         </div>
         <h3 data-i18n="settings.appLockTitle">${t("settings.appLockTitle")}</h3>
         <p class="setting-hint" data-i18n="settings.appLockPrivacyHint">${t("settings.appLockPrivacyHint")}</p>
@@ -980,6 +1033,11 @@ export function renderSettingsTemplate(): string {
           </dl>
           <div class="settings-actions">
             <button id="settings-copy-id" type="button" data-i18n="settings.copyId">${t("settings.copyId")}</button>
+            <button id="settings-qr-toggle" type="button" data-i18n="optionA.profileQrShow">${t("optionA.profileQrShow")}</button>
+          </div>
+          <div id="settings-qr-wrap" class="profile-qr-wrap" hidden>
+            <canvas id="settings-qr-canvas" role="img" data-i18n-aria-label="optionA.profileQrShow" aria-label="${t("optionA.profileQrShow")}"></canvas>
+            <p id="settings-qr-link" class="setting-hint"></p>
           </div>
         </div>
         <h3 data-i18n="settings.extraAccountsTitle">${t("settings.extraAccountsTitle")}</h3>
@@ -1127,6 +1185,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const callNoise = $<HTMLInputElement>("#pref-call-noise");
   const callEcho = $<HTMLInputElement>("#pref-call-echo");
   const callGain = $<HTMLInputElement>("#pref-call-gain");
+  const callInputGain = $<HTMLInputElement>("#pref-call-input-gain");
+  const forceTurn = $<HTMLInputElement>("#pref-force-turn");
+  callInputGain.addEventListener("input", () => { $("#pref-call-input-gain-label").textContent = callInputGain.value + " %"; });
   const callGate = $<HTMLInputElement>("#pref-call-gate");
   const callGateThreshold = $<HTMLInputElement>("#pref-call-gate-threshold");
   const syncCallGate = () => {
@@ -1190,6 +1251,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const longMode = $<HTMLSelectElement>("#pref-long-mode");
   const notifications = $<HTMLSelectElement>("#pref-notifications");
   const notificationPreview = $<HTMLInputElement>("#pref-notification-preview");
+  const notificationPreviewMode = $<HTMLSelectElement>("#pref-notification-preview-mode");
   const notificationSound = $<HTMLInputElement>("#pref-notification-sound");
   const quietHoursEnabled = $<HTMLInputElement>("#pref-quiet-hours");
   const quietHoursStart = $<HTMLInputElement>("#pref-quiet-start");
@@ -1255,6 +1317,49 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   };
   const autoLoadImages = $<HTMLInputElement>("#pref-auto-load-images");
   const compressImages = $<HTMLInputElement>("#pref-compress-images");
+  const stripMetadata = $<HTMLInputElement>("#pref-strip-metadata");
+  const contentProtection = $<HTMLInputElement>("#pref-content-protection");
+  const blurOnUnfocus = $<HTMLInputElement>("#pref-blur-unfocus");
+  const developerMode = $<HTMLInputElement>("#pref-developer-mode");
+  const streamerMode = $<HTMLInputElement>("#pref-streamer-mode");
+  const syncPrefs = $<HTMLInputElement>("#pref-sync-prefs");
+  const focusRingBoost = $<HTMLInputElement>("#pref-focus-ring-boost");
+  const uiSaturation = $<HTMLInputElement>("#pref-ui-saturation");
+  uiSaturation.addEventListener("input", () => { $("#pref-ui-saturation-label").textContent = uiSaturation.value + " %"; });
+  const autoplayGifs = $<HTMLSelectElement>("#pref-autoplay-gifs");
+  const badgeMentionsOnly = $<HTMLInputElement>("#pref-badge-mentions-only");
+  const pausePetOnBattery = $<HTMLInputElement>("#pref-pause-pet-battery");
+  const mirrorLocalVideo = $<HTMLInputElement>("#pref-mirror-local-video");
+  const proxyRules = $<HTMLInputElement>("#pref-proxy-rules");
+  const mediaCacheLimit = $<HTMLInputElement>("#pref-media-cache-limit");
+  mediaCacheLimit.addEventListener("input", () => { $("#pref-media-cache-limit-label").textContent = mediaCacheLimit.value + " MiB"; });
+  if (!platform.configureDesktop) $<HTMLElement>("#row-content-protection").hidden = true;
+  const spellcheckLangsRow = $<HTMLElement>("#spellcheck-languages-row");
+  const spellcheckLangsList = $<HTMLElement>("#spellcheck-languages-list");
+  let availableSpellcheckLangs: string[] = [];
+  const renderSpellcheckLangs = (selected: readonly string[]) => {
+    if (!availableSpellcheckLangs.length) { spellcheckLangsRow.hidden = true; return; }
+    spellcheckLangsRow.hidden = false;
+    spellcheckLangsList.replaceChildren(...availableSpellcheckLangs.map((code) => {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = code;
+      box.checked = selected.includes(code);
+      box.onchange = () => {
+        const chosen = Array.from(spellcheckLangsList.querySelectorAll<HTMLInputElement>("input:checked")).map((el) => el.value);
+        preview(draft, { ...readPrefs(), spellcheckLanguages: chosen });
+      };
+      label.append(box, document.createTextNode(code));
+      return label;
+    }));
+  };
+  if (platform.spellcheckLanguages) {
+    void platform.spellcheckLanguages().then((info) => {
+      availableSpellcheckLangs = info.available ?? [];
+      renderSpellcheckLangs(prefDraft.spellcheckLanguages);
+    }).catch(() => {});
+  }
   const imageZoomAnchor = $<HTMLSelectElement>("#pref-image-zoom-anchor");
   const sendTyping = $<HTMLInputElement>("#pref-send-typing");
   const allowUnverified = $<HTMLInputElement>("#pref-allow-unverified");
@@ -1596,6 +1701,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     callNoise.checked = prefs.callNoiseSuppression;
     callEcho.checked = prefs.callEchoCancellation;
     callGain.checked = prefs.callAutomaticGain;
+    callInputGain.value = String(prefs.callInputGain);
+    $("#pref-call-input-gain-label").textContent = prefs.callInputGain + " %";
+    forceTurn.checked = prefs.forceTurnRelay;
     callGate.checked = prefs.callNoiseGate;
     callGateThreshold.value = String(prefs.callNoiseGateThreshold);
     syncCallGate();
@@ -1656,6 +1764,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     longMode.value = prefs.longMessageMode;
     notifications.value = prefs.desktopNotifications;
     notificationPreview.checked = prefs.notificationPreview;
+    notificationPreviewMode.value = prefs.notificationPreviewMode;
     notificationSound.checked = prefs.notificationSound;
     notificationVolume.value = String(prefs.notificationVolume);
     quietHoursEnabled.checked = prefs.quietHoursEnabled;
@@ -1674,6 +1783,23 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     refreshDynamicText();
     autoLoadImages.checked = prefs.autoLoadImages;
     compressImages.checked = prefs.compressImages;
+    stripMetadata.checked = prefs.stripMediaMetadata;
+    contentProtection.checked = prefs.contentProtection;
+    blurOnUnfocus.checked = prefs.blurOnUnfocus;
+    developerMode.checked = prefs.developerMode;
+    streamerMode.checked = prefs.streamerMode;
+    syncPrefs.checked = prefs.syncPreferencesEnabled;
+    focusRingBoost.checked = prefs.focusRingBoost;
+    uiSaturation.value = String(prefs.uiSaturation);
+    $("#pref-ui-saturation-label").textContent = prefs.uiSaturation + " %";
+    autoplayGifs.value = prefs.autoplayGifs;
+    badgeMentionsOnly.checked = prefs.badgeMentionsOnly;
+    pausePetOnBattery.checked = prefs.pausePetOnBattery;
+    mirrorLocalVideo.checked = prefs.mirrorLocalVideo;
+    proxyRules.value = prefs.proxyRules;
+    mediaCacheLimit.value = String(prefs.mediaCacheLimitMb);
+    $("#pref-media-cache-limit-label").textContent = prefs.mediaCacheLimitMb + " MiB";
+    renderSpellcheckLangs(prefs.spellcheckLanguages);
     imageZoomAnchor.value = prefs.imageZoomAnchor;
     sendTyping.checked = prefs.sendTyping;
     allowUnverified.checked = prefs.allowUnverifiedDevices;
@@ -1716,6 +1842,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       callNoiseSuppression: callNoise.checked,
       callEchoCancellation: callEcho.checked,
       callAutomaticGain: callGain.checked,
+      callInputGain: Number(callInputGain.value),
+      forceTurnRelay: forceTurn.checked,
       callNoiseGate: callGate.checked,
       callNoiseGateThreshold: Number(callGateThreshold.value),
       transcriptAuto: transcriptAuto.checked,
@@ -1766,6 +1894,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       longMessageMode: longMode.value,
       desktopNotifications: notifications.value,
       notificationPreview: notificationPreview.checked,
+      notificationPreviewMode: notificationPreviewMode.value as Preferences["notificationPreviewMode"],
       notificationSound: notificationSound.checked,
       notificationVolume: Number(notificationVolume.value),
       quietHoursEnabled: quietHoursEnabled.checked,
@@ -1783,6 +1912,21 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       autoLockMinutes: Number(autoLockMinutes.value),
       autoLoadImages: autoLoadImages.checked,
       compressImages: compressImages.checked,
+      stripMediaMetadata: stripMetadata.checked,
+      contentProtection: contentProtection.checked,
+      blurOnUnfocus: blurOnUnfocus.checked,
+      developerMode: developerMode.checked,
+      streamerMode: streamerMode.checked,
+      syncPreferencesEnabled: syncPrefs.checked,
+      focusRingBoost: focusRingBoost.checked,
+      uiSaturation: Number(uiSaturation.value),
+      autoplayGifs: autoplayGifs.value as Preferences["autoplayGifs"],
+      badgeMentionsOnly: badgeMentionsOnly.checked,
+      pausePetOnBattery: pausePetOnBattery.checked,
+      mirrorLocalVideo: mirrorLocalVideo.checked,
+      proxyRules: proxyRules.value,
+      mediaCacheLimitMb: Number(mediaCacheLimit.value),
+      spellcheckLanguages: prefDraft.spellcheckLanguages,
       imageZoomAnchor: imageZoomAnchor.value === "cursor" ? "cursor" : "center",
       sendTyping: sendTyping.checked,
       allowUnverifiedDevices: allowUnverified.checked,
@@ -1875,8 +2019,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       readOnOpen, messageTtl,
       chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,
-      sendKey, longMode, notifications, notificationPreview, notificationSound, quietHoursEnabled, quietHoursStart,
-      quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages, imageZoomAnchor, sendTyping,
+      sendKey, longMode, notifications, notificationPreview, notificationPreviewMode, notificationSound, quietHoursEnabled, quietHoursStart,
+      quietHoursEnd, toastCorner, toastDisplay, closeToTray, launchAtLogin, startMinimized, autoLoadImages, compressImages,
+      stripMetadata, contentProtection, blurOnUnfocus, developerMode, streamerMode, syncPrefs,
+      focusRingBoost, autoplayGifs, badgeMentionsOnly, pausePetOnBattery, mirrorLocalVideo, proxyRules, forceTurn, imageZoomAnchor, sendTyping,
       allowUnverified, keywordHighlights, autoLockMinutes]) {
     input.onchange = () => {
       if (input === launchAtLogin) syncStartMinimizedState();
@@ -1908,7 +2054,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   modalBackdropStyle.onchange = () => { syncBackdropLabels(); preview(draft, readPrefs()); };
   modalBackdropBlur.oninput = modalBackdropDim.oninput = () => { syncBackdropLabels(); preview(draft, readPrefs()); };
   toastSeconds.oninput = () => preview(draft, readPrefs());
-  callVolume.oninput = notificationVolume.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
+  callVolume.oninput = notificationVolume.oninput = callInputGain.oninput = uiSaturation.oninput = mediaCacheLimit.oninput = () => { remember(); prefDraft = readPrefs(); scheduleSave(); };
   callGate.onchange = () => { syncCallGate(); preview(draft, readPrefs()); };
   callGateThreshold.oninput = () => {
     syncCallGate();
@@ -2088,6 +2234,24 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   $<HTMLButtonElement>("#settings-copy-id").onclick = async () => {
     try { await platform.copy(user); status.textContent = t("settings.idCopied"); }
     catch { status.textContent = t("settings.idCopyFailed"); }
+  };
+  const qrToggle = $<HTMLButtonElement>("#settings-qr-toggle");
+  const qrWrap = $<HTMLElement>("#settings-qr-wrap");
+  const qrCanvas = $<HTMLCanvasElement>("#settings-qr-canvas");
+  const qrLinkEl = $<HTMLElement>("#settings-qr-link");
+  qrToggle.onclick = async () => {
+    const show = qrWrap.hidden;
+    qrWrap.hidden = !show;
+    qrToggle.textContent = t(show ? "optionA.profileQrHide" : "optionA.profileQrShow");
+    if (!show || !user) return;
+    const url = `https://matrix.to/#/${encodeURIComponent(user)}`;
+    qrLinkEl.textContent = url;
+    try {
+      const qr = await import("qrcode");
+      await qr.toCanvas(qrCanvas, url, { width: 180, margin: 1 });
+    } catch {
+      qrWrap.hidden = true;
+    }
   };
 
   // --- Deep Customization, Profiles, GPU, Push-to-Talk & In-Game Voice Overlay ---

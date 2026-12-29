@@ -61,3 +61,48 @@ export function isWhisperNoise(text: string): boolean {
   if (!withoutTags || /^[\s♪♫♬.,!?…\-–—]*$/u.test(withoutTags)) return true;
   return stockPhrases.some((pattern) => pattern.test(withoutTags));
 }
+
+/**
+ * Collapses hallucinated n-gram repetition loops (e.g. "danke danke danke danke" or repeated short phrases)
+ * while leaving natural emphatic doubles ("ja ja", "nein, nein") untouched.
+ */
+function collapseRepetitions(text: string): string {
+  const words = text.split(/\s+/u).filter(Boolean);
+  if (words.length < 4) return text;
+  const norm = (w: string) => w.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}]/gu, "");
+  for (let n = 1; n <= Math.min(6, Math.floor(words.length / 3)); n++) {
+    let i = 0;
+    const out: string[] = [];
+    while (i < words.length) {
+      if (i + 3 * n <= words.length) {
+        const phrase = words.slice(i, i + n).map(norm).join(" ");
+        if (phrase) {
+          let repeats = 1;
+          while (i + (repeats + 1) * n <= words.length &&
+            words.slice(i + repeats * n, i + (repeats + 1) * n).map(norm).join(" ") === phrase) {
+            repeats++;
+          }
+          if (repeats >= 3) {
+            out.push(...words.slice(i, i + n));
+            i += repeats * n;
+            continue;
+          }
+        }
+      }
+      out.push(words[i++]);
+    }
+    words.splice(0, words.length, ...out);
+  }
+  return words.join(" ");
+}
+
+/** Cleans one Whisper cue for live display and storage; returns "" if the cue is pure noise/hallucination. */
+export function cleanTranscriptLine(text: string): string {
+  if (isWhisperNoise(text)) return "";
+  const stripped = text
+    .replace(/\[[^\]]*\]|\((?:musik|music|applaus|applause|lachen|laughter|stille|silence|geräusch|noise)\)|♪[^♪]*♪/giu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!stripped || isWhisperNoise(stripped)) return "";
+  return collapseRepetitions(stripped).trim();
+}

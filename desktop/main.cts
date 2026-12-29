@@ -19,7 +19,7 @@ import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq,
 import { CallRecordingStore } from "./call-recordings.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
 import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
-import { MiniLlmExtension } from "./mini-llm-extension.cjs";
+import { gbnfGrammars, MiniLlmExtension, type GbnfGrammarId } from "./mini-llm-extension.cjs";
 import { discoverLocalLlmEndpoints } from "./llm-discover.cjs";
 import {
   completeLlmQuick,
@@ -98,6 +98,16 @@ if (process.env.KOALA_LAB_PROFILE) {
   const profile = resolve(process.env.KOALA_LAB_PROFILE);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   app.setPath("userData", profile);
+} else if (app.isPackaged) {
+  // True portable data mode (#35): if `portable.flag` or a `data/` directory sits beside the executable, store all data there.
+  const exeDir = resolve(app.getPath("exe"), "..");
+  const portableDir = join(exeDir, "data");
+  if (existsSync(join(exeDir, "portable.flag")) || existsSync(portableDir)) {
+    try {
+      mkdirSync(portableDir, { recursive: true, mode: 0o700 });
+      app.setPath("userData", portableDir);
+    } catch { /* fall back to standard OS userData */ }
+  }
 }
 
 setupTestBackground();
@@ -460,9 +470,12 @@ async function open() {
     validateSender(event);
     return Boolean(catalogPublicKey);
   });
+  function assertUnlockedProfile() {
+    if (!active || protectedVault.locked) throw new Error(mt("vault.locked"));
+  }
   ipcMain.handle("extensions:update", async (event) => {
     validateSender(event);
-    ocrPreference();
+    assertUnlockedProfile();
     if (!catalogPublicKey || checkingExtensionUpdates || installingExtensions) {
       throw new Error(mt("extensions.downloadFailed"));
     }
@@ -2053,7 +2066,7 @@ async function open() {
     const obj = cfg as {
       closeToTray?: unknown; launchAtLogin?: unknown; startMinimized?: unknown;
       locale?: unknown; toast?: unknown; spellcheck?: unknown; spellcheckLanguages?: unknown;
-      disableGpu?: unknown;
+      disableGpu?: unknown; contentProtection?: unknown; proxyRules?: unknown;
     };
     let startupDirty = false;
     if (obj.toast && typeof obj.toast === "object" && !Array.isArray(obj.toast)) {
@@ -2100,6 +2113,16 @@ async function open() {
         startupConfig = { ...startupConfig, spellcheckLanguages: valid };
         startupDirty = true;
         applySpellcheck();
+      }
+    }
+    if (typeof obj.contentProtection === "boolean" && !window.isDestroyed()) {
+      try { window.setContentProtection(obj.contentProtection); } catch {}
+    }
+    if (typeof obj.proxyRules === "string") {
+      const trimmed = obj.proxyRules.trim().slice(0, 256);
+      const validProxy = trimmed === "" || /^(?:https?|socks[45]):\/\/[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
+      if (validProxy) {
+        void session.defaultSession.setProxy(trimmed ? { proxyRules: trimmed, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" }).catch(() => {});
       }
     }
     if (autostartUsable && typeof obj.launchAtLogin === "boolean") {
@@ -2464,6 +2487,7 @@ async function open() {
       maxTokens?: unknown;
       timeoutMs?: unknown;
       jsonObject?: unknown;
+      grammar?: unknown;
       disableThinking?: unknown;
       requireLocal?: unknown;
     };
@@ -2507,6 +2531,10 @@ async function open() {
     llmQuickAborts.get(channel)?.abort();
     const controller = new AbortController();
     llmQuickAborts.set(channel, controller);
+    // Only allowlisted grammar IDs are resolved here, and only for the embedded llama-server.
+    const grammar = embedded && typeof opts.grammar === "string" && Object.hasOwn(gbnfGrammars, opts.grammar)
+      ? gbnfGrammars[opts.grammar as GbnfGrammarId]
+      : undefined;
     try {
       return await completeLlmQuick({
         baseUrl,
@@ -2517,6 +2545,7 @@ async function open() {
         maxTokens: typeof opts.maxTokens === "number" && Number.isFinite(opts.maxTokens) ? opts.maxTokens : 120,
         timeoutMs: typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 4_000,
         jsonObject: opts.jsonObject === true,
+        grammar,
         disableThinking: opts.disableThinking !== false,
         signal: AbortSignal.any([controller.signal, profileAbort.signal]),
       });

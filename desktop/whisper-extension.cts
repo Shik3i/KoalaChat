@@ -73,7 +73,7 @@ export class WhisperExtension {
     this.installing = true;
     let staging: string | undefined;
     try {
-      if (!await this.verified(true)) throw new Error(mt("extensions.integrityFailed"));
+      if (!await this.verified(false)) throw new Error(mt("extensions.integrityFailed"));
       staging = await mkdtemp(join(this.parent, ".whisper-model-"));
       for (const asset of quality === "base" ? [models.vad] : [models.vad, models[quality]]) {
         if (await verifyFile(this.path, asset)) continue;
@@ -184,7 +184,7 @@ export class WhisperExtension {
     }
     this.running = true;
     try {
-      if (!await this.verified(true)) throw new Error(mt("extensions.integrityFailed"));
+      if (!await this.verified(false)) throw new Error(mt("extensions.integrityFailed"));
       const models = this.manifest.models;
       const selected = options && options.quality !== "base" ? models?.[options.quality] : undefined;
       if (options && options.quality !== "base" && (!selected || !await verifyFile(this.path, selected, this.verifiedStamps))) {
@@ -199,7 +199,9 @@ export class WhisperExtension {
       return await new Promise<string>((resolve, reject) => {
         const child = this.manifest.platform === "darwin-arm64"
           ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", macProfile(this.path), join(this.path, "whisper-cli"), "-m", join(this.path, model),
-            "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng", ...(format === "srt" ? [] : ["-nt"]),
+            "-f", "-", "-of", "unused", "-l", lang, "-t", threads, "-np", "-ng",
+            "-mc", "64", "--no-speech-thold", "0.6", "--entropy-thold", "2.4", "--logprob-thold", "-1.0",
+            ...(format === "srt" ? [] : ["-nt"]),
             ...(prompt ? ["--prompt", prompt] : []),
             ...(vad ? ["--vad", "-vm", join(this.path, vad.name), "-vt", "0.35", "-vspd", "120", "-vsd", "600", "-vp", "360"] : [])],
           { cwd: this.path, stdio: ["pipe", "pipe", "pipe"], signal, env: { PATH: "/usr/bin:/bin" } })

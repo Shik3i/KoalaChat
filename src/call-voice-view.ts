@@ -7,6 +7,15 @@ export type CallVoiceParticipant = {
   avatarUrl?: string;
   tile: HTMLElement;
   hasVideo: boolean;
+  micMuted?: boolean;
+};
+
+export type CallVoiceMixCallbacks = {
+  getVolume(userId: string): number;
+  isMuted(userId: string): boolean;
+  setVolume(userId: string, volume: number): void;
+  setMuted(userId: string, muted: boolean): void;
+  isSelf(userId: string): boolean;
 };
 
 function mascot() {
@@ -41,9 +50,66 @@ export function bindCallVoiceView(
   rail: HTMLElement,
   renderAvatar: (element: HTMLElement, participant: CallVoiceParticipant) => void,
   toggleAvatar: (userId: string) => void,
+  mix?: CallVoiceMixCallbacks,
 ) {
   const views = new Map<string, VoiceView>();
   const speakers = new Set<string>();
+  let mixPopover: HTMLElement | undefined;
+
+  const closeMix = () => {
+    mixPopover?.remove();
+    mixPopover = undefined;
+  };
+  document.addEventListener("pointerdown", (event) => {
+    if (mixPopover && !mixPopover.contains(event.target as Node)) closeMix();
+  });
+
+  function openMix(anchor: HTMLElement, person: CallVoiceParticipant) {
+    if (!mix || mix.isSelf(person.userId)) return;
+    closeMix();
+    const box = document.createElement("div");
+    box.className = "call-user-mix-popover";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", person.name);
+    const title = document.createElement("strong");
+    title.textContent = person.name;
+    const row = document.createElement("label");
+    row.className = "call-user-mix-row";
+    const volText = document.createElement("span");
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "300";
+    slider.step = "5";
+    const currentVol = mix.getVolume(person.userId);
+    slider.value = String(currentVol);
+    volText.textContent = `${currentVol} %`;
+    slider.oninput = () => {
+      const value = Number(slider.value);
+      volText.textContent = `${value} %`;
+      mix.setVolume(person.userId, value);
+    };
+    row.append(slider, volText);
+    const muteBtn = document.createElement("button");
+    muteBtn.type = "button";
+    const syncMute = () => {
+      const muted = mix.isMuted(person.userId);
+      muteBtn.setAttribute("aria-pressed", String(muted));
+      muteBtn.textContent = t(muted ? "calls.unmuteUserLocal" : "calls.muteUserLocal");
+    };
+    syncMute();
+    muteBtn.onclick = () => {
+      mix.setMuted(person.userId, !mix.isMuted(person.userId));
+      syncMute();
+    };
+    box.append(title, row, muteBtn);
+    document.body.append(box);
+    const rect = anchor.getBoundingClientRect();
+    box.style.left = `${Math.max(8, Math.min(window.innerWidth - 220, rect.left))}px`;
+    box.style.top = `${Math.max(8, Math.min(window.innerHeight - 130, rect.bottom + 6))}px`;
+    mixPopover = box;
+    slider.focus();
+  }
 
   function remove(view: VoiceView) {
     view.chip.remove();
@@ -71,6 +137,11 @@ export function bindCallVoiceView(
     label.className = "call-voice-label";
     chip.append(chipAvatar, label, speakerIcon());
     chip.onclick = () => toggleAvatar(person.userId);
+    chip.oncontextmenu = (event) => {
+      if (!mix || mix.isSelf(person.userId)) return;
+      event.preventDefault();
+      openMix(chip, person);
+    };
 
     const pick = document.createElement("button");
     pick.type = "button";
@@ -132,6 +203,7 @@ export function bindCallVoiceView(
       for (const [id, view] of views) show(view, speakers.has(id));
     },
     clear() {
+      closeMix();
       views.forEach(remove);
       views.clear();
       speakers.clear();

@@ -295,7 +295,8 @@ internal static class WhisperSandbox
             };
             int threads = Math.Max(1, Environment.ProcessorCount / 2);
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
-                "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" + (timestamps ? "" : " -nt"));
+                "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" +
+                " -mc 64 --no-speech-thold 0.6 --entropy-thold 2.4 --logprob-thold -1.0" + (timestamps ? "" : " -nt"));
             if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vt 0.35 -vspd 120 -vsd 600 -vp 360");
             if (!string.IsNullOrEmpty(prompt)) command.Append(" --prompt \"" + prompt + "\"");
             ProcessInfo process;

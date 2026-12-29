@@ -191,7 +191,7 @@ export interface Platform {
   /** Window position (screen pixels) while the user moves the window; undefined unsubscribes. Drives the koala's shake reaction. */
   onWindowMove?(handler: ((x: number, y: number) => void) | undefined): void;
   configureDesktop?(config: { closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean; locale?: string;
-    spellcheck?: boolean; spellcheckLanguages?: string[]; disableGpu?: boolean;
+    spellcheck?: boolean; spellcheckLanguages?: string[]; disableGpu?: boolean; contentProtection?: boolean; proxyRules?: string;
     /** Corner, monitor and lifetime of the desktop toasts. */
     toast?: { corner?: string; display?: string; durationMs?: number } }): Promise<void>;
   saveCustomWallpaper?(bytes: Uint8Array, scope?: string): Promise<{ file: string; url: string }>;
@@ -269,6 +269,8 @@ export interface Platform {
     maxTokens?: number;
     timeoutMs?: number;
     jsonObject?: boolean;
+    /** Optional allowlisted grammar ID enforced when running on the embedded llama.cpp server. */
+    grammar?: "yesNo" | "smartReplies" | "wordSuggestions";
     disableThinking?: boolean;
     requireLocal?: boolean;
   }): Promise<{ text: string; durationMs: number }>;

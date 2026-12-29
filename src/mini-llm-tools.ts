@@ -1,4 +1,5 @@
 import { onLocaleChange, t } from "./i18n";
+import { modelCatalog, type ModelCatalogEntry } from "./model-catalog";
 import type { Platform } from "./platform";
 
 export type MiniLlmUiState = {
@@ -11,6 +12,66 @@ export type MiniLlmUiState = {
   size: number;
   modelName?: string;
 };
+
+function renderModelCards(
+  host: HTMLElement,
+  entries: readonly ModelCatalogEntry[],
+  platform: Platform,
+  onEmbeddedInstall: () => void,
+  installed: boolean,
+  running: boolean,
+  statusEl: HTMLElement,
+) {
+  host.replaceChildren(...entries.map((entry) => {
+    const card = document.createElement("article");
+    card.className = "model-card";
+    if (entry.badgeKey === "recommended") card.dataset.recommended = "true";
+    const head = document.createElement("div");
+    head.className = "model-card-head";
+    const title = document.createElement("strong");
+    title.textContent = entry.name;
+    const badge = document.createElement("span");
+    badge.className = "model-badge";
+    badge.dataset.kind = entry.badgeKey;
+    badge.textContent = t(`modelCatalog.badge.${entry.badgeKey}`);
+    head.append(title, badge);
+    const desc = document.createElement("p");
+    desc.className = "setting-hint";
+    desc.textContent = t(entry.summaryKey);
+    const meta = document.createElement("p");
+    meta.className = "model-meta";
+    meta.textContent = `${entry.sizeLabel} · ${entry.ramLabel}`;
+    const actions = document.createElement("div");
+    actions.className = "model-card-actions";
+    if (entry.embeddedDefault) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = t(installed ? (running ? "extensions.miniLlmRunning" : "modelCatalog.installed") : "modelCatalog.oneClickInstall");
+      btn.disabled = installed;
+      btn.onclick = onEmbeddedInstall;
+      actions.append(btn);
+    } else if (entry.ollamaTag) {
+      const pullBtn = document.createElement("button");
+      pullBtn.type = "button";
+      pullBtn.textContent = t("modelCatalog.copyOllamaCmd");
+      pullBtn.onclick = () => {
+        const cmd = `ollama pull ${entry.ollamaTag}`;
+        void platform.copy(cmd).then(() => {
+          statusEl.textContent = t("modelCatalog.copiedCmd", { cmd });
+        }).catch(() => {});
+      };
+      actions.append(pullBtn);
+    }
+    const sourceLink = document.createElement("button");
+    sourceLink.type = "button";
+    sourceLink.className = "link-button";
+    sourceLink.textContent = entry.sourceLabel;
+    sourceLink.onclick = () => void platform.openLink(entry.sourceUrl).catch(() => {});
+    actions.append(sourceLink);
+    card.append(head, desc, meta, actions);
+    return card;
+  }));
+}
 
 export function bindMiniLlmTools(
   platform: Platform,
@@ -30,8 +91,15 @@ export function bindMiniLlmTools(
   const testBtn = get<HTMLButtonElement>("mini-llm-test");
   const uninstall = get<HTMLButtonElement>("mini-llm-uninstall");
   const testStatus = get("mini-llm-test-status");
+  const catalogHost = document.getElementById("mini-llm-catalog");
   let busy = false;
   let lastState: MiniLlmUiState | undefined;
+
+  function renderCatalog(state?: MiniLlmUiState) {
+    if (!catalogHost) return;
+    const curated = modelCatalog.filter((m) => m.category === "embedded" || m.category === "ollama" || m.category === "embedding");
+    renderModelCards(catalogHost, curated, platform, () => install.click(), Boolean(state?.installed), Boolean(state?.running), testStatus);
+  }
 
   async function refresh() {
     const state = await platform.miniLlmStatus!();
@@ -39,6 +107,7 @@ export function bindMiniLlmTools(
     onStatusChange?.(state);
     root.hidden = !state.available;
     if (!state.available) return;
+    renderCatalog(state);
     install.hidden = state.installed || !state.supported;
     install.textContent = t("extensions.installSize", { size: Math.round(state.size / 1_000_000) });
     startBtn.hidden = !state.installed || state.running || !platform.miniLlmStart;

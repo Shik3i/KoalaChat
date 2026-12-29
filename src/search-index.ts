@@ -38,12 +38,32 @@ const transcriptPrefix = "transcript:";
 const maxBytes = 3 * 1024 * 1024;
 const encoder = new TextEncoder();
 
+function foldSearch(value: string): string {
+  return value.toLocaleLowerCase("de")
+    .normalize("NFD").replace(/\p{Diacritic}/gu, "")
+    .replace(/ß/gu, "ss");
+}
+
+function searchEditDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array<number>(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
 export class SearchIndex {
   private docs = new Map<string, IndexedDoc>();
   private roomKeys = new Map<string, Set<string>>();
   private ingestedSnapshots = new WeakSet<Conversation>();
   private approxBytes = 64;
-  private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string; roomLower: string; senderLower: string }>();
+  private readonly searchableText = new WeakMap<IndexedDoc, { combined: string; lower: string; folded: string; words: string[]; roomLower: string; senderLower: string }>();
   private timer?: ReturnType<typeof setTimeout>;
   private writes = Promise.resolve();
   private revision = 0;
@@ -227,12 +247,14 @@ export class SearchIndex {
 
   query(rawTerm: string, filters: SearchFilters = {}, limit = 80): SearchMatch[] {
     const term = rawTerm.trim().toLocaleLowerCase("de");
-    const senderFilter = filters.sender?.trim().toLocaleLowerCase("de") ?? "";
-    const hasCriteria = Boolean(term || filters.roomId || senderFilter || filters.mediaOnly ||
+    const foldedTerm = foldSearch(term);
+    const tokens = foldedTerm.split(/\s+/u).filter((tok) => tok.length >= 2);
+    const senderFilter = foldSearch(filters.sender?.trim() ?? "");
+    const hasCriteria = Boolean(foldedTerm || filters.roomId || senderFilter || filters.mediaOnly ||
       filters.dateFrom !== undefined || filters.dateTo !== undefined);
     if (!hasCriteria) return [];
 
-    const matches: { doc: IndexedDoc; senderName: string; combined: string; hitIndex: number }[] = [];
+    const matches: { doc: IndexedDoc; senderName: string; combined: string; hitIndex: number; score: number }[] = [];
     for (const doc of this.docs.values()) {
       const senderName = doc.senderName && (doc.sender || doc.senderName !== "Unbekannt")
         ? doc.senderName : t("common.unknown");
@@ -244,28 +266,63 @@ export class SearchIndex {
       let prepared = this.searchableText.get(doc);
       if (!prepared) {
         const combined = (doc.attachmentName ? `${doc.body} ${doc.attachmentName}` : doc.body).replace(/\s+/gu, " ").trim();
-        prepared = {
-          combined,
-          lower: combined.toLocaleLowerCase("de"),
-          roomLower: doc.roomName.toLocaleLowerCase("de"),
-          senderLower: senderName.toLocaleLowerCase("de"),
-        };
+        const lower = combined.toLocaleLowerCase("de");
+        const folded = foldSearch(combined);
+        const roomLower = foldSearch(doc.roomName);
+        const senderLower = foldSearch(senderName);
+        const words = `${folded} ${roomLower} ${senderLower}`.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+        prepared = { combined, lower, folded, words, roomLower, senderLower };
         this.searchableText.set(doc, prepared);
       }
-      if (senderFilter && !prepared.senderLower.includes(senderFilter) && !doc.sender.toLocaleLowerCase("de").includes(senderFilter)) {
+      if (senderFilter && !prepared.senderLower.includes(senderFilter) && !foldSearch(doc.sender).includes(senderFilter)) {
         continue;
       }
-      const { combined, lower } = prepared;
-      const hitIndex = term ? lower.indexOf(term) : 0;
-      if (term && hitIndex < 0 && !prepared.roomLower.includes(term) && !prepared.senderLower.includes(term)) {
-        continue;
+      const { combined, lower, folded, words, roomLower, senderLower } = prepared;
+      let score = 0;
+      let hitIndex = 0;
+      if (foldedTerm) {
+        const exactIdx = lower.indexOf(term);
+        const foldedIdx = exactIdx >= 0 ? exactIdx : folded.indexOf(foldedTerm);
+        if (exactIdx >= 0) { score = 100; hitIndex = exactIdx; }
+        else if (foldedIdx >= 0) { score = 85; hitIndex = foldedIdx; }
+        else if (roomLower.includes(foldedTerm) || senderLower.includes(foldedTerm)) { score = 60; hitIndex = 0; }
+        else if (tokens.length > 0) {
+          let tokenHits = 0;
+          let firstHit = -1;
+          for (const tok of tokens) {
+            const idx = folded.indexOf(tok);
+            if (idx >= 0) {
+              tokenHits++;
+              score += 20;
+              if (firstHit < 0) firstHit = idx;
+              continue;
+            }
+            if (roomLower.includes(tok) || senderLower.includes(tok)) {
+              tokenHits++;
+              score += 12;
+              continue;
+            }
+            if (tok.length >= 5) {
+              const maxDist = tok.length >= 8 ? 2 : 1;
+              if (words.some((w) => Math.abs(w.length - tok.length) <= maxDist && searchEditDistance(tok, w) <= maxDist)) {
+                tokenHits++;
+                score += 8;
+              }
+            }
+          }
+          if (tokenHits < tokens.length) continue;
+          hitIndex = Math.max(0, firstHit);
+        } else {
+          continue;
+        }
       }
-      matches.push({ doc, senderName, combined, hitIndex });
+      matches.push({ doc, senderName, combined, hitIndex, score });
     }
-    matches.sort((a, b) => b.doc.timestamp - a.doc.timestamp);
+    matches.sort((a, b) => (b.score - a.score) || (b.doc.timestamp - a.doc.timestamp));
     return matches.slice(0, limit).map(({ doc, senderName, combined, hitIndex }) => {
-      const start = term && hitIndex >= 0 ? Math.max(0, hitIndex - 28) : 0;
-      const end = term && hitIndex >= 0 ? Math.min(combined.length, hitIndex + term.length + 72) : Math.min(combined.length, 100);
+      const span = tokens[0]?.length || term.length;
+      const start = foldedTerm && hitIndex >= 0 ? Math.max(0, hitIndex - 28) : 0;
+      const end = foldedTerm && hitIndex >= 0 ? Math.min(combined.length, hitIndex + span + 72) : Math.min(combined.length, 100);
       const snippet = (start ? "…" : "") + combined.slice(start, end) + (end < combined.length ? "…" : "");
       return { ...doc, senderName, snippet: snippet || doc.attachmentName || doc.roomName };
     });

@@ -400,6 +400,8 @@ export async function completeLlmQuick(opts: {
   maxTokens: number;
   timeoutMs?: number;
   jsonObject?: boolean;
+  /** Optional validated GBNF grammar string (supplied only by main process for embedded llama-server). */
+  grammar?: string;
   disableThinking?: boolean;
   signal: AbortSignal;
 }): Promise<{ text: string; durationMs: number }> {
@@ -416,8 +418,10 @@ export async function completeLlmQuick(opts: {
     temperature,
     max_tokens: maxTokens,
     stream: false,
+    cache_prompt: true,
   };
-  if (opts.jsonObject) body.response_format = { type: "json_object" };
+  if (opts.grammar) body.grammar = opts.grammar;
+  else if (opts.jsonObject) body.response_format = { type: "json_object" };
   if (opts.disableThinking !== false) {
     // Ollama ignores `think: false` on OpenAI-compatible /v1/chat/completions and expects `reasoning_effort: "none"`.
     // vLLM / llama.cpp honor `chat_template_kwargs.enable_thinking`.

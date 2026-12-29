@@ -405,7 +405,16 @@ export function createMessageArticle(
         clearHoverPrefetch();
         context.prefetchAttachment?.(room, message);
       };
+      const isSpoiler = /^SPOILER_/iu.test(attachment.name);
+      if (isSpoiler) {
+        preview.classList.add("spoiler-media");
+        preview.dataset.revealed = "false";
+      }
       preview.onclick = () => {
+        if (isSpoiler && preview.dataset.revealed !== "true") {
+          preview.dataset.revealed = "true";
+          return;
+        }
         clearHoverPrefetch();
         void context.showAttachment(room, message);
       };

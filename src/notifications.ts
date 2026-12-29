@@ -113,8 +113,10 @@ export class NotificationTracker {
     // A message style of "off" keeps ordinary messages out of the badge; rooms with a mention still count.
     // F-57: silent-unread rooms keep their sidebar counter, but stay out of the global app badge.
     const counts = (room: Conversation) => rules[room.id]?.readMode !== "silent-unread" && (
-      prefs.messageStyle !== "off" ||
-      (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight))
+      prefs.badgeMentionsOnly
+        ? room.messages.slice(-room.unread).some((message) => message.highlight)
+        : (prefs.messageStyle !== "off" ||
+          (prefs.mentionStyle !== "off" && room.messages.slice(-room.unread).some((message) => message.highlight)))
     );
     const unreadTotal = roomList.reduce((sum, room) => sum +
       (muted.has(room.id) || room.pushMuted || rules[room.id]?.mode === "off" ||
@@ -201,11 +203,14 @@ export class NotificationTracker {
         }
         const effective = mode === "off" && mentioned && rule?.allowMentions ? "mentions" : mode;
         if (effective === "off" || (effective === "mentions" && !mentioned)) continue;
+        if (prefs.streamerMode) continue;
         const style = mentioned ? prefs.mentionStyle : prefs.messageStyle;
         if (style === "off" || style === "badge") continue;
-        const preview = style !== "preview" || prefs.notificationPreview === false
+        const previewMode = prefs.notificationPreviewMode ?? (prefs.notificationPreview === false ? "none" : "full");
+        const preview = style !== "preview" || previewMode !== "full"
           ? t("notifications.newMessage")
           : message.attachment?.name || message.body.replace(/\s+/gu, " ").trim().slice(0, 180) || t("notifications.newMessage");
+        const title = style !== "preview" || previewMode === "none" ? t("common.appName") : room.name;
         if (style !== "popup" && prefs.notificationSound && !rule?.silent && !chimed) {
           chimed = true;
           const choice = prefs.sounds[mentioned ? "mention" : "message"];
@@ -215,17 +220,17 @@ export class NotificationTracker {
             void playSound(soundId, prefs.notificationVolume / 100 * choice.volume / 100).catch(() => {});
           }
         }
-        onInApp?.({ title: room.name, body: preview, roomId: room.id, sender: message.sender, mentioned });
-        const words = room.name.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
+        onInApp?.({ title, body: preview, roomId: room.id, sender: message.sender, mentioned });
+        const words = title.replace(/^@/, "").split(":")[0].trim().split(/\s+/u);
         const letters = words.length > 1 ? words.map((w) => Array.from(w)[0]).slice(0, 2) : Array.from(words[0] ?? "").slice(0, 2);
         const initials = letters.join("").toUpperCase() || "?";
-        if (resolveAvatar && platform.notify) {
+        if (resolveAvatar && platform.notify && previewMode !== "none") {
           void Promise.race([
             resolveAvatar(room, message.sender).catch(() => undefined),
             new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
-          ]).then((avatar) => void platform.notify?.(room.name, preview, room.id, { avatar, initials }));
+          ]).then((avatar) => void platform.notify?.(title, preview, room.id, { avatar, initials }));
         } else {
-          void platform.notify?.(room.name, preview, room.id, { initials });
+          void platform.notify?.(title, preview, room.id, { initials });
         }
       }
     }

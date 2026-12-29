@@ -456,11 +456,17 @@ export function bindSettingsExtras(dialog: HTMLDialogElement, context: Context) 
       if (!label || target.closest("[data-pref][hidden]")) continue;
       const sectionEl = target.closest<HTMLElement>(".settings-content");
       if (!sectionEl) continue;
+      const host = target.closest<HTMLElement>("label, fieldset, details") ?? target;
+      const hintEl = host.nextElementSibling?.classList.contains("setting-hint")
+        ? host.nextElementSibling
+        : host.querySelector?.(".setting-hint");
+      const description = hintEl?.textContent?.trim().slice(0, 220) || undefined;
       entries.push({
         id: `${sectionEl.id}:${entries.length}`,
         label,
         section: sectionEl.id.replace(/^settings-/u, ""),
         element: target,
+        description,
       });
     }
     renderHits(rankSettingsEntries(term, entries, 16), open);

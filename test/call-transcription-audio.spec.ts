@@ -152,7 +152,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
       document.body.innerHTML = `<span id="call-transcript-badge" hidden></span>
         <details id="call-transcript-menu"><summary>M</summary><p id="call-transcript-state"></p>
         <div id="call-transcript-language-row"><select id="call-transcript-language"><option value="de">de</option><option value="en">en</option></select></div>
-        <button id="call-transcript-toggle"></button><button id="call-transcript-pause"></button><button id="call-transcript-mark"></button>
+        <button id="call-transcript-toggle"></button><button id="call-transcript-pause"></button><button id="call-transcript-mark"></button><button id="call-transcript-live-toggle"></button>
         <p id="call-transcript-hint"></p></details>`;
       const log: string[] = [];
       const files = new Map<string, string>();
@@ -338,13 +338,13 @@ test("Live chips appear from the running transcript, act only on a click, and st
       const markup = `<span id="call-transcript-badge" hidden></span>
         <details id="call-transcript-menu"><summary>M</summary><p id="call-transcript-state"></p>
         <div id="call-transcript-language-row"><select id="call-transcript-language"><option value="de">de</option></select></div>
-        <button id="call-transcript-toggle"></button><button id="call-transcript-pause"></button><button id="call-transcript-mark"></button>
+        <button id="call-transcript-toggle"></button><button id="call-transcript-pause"></button><button id="call-transcript-mark"></button><button id="call-transcript-live-toggle"></button>
         <p id="call-transcript-hint"></p></details>
         <div id="call-koala" class="call-koala"><span id="call-koala-sign" class="koala-sign" hidden>Mitschrift</span></div>
         <div id="call-live-chips" hidden></div>
-        <details id="call-transcript-live" hidden><summary>Mitschrift</summary>
+        <div id="call-transcript-live" hidden><details open><summary>Mitschrift</summary>
           <p id="call-transcript-live-status"></p><div id="call-transcript-scroll"><ol id="call-transcript-lines"></ol></div>
-          <button id="call-transcript-jump" hidden></button></details>`;
+          <button id="call-transcript-jump" hidden></button></details><button id="call-transcript-live-hide"></button></div>`;
       document.body.innerHTML = markup;
       const files = new Map<string, string>();
       // Speech of the call, with an instruction hidden in it: it may raise a chip, it never acts.
@@ -455,5 +455,98 @@ test("Live chips appear from the running transcript, act only on a click, and st
     expect(result.unsupported.seen).toEqual([]);
     expect(result.unsupported.live).toBe("");
     expect(result.actions).toHaveLength(1);
+  });
+});
+
+test("The live transcript folds and hides, keeps running, and the choice holds for the next call", async () => {
+  await harness(`
+    import { createCallTranscriptUi } from ${JSON.stringify(resolve("src/call-transcript-ui.ts"))};
+    import { renderWorkspaceTemplate } from ${JSON.stringify(resolve("src/workspace.ts"))};
+    import { defaultPreferences } from ${JSON.stringify(resolve("src/preferences.ts"))};
+    import css from ${JSON.stringify(resolve("src/style.css") + "?inline")};
+    Object.assign(window, { css, createCallTranscriptUi, renderWorkspaceTemplate, defaultPreferences });
+  `, async (page) => {
+    await page.waitForFunction(() => "createCallTranscriptUi" in window);
+    await page.evaluate(() => {
+      type Any = any;
+      const w = window as Any;
+      document.body.innerHTML = w.renderWorkspaceTemplate();
+      // Only the call panel counts here; it is shown without the rest of the app.
+      document.body.replaceChildren(document.getElementById("call-panel")!, document.getElementById("call-transcript-result")!);
+      document.getElementById("call-panel")!.hidden = false;
+      // Folded at the top of the window: the menu has no room above.
+      document.getElementById("call-panel")!.dataset.view = "compact";
+      document.head.append(Object.assign(document.createElement("style"), { textContent: w.css }));
+      const files = new Map<string, string>();
+      w.preferences = { ...w.defaultPreferences, transcriptAuto: true };
+      const ui = w.createCallTranscriptUi({
+        platform: {
+          transcriptsStatus: async () => ({ folder: "/Anrufe", custom: false, profile: "0123456789abcdef" }),
+          writeTranscript: async (name: string, text: string) => { files.set(name, text); return name; },
+          readTranscript: async (name: string) => files.get(name)!,
+          spoolTranscriptAudio: async () => {},
+          spoolTranscriptMeta: async () => {},
+          listTranscriptSpool: async () => [],
+          transcribeSpooled: async () => "",
+          dropTranscriptSpool: async () => {},
+        },
+        preferences: () => w.preferences, whisperReady: () => true, roomName: () => "Justus", memberName: (_r: string, id: string) => id,
+        status: () => {}, saved: () => {}, changed: () => {},
+        setLiveView: (transcriptLiveView: string) => { w.preferences = { ...w.preferences, transcriptLiveView }; },
+      });
+      ui.bind(new AbortController().signal);
+      let current: Any;
+      const owner = {
+        activeCall: () => current,
+        callStreams: () => ({ local: undefined, remote: undefined, group: [] }),
+        announceCallTranscription: async () => {},
+      };
+      w.active = () => ui.active();
+      w.call = (callId: string, phase = "connected") => {
+        current = { roomId: "!r:x", callId, phase, direction: "outgoing", kind: "audio", group: false, peerName: "Justus",
+          participants: ["@me:x"], mutedAudio: false, mutedVideo: true, screenSharing: false };
+        ui.update(current, owner);
+      };
+      w.call("c1");
+    });
+    const view = () => page.evaluate(() => (window as any).preferences.transcriptLiveView);
+    const active = () => page.evaluate(() => (window as any).active());
+    const panel = page.locator("#call-transcript-live");
+    const heading = panel.locator("summary");
+    const text = page.locator("#call-transcript-scroll");
+    const menu = page.locator("#call-transcript-menu > summary");
+    const toggle = page.locator("#call-transcript-live-toggle");
+    await expect(heading).toBeVisible();
+    await expect(panel.locator("details")).toHaveAttribute("open", "");
+
+    await heading.click();
+    await expect(panel.locator("details")).not.toHaveAttribute("open", "");
+    await expect(heading).toBeVisible();
+    await expect(text).toBeHidden();
+    expect(await view()).toBe("collapsed");
+    await heading.press("Enter");
+    await expect(panel.locator("details")).toHaveAttribute("open", "");
+    expect(await view()).toBe("open");
+
+    // Hidden: the transcript itself and its sign for everyone go on, and the focus moves to the way back.
+    await panel.getByRole("button", { name: "Live-Mitschrift ausblenden" }).click();
+    await expect(panel).toBeHidden();
+    await expect(menu).toBeFocused();
+    expect(await active()).toBe(true);
+    await expect(page.locator("#call-transcript-badge")).toBeVisible();
+
+    // The next call keeps it hidden until the menu shows it again.
+    await page.evaluate(() => (window as any).call("c1", "ended"));
+    await page.evaluate(() => (window as any).call("c2"));
+    await expect.poll(active).toBe(true);
+    await expect(panel).toBeHidden();
+    await menu.click();
+    await expect(page.locator(".call-transcript-popover")).toBeInViewport({ ratio: 1 });
+    await expect(toggle).toHaveText("Live-Mitschrift einblenden");
+    await toggle.click();
+    await expect(heading).toBeVisible();
+    await expect(panel.locator("details")).toHaveAttribute("open", "");
+    await expect(toggle).toHaveText("Live-Mitschrift ausblenden");
+    expect(await view()).toBe("open");
   });
 });

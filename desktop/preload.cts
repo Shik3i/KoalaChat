@@ -176,7 +176,8 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   },
   configureDesktop: (config: {
     closeToTray?: boolean; launchAtLogin?: boolean; startMinimized?: boolean;
-    locale?: string; toast?: unknown; spellcheck?: boolean; spellcheckLanguages?: string[]; disableGpu?: boolean;
+    locale?: string; toast?: unknown; spellcheck?: boolean; spellcheckLanguages?: string[];
+    disableGpu?: boolean; contentProtection?: boolean; proxyRules?: string;
   }) => ipcRenderer.invoke("platform:configure-desktop", config),
   desktopCapabilities: () => ipcRenderer.invoke("platform:desktop-capabilities"),
   spellcheckLanguages: () => ipcRenderer.invoke("platform:spellcheck-languages"),

@@ -280,6 +280,23 @@ export function renderWorkspaceTemplate(): string {
               <option id="room-mute-current" value="current" hidden></option>
             </select>
           </label>
+          <div id="room-avatar-field" class="room-wallpaper-row" hidden>
+            <button id="room-avatar-set" type="button" data-i18n="optionA.roomAvatarSet">${t("optionA.roomAvatarSet")}</button>
+            <input id="room-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          </div>
+          <div id="room-wallpaper-field" class="setting-field" hidden>
+            <span data-i18n="phase1.roomWallpaper">${t("phase1.roomWallpaper")}</span>
+            <div class="room-wallpaper-row">
+              <button id="room-wallpaper-set" type="button" data-i18n="phase1.roomWallpaperSet">${t("phase1.roomWallpaperSet")}</button>
+              <button id="room-wallpaper-reset" type="button" data-i18n="phase1.roomWallpaperReset" hidden>${t("phase1.roomWallpaperReset")}</button>
+              <input id="room-wallpaper-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+            </div>
+          </div>
+          <div id="room-export-row" class="room-wallpaper-row">
+            <button id="room-export-json" type="button" data-i18n="roadmap.exportJson">${t("roadmap.exportJson")}</button>
+            <button id="room-export-html" type="button" data-i18n="roadmap.exportHtml">${t("roadmap.exportHtml")}</button>
+            <button id="room-export-txt" type="button" data-i18n="roadmap.exportTxt">${t("roadmap.exportTxt")}</button>
+          </div>
           <button id="leave" class="danger" hidden>${t("chat.leaveRoom")}</button>
         </div>
       </details>
@@ -360,14 +377,17 @@ export function renderWorkspaceTemplate(): string {
       </div>
       <div id="call-voice-rail" class="call-voice-rail" role="group" data-i18n-aria-label="calls.voiceAvatars" aria-label="${t("calls.voiceAvatars")}" hidden></div>
       <div id="call-live-chips" class="call-live-chips" role="group" data-i18n-aria-label="chips.groupAria" aria-label="${t("chips.groupAria")}" hidden></div>
-      <details id="call-transcript-live" class="call-transcript-live" hidden>
-        <summary data-i18n="transcripts.liveTitle">${t("transcripts.liveTitle")}</summary>
-        <p id="call-transcript-live-status" class="setting-hint" role="status"></p>
-        <div class="call-transcript-scroll" id="call-transcript-scroll" tabindex="0" role="region" aria-label="${t("transcripts.liveTitle")}" data-i18n-aria-label="transcripts.liveTitle">
-          <ol id="call-transcript-lines"></ol>
-        </div>
-        <button id="call-transcript-jump" type="button" class="link-button" data-i18n="transcripts.jumpLive" hidden>${t("transcripts.jumpLive")}</button>
-      </details>
+      <div id="call-transcript-live" class="call-transcript-live" hidden>
+        <details open>
+          <summary>${icon("chevronDown")}<span data-i18n="transcripts.liveTitle">${t("transcripts.liveTitle")}</span></summary>
+          <p id="call-transcript-live-status" class="setting-hint" role="status"></p>
+          <div class="call-transcript-scroll" id="call-transcript-scroll" tabindex="0" role="region" aria-label="${t("transcripts.liveTitle")}" data-i18n-aria-label="transcripts.liveTitle">
+            <ol id="call-transcript-lines"></ol>
+          </div>
+          <button id="call-transcript-jump" type="button" class="link-button" data-i18n="transcripts.jumpLive" hidden>${t("transcripts.jumpLive")}</button>
+        </details>
+        <button id="call-transcript-live-hide" type="button" class="call-head-btn" data-i18n-aria-label="transcripts.liveHide" data-i18n-title="transcripts.liveHide" aria-label="${t("transcripts.liveHide")}" title="${t("transcripts.liveHide")}">${icon("close")}</button>
+      </div>
       <div class="call-controls" role="toolbar" data-i18n-aria-label="calls.controlsAria" aria-label="${t("calls.controlsAria")}">
         <button id="call-toggle-mic" type="button" class="call-round" hidden>${icon("mic")}${icon("micOff")}<span class="sr-only">${t("calls.micMute")}</span></button>
         <button id="call-toggle-cam" type="button" class="call-round" hidden>${icon("video")}${icon("videoOff")}<span class="sr-only">${t("calls.camOff")}</span></button>
@@ -397,6 +417,7 @@ export function renderWorkspaceTemplate(): string {
               <button id="call-transcript-toggle" type="button"></button>
               <button id="call-transcript-pause" type="button" hidden></button>
               <button id="call-transcript-mark" type="button" data-i18n="transcripts.mark" data-i18n-title="transcripts.markHint" title="${t("transcripts.markHint")}" hidden>${t("transcripts.mark")}</button>
+              <button id="call-transcript-live-toggle" type="button" hidden></button>
             </div>
             <p id="call-transcript-hint" class="setting-hint"></p>
           </div>
@@ -490,6 +511,7 @@ export function renderWorkspaceTemplate(): string {
         <button type="button" class="format-button" data-format="quote" tabindex="-1" data-i18n-aria-label="composer.format.quote" data-i18n-title="composer.format.quote" aria-label="${t("composer.format.quote")}" title="${t("composer.format.quote")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6v12M9 8h10M9 12h10M9 16h6"/></svg></button>
         <button type="button" class="format-button" data-format="link" tabindex="-1" data-i18n-aria-label="composer.format.link" data-i18n-title="composer.format.link" aria-label="${t("composer.format.link")}" title="${t("composer.format.link")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
       </div>
+          <button type="button" id="dictate-draft" class="icon-button" data-i18n-aria-label="optionA.dictateDraft" data-i18n-title="optionA.dictateDraft" aria-label="${t("optionA.dictateDraft")}" title="${t("optionA.dictateDraft")}" hidden>${icon("note")}</button>
           <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
         <details id="composer-options" class="composer-options">
           <summary class="icon-button" data-i18n-aria-label="composer.moreOptions" data-i18n-title="composer.moreOptions" aria-label="${t("composer.moreOptions")}" title="${t("composer.moreOptions")}">${icon("more")}</summary>
@@ -684,6 +706,21 @@ export function renderWorkspaceTemplate(): string {
     </aside>
     <div id="emoji-picker" class="emoji-picker" role="dialog" data-i18n-aria-label="composer.emojiPickerAria" aria-label="${t("composer.emojiPickerAria")}" hidden></div>
     <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
+    <dialog id="dev-json-dialog" class="modal">
+      <div class="dialog-header">
+        <h2 data-i18n="phase1.devSourceTitle">${t("phase1.devSourceTitle")}</h2>
+        <button id="dev-json-close" type="button" data-i18n="common.close">${t("common.close")}</button>
+      </div>
+      <pre id="dev-json-pre" class="dev-json-pre"></pre>
+    </dialog>
+    <dialog id="drafts-dialog" class="modal">
+      <div class="dialog-header">
+        <h2 data-i18n="optionA.draftsTitle">${t("optionA.draftsTitle")}</h2>
+        <button id="drafts-close" type="button" data-i18n="common.close">${t("common.close")}</button>
+      </div>
+      <ul id="drafts-list" class="person-list"></ul>
+      <p id="drafts-empty" class="setting-hint" data-i18n="optionA.draftsEmpty" hidden>${t("optionA.draftsEmpty")}</p>
+    </dialog>
   </section>
   <dialog id="forward-dialog" aria-labelledby="forward-title">
     <header class="dialog-head"><h2 id="forward-title" data-i18n="chat.forwardTitle">${t("chat.forwardTitle")}</h2><form method="dialog"><button class="icon-button" data-i18n-aria-label="common.close" aria-label="${t("common.close")}">${icon("close")}</button></form></header>

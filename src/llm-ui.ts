@@ -969,6 +969,7 @@ export function createLlmController(opts: {
       maxTokens?: number;
       timeoutMs?: number;
       jsonObject?: boolean;
+      grammar?: "yesNo" | "smartReplies" | "wordSuggestions";
       profile?: PublicLlmProfile;
     }): Promise<string | undefined> => {
       const profile = optsQuick.profile ?? resolveFastProfile();
@@ -982,6 +983,7 @@ export function createLlmController(opts: {
           maxTokens: optsQuick.maxTokens ?? 120,
           timeoutMs: optsQuick.timeoutMs ?? 2_500,
           jsonObject: optsQuick.jsonObject,
+          grammar: optsQuick.grammar,
           disableThinking: true,
           requireLocal: true,
         });
@@ -1200,6 +1202,7 @@ export function createLlmController(opts: {
           temperature: 0.45,
           timeoutMs: request.budgetMs,
           jsonObject: true,
+          grammar: "smartReplies",
         }).catch(() => undefined);
         return text ? parseSmartReplies(text) : undefined;
       }

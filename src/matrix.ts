@@ -2426,6 +2426,17 @@ export class MatrixConnector implements ChatProvider {
     this.onUpdate();
   }
 
+  async updateRoomAvatar(roomId: string, avatar: { bytes: Uint8Array; mime: string; name: string }): Promise<void> {
+    if (!this.ready) throw new Error(t("errors.notConnected"));
+    const { content_uri } = await this.client.uploadContent(new Blob([new Uint8Array(avatar.bytes)], { type: avatar.mime }), {
+      name: avatar.name,
+      type: avatar.mime,
+    });
+    await this.client.sendStateEvent(roomId, EventType.RoomAvatar, { url: content_uri }, "");
+    this.roomSnapshots.delete(roomId);
+    this.onUpdate();
+  }
+
   async banMember(roomId: string, userId: string, reason = t("errors.banReasonDefault")): Promise<void> {
     if (!this.ready) throw new Error(t("errors.notConnected"));
     await this.client.ban(roomId, userId, reason);

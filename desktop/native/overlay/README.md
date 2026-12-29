@@ -7,7 +7,9 @@ KoalaChat nutzt eine **zweistufige Overlay-Architektur** nach modernem Best-Prac
    - `alwaysOnTop: "screen-saver"`, klick-durchlässig (`setIgnoreMouseEvents(true, { forward: true })`), ohne Fokusverlust.
    - Funktioniert sofort mit Borderless-Fullscreen- und Fenstermodus-Spielen sowie Multi-Monitor-Setups — ohne DLL-Injektion und mit 0 % Anti-Cheat-Risiko.
 
-2. **Ebene 2 — Optionaler nativer DirectX 11/12 & Vulkan Companion-Hook (Architektur & Wire-Protokoll):**
+2. **Ebene 2 — Optionaler nativer DirectX 11/12 & Vulkan Companion-Hook (VERWORFEN — Stand 29.12.2026):**
+   > **Status: Bewusst verworfen / wird bis auf Weiteres nicht umgesetzt.**
+   > Grund: Hohes **Anti-Cheat-Risiko** (Vanguard, EAC, BattlEye können DLL-Injektionen bzw. Grafik-Layer blockieren oder zu Kontosperren führen), Antiviren-Fehlalarme, Treiber-/Crash-Risiken und unverhältnismäßiger Wartungsaufwand je DX/Vulkan-Version. Außerdem fehlen EV-Code-Signing-Zertifikate für signierte Hook-DLLs. Stattdessen wird ausschließlich **Ebene 1** (Always-on-Top-Overlay ohne Injektion, inkl. geplantem interaktiven Modus und Auto-Spielerkennung) weiter ausgebaut. Das bestehende Protokoll-Crate (`src/lib.rs`) bleibt rein archiviert/dokumentiert.
    - Das versionierte Binärprotokoll liegt als getestetes Rust-Crate in diesem Ordner (`src/lib.rs`).
    - Transport: Windows Named Pipe `\\.\pipe\koalachat-overlay-v1` (aktueller Benutzer, restriktive DACL).
    - Empfohlene Hook-Bibliotheken für den separaten, signierten Companion-Prozess:

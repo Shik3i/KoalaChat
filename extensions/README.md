@@ -2,6 +2,10 @@
 
 Zwei Arten: **native Erweiterungen** mit eigener Laufzeit (Whisper, OCR – dieser Ordner, signierter Katalog) und **mitgelieferte Renderer-Erweiterungen** ohne fremden Code, die unter Einstellungen → Erweiterungen schaltbar sind. Vorlage und Regeln für Letztere: [QR-Codes – Beispielerweiterung](../src/extensions/qr-code/README.md).
 
+## Richtlinie für große optionale Pakete
+
+Große optionale Dateien und Pakete (z. B. KI-/Audio-Modelle wie Whisper oder RNNoise/DeepFilterNet, optionale Schriftpakete wie Atkinson Hyperlegible / OpenDyslexic, alternative Emoji-Stile oder lokale Übersetzungsmodelle) werden **nicht** fest in die Basis-App eingebündelt. Sie werden als **opt-in Erweiterung** getrennt heruntergeladen, lokal aktiviert, mit erwarteter Dateigröße und SHA-256 geprüft und inkl. der jeweiligen Lizenz-/Copyright-Dateien (z. B. OFL-1.1, OpenDyslexic License, Apache-2.0) ausgeliefert.
+
 ## Whisper
 
 Die Desktop-App enthält den KoalaChat-Adapter und den freigegebenen Katalog. Sie bezieht keine Engine- oder Modelldateien aus dem KoalaChat-Repository.

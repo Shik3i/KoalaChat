@@ -33,6 +33,8 @@ export type PersonPageDeps = {
   contactSound?(userId: string): ContactSoundSettings | undefined;
   setContactSound?(userId: string, change: ContactSoundSettings): void;
   previewSound?(sound: SoundId, isCall: boolean): void;
+  contactNote?(userId: string): string;
+  setContactNote?(userId: string, note: string): void;
 };
 
 type Trust = Awaited<ReturnType<MatrixConnector["personTrust"]>>;
@@ -115,6 +117,11 @@ export function renderPersonPageTemplate() {
                 <button id="person-call-sound-preview" type="button" data-i18n="extras.listen">${t("extras.listen")}</button>
               </div>
             </div>
+          </section>
+          <section id="person-note-section" class="person-section" hidden>
+            <h3 data-i18n="optionA.contactNoteHeading">${t("optionA.contactNoteHeading")}</h3>
+            <p class="setting-hint" data-i18n="optionA.contactNoteHint">${t("optionA.contactNoteHint")}</p>
+            <textarea id="person-note" rows="3" maxlength="500" data-i18n-placeholder="optionA.contactNotePlaceholder" placeholder="${t("optionA.contactNotePlaceholder")}"></textarea>
           </section>
           <button id="person-ignore" type="button" class="person-ignore"></button>
         </div>
@@ -270,6 +277,20 @@ export function bindPersonPage(deps: PersonPageDeps) {
     if (val) deps.previewSound?.(val, true);
   };
 
+  function renderNote() {
+    if (!person) return;
+    const section = get("person-note-section");
+    const self = person.userId === deps.connector(person.accountId).account;
+    section.hidden = self || !deps.contactNote || !deps.setContactNote;
+    if (section.hidden) return;
+    const input = get<HTMLTextAreaElement>("person-note");
+    if (document.activeElement !== input) input.value = deps.contactNote!(person.userId);
+  }
+  get<HTMLTextAreaElement>("person-note").onchange = () => {
+    if (!person || !deps.setContactNote) return;
+    deps.setContactNote(person.userId, get<HTMLTextAreaElement>("person-note").value);
+  };
+
   let revision = "";
   /** Rebuilds only when something visible changed, so a sync tick keeps focus and scroll in the lists. */
   function render() {
@@ -310,6 +331,7 @@ export function bindPersonPage(deps: PersonPageDeps) {
     ignore.hidden = self;
     renderBot();
     renderSounds();
+    renderNote();
     renderTrust();
   }
 

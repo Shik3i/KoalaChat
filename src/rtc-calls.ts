@@ -241,14 +241,17 @@ export class RtcCallManager {
     if (!session) {
       return {
         local: undefined, localScreen: undefined, remote: undefined, remoteScreen: undefined,
-        remoteCameraActive: undefined,
-        group: [] as { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean }[],
+        remoteCameraActive: undefined, remoteMicMuted: undefined,
+        group: [] as { id: string; userId: string; stream: MediaStream; screenStream?: MediaStream; cameraActive?: boolean; micMuted?: boolean }[],
       };
     }
     const remote = Array.from(session.remote, ([id, item]) => {
-      const camera = session.livekit.remoteParticipants.get(id)?.getTrackPublication(this.livekitSdk!.Track.Source.Camera);
+      const participant = session.livekit.remoteParticipants.get(id);
+      const camera = participant?.getTrackPublication(this.livekitSdk!.Track.Source.Camera);
+      const mic = participant?.getTrackPublication(this.livekitSdk!.Track.Source.Microphone);
       return { id, userId: item.userId, stream: item.stream, screenStream: item.screenStream,
-        cameraActive: Boolean(camera?.track && !camera.isMuted) };
+        cameraActive: Boolean(camera?.track && !camera.isMuted),
+        micMuted: !mic || mic.isMuted };
     });
     return {
       local: session.local,
@@ -257,6 +260,7 @@ export class RtcCallManager {
       remote: session.direct ? remote[0]?.stream ?? session.audio : session.audio,
       remoteScreen: session.direct ? remote[0]?.screenStream : undefined,
       remoteCameraActive: session.direct ? remote[0]?.cameraActive : undefined,
+      remoteMicMuted: session.direct ? remote[0]?.micMuted : undefined,
       group: session.direct ? [] : remote,
     };
   }

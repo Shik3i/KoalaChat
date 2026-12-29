@@ -1,16 +1,19 @@
 import type { TranscriptEntry } from "./call-transcript-doc";
+import type { TranscriptLiveView } from "./preferences";
 import { replaceWordAt, tokenizeLineWords } from "./call-transcript-words";
 import { t } from "./i18n";
 
 export type LiveTranscriptHandlers = {
   suggestWord?(input: { word: string; lineText: string; contextLines: readonly string[]; signal: AbortSignal }): Promise<string[] | undefined>;
   onWordEdit?(input: { at: number; speaker: string; oldText: string; newText: string; addToGlossary: boolean; term: string }): void;
+  setView?(view: TranscriptLiveView): void;
 };
 
 /** Call-local document view with clickable words for inline correction and optional local mini-LLM suggestions. */
 export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscriptHandlers = {}) {
-  const panel = document.querySelector<HTMLDetailsElement>("#call-transcript-live");
+  const panel = document.querySelector<HTMLElement>("#call-transcript-live");
   if (!panel) return undefined;
+  const details = panel.querySelector("details")!;
   const status = panel.querySelector<HTMLElement>("#call-transcript-live-status")!;
   const scroll = panel.querySelector<HTMLElement>("#call-transcript-scroll")!;
   const list = scroll.querySelector<HTMLOListElement>("ol")!;
@@ -19,7 +22,13 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
   const syncJump = () => { jump.hidden = nearEnd(); };
   const follow = () => { scroll.scrollTop = scroll.scrollHeight; syncJump(); };
   scroll.addEventListener("scroll", syncJump, { signal, passive: true });
-  panel.addEventListener("toggle", () => { if (panel.open) follow(); }, { signal });
+  details.addEventListener("toggle", () => { if (details.open) follow(); }, { signal });
+  // The saved choice opens and folds the text (see `render`), so it also holds for the next call.
+  details.querySelector("summary")!.addEventListener("click", (event) => {
+    event.preventDefault();
+    handlers.setView?.(details.open ? "collapsed" : "open");
+  }, { signal });
+  panel.querySelector("#call-transcript-live-hide")?.addEventListener("click", () => handlers.setView?.("hidden"), { signal });
   jump.addEventListener("click", follow, { signal });
 
   const rows: { at: number; speaker?: string; text?: string; node: HTMLLIElement }[] = [];
@@ -193,7 +202,6 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
     rows.length = 0;
     known.clear();
     list.replaceChildren();
-    panel.open = false;
     panel.hidden = true;
     status.textContent = "";
   };
@@ -201,9 +209,12 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
 
   return {
     clear,
-    open() { panel.hidden = false; panel.open = true; },
-    render(visible: boolean, text: string) {
-      panel.hidden = !visible;
+    render(visible: boolean, text: string, view: TranscriptLiveView = "open") {
+      const appears = panel.hidden && visible && view !== "hidden";
+      if (!visible || view === "hidden" || view === "collapsed") closePopover();
+      panel.hidden = !visible || view === "hidden";
+      details.open = view !== "collapsed";
+      if (appears) follow();
       if (status.textContent !== text) status.textContent = text;
     },
     append(entries: TranscriptEntry[], start: number) {

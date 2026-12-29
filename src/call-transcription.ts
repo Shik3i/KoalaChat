@@ -7,7 +7,7 @@
  * so a crash at any step neither loses a section nor writes its lines twice.
  */
 import { Downsampler, encodeWav, liveTranscriptAudioOptions, sileroAssistedTranscriptAudioOptions, speechRate, SpeechSegmenter } from "./call-transcript-audio";
-import { parseSrt, trimRepeatedContext } from "./call-transcript-text";
+import { parseSrt, cleanTranscriptLine, trimRepeatedContext } from "./call-transcript-text";
 import {
   defaultHeadSections, parseTranscript, renderTranscript, segmentApplied, transcriptId,
   type HeadSections, type ParsedTranscript, type TranscriptEntry, type TranscriptLanguage, type TranscriptMeta,
@@ -71,6 +71,7 @@ export class TranscriptSession {
   private closed = false;
   private settled = false;
   private lineCount = 0;
+  private readonly lastLineBySpeaker = new Map<string, string>();
   private readonly doneWaiters: { resolve(file: string): void; reject(error: Error): void } = { resolve() {}, reject() {} };
   /** Resolves with the file name once every section is in the file (or waits, failed, for another run). */
   readonly done = new Promise<string>((resolve, reject) => {
@@ -237,15 +238,35 @@ export class TranscriptSession {
     });
   }
   get recording() { return !this.finished && !this.closed; }
-  private buildPrompt(): string | undefined {
+  private buildPrompt(speaker?: string): string | undefined {
     const parts: string[] = [];
-    const glossary = this.spool.glossary?.replace(/[\r\n\t]+/gu, " ").trim();
-    if (glossary) parts.push(glossary);
+    const glossaryTerms = (this.spool.glossary ?? "")
+      .replace(/[\r\n\t]+/gu, " ")
+      .split(",")
+      .map((term) => term.trim())
+      .filter(Boolean);
+    // Prioritize most recently added glossary terms when trimming for rolling speaker context.
+    if (glossaryTerms.length) {
+      const kept: string[] = [];
+      let len = 0;
+      for (let i = glossaryTerms.length - 1; i >= 0; i--) {
+        const term = glossaryTerms[i];
+        const add = kept.length ? term.length + 2 : term.length;
+        if (len + add > 140) break;
+        kept.unshift(term);
+        len += add;
+      }
+      if (kept.length) parts.push(kept.join(", "));
+    }
     const names = this.spool.meta.participants
       .map((name) => name.trim())
       .filter((name) => name && name.length <= 40 && !/^(?:ich|me|you|du)$/iu.test(name));
-    if (names.length) parts.push(names.slice(0, 8).join(", "));
-    const joined = parts.join(", ").slice(0, 220).trim();
+    if (names.length) parts.push(names.slice(0, 6).join(", "));
+    const prefix = parts.join(", ").slice(0, 140).trim();
+    const recent = speaker ? this.lastLineBySpeaker.get(speaker)?.trim() : undefined;
+    const budget = 220 - (prefix ? prefix.length + 2 : 0);
+    const context = recent && budget >= 24 ? recent.slice(-budget).trim() : "";
+    const joined = [prefix, context].filter(Boolean).join(". ").slice(0, 220).trim();
     return joined || undefined;
   }
   async snapshot() { return (await this.read()).entries; }
@@ -358,7 +379,7 @@ export class TranscriptSession {
       for (;;) {
         try {
           srt = await this.platform.transcribeSpooled(this.session, chunk.seq, this.spool.meta.language,
-            this.spool.quality, this.spool.vad, this.buildPrompt());
+            this.spool.quality, this.spool.vad, this.buildPrompt(chunk.speaker));
           this.error = "";
           break;
         } catch (error) {
@@ -381,14 +402,21 @@ export class TranscriptSession {
         continue;
       }
       const overlap = chunk.overlapMs ?? 0;
-      const lines = parseSrt(srt!).filter((cue) => cue.endMs > overlap).map((cue) => ({
-        at: chunk.at + Math.max(overlap, cue.startMs), speaker: chunk.speaker, text: cue.text,
-      }));
+      // Preserve raw Whisper cues in the archival transcript file; filter noise for rolling prompt context and live chips.
+      const lines = parseSrt(srt!)
+        .filter((cue) => cue.endMs > overlap)
+        .map((cue) => ({ at: chunk.at + Math.max(overlap, cue.startMs), speaker: chunk.speaker, text: cue.text }));
+      const cleanLines = lines
+        .map((line) => ({ ...line, text: cleanTranscriptLine(line.text) }))
+        .filter((line) => line.text.length > 0);
+      if (cleanLines.length) {
+        this.lastLineBySpeaker.set(chunk.speaker, cleanLines[cleanLines.length - 1].text.slice(-120));
+      }
       await this.commit({ seq: chunk.seq, lines, overlap: overlap > 0 });
       if (this.closed) return;
       this.chunks.shift();
-      if (lines.length && !this.finished) {
-        try { this.onLines?.(lines); } catch { /* suggestions never hold up the transcript */ }
+      if (cleanLines.length && !this.finished) {
+        try { this.onLines?.(cleanLines); } catch { /* suggestions never hold up the transcript */ }
       }
       if (this.keepAudio() && this.platform.keepTranscriptAudio) {
         // Kept audio is a choice of the owner; if keeping fails the transcript still goes on, and the error shows.

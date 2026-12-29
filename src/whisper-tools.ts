@@ -1,4 +1,5 @@
 import { onLocaleChange, t } from "./i18n";
+import { modelsByCategory } from "./model-catalog";
 import type { Platform } from "./platform";
 
 export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
@@ -52,6 +53,36 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
   const copy = el<HTMLButtonElement>("whisper-copy");
   const exportText = el<HTMLButtonElement>("whisper-export");
   const exportSrt = el<HTMLButtonElement>("whisper-export-srt");
+  const catalogHost = document.getElementById("whisper-model-catalog");
+  function renderWhisperCatalog() {
+    if (!catalogHost) return;
+    catalogHost.replaceChildren(...modelsByCategory("whisper").map((entry) => {
+      const card = document.createElement("article");
+      card.className = "model-card";
+      if (entry.badgeKey === "recommended") card.dataset.recommended = "true";
+      const head = document.createElement("div");
+      head.className = "model-card-head";
+      const title = document.createElement("strong");
+      title.textContent = entry.name;
+      const badge = document.createElement("span");
+      badge.className = "model-badge";
+      badge.textContent = t(`modelCatalog.badge.${entry.badgeKey}`);
+      head.append(title, badge);
+      const desc = document.createElement("p");
+      desc.className = "setting-hint";
+      desc.textContent = t(entry.summaryKey);
+      const meta = document.createElement("p");
+      meta.className = "model-meta";
+      meta.textContent = `${entry.sizeLabel} · ${entry.ramLabel}`;
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "link-button";
+      link.textContent = entry.sourceLabel;
+      link.onclick = () => void platform.openLink(entry.sourceUrl).catch(() => {});
+      card.append(head, desc, meta, link);
+      return card;
+    }));
+  }
   let subtitles = "";
   const updateOutputControls = () => {
     copy.disabled = exportText.disabled = !output.value.trim();
@@ -75,6 +106,7 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
     toggle.textContent = t(enabled ? "extensions.disable" : "extensions.enable");
     info.textContent = t(!state.supported ? "extensions.unsupported" : enabled ? "extensions.active" :
       state.installed ? "extensions.inactive" : "extensions.notInstalled");
+    renderWhisperCatalog();
   }
   async function action(button: HTMLButtonElement, run: () => Promise<void>) {
     button.disabled = true;

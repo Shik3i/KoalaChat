@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
-import { cpus, freemem } from "node:os";
+import { cpus, freemem, setPriority } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { downloadAsset } from "./extension-download.cjs";
@@ -23,7 +23,10 @@ export const gbnfGrammars = {
     'string ::= "\\"" ([^"\\\\\\x00-\\x1F] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\\""',
     'ws ::= [ \\t\\n\\r]*',
   ].join("\n"),
+  wordSuggestions: 'root ::= [^\\r\\n]+',
 } as const;
+
+export type GbnfGrammarId = keyof typeof gbnfGrammars;
 
 export type MiniLlmStatus = {
   id: "mini-llm";
@@ -135,6 +138,7 @@ export function buildMiniLlmServerArgs(opts: {
     "--api-key", opts.apiKey,
     "-c", String(ctx),
     "-t", String(threads),
+    "--parallel", "1",
     "--no-webui",
     "--cache-reuse", "256",
     ...(opts.embedding ? ["--embedding"] : []),
@@ -296,6 +300,9 @@ export class MiniLlmExtension {
         { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin" } })
         : spawn(join(this.path, "llama-server.exe"), serverArgs,
         { cwd: this.path, windowsHide: true, stdio: "ignore" });
+      if (this.manifest!.platform !== "darwin-arm64" && child.pid) {
+        try { setPriority(child.pid, 10); } catch { /* best-effort below-normal priority */ }
+      }
       this.child = child;
       child.once("exit", () => {
         if (this.child === child) {
