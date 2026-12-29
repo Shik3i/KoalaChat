@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +10,7 @@ const homeserver = "http://127.0.0.1:8008";
 async function registrationToken(suffix: string): Promise<string> {
   const admin = "reg-admin-" + suffix;
   const password = admin + "-koalachat-lab";
-  execFileSync("docker", ["compose", "run", "--rm", "--entrypoint", "register_new_matrix_user", "accounts",
-    "-c", "/lab/homeserver.yaml", "-u", admin, "-p", password, "--admin", "http://synapse:8008"], { timeout: 45_000 });
+  await ensureLabAccounts([admin], { admin: true });
   const post = async (path: string, body: unknown, token?: string) => {
     const response = await fetch(homeserver + path, {
       method: "POST", body: JSON.stringify(body),

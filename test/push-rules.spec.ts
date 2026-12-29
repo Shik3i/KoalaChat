@@ -1,5 +1,5 @@
 import { _electron, expect, test, type ElectronApplication } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +47,7 @@ test("Room mutes follow server push rules in both directions", async () => {
   const stamp = Date.now();
   const me = "push-" + stamp;
   const peer = "pushpeer-" + stamp;
-  for (const name of [me, peer]) execFileSync("docker", ["compose", "run", "--rm", "accounts", name], { timeout: 45_000 });
+  await ensureLabAccounts([me, peer]);
   const myToken = await login(me);
   const peerToken = await login(peer);
   const { room_id: roomId } = await api(peerToken, "POST", "/createRoom", {

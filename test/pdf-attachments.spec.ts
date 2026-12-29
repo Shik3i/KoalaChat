@@ -1,5 +1,5 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,7 +101,7 @@ async function readPdf(page: Page, name: string) {
 test("a PDF is sent in an encrypted chat and read inside the app on both sides", async ({}, testInfo) => {
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const accounts = { alice: "pdf-a-" + suffix, bob: "pdf-b-" + suffix };
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", ...Object.values(accounts)], { timeout: 45_000 });
+  await ensureLabAccounts(Object.values(accounts));
   const directory = await mkdtemp(join(tmpdir(), "koalachat-pdf-"));
   const opened: ElectronApplication[] = [];
   const launch = async (account: string) => {

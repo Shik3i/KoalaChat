@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ test("a pasted or picked image waits in the composer, Enter sends it, and the se
   const homeserver = "http://127.0.0.1:8008";
   const account = "files-" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const password = account + "-koalachat-lab";
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", account], { timeout: 45_000 });
+  await ensureLabAccounts([account]);
   const login = await (await fetch(homeserver + "/_matrix/client/v3/login", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ type: "m.login.password", identifier: { type: "m.id.user", user: account }, password }),

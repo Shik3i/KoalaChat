@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +8,7 @@ import { join } from "node:path";
 test("Desktop OCR installs official language models and recognizes a selected image locally", async () => {
   test.skip(process.env.KOALA_TEST_EXTENSION_UPSTREAMS !== "1", "Requires direct upstream network access");
   const account = "ocr-" + Date.now();
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", account], { timeout: 45_000 });
+  await ensureLabAccounts([account]);
   const profile = await mkdtemp(join(tmpdir(), "koalachat-ocr-"));
   const keyFile = join(process.cwd(), "extensions", "catalog-public.pem");
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");

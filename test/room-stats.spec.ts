@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,9 +56,8 @@ test("the statistics page loads the whole history of a chat on request", async (
   const account = "stats-" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
   const password = account + "-koalachat-lab";
   const admin = "adm-" + account;
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", account], { timeout: 45_000 });
-  execFileSync("docker", ["compose", "run", "--rm", "--entrypoint", "register_new_matrix_user", "accounts",
-    "-c", "/lab/homeserver.yaml", "-u", admin, "-p", admin + "-koalachat-lab", "--admin", "http://synapse:8008"], { timeout: 45_000 });
+  await ensureLabAccounts([account]);
+  await ensureLabAccounts([admin], { admin: true });
   let token = "";
   const call = async (method: string, path: string, body: unknown) => {
     const response = await fetch(homeserver + path, {

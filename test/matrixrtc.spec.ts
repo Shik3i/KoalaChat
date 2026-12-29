@@ -1,5 +1,5 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -583,7 +583,7 @@ test("Legacy direct and mesh calls attribute activity to their connected peers",
   test.setTimeout(180_000);
   const stamp = Date.now().toString(36);
   const names = ["vca", "vcb", "vcc"].map((name) => name + stamp);
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", ...names], { timeout: 45_000 });
+  await ensureLabAccounts(names, { server: legacy });
   const [alice, bob, carol] = await Promise.all(names.map(async (name) => {
     const password = name + "-koalachat-lab";
     const response = await fetch(legacy + "/_matrix/client/v3/login", {

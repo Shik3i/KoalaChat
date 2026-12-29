@@ -1,7 +1,7 @@
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { answerConfirm } from "./helpers/confirm";
 import { AuthType, createClient, MatrixError } from "matrix-js-sdk";
-import { execFileSync } from "node:child_process";
+import { ensureLabAccounts } from "./lab-accounts";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -44,7 +44,7 @@ test("desktop workspace, appearance, and encrypted Matrix workflows", async ({},
   const aliceId = `@${accounts.alice}:koalachat.test`;
   const bobId = `@${accounts.bob}:koalachat.test`;
   const charlieId = `@${accounts.charlie}:koalachat.test`;
-  execFileSync("docker", ["compose", "run", "--rm", "accounts", ...Object.values(accounts)], { timeout: 45_000 });
+  await ensureLabAccounts(Object.values(accounts));
   const directory = await mkdtemp(join(tmpdir(), "koalachat-test-"));
   const opened = new Set<ElectronApplication>();
   let aliceAuthorization = "";
