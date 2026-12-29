@@ -395,9 +395,10 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
       let lastProgressUi = 0;
       let lastSnapshotCount = 0;
 
+      const abort = streamAbort;
       try {
         const result = await source.streamHistory({
-          signal: streamAbort.signal,
+          signal: abort.signal,
           since,
           pageSize: 250,
           onBatch: async (batch) => {
@@ -431,11 +432,13 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
           };
         }
       } catch {
-        if (!streamAbort.signal.aborted) failed = true;
+        if (!abort.signal.aborted) failed = true;
       } finally {
-        loading = false;
-        stopWorker();
-        if (dialog.open) draw();
+        if (streamAbort === abort) {
+          loading = false;
+          stopWorker();
+          if (dialog.open) draw();
+        }
       }
       return;
     }

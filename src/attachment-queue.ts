@@ -95,7 +95,7 @@ export class AttachmentQueue {
   /** Files lying ready in the open chat; the composer sends them with Enter. */
   waitingCount(): number {
     const key = this.room ? this.roomKey(this.room) : undefined;
-    return key ? (this.drafts[key] ?? []).filter((item) => item.state === "waiting").length : 0;
+    return key ? (this.drafts[key] ?? []).filter((item) => item.state === "waiting" && !item.operation.isVoice).length : 0;
   }
 
   /** Sends every ready file of the open chat; the text goes along as the caption of the first one. */

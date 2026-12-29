@@ -106,6 +106,7 @@ export function createKeyQueryGuard(
 export class AccessTokenRefresher {
   private refreshing?: Promise<string | undefined>;
   private timer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
   onToken?: (token: string) => void;
 
   constructor(public current: string, private readonly refresh: () => Promise<{ accessToken: string; expiresAt?: number }>,
@@ -115,16 +116,20 @@ export class AccessTokenRefresher {
 
   /** New token, or undefined when the server ended the session. Transient failures throw. */
   renew(stale: string): Promise<string | undefined> {
+    if (this.stopped) return Promise.resolve(undefined);
     if (stale !== this.current) return Promise.resolve(this.current);
     this.refreshing ??= (async () => {
       for (let attempt = 0; ; attempt++) {
+        if (this.stopped) return undefined;
         try {
           const { accessToken, expiresAt } = await this.refresh();
+          if (this.stopped) return undefined;
           this.current = accessToken;
           this.schedule(expiresAt);
           this.onToken?.(accessToken);
           return accessToken;
         } catch (error) {
+          if (this.stopped) return undefined;
           if (String(error instanceof Error ? error.message : error).includes("OAUTH_REFRESH_REVOKED")) return undefined;
           if (attempt >= 2) throw new TypeError("Token refresh failed");
           await new Promise((done) => setTimeout(done, 1000 * 2 ** attempt));
@@ -134,14 +139,17 @@ export class AccessTokenRefresher {
     return this.refreshing;
   }
 
-  stop(): void { clearTimeout(this.timer); }
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
 
   private schedule(expiresAt?: number): void {
     clearTimeout(this.timer);
-    if (!expiresAt) return;
+    if (this.stopped || !expiresAt) return;
     // Refresh a minute early so requests rarely meet an expired token.
     const delay = Math.max(5_000, expiresAt - Date.now() - 60_000);
-    this.timer = setTimeout(() => { void this.renew(this.current).catch(() => {}); }, Math.min(delay, 2 ** 31 - 1));
+    this.timer = setTimeout(() => { if (!this.stopped) void this.renew(this.current).catch(() => {}); }, Math.min(delay, 2 ** 31 - 1));
   }
 }
 
@@ -304,9 +312,7 @@ export class MatrixConnector implements ChatProvider {
       update();
     });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
-      connector.synced = false;
-      connector.calls.stop();
-      client.stopClient();
+      connector.stop();
       update();
       expired();
     });

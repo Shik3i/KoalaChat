@@ -45,7 +45,7 @@ export const syncablePreferenceKeys = [
 
 const allowSet = new Set<string>(syncablePreferenceKeys);
 
-export const syncedPrefsAccountDataType = "im.koalachat.preferences.v1";
+export const syncedPrefsAccountDataType = "net.shik3i.koala.preferences.v1";
 
 /** Extracts only allowlisted keys safe for cross-device Matrix account data sync. */
 export function pickSyncablePreferences(prefs: Preferences): Partial<Preferences> {

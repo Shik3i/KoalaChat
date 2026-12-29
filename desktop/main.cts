@@ -137,7 +137,13 @@ for (const arg of process.argv.slice(1)) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  void app.whenReady().then(open);
+  process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled promise rejection in main process:", reason instanceof Error ? reason.message : String(reason));
+  });
+  void app.whenReady().then(open).catch((error) => {
+    dialog.showErrorBox("KoalaChat", error instanceof Error ? error.message : String(error));
+    app.quit();
+  });
 }
 
 type WindowBounds = { x?: number; y?: number; width: number; height: number; maximized?: boolean };
@@ -760,7 +766,8 @@ async function open() {
     return transcriptProfileTag(active.keys.state);
   }
   const transcripts = new CallTranscriptStore(transcriptFolder, transcriptProfile);
-  const recordings = new CallRecordingStore(transcriptFolder);
+  const recordings = new CallRecordingStore(transcriptFolder, () => active ? transcriptProfileTag(active.keys.state) : undefined);
+  let recordingsFlushed = false;
   ipcMain.handle("recordings:start", async (event, room: unknown, start: unknown) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
@@ -768,11 +775,13 @@ async function open() {
   });
   ipcMain.handle("recordings:append", async (event, id: unknown, pcm16: unknown) => {
     validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
     if (typeof id !== "string" || !types.isUint8Array(pcm16)) throw new Error("Invalid recording chunk");
     await recordings.append(id, pcm16);
   });
   ipcMain.handle("recordings:finish", async (event, id: unknown) => {
     validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
     if (typeof id !== "string") throw new Error("Invalid recording id");
     return recordings.finish(id);
   });
@@ -782,7 +791,15 @@ async function open() {
     const error = await shell.openPath(await recordings.folder());
     if (error) throw new Error(error);
   });
-  app.on("before-quit", () => { void recordings.closeAll(); });
+  app.on("before-quit", (event) => {
+    if (recordingsFlushed) return;
+    event.preventDefault();
+    recordingsFlushed = true;
+    void Promise.race([
+      recordings.closeAll().catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+    ]).finally(() => app.quit());
+  });
   const transcriptSpool = join(vault, "transcript-spool");
   mkdirSync(transcriptSpool, { recursive: true, mode: 0o700 });
   let transcriptFolderChanging = false;

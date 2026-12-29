@@ -135,7 +135,6 @@ export function buildMiniLlmServerArgs(opts: {
     "-m", opts.modelPath,
     "--host", "127.0.0.1",
     "--port", String(opts.port),
-    "--api-key", opts.apiKey,
     "-c", String(ctx),
     "-t", String(threads),
     "--parallel", "1",
@@ -297,13 +296,23 @@ export class MiniLlmExtension {
       const child = this.manifest!.platform === "darwin-arm64"
         ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", miniLlmMacProfile(this.path, true),
           join(this.path, "llama-server"), ...serverArgs],
-        { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin" } })
+        { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin", LLAMA_API_KEY: apiKey } })
         : spawn(join(this.path, "llama-server.exe"), serverArgs,
-        { cwd: this.path, windowsHide: true, stdio: "ignore" });
+        { cwd: this.path, windowsHide: true, stdio: "ignore", env: { ...process.env, LLAMA_API_KEY: apiKey } });
       if (this.manifest!.platform !== "darwin-arm64" && child.pid) {
         try { setPriority(child.pid, 10); } catch { /* best-effort below-normal priority */ }
       }
       this.child = child;
+      let spawnError: Error | undefined;
+      child.once("error", (err) => {
+        spawnError = err;
+        if (this.child === child) {
+          this.child = undefined;
+          if (this.active) this.crashes++;
+          this.currentEndpoint = undefined;
+          this.markStopped();
+        }
+      });
       child.once("exit", () => {
         if (this.child === child) {
           this.child = undefined;
@@ -316,6 +325,7 @@ export class MiniLlmExtension {
       const deadline = Date.now() + 30_000;
       let healthy = false;
       while (Date.now() < deadline) {
+        if (spawnError) throw new Error(`Embedded mini-LLM failed to start: ${spawnError.message}`);
         if (this.child !== child || this.startGeneration !== generation) {
           if (this.child === child) this.stop();
           throw new Error("Embedded mini-LLM exited during startup");

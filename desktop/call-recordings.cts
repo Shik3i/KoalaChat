@@ -55,11 +55,15 @@ function wavHeader(dataBytes: number): Buffer {
 export class CallRecordingStore {
   private readonly openFiles = new Map<string, ActiveRecording>();
 
-  constructor(private readonly transcriptFolder: () => string) {}
+  constructor(
+    private readonly transcriptFolder: () => string,
+    private readonly profileFolder?: () => string | undefined,
+  ) {}
 
   async folder(): Promise<string> {
     const base = this.transcriptFolder();
-    const dir = join(base, recordingsFolderName);
+    const profile = this.profileFolder?.()?.replace(/[^a-z0-9._-]/giu, "").slice(0, 40);
+    const dir = profile ? join(base, recordingsFolderName, profile) : join(base, recordingsFolderName);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const info = await lstat(dir);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid recordings folder");
@@ -103,13 +107,14 @@ export class CallRecordingStore {
       return Promise.reject(new Error("Invalid audio chunk"));
     }
     const copy = Buffer.from(pcm16);
-    rec.chain = rec.chain.then(async () => {
+    const op = rec.chain.catch(() => {}).then(async () => {
       if (rec.closed) return;
       if (rec.dataBytes + copy.byteLength > maxFileBytes) throw new Error("Recording limit reached");
       await rec.handle.write(copy, 0, copy.byteLength, headerBytes + rec.dataBytes);
       rec.dataBytes += copy.byteLength;
     });
-    return rec.chain;
+    rec.chain = op.catch(() => {});
+    return op;
   }
 
   async finish(id: string): Promise<{ file: string; folder: string; bytes: number }> {

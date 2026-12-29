@@ -185,6 +185,8 @@ let visibleRoom: string | undefined;
 let timeline: VirtualTimeline;
 let sendFlight: SendFlightController | undefined;
 let allowFile = false;
+let syncedPrefsApplied = false;
+let applyRemoteSyncedPreferencesOnce: (() => void) | undefined;
 let oversizedArmed = false;
 function highlightOversizedChoices() {
   const sendFileBtn = element("send-file");
@@ -1276,8 +1278,8 @@ async function open(session: Session) {
     if (!await confirmSignOut(t("settings.confirmLogout"), t("settings.logout"), false)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
-      registry.stopAll();
       await sessionConnector.logout();
+      registry.stopAll();
       await restartLogin(element<HTMLInputElement>("keep-drafts").checked);
     } catch {
       element("settings-status").textContent = t("settings.logoutFailed");
@@ -1288,9 +1290,13 @@ async function open(session: Session) {
     if (!await confirmSignOut(t("settings.confirmRemoveProfile"), t("settings.removeProfile"), true)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
+      const allAccounts = [...registry.accounts()];
+      await Promise.allSettled(allAccounts.map((acc) => registry.getAccount(acc.userId)?.logout()));
       registry.stopAll();
-      await sessionConnector.logout();
-      await sessionConnector.clearProfileCrypto();
+      for (const acc of allAccounts) {
+        await registry.getAccount(acc.userId)?.clearProfileCrypto().catch(() => {});
+      }
+      await sessionConnector.clearProfileCrypto().catch(() => {});
       await clearPersistentMediaCache();
       detachPersistentMediaCache();
       await platform.removeProfile();
@@ -1542,7 +1548,7 @@ async function open(session: Session) {
         render();
       },
       disconnect: async (userId) => {
-        await registry.connectorForAccount(userId).logout().catch(() => {});
+        await registry.getAccount(userId)?.logout().catch(() => {});
         registry.removeAccount(userId);
         searchIndex.removeAccount(userId);
         semanticIndex?.removeAccount(userId);
@@ -2380,13 +2386,18 @@ async function open(session: Session) {
       if (next) { event.preventDefault(); navigatingHistory = true; void select(next.roomId, next.accountId).finally(() => { navigatingHistory = false; }); }
     }
   }, { signal: sessionSignal });
-  if (state.preferences?.syncPreferencesEnabled && connector.accountSetting) {
+  syncedPrefsApplied = false;
+  applyRemoteSyncedPreferencesOnce = () => {
+    if (syncedPrefsApplied || !state.preferences?.syncPreferencesEnabled || !connector.ready || !connector.accountSetting) return;
+    syncedPrefsApplied = true;
     const remote = filterIncomingSyncedPreferences(connector.accountSetting(syncedPrefsAccountDataType));
     if (Object.keys(remote).length) {
       state.preferences = parsePreferences({ ...state.preferences, ...remote });
       applyPreferences(state.preferences);
+      void persist().catch(() => {});
     }
-  }
+  };
+  applyRemoteSyncedPreferencesOnce();
   element("pin-room").onclick = async () => {
     const room = selected;
     if (!room || room.invited) return;
@@ -4664,10 +4675,11 @@ async function removeMessage(room: string, message: Message) {
   const key = JSON.stringify([room, message.id]);
   if (selected?.id !== room || !selected.canSend || !message.canRemove ||
       current?.pending || current?.editing || busy || removing.has(key)) return;
+  const frozenAccountId = selected.accountId;
   if (!await confirmAction(t("chat.confirmRemoveMessage"), { confirmLabel: t("common.remove"), danger: true })) return;
   const transactions = state.redactions ??= {};
   const transaction = transactions[key] ??= crypto.randomUUID();
-  const owner = registry.connectorForRoom(room, selected.accountId);
+  const owner = registry.connectorForRoom(room, frozenAccountId);
   removing.add(key);
   // Optimistic: the message dissolves while the redaction is on its way and comes back if it fails.
   const animation = dissolveById(message.id);
@@ -4913,9 +4925,9 @@ function loadAvatar(mxcUrl: string, accountId?: string): Promise<string | undefi
 async function resolveToastAvatar(room: Conversation | undefined, sender?: string): Promise<string | undefined> {
   const mxcUrl = (sender ? room?.members?.find((m) => m.userId === sender)?.avatarUrl : undefined) || room?.avatarUrl;
   if (!mxcUrl) return undefined;
-  const objectUrl = await loadAvatar(mxcUrl, room?.accountId).catch(() => undefined);
-  if (!objectUrl) return undefined;
-  const blob = await fetch(objectUrl).then((r) => r.blob()).catch(() => undefined);
+  const owner = registry.connectorForRoom(room?.id, room?.accountId);
+  await loadAvatar(mxcUrl, room?.accountId).catch(() => undefined);
+  const blob = getCachedMediaBlob(`avatar:${owner.account}:${mxcUrl}`);
   if (!blob || blob.size > 90_000) return undefined;
   return await new Promise<string | undefined>((resolve) => {
     const reader = new FileReader();
@@ -5662,7 +5674,8 @@ function render() {
   renderCallPanel(fresh);
   renderOutboxBar();
   syncMultiSelectBar();
-  if (fresh) void flushOutbox();
+  if (fresh) { /* outbox flushes on the interval timer, never inside render() */ }
+  applyRemoteSyncedPreferencesOnce?.();
   if (!element("member-panel").hidden) renderMemberPanel();
   if (!element("media-panel").hidden) renderMediaPanel();
   if (!element("scratchpad-panel").hidden) renderScratchpadPanel();
@@ -7590,7 +7603,9 @@ function updateMessageActions() {
 /** `fromAssistant`: text the owner sends from the AI panel; it is sent verbatim, never parsed as a command. */
 async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, queuedItem?: QueuedSend) {
   if (!queuedItem && attachmentQueue?.storingFiles) await attachmentQueue.settled();
-  const current = queuedItem ? (state.drafts[queuedItem.operation.room] ??= { text: "", markdown: true }) : draft();
+  const current = queuedItem
+    ? (state.drafts[roomStateKey(queuedItem.operation.room, queuedItem.operation.accountId)] ??= { text: "", markdown: true })
+    : draft();
   const room = queuedItem ? queuedItem.operation.room : state.selected;
   const active = current?.editing ?? current;
   const waitingFiles = !queuedItem && !current?.editing && !current?.pending && !asFile && !fromAssistant ? attachmentQueue.waitingCount() : 0;
@@ -7796,9 +7811,11 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
       status(t("composer.sendingParts", { count: chunks.length }));
       try {
         for (let index = 0; index < chunks.length; index++) {
+          const ttl = state.preferences?.defaultMessageTtl ?? 0;
           const partOp: Operation = {
-            id: crypto.randomUUID(), room, text: chunks[index], markdown: active.markdown,
+            id: crypto.randomUUID(), room, accountId: owner.account, text: chunks[index], markdown: active.markdown,
             asFile: false, replyTo: index === 0 ? current.replyTo : undefined,
+            expiresAt: ttl > 0 ? Date.now() + ttl : undefined,
           };
           current.pending = partOp;
           await persist();
@@ -7817,8 +7834,8 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
           loadComposer(current);
           status(t("composer.partsSent", { count: chunks.length }), "success");
         }
-      } catch {
-        delete current.pending;
+      } catch (error) {
+        if (error instanceof TooLarge || error instanceof InvalidRelation) delete current.pending;
         await persist().catch(() => {});
         if (state.selected === room) {
           loadComposer(current);
@@ -7894,9 +7911,14 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
   } catch (error) {
     sendFailed = true;
     flight?.cancel();
-    for (const queued of pendingSendQueue) {
-      if (queued.operation.room === room) queued.flight?.cancel();
+    for (const queued of pendingSendQueue.splice(0)) {
+      queued.flight?.cancel();
       queued.flight = undefined;
+      const qKey = roomStateKey(queued.operation.room, queued.operation.accountId);
+      const qDraft = state.drafts[qKey] ??= { text: "", markdown: queued.operation.markdown };
+      if (!qDraft.text) qDraft.text = queued.operation.text;
+      else qDraft.text = `${qDraft.text}\n${queued.operation.text}`;
+      if (state.selected === queued.operation.room) loadComposer(qDraft);
     }
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
       delete current!.pending;
@@ -8743,9 +8765,15 @@ function renderOutboxBar() {
   bar.replaceChildren(label, sendNow, discard);
 }
 
+const outboxRetryState = new Map<string, { attempts: number; nextAttemptAt: number; permanent?: boolean }>();
 async function flushOutbox() {
   if (appLocked || outboxBusy || !(state.outbox ?? []).length) return;
-  const due = dueOutboxItems(state.outbox ?? []);
+  const now = Date.now();
+  const due = dueOutboxItems(state.outbox ?? []).filter((item) => {
+    const st = outboxRetryState.get(item.operation.id);
+    if (!st) return true;
+    return !st.permanent && now >= st.nextAttemptAt;
+  });
   if (!due.length) return;
   outboxBusy = true;
   try {
@@ -8754,11 +8782,20 @@ async function flushOutbox() {
       if (!owner?.ready) continue;
       try {
         await owner.send(item.operation, persist);
+        outboxRetryState.delete(item.operation.id);
         if (!item.operation.editOf) koalaActivity?.react("happy");
         state.outbox = (state.outbox ?? []).filter((i) => i.operation.id !== item.operation.id);
         await persist();
-      } catch {
-        // Keep failed item in outbox with original transaction ID for safe retry.
+      } catch (error) {
+        if (error instanceof InvalidRelation || error instanceof TooLarge) {
+          outboxRetryState.set(item.operation.id, { attempts: 1, nextAttemptAt: Infinity, permanent: true });
+          status(t("composer.failedKeepDraft"), "error");
+        } else {
+          const prev = outboxRetryState.get(item.operation.id)?.attempts ?? 0;
+          const attempts = prev + 1;
+          const delay = Math.min(300_000, 2_000 * 2 ** Math.min(attempts, 7));
+          outboxRetryState.set(item.operation.id, { attempts, nextAttemptAt: Date.now() + delay });
+        }
       }
     }
   } finally {
@@ -8772,23 +8809,30 @@ async function sweepExpiredMessages() {
   if (sweepingExpired) return;
   sweepingExpired = true;
   try {
-  const now = Date.now();
-  for (const room of roomList) {
-    const owner = registry.connectorForRoom(room.id, room.accountId);
-    if (!owner.ready || !room.canSend) continue;
-    for (const msg of room.messages) {
-      if (msg.expiresAt && msg.expiresAt <= now && msg.canRemove && !removing.has(msg.id)) {
-        removing.add(msg.id);
-        try {
-          await owner.removeMessage(room.id, msg.id, crypto.randomUUID());
-        } catch {
-          // Will retry on next sweep if still present.
-        } finally {
-          removing.delete(msg.id);
+    const now = Date.now();
+    const transactions = state.redactions ??= {};
+    for (const room of roomList) {
+      const owner = registry.connectorForRoom(room.id, room.accountId);
+      if (!owner.ready || !room.canSend) continue;
+      const allMsgs = [...room.messages, ...(room.threadReplies ?? [])];
+      for (const msg of allMsgs) {
+        const key = JSON.stringify([room.id, msg.id]);
+        if (msg.expiresAt && msg.expiresAt <= now && msg.canRemove && !removing.has(key)) {
+          removing.add(key);
+          const txn = transactions[key] ??= crypto.randomUUID();
+          try {
+            await persist().catch(() => {});
+            await owner.removeMessage(room.id, msg.id, txn);
+            delete transactions[key];
+            await persist().catch(() => {});
+          } catch {
+            transactions[key] = txn;
+          } finally {
+            removing.delete(key);
+          }
         }
       }
     }
-  }
   } finally {
     sweepingExpired = false;
   }

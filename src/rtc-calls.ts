@@ -97,6 +97,7 @@ export class RtcCallManager {
   private readonly startedAt = Date.now();
 
   private audioChange: Promise<void> = Promise.resolve();
+  private readonly onSessionChanged: () => void;
 
   constructor(
     private readonly client: MatrixClient,
@@ -107,13 +108,13 @@ export class RtcCallManager {
     private readonly token: RtcTokenFetcher | undefined,
     private readonly wellKnown?: () => Promise<Transport[]>,
   ) {
-    const changed = () => {
+    this.onSessionChanged = () => {
       this.checkRinging();
       this.update();
     };
     // Test doubles and very old SDK clients have no MatrixRTC manager: the RTC path then stays off.
-    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionStarted, changed);
-    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionEnded, changed);
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionStarted, this.onSessionChanged);
+    client.matrixRTC?.on(MatrixRTCSessionManagerEvents.SessionEnded, this.onSessionChanged);
   }
 
   isOpening(): boolean { return Boolean(this.opening); }
@@ -753,7 +754,8 @@ export class RtcCallManager {
   stop() {
     this.generation++;
     this.stopRinging();
-    this.client.matrixRTC?.removeAllListeners?.();
+    this.client.matrixRTC?.off?.(MatrixRTCSessionManagerEvents.SessionStarted, this.onSessionChanged);
+    this.client.matrixRTC?.off?.(MatrixRTCSessionManagerEvents.SessionEnded, this.onSessionChanged);
     void this.leave();
   }
 }
