@@ -537,6 +537,7 @@ export function renderWorkspaceTemplate(): string {
             <hr class="menu-sep">
             <label class="menu-row menu-check"><input type="checkbox" id="markdown"><span class="menu-check-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span><span data-i18n="composer.markdown">${t("composer.markdown")}</span></label>
             <button type="button" id="preview-button" class="menu-row" data-icon="eye" aria-expanded="false" data-i18n="composer.preview">${t("composer.preview")}</button>
+            <div id="composer-ext-actions" hidden></div>
           </div>
         </details>
       </div>

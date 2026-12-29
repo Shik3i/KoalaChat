@@ -6,9 +6,8 @@ import { cpus } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { mt } from "./i18n.cjs";
-import { downloadAsset } from "./extension-download.cjs";
-
-import { bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest, type WhisperQuality } from "./extension-catalog.cjs";
+import { HF_REDIRECT_ORIGINS, bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest, type WhisperQuality } from "./extension-catalog.cjs";
+import { downloadAsset, type DownloadProgressHandler } from "./extension-download.cjs";
 
 const modelName = "ggml-base-q5_1.bin";
 const extractArchive = promisify(execFile);
@@ -77,7 +76,7 @@ export class WhisperExtension {
       staging = await mkdtemp(join(this.parent, ".whisper-model-"));
       for (const asset of quality === "base" ? [models.vad] : [models.vad, models[quality]]) {
         if (await verifyFile(this.path, asset)) continue;
-        await downloadAsset(asset, asset.url, "https://us.aws.cdn.hf.co", staging, signal);
+        await downloadAsset(asset, asset.url, HF_REDIRECT_ORIGINS, staging, signal);
         signal.throwIfAborted();
         await rename(join(staging, asset.name), join(this.path, asset.name));
         this.verifiedStamps.delete(join(this.path, asset.name));
@@ -94,7 +93,7 @@ export class WhisperExtension {
     return { vad: await ready(models?.vad), small: await ready(models?.small), turbo: await ready(models?.turbo) };
   }
 
-  async install(signal: AbortSignal, previousVersion?: string, progress?: (received: number) => void) {
+  async install(signal: AbortSignal, previousVersion?: string, progress?: DownloadProgressHandler) {
     if (!this.status().supported || this.installing || this.running) throw new Error(mt("extensions.downloadFailed"));
     this.installing = true;
     let staging: string | undefined;
@@ -123,8 +122,8 @@ export class WhisperExtension {
         await copyFile(join(previousPath, this.model.name), join(staging, this.model.name), constants.COPYFILE_EXCL);
         if (!await verifyFile(staging, this.model)) throw new Error(mt("extensions.integrityFailed"));
       } else {
-        await downloadAsset(this.model, this.manifest.modelUrl, "https://us.aws.cdn.hf.co", staging, signal,
-          (received) => progress?.(this.manifest.runtime.size + received));
+        await downloadAsset(this.model, this.manifest.modelUrl, HF_REDIRECT_ORIGINS, staging, signal,
+          (received, metrics) => progress?.(this.manifest.runtime.size + received, metrics));
       }
       progress?.(this.status().size);
       signal.throwIfAborted();

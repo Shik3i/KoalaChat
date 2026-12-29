@@ -55,6 +55,15 @@ export const myExtension: KoalaExtension = {
 };
 ```
 
+Verfügbare Andockpunkte (`apiVersion: 1`):
+- `messageActions`: Einträge im Nachrichten-Kontextmenü (`appliesTo(msg)` muss synchron und günstig sein).
+- `pasteHandlers`: Dateien beim Einfügen verarbeiten (`"consumed"` oder `"pass"`).
+- `commands`: Einträge in der Befehlspalette (`Strg+P`).
+- `composerActions`: Einträge im Composer-Aktionsmenü (`#composer-options`).
+- `onEnable(context)` / `onDisable(context)`: optionale Lifecycle-Hooks beim Ein-/Ausschalten in den Einstellungen.
+
+Außerdem stehen für datengetriebene Community-Beiträge **deklarative Asset-Packs** ([`src/asset-pack.ts`](../src/asset-pack.ts), `validateAssetPack`: Theme-Tokens `--koala-*`, Slash-Snippets, max. 256 KiB, Pflichtlizenz) und das **Katalog-Schema v2** ([`desktop/extension-catalog.cts`](../desktop/extension-catalog.cts), generisches `packages[]` + `extensions:check`/`extensions:apply`) bereit.
+
 4. **Registrieren & lokalisieren:**
    - In [`src/extensions/index.ts`](../src/extensions/index.ts) in `bundledExtensions` eintragen.
    - Alle sichtbaren Strings sowohl in `locales/de.json` als auch in `locales/en.json` pflegen.

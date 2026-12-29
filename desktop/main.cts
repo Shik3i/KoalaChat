@@ -18,7 +18,7 @@ import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
 import { CallRecordingStore } from "./call-recordings.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
-import { bundledCatalog, catalogPublicKey, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
+import { bundledCatalog, catalogPublicKey, compareCatalogChanges, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
 import { gbnfGrammars, MiniLlmExtension, type GbnfGrammarId } from "./mini-llm-extension.cjs";
 import { discoverLocalLlmEndpoints } from "./llm-discover.cjs";
 import {
@@ -456,9 +456,9 @@ async function open() {
   }
   function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "ocr" | "mini-llm", total: number) {
     const profileSignal = profileAbort.signal;
-    return (received: number) => {
+    return (received: number, metrics?: { bytesPerSec: number }) => {
       if (!event.sender.isDestroyed() && !profileSignal.aborted) {
-        event.sender.send("extensions:download-progress", id, received, total);
+        event.sender.send("extensions:download-progress", id, received, total, metrics?.bytesPerSec ?? 0);
       }
     };
   }
@@ -473,6 +473,100 @@ async function open() {
   function assertUnlockedProfile() {
     if (!active || protectedVault.locked) throw new Error(mt("vault.locked"));
   }
+  function validateCatalogUpgrade(next: ReturnType<typeof verifyCatalog>) {
+    if (next.revision < release.revision) throw new Error(mt("extensions.integrityFailed"));
+    if (next.revision === release.revision) {
+      if (JSON.stringify(next.catalog) !== JSON.stringify(release.catalog)) throw new Error(mt("extensions.integrityFailed"));
+      return false;
+    }
+    for (const [index, entry] of next.catalog.extensions.entries()) {
+      const previous = release.catalog.extensions[index];
+      const comparison = compareSemver(entry.version, previous.version);
+      if (comparison < 0 || (comparison === 0 && JSON.stringify(entry) !== JSON.stringify(previous))) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+    }
+    if (release.catalog.macWhisper && !next.catalog.macWhisper) {
+      throw new Error(mt("extensions.integrityFailed"));
+    }
+    if (next.catalog.macWhisper && release.catalog.macWhisper) {
+      const cmp = compareSemver(next.catalog.macWhisper.version, release.catalog.macWhisper.version);
+      if (cmp < 0 || (cmp === 0 && JSON.stringify(next.catalog.macWhisper) !== JSON.stringify(release.catalog.macWhisper))) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+    }
+    const prevMini = miniLlmManifest(release.catalog);
+    const nextMini = miniLlmManifest(next.catalog);
+    if (prevMini && nextMini) {
+      const cmp = compareSemver(nextMini.version, prevMini.version);
+      if (cmp < 0 || (cmp === 0 && JSON.stringify(nextMini) !== JSON.stringify(prevMini))) {
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+    }
+    return true;
+  }
+  let pendingCatalogEnvelope: { envelope: string; parsed: ReturnType<typeof verifyCatalog> } | undefined;
+  ipcMain.handle("extensions:check", async (event) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (!catalogPublicKey || checkingExtensionUpdates || installingExtensions) {
+      throw new Error(mt("extensions.downloadFailed"));
+    }
+    checkingExtensionUpdates = true;
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(30_000)]);
+    try {
+      const envelope = await fetchSignedCatalog(signal);
+      const next = verifyCatalog(envelope, catalogPublicKey);
+      const hasNewRevision = validateCatalogUpgrade(next);
+      pendingCatalogEnvelope = hasNewRevision ? { envelope, parsed: next } : undefined;
+      return compareCatalogChanges(release, next, {
+        whisper: whisper.status().installed,
+        ocr: (await ocr.status()).installed,
+        miniLlm: miniLlm.status().installed,
+      });
+    } finally { checkingExtensionUpdates = false; }
+  });
+  async function applyCatalogUpdate(signal: AbortSignal, cached?: { envelope: string; parsed: ReturnType<typeof verifyCatalog> }) {
+    const envelope = cached?.envelope ?? await fetchSignedCatalog(signal);
+    const next = cached?.parsed ?? verifyCatalog(envelope, catalogPublicKey!);
+    if (!validateCatalogUpgrade(next)) return false;
+    const nextWhisper = new WhisperExtension(userData, whisperManifest(next.catalog));
+    const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
+    const nextMiniLlm = new MiniLlmExtension(userData, miniLlmManifest(next.catalog));
+    if (whisper.status().installed) await nextWhisper.install(signal, whisper.status().version);
+    if ((await ocr.status()).installed) await nextOcr.install(signal, ocr);
+    const prevMini = miniLlmManifest(release.catalog);
+    const targetMini = miniLlmManifest(next.catalog);
+    if (miniLlm.status().installed && targetMini && (!prevMini || compareSemver(targetMini.version, prevMini.version) > 0)) {
+      miniLlm.stop();
+      await nextMiniLlm.install(signal);
+    }
+    signal.throwIfAborted();
+    const temporary = catalogCache + "." + randomUUID() + ".tmp";
+    try {
+      writeFileSync(temporary, envelope, { flag: "wx", mode: 0o600, flush: true });
+      renameSync(temporary, catalogCache);
+    } finally { unlinkIfPresent(temporary); }
+    release = next;
+    whisper = nextWhisper;
+    ocr = nextOcr;
+    miniLlm = nextMiniLlm;
+    ocrVersions.set(next.catalog.extensions[1].version, ocr);
+    pendingCatalogEnvelope = undefined;
+    return true;
+  }
+  ipcMain.handle("extensions:apply", async (event) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (!catalogPublicKey || checkingExtensionUpdates || installingExtensions) {
+      throw new Error(mt("extensions.downloadFailed"));
+    }
+    checkingExtensionUpdates = true;
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(900_000)]);
+    try {
+      return await applyCatalogUpdate(signal, pendingCatalogEnvelope);
+    } finally { checkingExtensionUpdates = false; }
+  });
   ipcMain.handle("extensions:update", async (event) => {
     validateSender(event);
     assertUnlockedProfile();
@@ -480,46 +574,9 @@ async function open() {
       throw new Error(mt("extensions.downloadFailed"));
     }
     checkingExtensionUpdates = true;
-    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(180_000)]);
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(900_000)]);
     try {
-      const envelope = await fetchSignedCatalog(signal);
-      const next = verifyCatalog(envelope, catalogPublicKey);
-      if (next.revision < release.revision) throw new Error(mt("extensions.integrityFailed"));
-      if (next.revision === release.revision) {
-        if (JSON.stringify(next.catalog) !== JSON.stringify(release.catalog)) throw new Error(mt("extensions.integrityFailed"));
-        return false;
-      }
-      for (const [index, entry] of next.catalog.extensions.entries()) {
-        const previous = release.catalog.extensions[index];
-        const comparison = compareSemver(entry.version, previous.version);
-        if (comparison < 0 || (comparison === 0 && JSON.stringify(entry) !== JSON.stringify(previous))) {
-          throw new Error(mt("extensions.integrityFailed"));
-        }
-      }
-      if (release.catalog.macWhisper && !next.catalog.macWhisper) {
-        throw new Error(mt("extensions.integrityFailed"));
-      }
-      if (next.catalog.macWhisper && release.catalog.macWhisper) {
-        const cmp = compareSemver(next.catalog.macWhisper.version, release.catalog.macWhisper.version);
-        if (cmp < 0 || (cmp === 0 && JSON.stringify(next.catalog.macWhisper) !== JSON.stringify(release.catalog.macWhisper))) {
-          throw new Error(mt("extensions.integrityFailed"));
-        }
-      }
-      const nextWhisper = new WhisperExtension(userData, whisperManifest(next.catalog));
-      const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
-      if (whisper.status().installed) await nextWhisper.install(signal, whisper.status().version);
-      if ((await ocr.status()).installed) await nextOcr.install(signal, ocr);
-      signal.throwIfAborted();
-      const temporary = catalogCache + "." + randomUUID() + ".tmp";
-      try {
-        writeFileSync(temporary, envelope, { flag: "wx", mode: 0o600, flush: true });
-        renameSync(temporary, catalogCache);
-      } finally { unlinkIfPresent(temporary); }
-      release = next;
-      whisper = nextWhisper;
-      ocr = nextOcr;
-      ocrVersions.set(next.catalog.extensions[1].version, ocr);
-      return true;
+      return await applyCatalogUpdate(signal);
     } finally { checkingExtensionUpdates = false; }
   });
   function ocrPreference() {
@@ -598,7 +655,7 @@ async function open() {
   let llmProfiles: StoredLlmProfile[] = [];
   const llmStreams = new Map<string, AbortController>();
   const llmQuickAborts = new Map<string, AbortController>();
-  const miniLlm = new MiniLlmExtension(userData, miniLlmManifest(release.catalog));
+  let miniLlm = new MiniLlmExtension(userData, miniLlmManifest(release.catalog));
   const visibleNotifications = new Set<Notification>();
   let profileAbort = new AbortController();
   let sessionReadError: unknown;

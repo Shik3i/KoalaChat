@@ -33,8 +33,43 @@ export type MiniLlmManifest = {
   /** Optional embedding GGUF model served from the same embedded runtime. */
   embeddingModel?: ExtensionAsset & { url: string };
 };
+export const HF_REDIRECT_ORIGINS = [
+  "https://us.aws.cdn.hf.co",
+  "https://cdn-lfs.hf.co",
+  "https://cdn-lfs-us-1.hf.co",
+  "https://cdn-lfs-eu-1.hf.co",
+  "https://cas-bridge.xethub.hf.co",
+  "https://transfer.xethub.hf.co",
+] as const;
+
+export type CatalogPackageKind = "runtime" | "model" | "font-pack" | "emoji-pack" | "sound-pack" | "asset-pack";
+export type CatalogPackage = {
+  id: string;
+  kind: CatalogPackageKind;
+  version: string;
+  license: string;
+  platform?: "win32-x64" | "darwin-arm64" | "linux-x64" | "any";
+  changelog?: string;
+  url?: string;
+  files: ExtensionAsset[];
+};
+export type CatalogUpdateChange = {
+  id: string;
+  fromVersion: string;
+  toVersion: string;
+  size: number;
+  changelog?: string;
+};
+export type CatalogCheckResult = {
+  hasUpdate: boolean;
+  revision: number;
+  expiresAt: number;
+  totalDownloadBytes: number;
+  changes: CatalogUpdateChange[];
+};
+
 export type ExtensionCatalog = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   extensions: [WhisperManifest, OcrManifest];
   /** The Apple Silicon build of the same tool; the Windows entry above stays first for older apps. */
   macWhisper?: WhisperManifest;
@@ -42,6 +77,8 @@ export type ExtensionCatalog = {
   /** Optional embedded local mini-LLM extension (llama.cpp); ignored by older clients. */
   miniLlm?: MiniLlmManifest;
   macMiniLlm?: MiniLlmManifest;
+  /** Schema v2: generic declarative/optional packages (fonts, sounds, emojis, asset packs). */
+  packages?: CatalogPackage[];
 };
 export type SignedCatalog = {
   revision: number; expiresAt: number; catalog: ExtensionCatalog;
@@ -136,6 +173,96 @@ export function miniLlmManifest(catalog: ExtensionCatalog): MiniLlmManifest | un
   return process.platform === "darwin" ? catalog.macMiniLlm ?? catalog.miniLlm : catalog.miniLlm;
 }
 
+const validPackageKinds = new Set<CatalogPackageKind>(["runtime", "model", "font-pack", "emoji-pack", "sound-pack", "asset-pack"]);
+const allowedPackageOrigins = /^https:\/\/(?:github\.com|raw\.githubusercontent\.com|huggingface\.co)\//u;
+
+function validPackages(packages: CatalogPackage[] | undefined): boolean {
+  if (packages === undefined) return true;
+  if (!Array.isArray(packages) || packages.length > 64) return false;
+  const seen = new Set<string>();
+  for (const pkg of packages) {
+    if (!pkg || typeof pkg.id !== "string" || !/^[a-z0-9][a-z0-9._-]{1,48}$/iu.test(pkg.id) || seen.has(pkg.id)) return false;
+    seen.add(pkg.id);
+    if (!validPackageKinds.has(pkg.kind) || !semver.test(pkg.version)) return false;
+    if (typeof pkg.license !== "string" || !pkg.license.trim() || pkg.license.length > 64) return false;
+    if (pkg.platform !== undefined && !["win32-x64", "darwin-arm64", "linux-x64", "any"].includes(pkg.platform)) return false;
+    if (pkg.changelog !== undefined && (typeof pkg.changelog !== "string" || pkg.changelog.length > 240)) return false;
+    if (pkg.url !== undefined && (typeof pkg.url !== "string" || !allowedPackageOrigins.test(pkg.url))) return false;
+    if (!Array.isArray(pkg.files) || !pkg.files.length || pkg.files.length > 64) return false;
+    const maxFileSize = pkg.kind === "model" ? 4_000_000_000 : 250_000_000;
+    for (const file of pkg.files) {
+      if (!file || !safeAssetName(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 ||
+          file.size > maxFileSize || !sha256.test(file.sha256)) return false;
+    }
+  }
+  return true;
+}
+
+export function compareCatalogChanges(
+  current: Pick<SignedCatalog, "revision" | "catalog">,
+  next: SignedCatalog,
+  installed: { whisper: boolean; ocr: boolean; miniLlm: boolean },
+): CatalogCheckResult {
+  const changes: CatalogUpdateChange[] = [];
+  const prevWhisper = whisperManifest(current.catalog);
+  const nextWhisper = whisperManifest(next.catalog);
+  if (nextWhisper.version !== prevWhisper.version) {
+    changes.push({
+      id: "whisper",
+      fromVersion: prevWhisper.version,
+      toVersion: nextWhisper.version,
+      size: installed.whisper ? nextWhisper.runtime.size + (nextWhisper.files.find((f) => f.name.endsWith(".bin"))?.size ?? 0) : 0,
+    });
+  }
+  const prevOcr = current.catalog.extensions[1];
+  const nextOcr = next.catalog.extensions[1];
+  if (nextOcr.version !== prevOcr.version) {
+    changes.push({
+      id: "ocr",
+      fromVersion: prevOcr.version,
+      toVersion: nextOcr.version,
+      size: installed.ocr ? nextOcr.files.reduce((sum, f) => sum + f.size, 0) : 0,
+    });
+  }
+  const prevMini = miniLlmManifest(current.catalog);
+  const nextMini = miniLlmManifest(next.catalog);
+  if (nextMini && prevMini && nextMini.version !== prevMini.version) {
+    changes.push({
+      id: "mini-llm",
+      fromVersion: prevMini.version,
+      toVersion: nextMini.version,
+      size: installed.miniLlm ? nextMini.runtime.size + nextMini.model.size : 0,
+    });
+  } else if (nextMini && !prevMini) {
+    changes.push({
+      id: "mini-llm",
+      fromVersion: "0.0.0",
+      toVersion: nextMini.version,
+      size: 0,
+    });
+  }
+  for (const pkg of next.catalog.packages ?? []) {
+    const prev = current.catalog.packages?.find((entry) => entry.id === pkg.id);
+    if (!prev || prev.version !== pkg.version) {
+      changes.push({
+        id: pkg.id,
+        fromVersion: prev?.version ?? "0.0.0",
+        toVersion: pkg.version,
+        size: pkg.files.reduce((sum, f) => sum + f.size, 0),
+        changelog: pkg.changelog,
+      });
+    }
+  }
+  const totalDownloadBytes = changes.reduce((sum, item) => sum + item.size, 0);
+  return {
+    hasUpdate: next.revision > current.revision,
+    revision: next.revision,
+    expiresAt: next.expiresAt,
+    totalDownloadBytes,
+    changes,
+  };
+}
+
 export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
   if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");
   const { payload, signature } = JSON.parse(envelope) as { payload: string; signature: string };
@@ -149,7 +276,8 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
     .exec(whisper?.runtime?.url);
   if (!Number.isSafeInteger(signed.revision) || signed.revision < 1 ||
       !Number.isSafeInteger(signed.expiresAt) || signed.expiresAt <= now ||
-      signed.catalog.schemaVersion !== 1 || signed.catalog.extensions.length !== 2 ||
+      (signed.catalog.schemaVersion !== 1 && signed.catalog.schemaVersion !== 2) ||
+      signed.catalog.extensions.length !== 2 ||
       whisper?.id !== "whisper" || whisper.platform !== "win32-x64" || !semver.test(whisper.version) ||
       !runtimeBuild || Number(runtimeBuild[1]) < 5454 ||
       !approvedFiles([whisper.runtime], [bundledCatalog.extensions[0].runtime], 30_000_000) ||
@@ -159,7 +287,8 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
       !/^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/[\da-f]{40}\/$/u.test(ocr.repository) ||
       !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000) ||
       !validMacWhisper(signed.catalog.macWhisper) || !validWhisperModels(signed.catalog.whisperModels) ||
-      !validMiniLlm(signed.catalog.miniLlm, "win32-x64") || !validMiniLlm(signed.catalog.macMiniLlm, "darwin-arm64")) {
+      !validMiniLlm(signed.catalog.miniLlm, "win32-x64") || !validMiniLlm(signed.catalog.macMiniLlm, "darwin-arm64") ||
+      !validPackages(signed.catalog.packages)) {
     throw new Error("Invalid or expired extension catalog");
   }
   return signed;

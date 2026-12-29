@@ -1639,6 +1639,8 @@
     "updated": "Extensions updated.",
     "upToDate": "Extensions are up to date.",
     "updateFailed": "The extension update could not be applied.",
+    "updatePreview": "Catalog revision {revision} available ({changes}, {size} MiB download). Apply now?",
+    "updateApply": "Install update",
     "ocrTitle": "Local text recognition (OCR)",
     "ocrImage": "Select an image",
     "ocrStart": "Recognize text locally",

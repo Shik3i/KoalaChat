@@ -76,6 +76,13 @@ export type CommandContribution = {
   run(context: ExtensionContext): void | Promise<void>;
 };
 
+export type ComposerAction = {
+  id: string;
+  label(): string;
+  icon?: string;
+  run(context: ExtensionContext): void | Promise<void>;
+};
+
 /** Limits an extension keeps, shown as rights chips in settings. Bundled code only, so declarative. */
 export type ExtensionCapability = "no-network" | "no-send" | "no-keys";
 
@@ -95,6 +102,11 @@ export type KoalaExtension = {
   messageActions?: readonly MessageAction[];
   pasteHandlers?: readonly PasteHandler[];
   commands?: readonly CommandContribution[];
+  /** Optional buttons shown in the composer action menu when enabled. */
+  composerActions?: readonly ComposerAction[];
+  /** Optional lifecycle hooks triggered when the user toggles the extension. */
+  onEnable?(context: ExtensionContext): void | Promise<void>;
+  onDisable?(context: ExtensionContext): void | Promise<void>;
 };
 
 export class ExtensionHost {
@@ -141,6 +153,22 @@ export class ExtensionHost {
       keywords: command.keywords,
       run: () => void this.guard(() => command.run(this.context())),
     })));
+  }
+
+  composerActions(): Array<{ id: string; label: string; icon?: string; run(): void }> {
+    return this.active().flatMap((extension) => (extension.composerActions ?? []).map((action) => ({
+      id: `ext:${extension.id}:${action.id}`,
+      label: action.label(),
+      icon: action.icon,
+      run: () => void this.guard(() => action.run(this.context())),
+    })));
+  }
+
+  notifyToggle(id: string, enabled: boolean): void {
+    const extension = this.extensions.find((entry) => entry.id === id);
+    if (!extension) return;
+    const hook = enabled ? extension.onEnable : extension.onDisable;
+    if (hook) void this.guard(() => hook(this.context()));
   }
 
   /** Offers pasted files to enabled extensions; returns the files the app should still attach. */

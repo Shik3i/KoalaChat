@@ -1639,6 +1639,8 @@
     "updated": "Erweiterungen wurden aktualisiert.",
     "upToDate": "Erweiterungen sind aktuell.",
     "updateFailed": "Das Erweiterungsupdate konnte nicht angewendet werden.",
+    "updatePreview": "Katalog-Revision {revision} verfügbar ({changes}, {size} MiB Download). Jetzt anwenden?",
+    "updateApply": "Update installieren",
     "ocrTitle": "Lokale Texterkennung (OCR)",
     "ocrImage": "Bild auswählen",
     "ocrStart": "Text lokal erkennen",

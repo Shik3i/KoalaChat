@@ -1437,6 +1437,11 @@ async function open(session: Session) {
         throw error;
       }
       savePreLoginLanguageSetting(prefs.language);
+      for (const ext of bundledExtensions) {
+        const before = previousPrefs?.extensions?.[ext.id] ?? ext.enabledByDefault;
+        const after = prefs.extensions?.[ext.id] ?? ext.enabledByDefault;
+        if (before !== after) extensionHost.notifyToggle(ext.id, after);
+      }
       if (prefs.desktopPet !== previousPrefs?.desktopPet || prefs.desktopPetSize !== previousPrefs.desktopPetSize ||
           prefs.desktopPetAlwaysOnTop !== previousPrefs.desktopPetAlwaysOnTop || prefs.desktopPetLevel !== previousPrefs.desktopPetLevel ||
           prefs.reduceMotion !== previousPrefs.reduceMotion) {
@@ -1865,14 +1870,56 @@ async function open(session: Session) {
       }),
     }));
   }
-  platform.onExtensionDownloadProgress?.((id, received, total) => {
+  platform.onExtensionDownloadProgress?.((id, received, total, bytesPerSec) => {
     const progress = document.getElementById(id + "-download-progress") as HTMLProgressElement | null;
     if (progress && !progress.hidden) {
       progress.max = total;
       progress.value = received;
+      if (bytesPerSec && bytesPerSec > 0) {
+        const mbps = (bytesPerSec / (1024 * 1024)).toFixed(1);
+        const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+        let rate = document.getElementById(id + "-download-rate");
+        if (!rate) {
+          rate = document.createElement("span");
+          rate.id = id + "-download-rate";
+          rate.className = "setting-hint";
+          rate.style.marginLeft = "8px";
+          progress.insertAdjacentElement("afterend", rate);
+        }
+        rate.textContent = `${pct}% · ${mbps} MiB/s`;
+      } else {
+        const rate = document.getElementById(id + "-download-rate");
+        if (rate) rate.textContent = "";
+      }
     }
   });
-  if (platform.canUpdateExtensions && platform.updateExtensions) {
+  const composerOptionsEl = document.getElementById("composer-options") as HTMLDetailsElement | null;
+  if (composerOptionsEl) {
+    composerOptionsEl.addEventListener("toggle", () => {
+      if (!composerOptionsEl.open) return;
+      const slot = document.getElementById("composer-ext-actions");
+      if (!slot) return;
+      const actions = extensionHost.composerActions();
+      slot.replaceChildren();
+      slot.hidden = !actions.length;
+      if (!actions.length) return;
+      const sep = document.createElement("hr");
+      sep.className = "menu-sep";
+      slot.append(sep);
+      for (const action of actions) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "menu-row";
+        btn.textContent = action.label;
+        btn.onclick = () => {
+          composerOptionsEl.open = false;
+          action.run();
+        };
+        slot.append(btn);
+      }
+    }, { signal: sessionSignal });
+  }
+  if (platform.canUpdateExtensions && (platform.updateExtensions || (platform.checkExtensionUpdates && platform.applyExtensionUpdates))) {
     const update = element<HTMLButtonElement>("extension-update");
     const feedback = element("extension-update-status");
     void platform.canUpdateExtensions().then((available) => { update.hidden = !available; }).catch(() => {});
@@ -1880,7 +1927,28 @@ async function open(session: Session) {
       update.disabled = true;
       feedback.textContent = t("extensions.checkingUpdates");
       try {
-        feedback.textContent = t(await platform.updateExtensions!() ? "extensions.updated" : "extensions.upToDate");
+        if (platform.checkExtensionUpdates && platform.applyExtensionUpdates) {
+          const check = await platform.checkExtensionUpdates();
+          if (!check.hasUpdate) {
+            feedback.textContent = t("extensions.upToDate");
+            return;
+          }
+          const summary = check.changes.length
+            ? check.changes.map((c) => `${c.id} ${c.fromVersion} → ${c.toVersion}`).join(", ")
+            : `Rev. ${check.revision}`;
+          const sizeMb = (check.totalDownloadBytes / (1024 * 1024)).toFixed(1);
+          const ok = await confirmAction(
+            t("extensions.updatePreview", { revision: String(check.revision), changes: summary, size: sizeMb }),
+            { confirmLabel: t("extensions.updateApply") },
+          );
+          if (!ok) {
+            feedback.textContent = "";
+            return;
+          }
+          feedback.textContent = t(await platform.applyExtensionUpdates() ? "extensions.updated" : "extensions.upToDate");
+        } else {
+          feedback.textContent = t(await platform.updateExtensions!() ? "extensions.updated" : "extensions.upToDate");
+        }
       } catch {
         feedback.textContent = t("extensions.updateFailed");
       } finally { update.disabled = false; }

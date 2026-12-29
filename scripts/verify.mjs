@@ -48,9 +48,10 @@ try {
   })();
   await Promise.all([dockerReady, built]);
 
-  // Wave 2: pure Node unit specs run in parallel; Electron/Synapse/clipboard specs stay serial.
+  // Wave 2: pure Node unit specs run across CPU cores; non-clipboard lab specs run at workers=2; clipboard specs stay serial.
   await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit", `--workers=${unitWorkers}`], `playwright unit (workers=${unitWorkers})`);
-  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab", "--workers=1"], "playwright lab (workers=1)");
+  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-parallel", "--workers=2"], "playwright lab-parallel (workers=2)");
+  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-serial", "--workers=1"], "playwright lab-serial (workers=1)");
 
   // Wave 3: timeline performance budget check (P-02).
   await run(process.execPath, ["scripts/benchmark-timeline.mjs", "--check"], "benchmark-timeline --check");

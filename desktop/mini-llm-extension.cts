@@ -6,8 +6,8 @@ import { createServer } from "node:net";
 import { cpus, freemem, setPriority } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { downloadAsset } from "./extension-download.cjs";
-import type { ExtensionAsset, MiniLlmManifest } from "./extension-catalog.cjs";
+import { HF_REDIRECT_ORIGINS, type ExtensionAsset, type MiniLlmManifest } from "./extension-catalog.cjs";
+import { downloadAsset, type DownloadProgressHandler } from "./extension-download.cjs";
 
 const extractArchive = promisify(execFile);
 
@@ -210,7 +210,7 @@ export class MiniLlmExtension {
     return s.installed && !s.lowMemory && this.crashes <= maxRestarts;
   }
 
-  async install(signal: AbortSignal, progress?: (received: number) => void): Promise<void> {
+  async install(signal: AbortSignal, progress?: DownloadProgressHandler): Promise<void> {
     const manifest = this.manifest;
     if (!manifest || !this.status().supported || this.installing) throw new Error("Mini-LLM package unavailable");
     this.installing = true;
@@ -234,8 +234,8 @@ export class MiniLlmExtension {
       await unlink(archive);
       const runtimeOk = (await Promise.all(manifest.files.map((file) => verifyAsset(staging!, file)))).every(Boolean);
       if (!runtimeOk) throw new Error("Mini-LLM runtime integrity check failed");
-      await downloadAsset(manifest.model, manifest.modelUrl, "https://us.aws.cdn.hf.co", staging, signal,
-        (received) => progress?.(manifest.runtime.size + received));
+      await downloadAsset(manifest.model, manifest.modelUrl, HF_REDIRECT_ORIGINS, staging, signal,
+        (received, metrics) => progress?.(manifest.runtime.size + received, metrics));
       signal.throwIfAborted();
       if (existsSync(this.path)) await this.removeDir(this.path);
       await rename(staging, this.path);
