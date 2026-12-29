@@ -8,7 +8,7 @@ import {
 import {
   CallTranscriptStore, headProfile, ownTranscriptHead, spoolEntries, transcriptProfileTag, validTranscriptName,
 } from "../desktop/call-transcripts.cts";
-import { isTranscriptionNoticeContent, noteTranscriptionNotice, transcribersOf, transcriptionField, type TranscriptionNotice } from "../src/call-transcription-notice";
+import { isTranscriptionNoticeContent, noteTranscriptionNotice, recordingField, transcribersOf, transcriptionField, type TranscriptionNotice } from "../src/call-transcription-notice";
 import { transcriptAudioWindows } from "../desktop/transcript-audio-pass.cts";
 import { mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -405,6 +405,11 @@ test("A transcription notice lights the badge only in the call it names", () => 
   expect(isTranscriptionNoticeContent({ msgtype: "m.text", body: "hi", [transcriptionField]: { version: 1, call_id: "c-2", active: true } })).toBe(false);
   expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi" })).toBe(false);
   expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "hi", [transcriptionField]: { version: 1, call_id: "" } })).toBe(false);
+  // Local call audio recording notices follow the exact same hidden in-call contract.
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "rec on", [recordingField]: { version: 1, call_id: "c-2", active: true } })).toBe(true);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "rec off", [recordingField]: { version: 1, call_id: "c-2", active: false } })).toBe(true);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.text", body: "rec on", [recordingField]: { version: 1, call_id: "c-2", active: true } })).toBe(false);
+  expect(isTranscriptionNoticeContent({ msgtype: "m.notice", body: "rec", [recordingField]: { version: 1, call_id: "" } })).toBe(false);
 });
 test("the live segmenter retains a short answer and bounded context after a forced cut", () => {
   const sections: SpeechSection[] = [];

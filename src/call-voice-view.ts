@@ -7,6 +7,7 @@ export type CallVoiceParticipant = {
   avatarUrl?: string;
   tile: HTMLElement;
   hasVideo: boolean;
+  hideTileAvatar?: boolean;
   micMuted?: boolean;
 };
 
@@ -181,7 +182,7 @@ export function bindCallVoiceView(
         view.pick.title = view.chip.title = t(koala ? "calls.voiceAvatarNormal" : "calls.voiceAvatarKoala", { name: person.name });
         view.pick.setAttribute("aria-pressed", String(koala));
         view.chip.setAttribute("aria-pressed", String(koala));
-        view.tileAvatar.hidden = person.hasVideo;
+        view.tileAvatar.hidden = person.hasVideo || Boolean(person.hideTileAvatar);
         for (const holder of [view.tileAvatar, view.chipAvatar]) {
           if (!repaint && holder.dataset.koala === String(koala)) continue;
           holder.dataset.koala = String(koala);

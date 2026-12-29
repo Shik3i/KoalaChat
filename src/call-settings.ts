@@ -75,7 +75,7 @@ export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: (
         captured = await gateMicrophone(captured, prefs.callNoiseGateThreshold, ({ level, open }) => {
           meter.value = (level - noiseGateRange.min) / (noiseGateRange.max - noiseGateRange.min);
           meter.dataset.open = String(open || !preferences().callNoiseGate);
-        });
+        }, prefs.callInputGain);
       }
       if (id !== request || !dialog.open) {
         captured.getTracks().forEach((track) => track.stop());

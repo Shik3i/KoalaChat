@@ -220,7 +220,12 @@ class CallPlayback {
         continue;
       }
       // MediaStreamAudioSourceNode reads one track. Give it exactly one and reconcile on every subscription change.
-      const node = this.context.createMediaStreamSource(new MediaStream([track]));
+      let node: MediaStreamAudioSourceNode;
+      try {
+        node = this.context.createMediaStreamSource(new MediaStream([track]));
+      } catch {
+        continue;
+      }
       const uid = this.trackUsers.get(track);
       const userGain = this.context.createGain();
       const isMuted = uid ? this.userMuted.has(uid) : false;

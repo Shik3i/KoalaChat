@@ -19,9 +19,14 @@ function closeGate(track: MediaStreamTrack) {
 }
 
 async function gateTrack(raw: MediaStreamTrack, threshold: number, onLevel?: (level: NoiseGateLevel) => void, inputGainPercent = 100) {
-  // The microphone's own rate saves one conversion of the voice.
+  // The microphone's own rate saves one conversion of the voice; fall back to default rate if rejected.
   const { sampleRate } = raw.getSettings();
-  const context = new AudioContext({ latencyHint: "interactive", ...(sampleRate ? { sampleRate } : {}) });
+  let context: AudioContext;
+  try {
+    context = new AudioContext({ latencyHint: "interactive", ...(sampleRate ? { sampleRate } : {}) });
+  } catch {
+    context = new AudioContext({ latencyHint: "interactive" });
+  }
   try {
     const started = Promise.all([
       context.audioWorklet.addModule(new URL("call-noise-gate.js", document.baseURI).href), context.resume(),
@@ -77,7 +82,8 @@ export async function gateMicrophone(stream: MediaStream, threshold: number, onL
     const gated = await gateTrack(raw, threshold, onLevel, inputGainPercent);
     if (raw.readyState === "ended") gated.stop();
     return new MediaStream([gated, ...stream.getVideoTracks()]);
-  } catch {
+  } catch (error) {
+    console.warn("Noise gate failed to start; continuing without gate", error);
     return stream;
   }
 }

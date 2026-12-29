@@ -2344,6 +2344,7 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 .call-self-view .call-tile-name { padding-inline-start: var(--space-2); }
 .call-panel[data-layout="direct"] .call-self-view .call-tile-name { display: none; }
 .call-tile .call-koala { position: absolute; inset: 0; display: grid; place-items: center; }
+.call-tile-main:has(> #call-koala:not([hidden])) > .call-voice-tile-avatar { display: none; }
 .call-tile-name {
   position: absolute;
   left: var(--space-2);

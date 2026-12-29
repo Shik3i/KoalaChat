@@ -10,6 +10,7 @@ import {
   replaceWordAt,
   tokenizeLineWords,
 } from "../src/call-transcript-words";
+import { CallAudioMixer } from "../src/call-recording";
 
 const require = createRequire(import.meta.url);
 
@@ -76,4 +77,22 @@ test("CallRecordingStore streams valid 16 kHz mono WAV files with collision-safe
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("CallAudioMixer aligns and mixes local and remote voices with safe clamping", () => {
+  const mixer = new CallAudioMixer(10, 500);
+  const local = new Float32Array(160).fill(0.4);
+  const remote = new Float32Array(160).fill(0.3);
+  const loud = new Float32Array(80).fill(0.9);
+  mixer.push(0, local);
+  mixer.push(80, remote);
+  mixer.push(160, loud);
+  const pcm = mixer.drainPcm16(true)!;
+  expect(pcm.byteLength).toBe(240 * 2);
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const s = (i: number) => view.getInt16(i * 2, true) / 0x7fff;
+  expect(s(10)).toBeCloseTo(0.4, 2);  // local only
+  expect(s(100)).toBeCloseTo(0.7, 2); // local + remote summed cleanly
+  expect(s(200)).toBeCloseTo(1.0, 2); // remote (0.3) + loud (0.9) = 1.2 clamped cleanly to 1.0
+  expect(mixer.drainPcm16(true)).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 // Turns the own microphone down while nobody speaks. A short delay lets it open before the first syllable.
-const range = 10 ** (-36 / 20);
+const range = 10 ** (-60 / 20);
 const hysteresis = 10 ** (-6 / 10);
 
 class KoalaNoiseGate extends AudioWorkletProcessor {
@@ -30,13 +30,15 @@ class KoalaNoiseGate extends AudioWorkletProcessor {
   }
 
   setThreshold(decibels) {
+    if (typeof decibels !== "number" || !Number.isFinite(decibels)) return;
     this.open = 10 ** (decibels / 10);
     this.close = this.open * hysteresis;
   }
 
   process(inputs, outputs) {
-    const input = inputs[0][0];
-    const output = outputs[0][0];
+    const input = inputs[0]?.[0];
+    const output = outputs[0]?.[0];
+    if (!output) return true;
     for (let frame = 0; frame < output.length; frame++) {
       const sample = input?.[frame] ?? 0;
       const filtered = this.b0 * sample + this.z1;

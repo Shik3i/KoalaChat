@@ -6342,14 +6342,15 @@ function renderCallPanel(fresh: boolean) {
   }
   const peerId = !call.group ? call.participants.find((userId) => userId !== callOwner.account) : undefined;
   const showPeerVoice = Boolean(peerId && call.phase === "connected");
+  const peerUsesKoala = Boolean(peerId && callPreferences.callVoiceKoalaUsers.includes(peerId));
   if (peerId && showPeerVoice) {
     const member = callRoom?.members?.find(({ userId }) => userId === peerId);
     voicePeople.unshift({ id: "direct", userId: peerId, tile: element("call-videos").querySelector<HTMLElement>(".call-tile-main")!,
       name: callMemberName(peerId, member?.displayName), avatarUrl: member?.avatarUrl, hasVideo: remoteHasVideo || remoteDirectIsScreen,
+      hideTileAvatar: peerUsesKoala && !remoteHasVideo && !remoteDirectIsScreen,
       micMuted: streams.remoteMicMuted });
   }
   const callKoala = element("call-koala");
-  const peerUsesKoala = Boolean(peerId && callPreferences.callVoiceKoalaUsers.includes(peerId));
   callKoala.hidden = remoteHasVideo || (showPeerVoice && !peerUsesKoala);
   callKoala.dataset.speaking = call.phase === "connected" && activeSpeakers.size > 0 ? "true" : "false";
   setKoalaState(callKoala.querySelector<HTMLElement>(".koala")!, callKoalaState(call));

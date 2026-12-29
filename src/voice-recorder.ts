@@ -92,7 +92,10 @@ export class VoiceRecorder {
       this.audioContext.createMediaStreamSource(stream).connect(this.analyser);
       this.sampleBuffer = new Float32Array(this.analyser.fftSize);
     } catch {
+      void this.audioContext?.close().catch(() => {});
+      this.audioContext = undefined;
       this.analyser = undefined;
+      this.sampleBuffer = undefined;
     }
     this.recorder.start(250);
     this.activeSince = Date.now();

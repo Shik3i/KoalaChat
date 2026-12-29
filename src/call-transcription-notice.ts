@@ -8,11 +8,15 @@ export const recordingField = "im.koalachat.call.recording";
 
 export type TranscriptionNotice = { active: boolean; ts: number; callId: string };
 
-/** True when an event content is KoalaChat's call transcription status notice (`m.notice` with `im.koalachat.call.transcription`). */
+/** True when an event content is KoalaChat's call transcription or audio recording status notice (`m.notice`). */
 export function isTranscriptionNoticeContent(content: Record<string, unknown> | undefined): boolean {
-  const marker = content?.[transcriptionField];
-  return content?.msgtype === "m.notice" && Boolean(marker && typeof marker === "object" &&
-    typeof (marker as { call_id?: unknown }).call_id === "string" && (marker as { call_id: string }).call_id);
+  if (content?.msgtype !== "m.notice") return false;
+  for (const field of [transcriptionField, recordingField]) {
+    const marker = content[field];
+    if (marker && typeof marker === "object" && typeof (marker as { call_id?: unknown }).call_id === "string" &&
+        (marker as { call_id: string }).call_id) return true;
+  }
+  return false;
 }
 
 /** How far a notice's server time may lie before the LiveKit join time of its sender (clock skew). */
