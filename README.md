@@ -109,4 +109,14 @@ KoalaChat/
 
 Sicherheitslücken bitte **nicht öffentlich**, sondern privat über [GitHub Security Advisories](https://github.com/Shik3i/KoalaChat/security/advisories/new) melden ([SECURITY.md](SECURITY.md)).
 
+### Release-Verifikation
+
+Der macOS-Build (`KoalaChat-darwin-arm64.zip`) entsteht in GitHub Actions und trägt eine signierte [Artifact Attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations):
+
+```bash
+gh attestation verify KoalaChat-darwin-arm64.zip -R Shik3i/KoalaChat
+```
+
+Windows-Installer und -ZIP werden lokal mit `npm run release` gebaut und haben keine Attestation; der CI-Fallback (`Desktop release`, nur von Hand auf einem `v*`-Tag) attestiert sie.
+
 Veröffentlicht unter der [Apache-2.0-Lizenz](LICENSE).
