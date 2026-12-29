@@ -70,7 +70,7 @@ if (publish) {
 run(npm, ["audit", "--audit-level=high"]);
 run(npm, ["run", "typecheck"]);
 run(npm, ["run", "build"]);
-run(npm, ["run", "test:lab", "--", "--project=unit", "--workers=4"]);
+run(npm, ["run", "test:lab", "--", "--project=unit", "--project=unit-audio", "--workers=4"]);
 if (process.env.KOALA_RELEASE_SKIP_LAB !== "1") {
   run(npm, ["run", "verify"]);
 }

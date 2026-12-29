@@ -51,6 +51,10 @@ const LAB_PARALLEL_SPECS = [
 
 const ALL_LAB_SPECS = [...LAB_PARALLEL_SPECS, ...LAB_SERIAL_SPECS];
 
+// Real-time Web Audio assertions that sample a 375 Hz tone in Chromium: they must not compete
+// with five other workers (or the desktop stays usable rule) or audio dropouts look like clicks.
+const AUDIO_SPECS = ["call-audio-quality.spec.ts"];
+
 export default defineConfig({
   testDir: "./test",
   timeout: 150_000,
@@ -60,8 +64,13 @@ export default defineConfig({
   projects: [
     {
       name: "unit",
-      testIgnore: ALL_LAB_SPECS,
+      testIgnore: [...ALL_LAB_SPECS, ...AUDIO_SPECS],
       fullyParallel: true,
+    },
+    {
+      name: "unit-audio",
+      testMatch: AUDIO_SPECS,
+      workers: 1,
     },
     {
       name: "lab-parallel",

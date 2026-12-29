@@ -440,6 +440,7 @@ export class MatrixConnector implements ChatProvider {
   get ready(): boolean { return this.synced; }
 
   stop() {
+    this.synced = false;
     this.tokens?.stop();
     this.calls.stop();
     this.client.removeAllListeners();

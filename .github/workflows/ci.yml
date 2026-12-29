@@ -27,4 +27,4 @@ jobs:
       - run: git diff --check
       - run: npm run typecheck
       - run: npm run build
-      - run: npx playwright test --project=unit --workers=4 --reporter=line
+      - run: npx playwright test --project=unit --project=unit-audio --workers=4 --reporter=line

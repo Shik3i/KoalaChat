@@ -25,35 +25,55 @@ function run(command, args, label) {
   });
 }
 
+/** Runs all tasks at once and waits for every one, so one failure neither hides nor orphans the others. */
+async function runAll(tasks) {
+  const results = await Promise.allSettled(tasks.map((task) => task()));
+  const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  if (failures.length) {
+    for (const failure of failures) console.error(failure instanceof Error ? failure.message : String(failure));
+    throw failures[0];
+  }
+}
+
 async function ensureDefaultAccounts() {
   const { ensureLabAccounts } = await import("../test/lab-accounts.ts");
   await ensureLabAccounts(["alice", "bob", "charlie"]);
 }
 
 const totalStarted = Date.now();
-const unitWorkers = String(Math.max(2, Math.min(6, Math.floor(cpus().length / 2) || 2)));
+const cores = cpus().length || 2;
+const unitWorkers = String(Math.max(2, Math.min(6, Math.floor(cores / 2) || 2)));
+const labParallelWorkers = String(Math.max(2, Math.min(4, Math.floor(cores / 2) || 2)));
 
 try {
   await run("docker", ["compose", "config", "--quiet"], "docker compose config");
 
-  // Wave 1: bring up Synapse + default accounts in parallel with typecheck + build.
-  const dockerReady = (async () => {
-    await run("docker", ["compose", "up", "-d", "--wait", "synapse"], "docker compose up synapse");
-    await ensureDefaultAccounts();
-    console.log("[verify] default lab accounts ready (HTTP)");
-  })();
-  const built = (async () => {
-    await run(process.execPath, [process.env.npm_execpath, "run", "typecheck"], "typecheck");
-    await run(process.execPath, [process.env.npm_execpath, "run", "build"], "build");
-  })();
-  await Promise.all([dockerReady, built]);
+  // Wave 1: Synapse + default accounts in parallel with typecheck + build.
+  await runAll([
+    async () => {
+      await run("docker", ["compose", "up", "-d", "--wait", "synapse"], "docker compose up synapse");
+      await ensureDefaultAccounts();
+      console.log("[verify] default lab accounts ready (HTTP)");
+    },
+    async () => {
+      await run(process.execPath, [process.env.npm_execpath, "run", "typecheck"], "typecheck");
+      await run(process.execPath, [process.env.npm_execpath, "run", "build"], "build");
+    },
+  ]);
 
-  // Wave 2: pure Node unit specs run across CPU cores; non-clipboard lab specs run at workers=2; clipboard specs stay serial.
+  // Wave 2: pure Node unit specs run across CPU cores, then the real-time audio spec on its own.
   await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit", `--workers=${unitWorkers}`], `playwright unit (workers=${unitWorkers})`);
-  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-parallel", "--workers=2"], "playwright lab-parallel (workers=2)");
-  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-serial", "--workers=1"], "playwright lab-serial (workers=1)");
+  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit-audio", "--workers=1"], "playwright unit-audio (workers=1)");
 
-  // Wave 3: timeline performance budget check (P-02).
+  // Wave 3: both Electron/Synapse batches at once. The parallel batch uses isolated temp
+  // profiles and no OS clipboard; the clipboard batch keeps its single worker. Separate output
+  // dirs keep the two Playwright processes from clearing each other's artifacts.
+  await runAll([
+    () => run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-parallel", `--workers=${labParallelWorkers}`, "--output=test-results/lab-parallel"], `playwright lab-parallel (workers=${labParallelWorkers})`),
+    () => run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-serial", "--workers=1", "--output=test-results/lab-serial"], "playwright lab-serial (workers=1)"),
+  ]);
+
+  // Wave 4: timeline performance budget check (P-02) runs alone — it measures frame timing.
   await run(process.execPath, ["scripts/benchmark-timeline.mjs", "--check"], "benchmark-timeline --check");
 
   console.log(`[verify] total finished in ${((Date.now() - totalStarted) / 1000).toFixed(1)}s`);
