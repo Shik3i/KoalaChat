@@ -341,7 +341,13 @@ export class TranscriptSession {
   /** Tries the failed sections again (the owner asked, or a new start). */
   retryFailed() {
     if (this.closed || !this.failed.size) return;
-    for (const chunk of this.failed.values()) this.chunks.push({ seq: chunk.seq, at: chunk.at, speaker: chunk.speaker });
+    for (const chunk of this.failed.values()) {
+      this.chunks.push({
+        seq: chunk.seq, at: chunk.at, speaker: chunk.speaker,
+        ...(chunk.overlapMs !== undefined ? { overlapMs: chunk.overlapMs } : {}),
+        ...(chunk.source !== undefined ? { source: chunk.source } : {}),
+      });
+    }
     this.chunks.sort((a, b) => a.seq - b.seq);
     this.failed.clear();
     this.settled = false;
@@ -548,6 +554,10 @@ export class CallTranscriber {
     }
     try { await this.loading; }
     catch (error) {
+      const failedCtx = this.context;
+      this.context = undefined;
+      this.loading = undefined;
+      void failedCtx?.close().catch(() => {});
       if (!this.stopped && generation === this.syncGeneration) this.failed(message(error));
       return;
     }

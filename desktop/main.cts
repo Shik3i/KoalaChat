@@ -1870,8 +1870,15 @@ async function open() {
   ipcMain.handle("platform:copy-image", async (event, value: unknown) => {
     validateSender(event);
     const bytes = value instanceof Uint8Array ? Buffer.from(value) : undefined;
-    const png = bytes && bytes.byteLength <= 8 * 1024 * 1024 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    if (!png || nativeImage.createFromBuffer(bytes).isEmpty()) throw new Error("Invalid clipboard image");
+    const png = bytes && bytes.byteLength >= 24 && bytes.byteLength <= 8 * 1024 * 1024 &&
+      bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    if (!png) throw new Error("Invalid clipboard image");
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (!width || !height || width > 8192 || height > 8192 || width * height > 32_000_000 ||
+        nativeImage.createFromBuffer(bytes).isEmpty()) {
+      throw new Error("Invalid clipboard image");
+    }
     await clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
   });
   ipcMain.handle("platform:read-clipboard-image", async (event) => {
@@ -2678,6 +2685,7 @@ async function open() {
   });
   ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {
     validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
     if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     await miniLlm.uninstall();
     return miniLlm.status();

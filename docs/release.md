@@ -43,7 +43,7 @@ Unter **macOS (arm64)** übernimmt [desktop/mac-update.cts](../desktop/mac-updat
 - Die Umgebung `release` akzeptiert nur Tags `v*`. Pull Requests und Branches erhalten das Secret nicht.
 - Private Schlüssel nie committen, nie in Issues, Logs oder Chats einfügen. Nach dem Einrichten liegen sie nur im Passwort-Manager.
 - **Rotation Update-Schlüssel:** neues Paar erzeugen, Secret ersetzen, `release/update-public.pem` tauschen und im Release-Text nennen. `verify-release.mjs` und `updater.cts` akzeptieren eine Liste vertrauenswürdiger Schlüssel; für einen Übergang beide öffentlichen Schlüssel verteilen.
-- **Erweiterungskatalog neu signieren:** vor Ablauf (aktuell 3. März 2027) oder bei neuen Erweiterungsversionen mit höherer Revision:
+- **Erweiterungskatalog neu signieren:** vor Ablauf (aktuell 30. Juni 2027) oder bei neuen Erweiterungsversionen mit höherer Revision:
   ```powershell
   node scripts/sign-extension-catalog.mjs <Revision> <Ablauf-ISO-8601> <privater-Schlüssel> extensions/extension-catalog.json
   ```

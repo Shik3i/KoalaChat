@@ -25,6 +25,7 @@ KoalaChat verbindet sich nur mit Diensten, die du selbst angibst oder ausdrückl
 | LiveKit-/MatrixRTC-SFU deines Homeservers | Während eines MatrixRTC-Anrufs | Ende-zu-Ende-verschlüsselte Gruppenanruf-Medienströme |
 | MatrixRTC-Token-Dienst außerhalb deiner Homeserver-Domain | Nur nach Rückfrage beim Beitritt zu einem solchen Anruf | OpenID-Token gegen SFU-Zugang |
 | OpenStreetMap (`tile.openstreetmap.org`) | Nur bei aktivierten Standort-Kartenkacheln (`mapPreviews`) | Kartenkacheln für geteilte Standorte |
+| Selbst eingetragener GIF-Endpunkt (`gifSearchEndpoint`) | Optional, standardmäßig deaktiviert; nur auf explizite Suche | Suchbegriff + eigener API-Key; ausgewählte GIFs werden verschlüsselt als Anhang gesendet *(Hinweis: auf Desktop blockieren `onBeforeRequest`/CSP derzeit direkte Dritt-Host-Requests, Main-Prozess-Proxy ist offen)* |
 
 Anrufe verbinden die Geräte der Teilnehmenden per WebRTC direkt oder über den TURN-Server des Homeservers.
 

@@ -125,7 +125,16 @@ const unsafeHttpLlmIpv6 = new BlockList();
 unsafeHttpLlmIpv6.addSubnet("fe80::", 10, "ipv6");
 
 function isUnsafeHttpLlmHost(hostname: string): boolean {
-  const clean = hostname.replace(/^\[|\]$/gu, "").split("%")[0];
+  let clean = hostname.replace(/^\[|\]$/gu, "").split("%")[0].toLowerCase();
+  const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(clean);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(clean);
+  if (mappedDotted && isIP(mappedDotted[1]) === 4) {
+    clean = mappedDotted[1];
+  } else if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    clean = `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  }
   const kind = isIP(clean);
   if (kind === 4) return unsafeHttpLlmIpv4.check(clean, "ipv4");
   if (kind === 6) return unsafeHttpLlmIpv6.check(clean, "ipv6");
@@ -134,12 +143,15 @@ function isUnsafeHttpLlmHost(hostname: string): boolean {
 
 /**
  * Plain http only to this machine or the local network (S-05): API keys and chat excerpts must not
- * cross foreign networks unencrypted. Stored profiles with such an address stay listed but refuse to run.
+ * cross foreign networks unencrypted. Metadata/link-local addresses are also blocked for https.
  */
 export function secureLlmBaseUrl(raw: unknown): string {
   const baseUrl = normalizeLlmBaseUrl(raw);
   const url = new URL(baseUrl);
-  if (url.protocol === "http:" && (!isDisallowedHost(url.hostname) || isUnsafeHttpLlmHost(url.hostname))) {
+  if (isUnsafeHttpLlmHost(url.hostname)) {
+    throw new Error(mt("ai.insecureRemoteUrl"));
+  }
+  if (url.protocol === "http:" && !isDisallowedHost(url.hostname)) {
     throw new Error(mt("ai.insecureRemoteUrl"));
   }
   return baseUrl;

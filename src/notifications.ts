@@ -181,14 +181,14 @@ export class NotificationTracker {
             (rule?.readMode === "auto-private" || rule?.readMode === "auto-public")) {
           onAutoRead?.(room, rule.readMode === "auto-public" ? "public" : "private");
         }
-        const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && (!selectedRoomId || room.id === selectedRoomId);
+        const focusedOnRoom = Boolean(globalThis.document?.hasFocus?.()) && Boolean(selectedRoomId && room.id === selectedRoomId);
         if (locked || focusedOnRoom || room.invited || room.pushMuted || accounts.has(message.sender) ||
             message.missingKeys) continue;
         if (rule?.readMode === "silent-unread") continue;
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
-          shortAccounts.some((short) => message.body.includes(short));
+          shortAccounts.some((short) => new RegExp(`${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_.-])`, "iu").test(message.body));
         if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
-        // F-57/F-58: direct mention beats keyword filter unless room is completely off.
+        // F-57/F-58: room notifyMode overrides global mode; direct mention beats keyword filter unless room is completely off.
         const effectiveRoomNotify = rule?.notifyMode ?? mode;
         if (effectiveRoomNotify === "off" && !(mentioned && rule?.allowMentions)) continue;
         const botDecision = quietSender(message.sender, room.id, message.body);
@@ -201,7 +201,7 @@ export class NotificationTracker {
           });
           if (!matchesRoomKw) continue;
         }
-        const effective = mode === "off" && mentioned && rule?.allowMentions ? "mentions" : mode;
+        const effective = effectiveRoomNotify === "off" && mentioned && rule?.allowMentions ? "mentions" : effectiveRoomNotify;
         if (effective === "off" || (effective === "mentions" && !mentioned)) continue;
         if (prefs.streamerMode) continue;
         const style = mentioned ? prefs.mentionStyle : prefs.messageStyle;

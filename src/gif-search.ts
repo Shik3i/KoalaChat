@@ -94,7 +94,8 @@ export function parseGifSearchResponse(payload: unknown): GifSearchResult[] {
 export async function searchGifs(config: GifSearchConfig, query: string, signal?: AbortSignal): Promise<GifSearchResult[]> {
   const url = buildGifSearchUrl(config, query);
   if (!url) return [];
-  const response = await fetch(url, { signal, credentials: "omit", cache: "no-store" });
+  const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
+  const response = await fetch(url, { signal: combined, credentials: "omit", cache: "no-store", redirect: "error" });
   if (!response.ok) throw new Error(`GIF search failed (${response.status})`);
   return parseGifSearchResponse(await response.json());
 }
@@ -102,9 +103,34 @@ export async function searchGifs(config: GifSearchConfig, query: string, signal?
 export async function downloadGifBytes(url: string, maxBytes = 8 * 1024 * 1024, signal?: AbortSignal): Promise<Uint8Array> {
   const safe = safeHttpsUrl(url);
   if (!safe) throw new Error("Invalid GIF URL");
-  const response = await fetch(safe, { signal, credentials: "omit", cache: "no-store" });
-  if (!response.ok) throw new Error(`GIF download failed (${response.status})`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (!bytes.byteLength || bytes.byteLength > maxBytes) throw new Error("GIF size rejected");
-  return bytes;
+  const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000);
+  const response = await fetch(safe, { signal: combined, credentials: "omit", cache: "no-store", redirect: "error" });
+  if (!response.ok || !response.body) throw new Error(`GIF download failed (${response.status})`);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body.cancel().catch(() => {});
+    throw new Error("GIF size rejected");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) throw new Error("GIF size rejected");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (!total) throw new Error("GIF size rejected");
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }

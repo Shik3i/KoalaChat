@@ -7,7 +7,7 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     ignore:
-      # Types follow the pinned runtime (.node-version, Node 24), not the newest Node line.
+      # Types follow Electron 45's bundled Node 24 runtime (not host .node-version Node 26).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # matrix-js-sdk pins this exact version; it moves together with an SDK update, by hand.
