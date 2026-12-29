@@ -76,17 +76,20 @@ async function readChunkWithTimeout(
   outerSignal: AbortSignal,
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Download chunk idle timeout")), CHUNK_TIMEOUT_MS);
   });
   const abort = new Promise<never>((_, reject) => {
     if (outerSignal.aborted) { reject(outerSignal.reason ?? new Error("aborted")); return; }
-    outerSignal.addEventListener("abort", () => reject(outerSignal.reason ?? new Error("aborted")), { once: true });
+    onAbort = () => reject(outerSignal.reason ?? new Error("aborted"));
+    outerSignal.addEventListener("abort", onAbort, { once: true });
   });
   try {
     return await Promise.race([reader.read(), timeout, abort]);
   } finally {
     if (timer) clearTimeout(timer);
+    if (onAbort) outerSignal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -168,7 +171,9 @@ export async function downloadAsset(
     }
 
     const nextEtag = response.headers.get("etag") ?? undefined;
-    const resumed = offset > 0 && response.status === 206;
+    const contentRange = response.headers.get("content-range") ?? "";
+    const rangeMatches = contentRange.startsWith(`bytes ${offset}-`);
+    const resumed = offset > 0 && response.status === 206 && rangeMatches;
     if (offset > 0 && !resumed) offset = 0;
     if (nextEtag) etag = nextEtag;
 
@@ -217,6 +222,12 @@ export async function downloadAsset(
       const digest = hash ? hash.digest("hex") : (await hashExistingFile(partPath, asset.size)).sha256;
       if (total !== asset.size || digest !== asset.sha256) {
         await unlink(partPath).catch(() => {});
+        // If a resumed partial file failed integrity, retry cleanly once from byte 0.
+        if (resumed && attempt + 1 < MAX_RETRIES) {
+          failedTransient = true;
+          etag = undefined;
+          continue;
+        }
         throw new Error(mt("extensions.integrityFailed"));
       }
       await rename(partPath, finalPath);

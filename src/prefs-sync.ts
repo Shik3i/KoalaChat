@@ -40,7 +40,6 @@ export const syncablePreferenceKeys = [
   "quickReactions",
   "transcriptLanguage",
   "transcriptChips",
-  "stripMediaMetadata",
 ] as const satisfies readonly (keyof Preferences)[];
 
 const allowSet = new Set<string>(syncablePreferenceKeys);

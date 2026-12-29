@@ -27,7 +27,7 @@ const MAX_PACK_BYTES = 256 * 1024;
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/u;
 const SAFE_ID = /^[a-z0-9][a-z0-9._-]{1,48}$/iu;
 const SAFE_VAR_NAME = /^--koala-[a-z0-9-]{1,48}$/u;
-const UNSAFE_CSS_VALUE = /(?:url\s*\(|expression\s*\(|@import|javascript:|data:|behavior\s*:|;|\{|\}|<|>)/iu;
+const UNSAFE_CSS_VALUE = /(?:url\s*\(|image-set\s*\(|expression\s*\(|@import|javascript:|data:|behavior\s*:|\/\*|\\|;|\{|\}|<|>)/iu;
 const VALID_KINDS = new Set<AssetPackKind>(["theme", "snippets", "font-pack", "sound-pack"]);
 
 export function validateAssetPack(raw: string): { ok: true; pack: ValidatedAssetPack } | { ok: false; error: string } {

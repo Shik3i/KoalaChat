@@ -6,7 +6,7 @@ import { renderMaths } from "./maths";
 import { formatDateTime, t, tp, getLocale } from "./i18n";
 import { linkPreviewCard, previewTarget } from "./link-preview";
 import { mapPreview } from "./map-preview";
-import { getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl } from "./media-cache";
+import { getCachedMediaBlob, getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl } from "./media-cache";
 import { formatAudioDuration } from "./voice-recorder";
 import { clockLabel, setAvatar, type AvatarLoader } from "./workspace";
 
@@ -433,6 +433,7 @@ export function createMessageArticle(
           const bytes = await connector.download(room, message.id, "original");
           return { bytes, mime };
         }),
+        getBlob: () => getCachedMediaBlob(`audio:${room}:${message.id}`),
         onTime: (seconds) => {
           if (audioPositions.size >= 200 && !audioPositions.has(message.id)) {
             audioPositions.delete(audioPositions.keys().next().value!);

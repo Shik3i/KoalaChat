@@ -228,10 +228,10 @@ export class TranscriptSession {
     return withTranscriptFile(this.spool.file, async () => {
       const base = await this.read();
       const idx = base.entries.findIndex((entry) =>
-        !("marker" in entry) && entry.at === at && entry.speaker === speaker && entry.text === oldText);
+        !("marker" in entry) && Math.floor(entry.at / 1000) === Math.floor(at / 1000) && entry.speaker === speaker && entry.text === oldText);
       if (idx < 0) return false;
       const entries = [...base.entries];
-      entries[idx] = { at, speaker, text: newText };
+      entries[idx] = { at: base.entries[idx].at, speaker, text: newText };
       const rendered = renderTranscript({ ...base, entries }, this.sections());
       await this.platform.writeTranscript(this.spool.file, rendered, false);
       return true;
@@ -438,6 +438,11 @@ export class TranscriptSession {
       this.spool.meta.recording = false;
       this.spool.meta.incomplete = this.incomplete || undefined;
       await this.commit();
+      // Re-check after awaiting commit(): reopen() or new chunks may have arrived while committing.
+      if (this.closed || !this.finished || this.chunks.length || this.adding || this.markers.length || this.settled) {
+        if (!this.closed) this.kick();
+        return;
+      }
       this.settled = true;
       if (!this.failures) {
         await this.platform.dropTranscriptSpool(this.session).catch(() => {});

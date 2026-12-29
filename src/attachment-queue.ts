@@ -329,7 +329,13 @@ export class AttachmentQueue {
     const effectiveLimit = serverLimit && serverLimit > 0 ? Math.min(maxUploadLimit, serverLimit) : attachmentLimit;
     try {
       for (const rawFile of files) {
-        const file = this.prepareFile ? await this.prepareFile(rawFile) : rawFile;
+        let file: File;
+        try {
+          file = this.prepareFile ? await this.prepareFile(rawFile) : rawFile;
+        } catch {
+          rejected++;
+          continue;
+        }
         if (!file.size || file.size > effectiveLimit || !file.name || file.name.length > 255) {
           if (file.size > effectiveLimit && serverLimit && serverLimit > 0) {
             rejectReason = serverLimit <= maxUploadLimit ? "server" : "client";

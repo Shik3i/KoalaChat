@@ -112,6 +112,10 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   dropTranscriptSpool: (session: string, seq?: number) => ipcRenderer.invoke("transcripts:spool-drop", session, seq),
   keepTranscriptAudio: (session: string, seq: number, file: string) => ipcRenderer.invoke("transcripts:audio-keep", session, seq, file),
   listTranscriptAudio: (files: string[]) => ipcRenderer.invoke("transcripts:audio-list", files),
+  listTranscriptAudioSegments: (file: string) => ipcRenderer.invoke("transcripts:audio-segments", file),
+  readTranscriptAudioSegment: (file: string, session: string, seq: number) =>
+    ipcRenderer.invoke("transcripts:audio-read", file, session, seq),
+  saveTranscriptAudio: (file: string, speaker?: string) => ipcRenderer.invoke("transcripts:audio-save", file, speaker),
   refineTranscriptAudio: (file: string, language: string, quality: string) =>
     ipcRenderer.invoke("transcripts:audio-refine", file, language, quality),
   dropTranscriptAudio: (file: string) => ipcRenderer.invoke("transcripts:audio-drop", file),

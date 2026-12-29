@@ -1,6 +1,7 @@
 import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, copyFileSync, existsSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createAppUpdater, releasePage, type UpdateState } from "./app-update.cjs";
 import { isManagedWindowsInstall } from "./autostart.cjs";
@@ -29,11 +30,38 @@ export function setupAppUpdate({ window, validateSender }: {
     current: app.getVersion(), keys: trustedUpdateKeys([readFileSync(keyFile, "utf8")]), directory, canInstall,
     onState: (state) => { if (!window.isDestroyed()) window.webContents.send("update:state", state); },
   }) : undefined;
-  let pending: { archive: string; version: string } | undefined;
+  let pending: { archive: string; version: string; sha512: string } | undefined;
   if (updater) void updater.clear();
+
+  const verifyArchiveSha512Sync = (file: string, expected: string): boolean => {
+    let fd: number | undefined;
+    try {
+      fd = openSync(file, "r");
+      const hash = createHash("sha512");
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      for (;;) {
+        const read = readSync(fd, buf, 0, buf.byteLength, null);
+        if (read === 0) break;
+        hash.update(buf.subarray(0, read));
+      }
+      return hash.digest("hex") === expected;
+    } catch {
+      return false;
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd); } catch {}
+      }
+    }
+  };
 
   app.on("will-quit", () => {
     if (!pending) return;
+    if (!verifyArchiveSha512Sync(pending.archive, pending.sha512)) {
+      console.error("Update archive checksum verification failed before helper start");
+      try { rmSync(pending.archive, { force: true }); } catch {}
+      pending = undefined;
+      return;
+    }
     try {
       if (canInstallMac && macBundle) {
         spawnMacUpdateHelper({ pid: process.pid, archive: pending.archive, bundlePath: macBundle, updatesDirectory: directory });
@@ -62,7 +90,10 @@ export function setupAppUpdate({ window, validateSender }: {
     const version = updater?.state().version;
     if (!updater || !version) return;
     if (!canInstall) return void await shell.openExternal(releasePage(version));
-    pending = { archive: await updater.download(), version };
+    const archive = await updater.download();
+    const sha512 = updater.pendingSha512();
+    if (!sha512) return;
+    pending = { archive, version, sha512 };
     // The normal quit path saves drafts first; the helper starts once the app really exits.
     app.quit();
   });

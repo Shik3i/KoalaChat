@@ -127,6 +127,9 @@ export interface Platform {
   /** F-46 M3: keeps the audio of a transcribed section (only when the owner switched audio retention on). */
   keepTranscriptAudio?(session: string, seq: number, file: string): Promise<void>;
   listTranscriptAudio?(files: string[]): Promise<Record<string, { sections: number; bytes: number; oldest: number; refinable?: number }>>;
+  listTranscriptAudioSegments?(file: string): Promise<Array<{ session: string; seq: number; at: number; speaker: string; source: string; bytes: number; durationMs: number }>>;
+  readTranscriptAudioSegment?(file: string, session: string, seq: number): Promise<Uint8Array>;
+  saveTranscriptAudio?(file: string, speaker?: string): Promise<{ saved: boolean; durationMs?: number; sections?: number }>;
   refineTranscriptAudio?(file: string, language: "de" | "en" | "auto", quality: "base" | "small" | "turbo"):
     Promise<{ at: number; speaker: string; srt: string }[]>;
   dropTranscriptAudio?(file: string): Promise<void>;

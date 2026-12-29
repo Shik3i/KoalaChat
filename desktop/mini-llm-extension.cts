@@ -293,12 +293,17 @@ export class MiniLlmExtension {
         apiKey,
         contextSize: this.lifecycle.contextSize ?? defaultContextSize,
       });
+      const windowsEnv: Record<string, string> = { LLAMA_API_KEY: apiKey };
+      for (const key of ["SystemRoot", "SystemDrive", "windir", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP", "PATH"]) {
+        const value = process.env[key];
+        if (value !== undefined) windowsEnv[key] = value;
+      }
       const child = this.manifest!.platform === "darwin-arm64"
         ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", miniLlmMacProfile(this.path, true),
           join(this.path, "llama-server"), ...serverArgs],
         { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin", LLAMA_API_KEY: apiKey } })
         : spawn(join(this.path, "llama-server.exe"), serverArgs,
-        { cwd: this.path, windowsHide: true, stdio: "ignore", env: { ...process.env, LLAMA_API_KEY: apiKey } });
+        { cwd: this.path, windowsHide: true, stdio: "ignore", env: windowsEnv });
       if (this.manifest!.platform !== "darwin-arm64" && child.pid) {
         try { setPriority(child.pid, 10); } catch { /* best-effort below-normal priority */ }
       }
@@ -308,7 +313,7 @@ export class MiniLlmExtension {
         spawnError = err;
         if (this.child === child) {
           this.child = undefined;
-          if (this.active) this.crashes++;
+          this.crashes++;
           this.currentEndpoint = undefined;
           this.markStopped();
         }
@@ -316,7 +321,7 @@ export class MiniLlmExtension {
       child.once("exit", () => {
         if (this.child === child) {
           this.child = undefined;
-          if (this.active) this.crashes++;
+          this.crashes++;
           this.currentEndpoint = undefined;
           this.markStopped();
         }
@@ -409,7 +414,14 @@ export class MiniLlmExtension {
   }
 
   async uninstall(): Promise<void> {
+    const runningChild = this.child;
     this.stop();
+    if (runningChild && runningChild.exitCode === null && runningChild.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 3_000);
+        runningChild.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+    }
     this.verifiedStamps.clear();
     this.verifiedOnce = false;
     this.crashes = 0;

@@ -2,6 +2,7 @@ import type { ToastKind } from "./toast";
 import { botWaitChoices, defaultBot, looksLikeBot, type BotSettings } from "./bots";
 import type { Conversation } from "./connector";
 import { directChats } from "./direct-chats";
+import { confirmAction } from "./confirm-dialog";
 import { t } from "./i18n";
 import type { MatrixConnector } from "./matrix";
 import { soundIds, type SoundId } from "./sounds";
@@ -28,6 +29,7 @@ export type PersonPageDeps = {
   describe(room: Conversation): string;
   loadAvatar: AvatarLoader;
   status(message: string, kind?: ToastKind): void;
+  onIgnoreChanged?(userId: string, accountId: string | undefined, ignored: boolean): void;
   bot(userId: string): BotSettings | undefined;
   setBot(userId: string, settings: BotSettings | undefined): void;
   contactSound?(userId: string): ContactSoundSettings | undefined;
@@ -394,18 +396,32 @@ export function bindPersonPage(deps: PersonPageDeps) {
       deps.call(room, kind);
     };
   }
-  get("person-ignore").onclick = () => {
+  get("person-ignore").onclick = async () => {
     if (!person) return;
-    const owner = deps.connector(person.accountId);
-    const ignored = owner.ignoredUsers().includes(person.userId);
-    void owner.setUserIgnored(person.userId, !ignored)
-      .then(() => { deps.status(ignored ? t("panels.userUnignored") : t("panels.userIgnored"), "success"); render(); })
+    const target = person;
+    const owner = deps.connector(target.accountId);
+    const ignored = owner.ignoredUsers().includes(target.userId);
+    const label = ignored ? t("person.unignore") : t("person.ignore");
+    const msg = t(ignored ? "person.confirmUnignore" : "person.confirmIgnore", { user: target.userId });
+    if (!await confirmAction(msg, { confirmLabel: label, danger: !ignored })) return;
+    void owner.setUserIgnored(target.userId, !ignored)
+      .then(() => {
+        deps.onIgnoreChanged?.(target.userId, owner.account, !ignored);
+        deps.status(ignored ? t("panels.userUnignored") : t("panels.userIgnored"), "success");
+        if (person?.userId === target.userId && person?.accountId === target.accountId) render();
+      })
       .catch(() => deps.status(t("panels.ignoreFailed"), "error"));
   };
-  get("person-accept-identity").onclick = () => {
+  get("person-accept-identity").onclick = async () => {
     if (!person) return;
-    void deps.connector(person.accountId).acceptIdentity(person.userId)
-      .then(() => { deps.status(t("person.identityAccepted"), "success"); return loadTrust(); })
+    const target = person;
+    if (!await confirmAction(t("person.confirmAcceptIdentity", { user: target.userId }),
+      { confirmLabel: t("person.acceptIdentity"), danger: true })) return;
+    void deps.connector(target.accountId).acceptIdentity(target.userId)
+      .then(() => {
+        deps.status(t("person.identityAccepted"), "success");
+        if (person?.userId === target.userId && person?.accountId === target.accountId) return loadTrust();
+      })
       .catch(() => deps.status(t("person.identityAcceptFailed"), "error"));
   };
 

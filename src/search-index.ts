@@ -105,6 +105,8 @@ export class SearchIndex {
       const activeIds = new Set<string>();
       for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         if (!message.id) continue;
+        // Disappearing messages must never be stored in the local search index.
+        if (message.expiresAt !== undefined) continue;
         activeIds.add(message.id);
         if (message.missingKeys) continue;
         const key = this.docKey(room.id, message.id, room.accountId);
@@ -245,7 +247,7 @@ export class SearchIndex {
     return [...files];
   }
 
-  query(rawTerm: string, filters: SearchFilters = {}, limit = 80): SearchMatch[] {
+  query(rawTerm: string, filters: SearchFilters & { ignoredUsers?: ReadonlySet<string> } = {}, limit = 80): SearchMatch[] {
     const term = rawTerm.trim().toLocaleLowerCase("de");
     const foldedTerm = foldSearch(term);
     const tokens = foldedTerm.split(/\s+/u).filter((tok) => tok.length >= 2);
@@ -256,6 +258,7 @@ export class SearchIndex {
 
     const matches: { doc: IndexedDoc; senderName: string; combined: string; hitIndex: number; score: number }[] = [];
     for (const doc of this.docs.values()) {
+      if (filters.ignoredUsers?.has(doc.sender)) continue;
       const senderName = doc.senderName && (doc.sender || doc.senderName !== "Unbekannt")
         ? doc.senderName : t("common.unknown");
       if (filters.roomId && doc.roomId !== filters.roomId) continue;

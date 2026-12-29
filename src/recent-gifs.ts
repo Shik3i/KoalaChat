@@ -12,8 +12,14 @@ export const RECENT_GIF_MAX_ENTRIES = 48;
 export const RECENT_GIF_MAX_TOTAL_BYTES = 24 * 1024 * 1024;
 export const RECENT_GIF_MAX_ITEM_BYTES = 8 * 1024 * 1024;
 
-const indexId = "recent-gifs-index";
-const blobId = (hash: string) => `recent-gif-${hash}`;
+const hashPattern = /^[0-9a-f]{64}$/u;
+// Fixed valid UUID v4-shaped reference so both Desktop and Web attachment stores accept it.
+const indexId = "00000000-0000-4000-8000-000000000001";
+// Derive a deterministic UUID from the SHA-256 hex digest (first 32 hex chars formatted as 8-4-4-4-12).
+const blobId = (hash: string) => {
+  if (!hashPattern.test(hash)) throw new Error("Invalid GIF hash");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+};
 
 export function sortRecentGifs(entries: readonly RecentGifEntry[]): RecentGifEntry[] {
   return [...entries].sort((a, b) => (b.count - a.count) || (b.lastUsed - a.lastUsed));
@@ -54,6 +60,7 @@ export class RecentGifStore {
         this.items = sortRecentGifs(parsed.filter((item): item is RecentGifEntry =>
           typeof item === "object" && item !== null &&
           typeof (item as RecentGifEntry).hash === "string" &&
+          hashPattern.test((item as RecentGifEntry).hash) &&
           typeof (item as RecentGifEntry).name === "string" &&
           typeof (item as RecentGifEntry).size === "number" &&
           typeof (item as RecentGifEntry).count === "number" &&
@@ -92,6 +99,7 @@ export class RecentGifStore {
   }
 
   async readBytes(hash: string): Promise<Uint8Array | undefined> {
+    if (!hashPattern.test(hash)) return undefined;
     try {
       return await this.platform.readAttachment(this.scope, blobId(hash));
     } catch {
@@ -100,6 +108,7 @@ export class RecentGifStore {
   }
 
   async remove(hash: string): Promise<void> {
+    if (!hashPattern.test(hash)) return;
     await this.load();
     const before = this.items.length;
     this.items = this.items.filter((entry) => entry.hash !== hash);

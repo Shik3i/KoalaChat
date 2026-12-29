@@ -122,10 +122,18 @@ const unsafeHttpLlmIpv4 = new BlockList();
 unsafeHttpLlmIpv4.addSubnet("0.0.0.0", 8, "ipv4");
 unsafeHttpLlmIpv4.addSubnet("169.254.0.0", 16, "ipv4");
 const unsafeHttpLlmIpv6 = new BlockList();
+unsafeHttpLlmIpv6.addSubnet("::", 128, "ipv6");
 unsafeHttpLlmIpv6.addSubnet("fe80::", 10, "ipv6");
+unsafeHttpLlmIpv6.addAddress("fd00:ec2::254", "ipv6");
+const blockedMetadataHosts = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+]);
 
 function isUnsafeHttpLlmHost(hostname: string): boolean {
-  let clean = hostname.replace(/^\[|\]$/gu, "").split("%")[0].toLowerCase();
+  let clean = hostname.replace(/^\[|\]$/gu, "").split("%")[0].toLowerCase().replace(/\.+$/u, "");
+  if (blockedMetadataHosts.has(clean)) return true;
   const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(clean);
   const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(clean);
   if (mappedDotted && isIP(mappedDotted[1]) === 4) {

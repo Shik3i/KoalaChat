@@ -374,7 +374,9 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
         };
         worker.onerror = () => {
           failed = true;
+          loading = false;
           stopWorker();
+          if (dialog.open) draw();
         };
         worker.postMessage({ type: "init", since });
       } else {
@@ -415,21 +417,23 @@ export function openStatistics(dialog: HTMLDialogElement, source: StatisticsSour
             if (totalCount - lastSnapshotCount >= 5_000 && dialog.open) {
               lastSnapshotCount = totalCount;
               const snap = await requestSnapshot(false);
-              if (dialog.open) {
+              if (dialog.open && streamAbort === abort) {
                 streamedStats = { stats: snap, total: totalCount, oldest: oldestSeen, complete: false };
                 draw();
               }
             }
           },
         });
-        if (dialog.open) {
+        if (dialog.open && streamAbort === abort) {
           const finalStats = await requestSnapshot(result.complete);
-          streamedStats = {
-            stats: finalStats,
-            total: finalStats.total.messages + finalStats.undecrypted,
-            oldest: finalStats.first ?? oldestSeen,
-            complete: result.complete,
-          };
+          if (dialog.open && streamAbort === abort) {
+            streamedStats = {
+              stats: finalStats,
+              total: finalStats.total.messages + finalStats.undecrypted,
+              oldest: finalStats.first ?? oldestSeen,
+              complete: result.complete,
+            };
+          }
         }
       } catch {
         if (!abort.signal.aborted) failed = true;

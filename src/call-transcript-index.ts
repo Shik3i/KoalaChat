@@ -82,13 +82,15 @@ export function createTranscriptIndexer(deps: {
   const seen = new Map<string, number>();
   let running: Promise<void> | undefined;
   let again = false;
+  let generation = 0;
 
-  async function index(file: string) {
+  async function index(file: string, runGen: number) {
     const search = deps.search();
-    if (!search || !deps.platform.readTranscript) return;
+    if (!search || !deps.platform.readTranscript || runGen !== generation) return;
     let parsed: ParsedTranscript | undefined;
     try { parsed = parseTranscript(await deps.platform.readTranscript(file)); }
     catch { parsed = undefined; }
+    if (runGen !== generation) return;
     if (!parsed) { remove(file); return; }
     const docs = transcriptIndexDocs(file, parsed);
     search.setTranscript(file, docs);
@@ -101,16 +103,19 @@ export function createTranscriptIndexer(deps: {
     deps.semantic?.()?.removeTranscript(file);
   }
 
-  async function run() {
+  async function run(runGen: number) {
     const search = deps.search();
-    if (!search || !deps.platform.listTranscripts) return;
+    if (!search || !deps.platform.listTranscripts || runGen !== generation) return;
     const listing = await deps.platform.listTranscripts();
+    if (runGen !== generation) return;
     const current = new Map(listing.files.filter((file) => parseFrontMatter(file.head)).map((file) => [file.name, file.modified]));
     // Trashed, deleted or moved away: out of both indexes. Restored files come back through the listing.
     for (const file of new Set([...seen.keys(), ...search.transcriptFiles()])) if (!current.has(file)) remove(file);
     for (const [file, modified] of current) {
+      if (runGen !== generation) return;
       if (seen.get(file) === modified && search.transcriptFiles().includes(file)) continue;
-      await index(file);
+      await index(file, runGen);
+      if (runGen !== generation) return;
       seen.set(file, modified);
     }
   }
@@ -119,21 +124,23 @@ export function createTranscriptIndexer(deps: {
     /** Brings the indexes up to date with the listing; concurrent calls fold into one more run. */
     sync(): Promise<void> {
       if (running) { again = true; return running; }
+      const runGen = generation;
       running = (async () => {
         do {
           again = false;
-          await run().catch(() => {});
-        } while (again);
+          if (runGen !== generation) break;
+          await run(runGen).catch(() => {});
+        } while (again && runGen === generation);
       })().finally(() => { running = undefined; });
       return running;
     },
     /** One file changed (head, speakers, title): read it again now. */
     async refresh(file: string) {
       seen.delete(file);
-      await index(file);
+      await index(file, generation);
     },
     remove,
     /** Lock, logout or profile switch: the next profile starts from its own listing. */
-    reset() { seen.clear(); },
+    reset() { generation++; seen.clear(); },
   };
 }

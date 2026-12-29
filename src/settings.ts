@@ -1134,6 +1134,7 @@ export type ExtraAccountsHandler = {
   list(): Array<{ userId: string; baseUrl: string; primary: boolean; ready: boolean }>;
   connect(server: string, user: string, password: string): Promise<void>;
   disconnect(userId: string): Promise<void>;
+  keysAtRiskOnLogout?(userId: string): Promise<boolean>;
 };
 
 let diagnosticsReport: (() => Promise<string>) | undefined;
@@ -1585,6 +1586,10 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       del.className = "danger";
       del.textContent = t("settings.disconnect");
       del.onclick = async () => {
+        const atRisk = await extraAccountsHandler.keysAtRiskOnLogout?.(acc.userId).catch(() => false);
+        const base = t("settings.confirmDisconnectExtra", { user: acc.userId });
+        const msg = atRisk ? `${base}\n\n${t("settings.logoutKeysAtRisk")}` : base;
+        if (!await confirmAction(msg, { confirmLabel: atRisk ? t("settings.logoutAnyway") : t("settings.disconnect"), danger: true })) return;
         del.disabled = true;
         try {
           await extraAccountsHandler.disconnect(acc.userId);
@@ -2081,7 +2086,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     preview(draft, { ...readPrefs(), lockPinHash });
     status.textContent = t("settings.pinPrepared");
   };
-  clearLockPinBtn.onclick = () => {
+  clearLockPinBtn.onclick = async () => {
+    if (!await confirmAction(t("settings.confirmRemovePin"), { confirmLabel: t("common.remove"), danger: true })) return;
     lockPinInput.value = "";
     preview(draft, { ...readPrefs(), lockPinHash: "", autoLockMinutes: 0 });
     status.textContent = t("settings.pinRemoved");

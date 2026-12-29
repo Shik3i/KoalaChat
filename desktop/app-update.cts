@@ -213,5 +213,5 @@ export function createAppUpdater(options: Options) {
     return downloading ??= fetchArchive(target).finally(() => { downloading = undefined; });
   }
 
-  return { state: () => state, check, download, clear };
+  return { state: () => state, check, download, clear, pendingSha512: () => found?.sha512 };
 }

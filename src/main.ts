@@ -10,7 +10,7 @@ import { format, htmlToPlainText, safeHtml } from "./format";
 import { looksLikeMarkdown } from "./text-preview";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
-import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, getCachedMediaBlob, getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
+import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, getCachedMediaBlob, getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl, maybeCompressImage, mediaCacheStats, stripImageMetadata } from "./media-cache";
 import { clearLinkPreviews } from "./link-preview";
 import { MatrixConnector, sessionAccountKey, sessionKey, type Session } from "./matrix";
 import { isWithinQuietHours, NotificationTracker, roomNotificationMode, type RoomNotificationRule } from "./notifications";
@@ -321,7 +321,7 @@ app.addEventListener("click", (event) => {
     spoiler.dataset.revealed = spoiler.dataset.revealed === "true" ? "false" : "true";
     return;
   }
-  const link = event.target.closest<HTMLAnchorElement>(".message-body a[href]");
+  const link = event.target.closest<HTMLAnchorElement>(".message-body a[href], #attachment-markdown a[href], #preview a[href]");
   if (link) {
     event.preventDefault();
     if (!event.isTrusted) return;
@@ -886,7 +886,16 @@ async function open(session: Session) {
           const target = decodeURIComponent(m[1]).trim();
           const existing = roomList.find((r) => r.id === target);
           if (existing) void select(existing.id, existing.accountId);
-          else if (/^[#!]/u.test(target)) void registry.providerForCreate().joinByAliasOrId?.(target).then((roomId) => roomId ? select(roomId) : undefined).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+          else if (/^[#!]/u.test(target)) {
+            const owner = registry.providerForCreate();
+            void confirmAction(
+              t("chat.confirmDeepLinkJoin", { target, account: owner.account }),
+              { confirmLabel: t("chat.join") },
+            ).then((ok) => {
+              if (!ok || appLocked) return;
+              return owner.joinByAliasOrId?.(target).then((roomId) => roomId ? select(roomId) : undefined);
+            }).catch(() => status(t("sidebar.roomSelectFailed"), "error"));
+          }
         } catch { /* ignore malformed URI encoding */ }
       }
     }
@@ -1270,15 +1279,26 @@ async function open(session: Session) {
   const removeProfile = element<HTMLButtonElement>("remove-profile");
   // Signing out without a recoverable key backup loses encrypted history: say so before, plainly.
   const confirmSignOut = async (message: string, label: string, danger: boolean) => {
-    const atRisk = await sessionConnector.keysAtRiskOnLogout();
-    return confirmAction(atRisk ? `${message}\n\n${t("settings.logoutKeysAtRisk")}` : message,
+    const allAccounts = [...registry.accounts()];
+    const risky: string[] = [];
+    for (const acc of allAccounts) {
+      const conn = registry.getAccount(acc.userId);
+      if (conn && await conn.keysAtRiskOnLogout().catch(() => false)) risky.push(acc.userId);
+    }
+    if (!risky.length && !allAccounts.length && await sessionConnector.keysAtRiskOnLogout().catch(() => false)) {
+      risky.push(sessionConnector.account);
+    }
+    const atRisk = risky.length > 0;
+    const riskText = atRisk ? `${t("settings.logoutKeysAtRisk")}\n(${risky.join(", ")})` : "";
+    return confirmAction(atRisk ? `${message}\n\n${riskText}` : message,
       { confirmLabel: atRisk ? t("settings.logoutAnyway") : label, danger: danger || atRisk });
   };
   logout.onclick = async () => {
     if (!await confirmSignOut(t("settings.confirmLogout"), t("settings.logout"), false)) return;
     logout.disabled = removeProfile.disabled = true;
     try {
-      await sessionConnector.logout();
+      const allAccounts = [...registry.accounts()];
+      await Promise.allSettled(allAccounts.map((acc) => registry.getAccount(acc.userId)?.logout()));
       registry.stopAll();
       await restartLogin(element<HTMLInputElement>("keep-drafts").checked);
     } catch {
@@ -1322,7 +1342,7 @@ async function open(session: Session) {
     },
     (sent) => {
       if (!sessionSignal.aborted) activity.react("happy");
-      if (sent.mime === "image/gif") void recentGifs.record(sent.bytes, sent.name);
+      if (sent.mime === "image/gif") void recentGifs.record(sent.bytes, sent.name).catch(() => {});
     });
   element("account").textContent = connector.account;
   setAvatar(element("account-avatar"), connector.account, connector.account, accountAvatarUrl, (u) => loadAvatar(u));
@@ -1367,6 +1387,9 @@ async function open(session: Session) {
     },
     loadAvatar: (url) => loadAvatar(url),
     status,
+    onIgnoreChanged: (userId, accountId, ignored) => {
+      if (ignored) semanticIndex?.removeSender(userId, accountId);
+    },
     bot: (userId) => state.bots?.[userId],
     setBot: (userId, settings) => {
       const bots = state.bots ??= {};
@@ -1547,6 +1570,7 @@ async function open(session: Session) {
         );
         render();
       },
+      keysAtRiskOnLogout: async (userId) => Boolean(await registry.getAccount(userId)?.keysAtRiskOnLogout()),
       disconnect: async (userId) => {
         await registry.getAccount(userId)?.logout().catch(() => {});
         registry.removeAccount(userId);
@@ -1847,6 +1871,7 @@ async function open(session: Session) {
       await owner.send({ id: crypto.randomUUID(), room: room.id, accountId: owner.account, text, markdown: true, asFile: false }, async () => {});
     },
     indexChanged: (file) => void (file ? transcriptIndexer.refresh(file) : transcriptIndexer.sync()).catch(() => {}),
+    openLink: (url) => openSafeExternalLink(url),
   }, sessionSignal);
   function refreshVisibleTranscripts() {
     if (document.querySelector("#settings[open] #settings-transcripts:not([hidden])")) {
@@ -2285,8 +2310,9 @@ async function open(session: Session) {
     const owner = registry.connectorForRoom(selected.id, selected.accountId);
     if (!owner.updateRoomAvatar) return;
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      await owner.updateRoomAvatar(selected.id, { bytes, mime: file.type || "image/png", name: file.name });
+      const prepared = await stripImageMetadata(file, state.preferences?.stripMediaMetadata !== false);
+      const bytes = new Uint8Array(await prepared.arrayBuffer());
+      await owner.updateRoomAvatar(selected.id, { bytes, mime: prepared.type || "image/png", name: prepared.name });
       status(t("optionA.roomAvatarDone"), "success");
     } catch {
       status(t("optionA.roomAvatarFailed"), "error");
@@ -4312,6 +4338,11 @@ function renderHistorySearch(term: string) {
   const effectiveTerm = parsedNl.hasInferredFilter ? parsedNl.text : term;
   element("search-stats").textContent = t("sidebar.searchStats", { count: searchIndex.size });
   const accountId = registry.accountFilter === "all" ? undefined : registry.accountFilter;
+  const ignoredUsers = new Set<string>(
+    accountId
+      ? (registry.getAccount(accountId)?.ignoredUsers() ?? [])
+      : registry.accounts().flatMap((acc) => registry.getAccount(acc.userId)?.ignoredUsers() ?? []),
+  );
   const results = searchIndex.query(effectiveTerm, {
     accountId,
     roomId: effectiveRoomId,
@@ -4319,6 +4350,7 @@ function renderHistorySearch(term: string) {
     mediaOnly: effectiveMediaOnly,
     dateFrom: effectiveDateFrom,
     dateTo: effectiveDateTo,
+    ignoredUsers,
   }, 80);
   // Local semantic search stays active even when structured filters are inferred or set; filters apply after scoring.
   const semanticFilters = { roomId: effectiveRoomId, accountId };
@@ -6490,7 +6522,10 @@ function renderMemberPanel() {
     const ignoreBtn = element<HTMLButtonElement>("toggle-ignore-user");
     ignoreBtn.textContent = isIgnored ? t("panels.unignoreUser") : t("panels.ignoreUser");
     ignoreBtn.onclick = () => void owner.setUserIgnored(peerId, !isIgnored)
-      .then(() => status(isIgnored ? t("panels.userUnignored") : t("panels.userIgnored"), "success"))
+      .then(() => {
+        if (!isIgnored) semanticIndex?.removeSender(peerId, owner.account);
+        status(isIgnored ? t("panels.userUnignored") : t("panels.userIgnored"), "success");
+      })
       .catch(() => status(t("panels.ignoreFailed"), "error"));
     const mutual = roomList.filter((r) => !r.invited && r.members?.some((m) => m.userId === peerId));
     element("mutual-rooms-list").replaceChildren(...mutual.map((r) => {
@@ -6604,7 +6639,7 @@ function renderMediaPanel() {
       const d = document.createElement("span");
       d.textContent = item.sender;
       btn.append(s, d);
-      btn.onclick = () => void platform.openLink(item.url).catch(() => {});
+      btn.onclick = () => openSafeExternalLink(item.url);
       return btn;
     }) : [(() => { const p = document.createElement("p"); p.className = "setting-hint"; p.textContent = t("panels.noLinks"); return p; })()]));
     return;
@@ -7637,6 +7672,7 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
           replay(element("composer"), "composer-sent");
         }
         pendingSendQueue.push({ operation: followOp, flight: followFlight });
+        void persist().catch(() => {});
         updateControls();
         renderSidebar();
       }
@@ -7922,14 +7958,15 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
     }
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
       delete current!.pending;
-      if (isNormalText && !current!.text) {
-        current!.text = operation.text;
-        if (operation.replyTo) current!.replyTo = operation.replyTo;
+      if (isNormalText) {
+        // Never discard failed text if the user started typing a new message while waiting for the response.
+        current!.text = current!.text ? `${operation.text}\n${current!.text}` : operation.text;
+        if (operation.replyTo && !current!.replyTo) current!.replyTo = operation.replyTo;
       }
       try {
         await persist();
         if (state.selected === room) {
-          if (isNormalText && current!.text === operation.text) loadComposer(current!);
+          if (isNormalText) loadComposer(current!);
           allowFile = error instanceof TooLarge && !operation.editOf;
           if (allowFile && !selected?.unencrypted) {
             oversizedArmed = true;
@@ -8752,6 +8789,8 @@ function renderOutboxBar() {
   sendNow.disabled = !operationOwner(first.operation)?.ready;
   sendNow.onclick = () => {
     delete first.deliverAt;
+    const retry = outboxRetryState.get(first.operation.id);
+    if (retry?.permanent) outboxRetryState.delete(first.operation.id);
     void flushOutbox();
   };
   const discard = document.createElement("button");
@@ -8816,7 +8855,7 @@ async function sweepExpiredMessages() {
       if (!owner.ready || !room.canSend) continue;
       const allMsgs = [...room.messages, ...(room.threadReplies ?? [])];
       for (const msg of allMsgs) {
-        const key = JSON.stringify([room.id, msg.id]);
+        const key = JSON.stringify([room.accountId ?? owner.account, room.id, msg.id]);
         if (msg.expiresAt && msg.expiresAt <= now && msg.canRemove && !removing.has(key)) {
           removing.add(key);
           const txn = transactions[key] ??= crypto.randomUUID();

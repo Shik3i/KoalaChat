@@ -12,6 +12,7 @@ import type { Preferences } from "./preferences";
 import { isLocalEndpoint } from "./llm";
 import { confirmAction } from "./confirm-dialog";
 import { whisperModels, withTranscriptFile } from "./call-transcription";
+import { openTranscriptAudioModal, openTranscriptMarkdownModal } from "./call-transcript-modals";
 
 export function renderTranscriptSettings(): string {
   const retention = retentionChoices.map((days) =>
@@ -128,6 +129,8 @@ export type TranscriptListDeps = {
   share?(roomId: string, text: string): Promise<void>;
   /** M3: the file changed (speakers, title) or left (trash, delete): the search follows. */
   indexChanged?(file?: string): void;
+  /** Opens external links from the Markdown modal through the app's link safety check. */
+  openLink?(url: string): void;
 };
 
 /** Short description of where the summary is written, shown under the profile choice. */
@@ -466,45 +469,91 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       info.append(title, meta);
       const actions = document.createElement("div");
       actions.className = "transcript-actions";
-      actions.append(button(t("transcripts.open"), () => platform.openTranscript!(file.name)));
+      const displayTitle = title.textContent ?? file.name;
+      const openAudio = () => openTranscriptAudioModal({ title: displayTitle, file: file.name, platform, signal });
+      const openModal = async () => {
+        if (!platform.readTranscript) { await platform.openTranscript?.(file.name); return; }
+        const content = await platform.readTranscript(file.name);
+        if (signal.aborted) return;
+        openTranscriptMarkdownModal({
+          title: displayTitle,
+          file: file.name,
+          content,
+          hasAudio: Boolean(kept?.sections && platform.listTranscriptAudioSegments),
+          onAudio: openAudio,
+          onOpenExternal: platform.openTranscript ? () => platform.openTranscript!(file.name) : undefined,
+          onCopy: (text) => platform.copy(text),
+          onOpenLink: deps.openLink ?? ((url) => { void platform.openLink(url).catch(() => {}); }),
+          signal,
+        });
+      };
+      actions.append(button(t("transcripts.open"), openModal, { reload: false }));
+      if (kept?.sections && platform.listTranscriptAudioSegments) {
+        actions.append(button(t("transcripts.audioOpen"), async () => { openAudio(); }, { reload: false }));
+      }
+      // Secondary actions sit in a compact overflow menu so each row stays crisp and readable.
+      const more = document.createElement("details");
+      more.className = "transcript-more";
+      const moreSummary = document.createElement("summary");
+      moreSummary.setAttribute("aria-label", t("transcripts.moreActions"));
+      moreSummary.title = t("transcripts.moreActions");
+      moreSummary.textContent = "⋯";
+      const menu = document.createElement("div");
+      menu.className = "transcript-more-menu";
+      const menuBtn = (label: string, run: () => Promise<unknown>, options: { danger?: boolean; title?: string; reload?: boolean; disabled?: boolean } = {}) => {
+        const node = button(label, async () => { more.open = false; await run(); }, options);
+        node.classList.add("transcript-menu-item");
+        if (options.disabled) node.disabled = true;
+        return node;
+      };
       if (file.front.status !== "recording" && kept?.refinable && kept.refinable === kept.sections && platform.refineTranscriptAudio) {
-        actions.append(button(t("transcripts.whisperReprocess"), () => refine(file.name), { reload: false }));
+        menu.append(menuBtn(t("transcripts.whisperReprocess"), () => refine(file.name), { reload: false }));
       }
       if (deps.summarize && file.front.status !== "recording") {
         const busy = deps.summarizing(file.name);
-        const summarize = button(t(busy ? "transcripts.summarizing" : file.front.summary_by ? "transcripts.resummarize" : "transcripts.summarize"),
-          () => deps.summarize!(file.name));
         const ready = Boolean(chosenProfile(deps.preferences().transcriptSummaryProfile));
-        summarize.disabled = busy || !ready;
-        if (!ready) summarize.title = t("transcripts.summaryNeedsProfile");
-        actions.append(summarize);
+        const summarize = menuBtn(
+          t(busy ? "transcripts.summarizing" : file.front.summary_by ? "transcripts.resummarize" : "transcripts.summarize"),
+          () => deps.summarize!(file.name),
+          { disabled: busy || !ready, title: ready ? undefined : t("transcripts.summaryNeedsProfile") },
+        );
+        menu.append(summarize);
       }
       if ((file.front.status === "incomplete" || failed.get(file.name)) && deps.retryFailed) {
-        actions.append(button(t("transcripts.retryFailed"), () => deps.retryFailed!()));
+        menu.append(menuBtn(t("transcripts.retryFailed"), () => deps.retryFailed!()));
       }
       if (deps.share && typeof file.front.summary_by === "string" && file.front.status !== "recording") {
-        actions.append(button(t("transcripts.share"), () => share(file.name), { reload: false }));
+        menu.append(menuBtn(t("transcripts.share"), () => share(file.name), { reload: false }));
       }
-      const speakers = button(t("transcripts.speakers"), () => editSpeakers(file.name, item), { reload: false });
-      // While a call still writes into the file, names wait until it is done.
-      speakers.disabled = file.front.status === "recording";
-      actions.append(speakers);
+      menu.append(
+        menuBtn(t("transcripts.speakers"), () => editSpeakers(file.name, item), { reload: false, disabled: file.front.status === "recording" }),
+        menuBtn(t("transcripts.rename"), () => rename(file.name, title), { reload: false }),
+        menuBtn(t(file.front.keep === true ? "transcripts.unkeep" : "transcripts.keep"), () => setKeep(file.name, file.front.keep !== true),
+          { title: t("transcripts.keepHint") }),
+      );
+      if (platform.openTranscript) {
+        menu.append(menuBtn(t("transcripts.openExternal"), () => platform.openTranscript!(file.name), { reload: false }));
+      }
+      const sep = document.createElement("hr");
+      sep.className = "transcript-menu-sep";
+      menu.append(sep);
       if (kept?.sections && platform.dropTranscriptAudio) {
-        actions.append(button(t("transcripts.audioDrop"), async () => {
+        menu.append(menuBtn(t("transcripts.audioDrop"), async () => {
           if (await confirmAction(t("transcripts.audioDropConfirm"), { danger: true, confirmLabel: t("transcripts.audioDrop") })) {
             await platform.dropTranscriptAudio!(file.name);
           }
         }, { danger: true }));
       }
-      actions.append(
-        button(t("transcripts.rename"), () => rename(file.name, title), { reload: false }),
-        button(t(file.front.keep === true ? "transcripts.unkeep" : "transcripts.keep"), () => setKeep(file.name, file.front.keep !== true),
-          { title: t("transcripts.keepHint") }),
-      );
       // A running transcript still writes into its file; it can go to the trash once the call is over.
-      const trashButton = button(t("transcripts.trash"), () => platform.trashTranscript!(file.name), { danger: true });
-      trashButton.disabled = file.front.status === "recording";
-      actions.append(trashButton);
+      menu.append(menuBtn(t("transcripts.trash"), () => platform.trashTranscript!(file.name), { danger: true, disabled: file.front.status === "recording" }));
+      more.append(moreSummary, menu);
+      more.addEventListener("toggle", () => {
+        if (!more.open) return;
+        for (const other of el("transcript-list").querySelectorAll<HTMLDetailsElement>("details.transcript-more[open]")) {
+          if (other !== more) other.open = false;
+        }
+      });
+      actions.append(more);
       item.append(info, actions);
       return item;
     }));
@@ -564,6 +613,12 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
   }
 
   el("transcript-refresh").addEventListener("click", () => void refresh().catch(() => {}), { signal });
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target as HTMLElement | null;
+    for (const openMenu of document.querySelectorAll<HTMLDetailsElement>("#transcript-list details.transcript-more[open]")) {
+      if (!target || !openMenu.contains(target)) openMenu.open = false;
+    }
+  }, { signal });
   el("transcript-open-folder").addEventListener("click", () => void platform.openTranscript?.().catch(() => {}), { signal });
   el("transcript-choose-folder").addEventListener("click", (event) => {
     void action(event.currentTarget as HTMLButtonElement, async () => {

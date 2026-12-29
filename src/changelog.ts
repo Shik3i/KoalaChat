@@ -10,6 +10,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.15.1",
+    date: "2026-12-29",
+    items: {
+      de: [
+        "Gespeicherte Mitschriften: „Öffnen“ öffnet direkt in einer Markdown-Modal-Ansicht (mit Rohtext-Umschalter, Kopieren, sicherem Link-Check und „Extern öffnen“); Aktionen in einem kompakten ⋯-Menü aufgeräumt.",
+        "Aufbewahrtes Anruf-Audio: direkt abschnittweise anhörbar (Sprecherfilter, Vor/Zurück, automatisches Weiterspielen) und als kombinierte WAV-Datei speicherbar.",
+        "Erweiterungen & KI: abgeschnittene Detailspalte durch CSS-Spezifitätsfix behoben; Download-Härtung (Content-Range-Prüfung, Retry ab Byte 0, kein Abort-Listener-Leak), Mac-Fallback-Fix und kleinere Windows-Env-Allowlist für Mini-LLM.",
+        "Sicherheit & Datenverlust-Fixes: Schlüsselverlust-Warnung für alle Konten beim Abmelden, Bestätigungen für Deep-Link-Beitritt, Zweitkonto-Trennen, Identitätswechsel, Ignorieren und PIN-Entfernung; fail-closed EXIF-/APP2-Stripping, ablaufende/ignorierte Nachrichten aus Suche & Semantik ausgeschlossen.",
+        "Stabilität & Paketgröße: Legacy-SSO-CSRF-Nonce, Post-Await-Guards in IPC-Handlern, Transkript-Race/Sekunden-Korrektur, Stummschaltungs-Fix (`notifyMode`), GIF-Verlauf-UUIDs, Wellenform ohne CSP-Fehler, Update-SHA-512-Prüfung vor Helper-Start und ~64 MiB kleineres Desktop-Paket ohne ungenutzte `node_modules`.",
+      ],
+      en: [
+        "Saved transcripts: “Open” now opens directly in an in-app Markdown modal (raw toggle, copy, safe link checks, and “Open externally”); secondary actions tucked into a compact ⋯ menu.",
+        "Kept call audio: play back archived sections directly (speaker filter, prev/next, auto-advance) and export as a combined WAV file.",
+        "Extensions & AI: fixed cramped detail pane caused by a CSS specificity bug; hardened downloads (Content-Range check, clean retry from byte 0, no abort listener leak), macOS fallback fix, and minimal Windows env allowlist for mini-LLM.",
+        "Security & data-loss fixes: key-loss warnings across all accounts on sign-out, confirmations for deep-link joins, disconnecting secondary accounts, identity changes, ignoring users, and PIN removal; fail-closed EXIF/APP2 stripping; expiring and ignored messages excluded from search and semantic index.",
+        "Stability & package size: legacy SSO CSRF nonce, post-await IPC guards, transcript reopen race & millisecond line-edit fix, mute precedence fix (`notifyMode`), valid UUIDs for recent GIFs, CSP-safe voice waveforms, pre-helper SHA-512 re-verify on updates, and ~64 MiB smaller desktop bundle without unused `node_modules`.",
+      ],
+    },
+  },
+  {
     version: "0.15.0",
     date: "2026-12-29",
     items: {

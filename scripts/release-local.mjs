@@ -73,12 +73,17 @@ if (publish) {
   run("gh", ["auth", "status"], { capture: true });
 }
 
+if (publish && process.env.KOALA_RELEASE_SKIP_LAB === "1") {
+  throw new Error("KOALA_RELEASE_SKIP_LAB=1 is not allowed with --publish.");
+}
 run(npm, ["audit", "--audit-level=high"]);
-run(npm, ["run", "typecheck"]);
-run(npm, ["run", "build"]);
-run(npm, ["run", "test:lab", "--", "--project=unit", "--project=unit-audio", "--workers=4"]);
 if (process.env.KOALA_RELEASE_SKIP_LAB !== "1") {
+  // `npm run verify` already covers typecheck, build, unit, unit-audio, lab and benchmark checks.
   run(npm, ["run", "verify"]);
+} else {
+  run(npm, ["run", "typecheck"]);
+  run(npm, ["run", "build"]);
+  run(npm, ["run", "test:lab", "--", "--project=unit", "--project=unit-audio", "--workers=4"]);
 }
 run(process.execPath, ["scripts/package-desktop.mjs", "--production"], {
   env: {

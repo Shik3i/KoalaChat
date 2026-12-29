@@ -4024,11 +4024,11 @@ article.keyword-match {
 
 /* ---------------------------------------------------------------------------------------------
    Redesign 2026-12, follow-up: "Extensions & AI" as cards with a detail pane. */
-.settings-pages > #settings-extensions { max-width: 1180px; }
+#settings .settings-pages > #settings-extensions { max-width: min(1480px, 100%); }
 .ext-toolbar { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
-.ext-toolbar .setting-hint { margin: 0; max-width: 560px; }
+.ext-toolbar .setting-hint { margin: 0; max-width: 680px; }
 #extension-update-status:empty { display: none; }
-.ext-layout { display: grid; grid-template-columns: minmax(300px, 520px) minmax(0, 1fr); margin-top: 16px; border-top: 1px solid var(--line); }
+.ext-layout { display: grid; grid-template-columns: minmax(290px, 380px) minmax(0, 1fr); margin-top: 16px; border-top: 1px solid var(--line); }
 .ext-list-column { display: flex; flex-direction: column; gap: 12px; padding: 16px 24px 16px 0; border-right: 1px solid var(--line); min-width: 0; }
 .ext-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .ext-tabs button {
@@ -4091,7 +4091,7 @@ article.keyword-match {
 .ext-detail-head > div { flex: 1; min-width: 0; }
 .ext-detail-head h3 { margin: 0; font-size: 20px; font-weight: 600; }
 .ext-meta { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
-.ext-description { margin: 0; max-width: 520px; line-height: 1.5; }
+.ext-description { margin: 0; max-width: 68ch; line-height: 1.5; }
 .ext-block { display: flex; flex-direction: column; gap: 8px; }
 .ext-block:empty { display: none; }
 .ext-block-label { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
@@ -4101,7 +4101,7 @@ article.keyword-match {
 .ext-facts { margin: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .ext-facts > div { display: flex; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .ext-facts > div:last-child { border-bottom: 0; }
-.ext-facts dt { width: 120px; flex: none; color: var(--muted); overflow-wrap: anywhere; }
+.ext-facts dt { width: 160px; flex: none; color: var(--muted); overflow-wrap: anywhere; }
 .ext-facts dd { flex: 1; margin: 0; overflow-wrap: anywhere; }
 .ext-facts dd.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 .ext-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -4588,8 +4588,8 @@ article.keyword-match {
   margin: 0 auto;
   padding: 28px 32px 40px;
 }
-.settings-pages > #settings-extensions {
-  max-width: 1180px;
+#settings .settings-pages > #settings-extensions {
+  max-width: min(1480px, 100%);
 }
 #settings .settings-content .settings-section-title {
   margin: 0 0 18px;
@@ -4788,15 +4788,62 @@ article.keyword-match {
 /* F-46: transcript list, speaker editor and share preview in the settings. */
 .transcript-list { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .transcript-list > li {
-  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2);
-  padding: var(--space-2); border-top: 1px solid var(--line); border-radius: var(--radius-md);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); border-radius: var(--radius-md);
   transition: background var(--dur-fast) var(--ease-out);
 }
 .transcript-list > li:hover { background: color-mix(in srgb, var(--surface) 65%, transparent); }
 .transcript-list > li > div:first-child { display: grid; gap: .15rem; min-width: 0; flex: 1 1 14rem; }
 .transcript-list > li strong input { width: min(22rem, 100%); }
-.transcript-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.transcript-actions button { padding: .24rem .55rem; font-size: .78rem; min-height: 1.75rem; }
+.transcript-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-1); flex: none; }
+.transcript-actions button { padding: .28rem .65rem; font-size: .8rem; min-height: 1.9rem; }
+.transcript-more { position: relative; }
+.transcript-more > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 2rem; height: 1.9rem; padding: 0 .45rem;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: transparent; color: var(--ink); font-size: 1rem; line-height: 1;
+  user-select: none;
+}
+.transcript-more > summary::-webkit-details-marker { display: none; }
+.transcript-more > summary:hover, .transcript-more[open] > summary { background: var(--hover); border-color: var(--line-strong); }
+.transcript-more-menu {
+  position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 40;
+  min-width: 13.5rem; max-width: 18rem; padding: 6px;
+  display: grid; gap: 2px;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--popover); box-shadow: var(--shadow-popover);
+}
+.transcript-menu-item {
+  width: 100%; justify-content: flex-start; text-align: left;
+  border-color: transparent !important; background: transparent !important;
+  padding: .38rem .6rem !important; border-radius: var(--radius-sm);
+}
+.transcript-menu-item:hover:not(:disabled) { background: var(--hover) !important; }
+.transcript-menu-item.danger { color: var(--danger); }
+.transcript-menu-sep { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.transcript-viewer-dialog { width: min(56rem, 94vw); max-height: 88vh; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); }
+.transcript-audio-dialog { width: min(44rem, 94vw); max-height: 86vh; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); }
+.transcript-modal-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.transcript-modal-title { min-width: 0; flex: 1 1 12rem; display: grid; gap: .15rem; }
+.transcript-modal-title h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.transcript-modal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.transcript-modal-close { min-width: 2rem; font-size: 1.15rem; line-height: 1; padding: .2rem .5rem; }
+.transcript-modal-status { margin: 0; }
+.transcript-modal-status:empty { display: none; }
+.transcript-modal-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.transcript-markdown { line-height: 1.55; }
+.transcript-raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .82rem; line-height: 1.5; }
+.transcript-audio-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.transcript-audio-auto { margin: 0; font-size: .82rem; }
+.transcript-audio-now { margin: 0; }
+.transcript-audio-now:empty { display: none; }
+.transcript-audio-player { width: 100%; }
+.transcript-audio-list { list-style: none; margin: 0; flex: 1 1 auto; min-height: 0; max-height: 40vh; overflow: auto; display: grid; gap: 4px; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 6px; background: var(--surface); }
+.transcript-audio-list > li[aria-current="true"] > .transcript-audio-row { border-color: var(--accent); background: var(--selected); }
+.transcript-audio-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: .35rem .6rem; text-align: left; }
+.transcript-audio-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.transcript-audio-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .8rem; flex: none; }
 .transcript-list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .transcript-trash { margin-top: var(--space-3); }
 .transcript-trash > summary { cursor: pointer; font-weight: 500; color: var(--ink); }

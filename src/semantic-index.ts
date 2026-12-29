@@ -77,7 +77,7 @@ type Stored = {
   model: string;
   dimension: number;
   rooms: string[];
-  entries: Array<{ r: string; a?: string; e: string; t: number; s: number; v: string }>;
+  entries: Array<{ r: string; a?: string; e: string; u?: string; t: number; s: number; v: string }>;
   features?: Record<string, SmartFeature[]>;
   topics?: Array<{ label: string; s: number; v: string }>;
   sensitivity?: MuteSensitivity;
@@ -228,7 +228,9 @@ export class SemanticIndex {
         const vector = fromBase64(item.v);
         if (vector.length !== this.dimension) continue;
         const entry: Entry = { roomId: item.r, accountId: item.a, eventId: item.e, timestamp: item.t, scale: item.s, vector };
-        this.entries.set(this.entryKey(entry.roomId, entry.eventId, entry.accountId), entry);
+        const key = this.entryKey(entry.roomId, entry.eventId, entry.accountId);
+        this.entries.set(key, entry);
+        if (typeof item.u === "string" && item.u) this.senders.set(key, item.u);
       }
       for (const topic of Array.isArray(parsed.topics) ? parsed.topics.slice(0, 16) : []) {
         if (typeof topic?.label !== "string" || typeof topic.v !== "string" || typeof topic.s !== "number") continue;
@@ -401,10 +403,12 @@ export class SemanticIndex {
   } = {}): NearHit[] {
     const { zMin = 2.5, limit = 5, minPool = 12 } = options;
     const scored: NearHit[] = [];
-    for (const entry of this.entries.values()) {
+    for (const [key, entry] of this.entries) {
       if (options.roomId && entry.roomId !== options.roomId) continue;
       if (options.accountId && entry.accountId !== options.accountId) continue;
       if (options.exclude?.has(entry.eventId) || entry.eventId.startsWith(transcriptPrefix)) continue;
+      const who = this.senders.get(key);
+      if (who && this.ignoredUsers(entry.accountId).has(who)) continue;
       scored.push({ roomId: entry.roomId, accountId: entry.accountId, eventId: entry.eventId, timestamp: entry.timestamp, score: cosineInt8(query, entry), z: 0 });
     }
     if (scored.length < minPool) return [];
@@ -452,6 +456,8 @@ export class SemanticIndex {
   mutedTopicFor(roomId: string, eventId: string, accountId?: string): string | undefined {
     if (!this.topics.length || !this.isEnabled(roomId, accountId)) return undefined;
     const key = this.entryKey(roomId, eventId, accountId);
+    const who = this.senders.get(key);
+    if (who && this.ignoredUsers(accountId).has(who)) return undefined;
     const cached = this.muteCache.get(key);
     if (cached !== undefined) return cached ?? undefined;
     const entry = this.entries.get(key);
@@ -487,7 +493,7 @@ export class SemanticIndex {
       const ignored = this.ignoredUsers(room.accountId);
       for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         const text = message.body?.replace(/\s+/gu, " ").trim() ?? "";
-        if (!message.id || message.missingKeys || text.length < minTextLength) continue;
+        if (!message.id || message.missingKeys || message.expiresAt !== undefined || text.length < minTextLength) continue;
         if (ignored.has(message.sender)) continue;
         // Unencrypted events injected into an encrypted room never become AI context.
         if (message.encrypted === false && !room.unencrypted) continue;
@@ -519,9 +525,11 @@ export class SemanticIndex {
     minScore = 0.3,
   ): SemanticHit[] {
     const hits: SemanticHit[] = [];
-    for (const entry of this.entries.values()) {
+    for (const [key, entry] of this.entries) {
       if (filters.roomId && entry.roomId !== filters.roomId) continue;
       if (filters.accountId && entry.accountId !== filters.accountId) continue;
+      const who = this.senders.get(key);
+      if (who && this.ignoredUsers(entry.accountId).has(who)) continue;
       const score = cosineInt8(query, entry);
       if (score >= minScore) hits.push({ roomId: entry.roomId, accountId: entry.accountId, eventId: entry.eventId, score });
     }
@@ -632,9 +640,13 @@ export class SemanticIndex {
       model: this.engine?.model ?? "",
       dimension: this.dimension,
       rooms: Array.from(this.rooms),
-      entries: Array.from(this.entries.values()).map((entry) => ({
-        r: entry.roomId, ...(entry.accountId ? { a: entry.accountId } : {}), e: entry.eventId, t: entry.timestamp, s: entry.scale, v: toBase64(entry.vector),
-      })),
+      entries: Array.from(this.entries.entries()).map(([key, entry]) => {
+        const sender = this.senders.get(key);
+        return {
+          r: entry.roomId, ...(entry.accountId ? { a: entry.accountId } : {}), e: entry.eventId,
+          ...(sender ? { u: sender } : {}), t: entry.timestamp, s: entry.scale, v: toBase64(entry.vector),
+        };
+      }),
       features: Object.fromEntries(Array.from(this.features, ([room, set]) => [room, Array.from(set)])),
       topics: this.topics.map((topic) => ({ label: topic.label, s: topic.scale, v: toBase64(topic.vector) })),
       sensitivity: this.sensitivity,

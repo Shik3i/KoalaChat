@@ -142,6 +142,9 @@ export class WhisperExtension {
       await unlink(join(path, file.name)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
       });
+      await unlink(join(path, `${file.name}.part`)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
     }
     await rmdir(path);
   }

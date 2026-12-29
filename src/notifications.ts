@@ -188,8 +188,9 @@ export class NotificationTracker {
         const mentioned = message.highlight === true || Array.from(accounts).some((id) => message.body.includes(id)) ||
           shortAccounts.some((short) => new RegExp(`${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_.-])`, "iu").test(message.body));
         if (quiet && !(mentioned && prefs.quietHoursAllowMentions)) continue;
-        // F-57/F-58: room notifyMode overrides global mode; direct mention beats keyword filter unless room is completely off.
-        const effectiveRoomNotify = rule?.notifyMode ?? mode;
+        // F-57/F-58: explicit mute / mutedUntil always win over notifyMode; direct mention beats keyword filter unless room is completely off.
+        const isMuted = muted.has(room.id) || (rule?.mutedUntil ?? 0) > now.getTime();
+        const effectiveRoomNotify = isMuted ? "off" : (rule?.notifyMode ?? mode);
         if (effectiveRoomNotify === "off" && !(mentioned && rule?.allowMentions)) continue;
         const botDecision = quietSender(message.sender, room.id, message.body);
         if (!mentioned && botDecision) continue;

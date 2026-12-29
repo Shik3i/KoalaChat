@@ -97,6 +97,7 @@ export class RtcCallManager {
   private readonly startedAt = Date.now();
 
   private audioChange: Promise<void> = Promise.resolve();
+  private screenChanging = false;
   private readonly onSessionChanged: () => void;
 
   constructor(
@@ -572,11 +573,18 @@ export class RtcCallManager {
     this.update();
     const left = session.rtc.leave(5000).catch(() => {});
     this.leaving = left;
-    await Promise.allSettled([left, session.livekit.disconnect()]);
-    if (this.leaving === left) this.leaving = undefined;
-    session.release?.();
-    session.worker?.terminate();
-    this.update();
+    const disconnectTimeout = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 5_000);
+      timer.unref?.();
+    });
+    try {
+      await Promise.allSettled([left, Promise.race([session.livekit.disconnect(), disconnectTimeout])]);
+    } finally {
+      if (this.leaving === left) this.leaving = undefined;
+      session.release?.();
+      session.worker?.terminate();
+      this.update();
+    }
   }
 
   /** Declines a ringing call (MSC4310) without joining. */
@@ -665,37 +673,46 @@ export class RtcCallManager {
   async toggleScreenShare(): Promise<boolean> {
     const session = this.session;
     const sdk = this.livekitSdk;
-    if (!session || !sdk) return false;
-    if (session.screen) {
-      for (const source of [sdk.Track.Source.ScreenShare, sdk.Track.Source.ScreenShareAudio]) {
-        const shared = this.publication(source);
-        if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track);
-      }
-      for (const track of session.screen.getTracks()) track.stop();
-      session.screen = undefined;
-      this.update();
-      return false;
-    }
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
-    const display = await captureScreen(true);
-    const track = display.getVideoTracks()[0];
-    if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
-    session.screen = display;
-    track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare().catch(() => {}); };
+    if (!session || !sdk || this.screenChanging) return Boolean(this.session?.screen);
+    this.screenChanging = true;
     try {
-      await session.livekit.localParticipant.publishTrack(track, { source: sdk.Track.Source.ScreenShare });
-      const sound = display.getAudioTracks()[0];
-      if (sound && sound.readyState === "live" && session.screen === display) {
-        await session.livekit.localParticipant.publishTrack(sound, { source: sdk.Track.Source.ScreenShareAudio })
-          .catch(() => sound.stop());
+      if (session.screen) {
+        const existingScreen = session.screen;
+        try {
+          for (const source of [sdk.Track.Source.ScreenShare, sdk.Track.Source.ScreenShareAudio]) {
+            const shared = this.publication(source);
+            if (shared?.track) await session.livekit.localParticipant.unpublishTrack(shared.track).catch(() => {});
+          }
+        } finally {
+          for (const track of existingScreen.getTracks()) track.stop();
+          if (session.screen === existingScreen) session.screen = undefined;
+          this.update();
+        }
+        return false;
       }
-    } catch (error) {
-      if (session.screen === display) session.screen = undefined;
-      for (const item of display.getTracks()) item.stop();
-      throw error;
+      if (!navigator.mediaDevices?.getDisplayMedia) throw new Error(t("calls.screenShareUnsupported"));
+      const display = await captureScreen(true);
+      const track = display.getVideoTracks()[0];
+      if (!track || this.session !== session) { for (const item of display.getTracks()) item.stop(); return false; }
+      session.screen = display;
+      track.onended = () => { if (this.session === session && session.screen === display) void this.toggleScreenShare().catch(() => {}); };
+      try {
+        await session.livekit.localParticipant.publishTrack(track, { source: sdk.Track.Source.ScreenShare });
+        const sound = display.getAudioTracks()[0];
+        if (sound && sound.readyState === "live" && session.screen === display) {
+          await session.livekit.localParticipant.publishTrack(sound, { source: sdk.Track.Source.ScreenShareAudio })
+            .catch(() => sound.stop());
+        }
+      } catch (error) {
+        if (session.screen === display) session.screen = undefined;
+        for (const item of display.getTracks()) item.stop();
+        throw error;
+      }
+      this.update();
+      return true;
+    } finally {
+      this.screenChanging = false;
     }
-    this.update();
-    return true;
   }
 
   /** Incoming ring (MSC4075) from Element X, Element Call or KoalaChat. */

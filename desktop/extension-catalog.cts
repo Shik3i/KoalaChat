@@ -170,7 +170,7 @@ export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "w
 }
 
 export function miniLlmManifest(catalog: ExtensionCatalog): MiniLlmManifest | undefined {
-  return process.platform === "darwin" ? catalog.macMiniLlm ?? catalog.miniLlm : catalog.miniLlm;
+  return process.platform === "darwin" ? catalog.macMiniLlm : catalog.miniLlm;
 }
 
 const validPackageKinds = new Set<CatalogPackageKind>(["runtime", "model", "font-pack", "emoji-pack", "sound-pack", "asset-pack"]);

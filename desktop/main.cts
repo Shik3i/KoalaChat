@@ -15,6 +15,7 @@ import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
+import { isValidArchivedWav, mixTranscriptAudioToFile, parseArchivedAudioName, type ExportAudioSection, type TranscriptAudioSegmentInfo } from "./transcript-audio-export.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
 import { CallRecordingStore } from "./call-recordings.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
@@ -204,7 +205,7 @@ async function open() {
   let toastConfig = readToastConfig();
   // Read before BrowserWindow creation so login autostart with startMinimized never flashes a window.
   const startupConfigFile = join(userData, "desktop-startup.json");
-  type StartupConfig = { startMinimized: boolean; closeToTray: boolean; spellcheck: boolean; spellcheckLanguages: string[]; disableGpu: boolean };
+  type StartupConfig = { startMinimized: boolean; closeToTray: boolean; spellcheck: boolean; spellcheckLanguages: string[]; disableGpu: boolean; contentProtection: boolean };
   const parseStartupConfig = (raw: unknown): StartupConfig => {
     const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const langs = Array.isArray(obj.spellcheckLanguages)
@@ -216,6 +217,7 @@ async function open() {
       spellcheck: obj.spellcheck !== false,
       spellcheckLanguages: langs,
       disableGpu: obj.disableGpu === true,
+      contentProtection: obj.contentProtection === true,
     };
   };
   let startupConfig: StartupConfig = (() => {
@@ -284,6 +286,9 @@ async function open() {
       backgroundThrottling: false,
     },
   });
+  if (startupConfig.contentProtection) {
+    try { window.setContentProtection(true); } catch {}
+  }
   const applySpellcheck = () => {
     const ses = window.webContents.session;
     ses.setSpellCheckerEnabled(startupConfig.spellcheck);
@@ -1010,22 +1015,28 @@ async function open() {
     requireSecureStorage();
     return `${active.keys.state}-${createHash("sha256").update(file).digest("hex").slice(0, 16)}-`;
   }
+  let transcriptAudioJobs = 0;
   ipcMain.handle("transcripts:audio-keep", async (event, session: unknown, seq: unknown, file: unknown) => {
     validateSender(event);
     const from = spoolPath(session, seq);
     const target = join(transcriptAudio, `${audioPrefix(file)}${session}-${seq}.wav`);
     const info = await protectedVault.readAsync(spoolPath(session, seq, "info")).catch(() => null);
-    const bytes = await protectedVault.readAttachment(from);
-    if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
+    transcriptAudioJobs++;
     try {
-      const data = await protectedVault.encodeAttachment(target, bytes);
-      const temp = target + "." + randomUUID() + ".tmp";
+      const bytes = await protectedVault.readAttachment(from);
+      if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
       try {
-        await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
-        await rename(temp, target);
-        if (info) await protectedVault.writeAsync(target + ".info", info, { flush: true });
-      } finally { unlinkIfPresent(temp); }
-    } finally { bytes.fill(0); }
+        const data = await protectedVault.encodeAttachment(target, bytes);
+        const temp = target + "." + randomUUID() + ".tmp";
+        try {
+          await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
+          await rename(temp, target);
+          if (info) await protectedVault.writeAsync(target + ".info", info, { flush: true });
+        } finally { unlinkIfPresent(temp); }
+      } finally { bytes.fill(0); }
+    } finally {
+      transcriptAudioJobs--;
+    }
   });
   ipcMain.handle("transcripts:audio-list", async (event, files: unknown) => {
     validateSender(event);
@@ -1049,6 +1060,104 @@ async function open() {
       }
     }
     return result;
+  });
+  async function readTranscriptAudioSegments(file: unknown) {
+    const prefix = audioPrefix(file);
+    await transcripts.read(file);
+    const names = await readdir(transcriptAudio);
+    const segments: (TranscriptAudioSegmentInfo & { path: string })[] = [];
+    for (const name of names) {
+      const parsedName = parseArchivedAudioName(name, prefix);
+      if (!parsedName) continue;
+      const path = join(transcriptAudio, name);
+      const info = await lstat(path).catch(() => undefined);
+      if (!info?.isFile()) continue;
+      let at = Math.round(info.mtimeMs);
+      let speaker = "";
+      let source = `${parsedName.session}`;
+      const meta = await protectedVault.readAsync(path + ".info").catch(() => null);
+      if (meta) {
+        try {
+          const parsed = JSON.parse(meta) as { at?: unknown; speaker?: unknown; source?: unknown };
+          if (typeof parsed.at === "number" && Number.isSafeInteger(parsed.at)) at = parsed.at;
+          if (typeof parsed.speaker === "string" && parsed.speaker.length <= 512) speaker = parsed.speaker;
+          if (typeof parsed.source === "string" && parsed.source.length <= 512) source = parsed.source;
+        } catch { /* fallback to file mtime */ }
+      }
+      // Encrypted attachment envelope adds a small overhead; subtract approximate header when estimating duration.
+      const approxPcm = Math.max(0, info.size - 72);
+      segments.push({
+        session: parsedName.session,
+        seq: parsedName.seq,
+        at,
+        speaker,
+        source,
+        bytes: info.size,
+        durationMs: Math.round(approxPcm / 32),
+        path,
+      });
+    }
+    segments.sort((a, b) => a.at - b.at || a.session.localeCompare(b.session) || a.seq - b.seq);
+    return segments.slice(0, 2_000);
+  }
+  ipcMain.handle("transcripts:audio-segments", async (event, file: unknown) => {
+    validateSender(event);
+    const segments = await readTranscriptAudioSegments(file);
+    return segments.map(({ path: _path, ...rest }) => rest);
+  });
+  ipcMain.handle("transcripts:audio-read", async (event, file: unknown, session: unknown, seq: unknown) => {
+    validateSender(event);
+    if (!validSpoolSession(session) || !validSpoolSeq(seq)) throw new Error("Invalid transcript audio reference");
+    const prefix = audioPrefix(file);
+    await transcripts.read(file);
+    const path = join(transcriptAudio, `${prefix}${session}-${seq}.wav`);
+    const info = await lstat(path).catch(() => undefined);
+    if (!info?.isFile() || info.isSymbolicLink()) throw new Error(mt("extensions.invalidAudio"));
+    const data = await protectedVault.readAttachment(path);
+    const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    try {
+      if (!isValidArchivedWav(buf)) throw new Error(mt("extensions.invalidAudio"));
+      return new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    } finally {
+      buf.fill(0);
+    }
+  });
+  ipcMain.handle("transcripts:audio-save", async (event, file: unknown, speakerFilter: unknown) => {
+    validateSender(event);
+    const initialPrefix = audioPrefix(file);
+    const filter = typeof speakerFilter === "string" && speakerFilter.length > 0 && speakerFilter.length <= 512 ? speakerFilter : undefined;
+    const allSegments = await readTranscriptAudioSegments(file);
+    const chosen = filter === undefined
+      ? allSegments
+      : filter === "__unknown__"
+        ? allSegments.filter((s) => s.speaker === "")
+        : allSegments.filter((s) => s.speaker === filter);
+    if (!chosen.length) throw new Error(mt("transcripts.whisperNoAudio"));
+    const stem = String(file).replace(/\.md$/iu, "").replace(/[<>:"/\\|?*]+/gu, "_").slice(0, 100) || "anruf";
+    const speakerSlug = filter && filter !== "__unknown__"
+      ? "-" + filter.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 40)
+      : filter === "__unknown__" ? "-unknown" : "";
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const saveOpts = {
+      defaultPath: `${stem}${speakerSlug}.wav`,
+      filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+    };
+    const pick = owner ? await dialog.showSaveDialog(owner, saveOpts) : await dialog.showSaveDialog(saveOpts);
+    if (pick.canceled || !pick.filePath) return { saved: false };
+    validateSender(event);
+    if (audioPrefix(file) !== initialPrefix) return { saved: false };
+    const sections: ExportAudioSection[] = chosen.map((s) => ({ path: s.path, at: s.at, speaker: s.speaker, source: s.source }));
+    const signal = AbortSignal.any([profileAbort.signal, AbortSignal.timeout(300_000)]);
+    transcriptAudioJobs++;
+    try {
+      const res = await mixTranscriptAudioToFile(sections, (p) => {
+        signal.throwIfAborted();
+        return protectedVault.readAttachment(p);
+      }, pick.filePath, signal);
+      return { saved: true, durationMs: res.durationMs, sections: res.sections };
+    } finally {
+      transcriptAudioJobs--;
+    }
   });
   ipcMain.handle("transcripts:audio-refine", async (event, file: unknown, language: unknown, quality: unknown) => {
     validateSender(event);
@@ -1399,9 +1508,10 @@ async function open() {
     let callbackServer: ReturnType<typeof createServer> | undefined;
     let oauthInfo: OAuthSessionInfo | undefined;
     let redirectUri = "";
+    let cancelled = false;
     try {
       const params = await new Promise<URLSearchParams>((resolveParams, rejectParams) => {
-        const timeout = setTimeout(() => rejectParams(new Error("Browser login timed out")), 300_000);
+        const timeout = setTimeout(() => { cancelled = true; rejectParams(new Error("Browser login timed out")); }, 300_000);
         const page = (ok: boolean) => `<!doctype html><html lang="${getMainLocale()}"><meta charset="utf-8"><h1>${
           mt(ok ? "desktop.ssoSuccessTitle" : "desktop.ssoCancelledTitle")}</h1>${ok ? `<p>${mt("desktop.ssoSuccessBody")}</p>` : ""}</html>`;
         callbackServer = createServer((req, res) => {
@@ -1412,8 +1522,9 @@ async function open() {
           }
           const valid = metadata
             ? url.searchParams.get("state") === state && Boolean(url.searchParams.get("code"))
-            : Boolean(url.searchParams.get("loginToken"));
-          if (metadata && url.searchParams.get("state") !== state) {
+            : url.searchParams.get("nonce") === state && Boolean(url.searchParams.get("loginToken"));
+          if ((metadata && url.searchParams.get("state") !== state) ||
+              (!metadata && url.searchParams.get("nonce") !== state)) {
             // Not our request (stale tab or a forged redirect): ignore it and keep waiting.
             res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page(false));
             return;
@@ -1440,8 +1551,10 @@ async function open() {
                 clientId, redirectUri, scope: deviceScope(deviceId), state, challenge: pkce.challenge, locale: getMainLocale(), create,
               });
             } else {
-              target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(redirectUri)}`;
+              const ssoRedirect = `${redirectUri}?nonce=${encodeURIComponent(state)}`;
+              target = `${flows.baseUrl}/_matrix/client/v3/login/sso/redirect?redirectUrl=${encodeURIComponent(ssoRedirect)}`;
             }
+            if (cancelled) return;
             if (process.env.KOALA_TEST_BROWSER_LOGIN_FILE && process.env.KOALA_LAB_PROFILE) {
               writeFileSync(process.env.KOALA_TEST_BROWSER_LOGIN_FILE, target);
             } else if (process.env.KOALA_TEST_SSO_AUTO === "1" && process.env.KOALA_LAB_PROFILE) {
@@ -1466,7 +1579,12 @@ async function open() {
         oauth: oauthInfo,
       }));
     } finally {
-      await new Promise<void>((done) => callbackServer ? callbackServer.close(() => done()) : done());
+      cancelled = true;
+      await new Promise<void>((done) => {
+        if (!callbackServer) { done(); return; }
+        callbackServer.closeAllConnections?.();
+        callbackServer.close(() => done());
+      });
     }
   }
   ipcMain.handle("session:login-sso", async (event, server: unknown, create: unknown) => {
@@ -1476,7 +1594,13 @@ async function open() {
     loggingIn = true;
     try {
       const session = await browserLogin(server, create === true);
-      validateSender(event);
+      try {
+        validateSender(event);
+        if (active || sessionReadError) throw new Error("A Matrix session is already active");
+      } catch (guardError) {
+        if (session.oauth) await revokeTokens(session.oauth, session).catch(() => {});
+        throw guardError;
+      }
       protectedVault.write(sessionFile, JSON.stringify(session));
       activateSession(session);
       return publicSession(session);
@@ -1592,13 +1716,22 @@ async function open() {
         detail: mt("desktop.foreignCallDetail"), buttons: [mt("common.cancel"), mt("desktop.foreignCallJoin")],
         defaultId: 0, cancelId: 0, noLink: true,
       });
+      validateSender(event);
+      if (!active || profileAbort.signal.aborted || ownSession(userId).deviceId !== session.deviceId) {
+        throw new Error(mt("vault.locked"));
+      }
       if (response !== 1) throw new Error("RTC_FOREIGN_DECLINED");
       approvedCallHosts.add(host);
     }
+    const callAbort = profileAbort.signal;
     const token = await fetchSfuToken(session, {
       roomId: raw.roomId as string, memberId: raw.memberId as string,
       transport: { livekit_service_url: transport.livekit_service_url, url: transport.url, server_name: transport.server_name },
     } satisfies RtcTokenRequest);
+    validateSender(event);
+    if (!active || callAbort.aborted || ownSession(userId).deviceId !== session.deviceId) {
+      throw new Error(mt("vault.locked"));
+    }
     for (const origin of sfuOrigins(token.url)) rtcOrigins.set(origin, (rtcOrigins.get(origin) ?? 0) + 1);
     return { url: token.url, jwt: token.jwt };
   });
@@ -1642,8 +1775,13 @@ async function open() {
     loggingIn = true;
     try {
       const session = await browserLogin(server);
-      validateSender(event);
-      if (!active) throw new Error("Primary session required");
+      try {
+        validateSender(event);
+        if (!active) throw new Error("Primary session required");
+      } catch (guardError) {
+        if (session.oauth) await revokeTokens(session.oauth, session).catch(() => {});
+        throw guardError;
+      }
       if (session.userId === active.session.userId) {
         if (session.oauth) await revokeTokens(session.oauth, session).catch(() => {});
         throw new Error("Account already connected as primary session");
@@ -2208,6 +2346,10 @@ async function open() {
     }
     if (typeof obj.contentProtection === "boolean" && !window.isDestroyed()) {
       try { window.setContentProtection(obj.contentProtection); } catch {}
+      if (startupConfig.contentProtection !== obj.contentProtection) {
+        startupConfig = { ...startupConfig, contentProtection: obj.contentProtection };
+        startupDirty = true;
+      }
     }
     if (typeof obj.proxyRules === "string") {
       const trimmed = obj.proxyRules.trim().slice(0, 256);
@@ -2587,8 +2729,11 @@ async function open() {
     let baseUrl: string;
     let apiKey: string;
     let model: string;
+    const runAbort = profileAbort.signal;
     if (embedded) {
       const ep = await miniLlm.start();
+      validateSender(event);
+      if (!active || runAbort.aborted) throw new Error(mt("vault.locked"));
       baseUrl = ep.baseUrl;
       apiKey = ep.apiKey;
       model = ep.model;
@@ -2597,11 +2742,11 @@ async function open() {
       if (!profile || !profile.model || !Array.isArray(opts.messages)) {
         throw new Error(mt("ai.incompleteProfile"));
       }
+      // Background/automatic quick jobs must never invoke an agent endpoint with tools or persistent memory.
+      if (profile.kind === "agent") throw new Error(mt("ai.invalidStreamRequest"));
       const requireLocal = opts.requireLocal !== false;
-      if (requireLocal) {
-        if (!isLocalLlmEndpoint(profile.baseUrl)) throw new Error(mt("ai.embeddingLocalOnly"));
-        // Background/automatic quick jobs must never invoke an agent endpoint with tools or persistent memory.
-        if (profile.kind === "agent") throw new Error(mt("ai.invalidStreamRequest"));
+      if (requireLocal && !isLocalLlmEndpoint(profile.baseUrl)) {
+        throw new Error(mt("ai.embeddingLocalOnly"));
       }
       baseUrl = profile.baseUrl;
       apiKey = profile.apiKey;
@@ -2655,12 +2800,15 @@ async function open() {
     }
     const opts = rawOpts as { profileId?: unknown };
     if (opts.profileId === "__embedded_mini_llm__") {
+      const probeAbort = profileAbort.signal;
       const ep = await miniLlm.start();
+      validateSender(event);
+      if (!active || probeAbort.aborted) throw new Error(mt("vault.locked"));
       return probeLlmEndpoint({
         baseUrl: ep.baseUrl,
         apiKey: ep.apiKey,
         model: ep.model,
-        signal: profileAbort.signal,
+        signal: probeAbort,
       });
     }
     const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
@@ -2800,8 +2948,9 @@ async function open() {
   });
   ipcMain.handle("vault:remove-profile", async (event) => {
     validateSender(event);
-    if (!active || loggingIn || vaultMigrating || attachmentWritePath ||
-        transcriptFolderChanging || transcriptMetaWrites > 0 || whisperJob || transcriptJob || transcriptRefineJob) {
+    if (!active || loggingIn || vaultMigrating || attachmentWritePath || refreshing.size > 0 ||
+        transcriptAudioJobs > 0 || transcriptFolderChanging || transcriptMetaWrites > 0 ||
+        whisperJob || transcriptJob || transcriptRefineJob) {
       throw new Error("Cannot remove profile right now");
     }
     const keys = active.keys;
@@ -2810,7 +2959,8 @@ async function open() {
     await protectedVault.drainAll();
     validateSender(event);
     if (!active || active.keys.state !== keys.state || loggingIn || vaultMigrating || attachmentWritePath ||
-        transcriptFolderChanging || transcriptMetaWrites > 0 || whisperJob || transcriptJob || transcriptRefineJob) {
+        refreshing.size > 0 || transcriptAudioJobs > 0 || transcriptFolderChanging || transcriptMetaWrites > 0 ||
+        whisperJob || transcriptJob || transcriptRefineJob) {
       throw new Error("Cannot remove profile right now");
     }
     unlinkIfPresent(whisperPreference());
@@ -2843,7 +2993,9 @@ async function open() {
     }
     unlinkIfPresent(join(vault, keys.state + "-transcripts-folder"));
     customAssets.clearProfile(keys.state);
-    unlinkIfPresent(join(userData, "overlay-position.json"));
+    // Keep shared overlay-position.json if another profile's state file still exists in the vault.
+    const otherProfiles = readdirSync(vault).some((name) => /^state-[0-9a-f]{64}$/u.test(name) && name !== keys.state);
+    if (!otherProfiles) unlinkIfPresent(join(userData, "overlay-position.json"));
     forgetSession();
   });
   app.on("second-instance", (_event, argv) => {

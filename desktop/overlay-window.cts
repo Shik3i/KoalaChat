@@ -306,7 +306,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
     state = { active: false, roomName: "", muted: false, deafened: false, participants: [] };
     if (win && !win.isDestroyed()) {
       win.hide();
-      if (ready) win.webContents.send("overlay:state", { config, state });
+      if (ready) win.webContents.send("overlay:update", { config, state });
     }
   };
   const onLockScreen = () => clearOverlay();

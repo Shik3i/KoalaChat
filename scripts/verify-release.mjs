@@ -19,6 +19,7 @@ const macMembers = [
   "KoalaChat.app/Contents/Resources/app/dist-main/main.cjs",
   "KoalaChat.app/Contents/Resources/app/extensions/catalog.json",
   "KoalaChat.app/Contents/Resources/app/update-public.pem",
+  "KoalaChat.app/Contents/Resources/app/release-build",
 ];
 const windowsMembers = [
   "KoalaChat.exe",
@@ -27,6 +28,7 @@ const windowsMembers = [
   "resources/app/dist-main/whisper-sandbox.exe",
   "resources/app/extensions/catalog.json",
   "resources/app/update-public.pem",
+  "resources/app/release-build",
 ];
 
 function argument(name) {
@@ -46,15 +48,18 @@ function archiveMembers(archive) {
     .split(/\r?\n/u).map((entry) => entry.replace(/\\/gu, "/")).filter(Boolean);
 }
 
-export async function verifyRelease({ archive, manifestJson, publicKeys, currentVersion = "0.0.0", now = Date.now() }) {
+export async function verifyRelease({ archive, manifestJson, publicKeys, currentVersion = "0.0.0", now = Date.now(), requireReleaseBuild = true }) {
   const manifest = updater.verifySignedUpdateManifest(manifestJson, updater.trustedUpdateKeys(publicKeys), currentVersion, now);
   if (await sha512(archive) !== manifest.sha512) {
     throw new Error("Archive checksum does not match the signed manifest");
   }
   const listed = archiveMembers(archive);
-  const mac = basename(archive) === "KoalaChat-darwin-arm64.zip";
-  const archiveRoot = mac ? "KoalaChat.app/" : `KoalaChat-${process.platform}-${process.arch}/`;
-  const requiredMembers = mac ? macMembers : windowsMembers.map((member) => archiveRoot + member);
+  const name = basename(archive);
+  const mac = /^KoalaChat-darwin-(arm64|x64)\.zip$/u.test(name);
+  const winMatch = /^KoalaChat-(win32|linux)-(x64|arm64)\.(?:zip|tar\.gz)$/u.exec(name);
+  const archiveRoot = mac ? "KoalaChat.app/" : winMatch ? `KoalaChat-${winMatch[1]}-${winMatch[2]}/` : `KoalaChat-${process.platform}-${process.arch}/`;
+  const baseMembers = mac ? macMembers : windowsMembers.map((member) => archiveRoot + member);
+  const requiredMembers = requireReleaseBuild ? baseMembers : baseMembers.filter((m) => !m.endsWith("/release-build"));
   const outside = listed.find((member) => /(?:^|\/)\.\.(?:\/|$)/u.test(member) ||
     (!member.startsWith(archiveRoot) && !(mac && member.startsWith("__MACOSX/"))));
   if (outside) throw new Error("Archive entry outside its top-level folder: " + outside);
@@ -95,31 +100,31 @@ async function selfTest() {
   try {
     const archive = join(isolated, basename(releaseDir) + (process.platform === "win32" || process.platform === "darwin" ? ".zip" : ".tar.gz"));
     const manifestJson = readFileSync(join(isolated, manifestAssetName()), "utf8");
-    const manifest = await verifyRelease({ archive, manifestJson, publicKeys: [pem(current)] });
+    const manifest = await verifyRelease({ archive, manifestJson, publicKeys: [pem(current)], requireReleaseBuild: false });
     console.log(`  verified ${basename(archive)} ${manifest.version}, key ${manifest.keyId}, expires ${manifest.expiresAt}`);
 
     // Rotation: the client trusts current + next, the release is still signed with current.
-    await verifyRelease({ archive, manifestJson, publicKeys: [pem(next), pem(current)] });
+    await verifyRelease({ archive, manifestJson, publicKeys: [pem(next), pem(current)], requireReleaseBuild: false });
     console.log("  verified with rotated key set");
-    await expectRejected("revoked signing key", () => verifyRelease({ archive, manifestJson, publicKeys: [pem(next)] }), /Untrusted or revoked/u);
+    await expectRejected("revoked signing key", () => verifyRelease({ archive, manifestJson, publicKeys: [pem(next)], requireReleaseBuild: false }), /Untrusted or revoked/u);
 
     const tampered = archive + ".tampered";
     copyFileSync(archive, tampered);
     appendFileSync(tampered, Buffer.from([0]));
-    await expectRejected("modified archive copy", () => verifyRelease({ archive: tampered, manifestJson, publicKeys: [pem(current)] }), /checksum/u);
+    await expectRejected("modified archive copy", () => verifyRelease({ archive: tampered, manifestJson, publicKeys: [pem(current)], requireReleaseBuild: false }), /checksum/u);
 
     const expiredAt = Date.parse(JSON.parse(manifestJson).expiresAt) + 1;
-    await expectRejected("expired manifest", () => verifyRelease({ archive, manifestJson, publicKeys: [pem(current)], now: expiredAt }), /expired/u);
+    await expectRejected("expired manifest", () => verifyRelease({ archive, manifestJson, publicKeys: [pem(current)], now: expiredAt, requireReleaseBuild: false }), /expired/u);
 
     const parsed = JSON.parse(manifestJson);
     const forged = { ...parsed, expiresAt: new Date(Date.parse(parsed.expiresAt) + 86_400_000).toISOString() };
     await expectRejected("extended expiry without re-signing", () => verifyRelease({
-      archive, manifestJson: JSON.stringify(forged), publicKeys: [pem(current)],
+      archive, manifestJson: JSON.stringify(forged), publicKeys: [pem(current)], requireReleaseBuild: false,
     }), /signature/u);
 
     const resigned = { ...parsed, keyId: updater.updateKeyId(pem(next)) };
     resigned.signature = sign(null, Buffer.from(updater.canonicalManifest(resigned), "utf8"), next.privateKey).toString("base64");
-    await verifyRelease({ archive, manifestJson: JSON.stringify(resigned), publicKeys: [pem(next)] });
+    await verifyRelease({ archive, manifestJson: JSON.stringify(resigned), publicKeys: [pem(next)], requireReleaseBuild: false });
     console.log("  verified release re-signed with the next key");
     console.log("Release verification self-test passed.");
   } finally {

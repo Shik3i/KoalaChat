@@ -325,7 +325,7 @@ static class Setup
                 if (progress != null && done % 25 == 0) progress(Math.Min(99, done * 100 / archive.Entries.Count));
             }
         }
-        foreach (string required in new[] { Binary, Uninstaller, @"resources\app\dist-main\main.cjs", @"resources\app\extensions\catalog.json" })
+        foreach (string required in new[] { Binary, Uninstaller, @"resources\app\dist-main\main.cjs", @"resources\app\extensions\catalog.json", @"resources\app\update-public.pem", @"resources\app\release-build" })
         {
             if (!File.Exists(Path.Combine(staging, required)))
             {

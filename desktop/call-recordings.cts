@@ -117,23 +117,36 @@ export class CallRecordingStore {
     return op;
   }
 
+  private readonly finishing = new Set<Promise<unknown>>();
+
   async finish(id: string): Promise<{ file: string; folder: string; bytes: number }> {
     const rec = this.openFiles.get(id);
     if (!rec) throw new Error("Unknown recording");
     this.openFiles.delete(id);
+    const task = (async () => {
+      try {
+        await rec.chain.catch(() => {});
+        rec.closed = true;
+        await rec.handle.write(wavHeader(rec.dataBytes), 0, headerBytes, 0);
+        await rec.handle.sync().catch(() => {});
+        return { file: rec.file, folder: rec.folder, bytes: headerBytes + rec.dataBytes };
+      } finally {
+        await rec.handle.close().catch(() => {});
+      }
+    })();
+    this.finishing.add(task);
     try {
-      await rec.chain.catch(() => {});
-      rec.closed = true;
-      await rec.handle.write(wavHeader(rec.dataBytes), 0, headerBytes, 0);
-      await rec.handle.sync().catch(() => {});
-      return { file: rec.file, folder: rec.folder, bytes: headerBytes + rec.dataBytes };
+      return await task;
     } finally {
-      await rec.handle.close().catch(() => {});
+      this.finishing.delete(task);
     }
   }
 
   async closeAll(): Promise<void> {
     const ids = [...this.openFiles.keys()];
-    await Promise.all(ids.map((id) => this.finish(id).catch(() => {})));
+    await Promise.all([
+      ...ids.map((id) => this.finish(id).catch(() => {})),
+      ...Array.from(this.finishing, (task) => task.catch(() => {})),
+    ]);
   }
 }

@@ -56,14 +56,20 @@ function describe(current: UpdateState): string {
   return t("update.installed", { version: current.current });
 }
 
+let installing = false;
 async function install() {
-  if (!state?.version) return;
-  // A failed download is retried from a fresh look at the releases: the manifest may have changed.
-  if (state.phase === "error") {
-    const next = await platform?.checkForUpdate?.();
-    if (next?.phase !== "available") return;
+  if (!state?.version || installing) return;
+  installing = true;
+  try {
+    // A failed download is retried from a fresh look at the releases: the manifest may have changed.
+    if (state.phase === "error") {
+      const next = await platform?.checkForUpdate?.();
+      if (next?.phase !== "available") return;
+    }
+    await platform?.installUpdate?.().catch(() => {});
+  } finally {
+    installing = false;
   }
-  await platform?.installUpdate?.().catch(() => {});
 }
 
 /** The same action the pill and the settings offer, for the banner in the chat head. */
@@ -97,14 +103,21 @@ export function startUpdates(target: Platform, pill: () => HTMLButtonElement | n
   }).catch(() => {});
 }
 
-export function bindUpdateSettings(section: HTMLElement, text: HTMLElement, check: HTMLButtonElement, apply: HTMLButtonElement) {
+export function bindUpdateSettings(
+  section: HTMLElement, text: HTMLElement, check: HTMLButtonElement, apply: HTMLButtonElement, signal?: AbortSignal,
+): () => void {
   const manualHint = section.querySelector<HTMLElement>("#update-manual-hint");
-  watch((current) => {
+  const listener = (current: UpdateState) => {
     section.hidden = current.phase === "unsupported";
     if (manualHint) manualHint.hidden = current.phase === "unsupported" || current.canInstall;
     text.textContent = describe(current);
     check.disabled = current.phase === "checking" || current.phase === "downloading";
     renderAction(apply, current);
-  });
+  };
+  listeners.add(listener);
+  if (state) listener(state);
+  const cleanup = () => { listeners.delete(listener); };
+  signal?.addEventListener("abort", cleanup, { once: true });
   check.onclick = () => void platform?.checkForUpdate?.().catch(() => {});
+  return cleanup;
 }

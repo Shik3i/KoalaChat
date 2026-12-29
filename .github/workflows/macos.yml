@@ -17,7 +17,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Install Node and locked dependencies
         run: |
           version=$(tr -d '[:space:]' < .node-version)
@@ -28,6 +28,7 @@ jobs:
           tar -xzf "$name.tar.gz"
           echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: node scripts/package-desktop.mjs
       - name: Start the packaged app

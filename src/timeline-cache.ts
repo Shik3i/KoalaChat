@@ -52,6 +52,8 @@ function snapshot(rooms: Conversation[]): Conversation[] {
     remaining -= roomSize;
     for (let index = room.messages.length - 1; index >= Math.max(0, room.messages.length - messagesPerRoom); index--) {
       const message = room.messages[index];
+      // Disappearing messages must never survive their TTL in the persisted timeline cache.
+      if (message.expiresAt !== undefined) continue;
       const size = estimateMessageSize(message);
       if (size > remaining) break;
       cached.messages.unshift(message);

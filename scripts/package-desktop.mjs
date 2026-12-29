@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto
 import { execFileSync } from "node:child_process";
 import { createReadStream, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { flipFuses, FuseState, FuseV1Options, FuseVersion, getCurrentFuseWire } from "@electron/fuses";
 import { buildMacBundle } from "./macos-bundle.mjs";
 import { buildSetup } from "./windows-setup.mjs";
@@ -79,22 +79,7 @@ if (extensionPublicKey) {
 // Release builds ignore lab and test environment switches (desktop/release-env.cts).
 if (production) writeFileSync(join(appDir, "release-build"), "");
 
-const lsOutput = execFileSync(npmCmd, ["ls", "--omit=dev", "--parseable", "--all"], {
-  cwd: root,
-  encoding: "utf8",
-  shell: process.platform === "win32",
-});
-const nodeModulesRoot = resolve(root, "node_modules");
-const prodPackages = lsOutput.split(/\r?\n/u).map((line) => line.trim()).filter((line) =>
-  line.startsWith(nodeModulesRoot) && line !== nodeModulesRoot);
-for (const pkgPath of prodPackages) {
-  const rel = relative(nodeModulesRoot, pkgPath);
-  if (!rel || rel.startsWith("..")) continue;
-  const target = join(appDir, "node_modules", rel);
-  mkdirSync(resolve(target, ".."), { recursive: true });
-  // Command links in .bin point outside the bundle, which a signed bundle must not contain; the app runs no commands.
-  cpSync(pkgPath, target, { recursive: true, filter: (source) => !/[\\/]\.bin$/u.test(source) });
-}
+// desktop/*.cts uses only Node built-ins, Electron and relative ./ modules (no runtime npm packages required).
 
 // S-04: release binaries cannot run as plain Node, take NODE_OPTIONS or open an inspector.
 // Development and smoke-test packages keep them, Playwright drives the app through the inspector.

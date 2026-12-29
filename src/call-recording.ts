@@ -116,11 +116,28 @@ export function createCallRecordingUi(deps: CallRecordingDeps) {
       render();
       return;
     }
+    let created: { id: string; file: string; folder: string } | undefined;
+    let context: AudioContext | undefined;
+    const isEnded = () => lastCall?.callId !== call.callId || lastCall.phase === "ended";
     try {
       const startedAt = Date.now();
-      const created = await deps.platform.startCallRecording!(deps.roomName(call.roomId), startedAt);
-      const context = new AudioContext();
+      created = await deps.platform.startCallRecording!(deps.roomName(call.roomId), startedAt);
+      if (isEnded()) {
+        await deps.platform.finishCallRecording?.(created.id).catch(() => {});
+        created = undefined;
+        await announce(owner, call.roomId, call.callId, false).catch(() => {});
+        return;
+      }
+      context = new AudioContext();
       await context.resume().catch(() => {});
+      if (isEnded()) {
+        await context.close().catch(() => {});
+        context = undefined;
+        await deps.platform.finishCallRecording?.(created.id).catch(() => {});
+        created = undefined;
+        await announce(owner, call.roomId, call.callId, false).catch(() => {});
+        return;
+      }
       const down = new Downsampler(context.sampleRate);
       const processor = context.createScriptProcessor(4096, 1, 1);
       const rec: ActiveRec = {
@@ -147,9 +164,13 @@ export function createCallRecordingUi(deps: CallRecordingDeps) {
         if (active === rec) render();
       }, 1000);
       active = rec;
+      created = undefined;
+      context = undefined;
       recent = undefined;
       deps.status(t("recordings.started"), "info");
     } catch (error) {
+      await context?.close().catch(() => {});
+      if (created) await deps.platform.finishCallRecording?.(created.id).catch(() => {});
       await announce(owner, call.roomId, call.callId, false).catch(() => {});
       deps.status(error instanceof Error ? error.message : String(error), "error");
     } finally {

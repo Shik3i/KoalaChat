@@ -54,14 +54,22 @@ export function formatVoiceTime(seconds: number): string {
 const decodedPeaks = new Map<string, number[]>();
 
 /** Real peaks from the decrypted audio, computed locally once per message and kept in memory. */
-export async function decodePeaks(key: string, url: string): Promise<number[] | undefined> {
+export async function decodePeaks(key: string, source: Blob | Uint8Array | string): Promise<number[] | undefined> {
   const cached = decodedPeaks.get(key);
   if (cached) return cached;
   const Decoder = globalThis.OfflineAudioContext;
   if (typeof Decoder === "undefined") return undefined;
   const context = new Decoder(1, 1, 48_000);
   try {
-    const buffer = await context.decodeAudioData(await (await fetch(url)).arrayBuffer());
+    let raw: ArrayBuffer;
+    if (source instanceof Blob) {
+      raw = await source.arrayBuffer();
+    } else if (source instanceof Uint8Array) {
+      raw = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength) as ArrayBuffer;
+    } else {
+      raw = await (await fetch(source)).arrayBuffer();
+    }
+    const buffer = await context.decodeAudioData(raw);
     const channel = buffer.getChannelData(0);
     const step = Math.max(1, Math.floor(channel.length / (waveformBars * 8)));
     const levels: number[] = [];
@@ -162,6 +170,8 @@ export type VoicePlayerOptions = {
   initialTime?: number;
   /** Provides an object URL for the decrypted audio; called on first play or seek. */
   load: () => Promise<string | undefined>;
+  /** Optional direct Blob accessor so waveform decoding avoids `fetch(blob:)` under strict CSP. */
+  getBlob?: () => Blob | undefined;
   onTime?: (seconds: number) => void;
   onEnded?: () => void;
 };
@@ -216,7 +226,8 @@ export function createVoicePlayer(options: VoicePlayerOptions): VoicePlayer {
       if (!url) return false;
       audio.src = url;
       if (!options.waveform?.length) {
-        void decodePeaks(options.key, url).then((peaks) => { if (peaks) wave.setPeaks(peaks); });
+        const blob = options.getBlob?.();
+        if (blob) void decodePeaks(options.key, blob).then((peaks) => { if (peaks) wave.setPeaks(peaks); });
       }
       if (options.initialTime && Number.isFinite(options.initialTime)) audio.currentTime = options.initialTime;
       return true;

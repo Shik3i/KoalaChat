@@ -194,21 +194,37 @@ async function loadCachedUrl(
 
 const compressibleTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-/** Losslessly strips JPEG APP1 (EXIF/XMP/GPS), APP2 (ICC stays optional? keep APP0/APP2), APP12, APP13 (IPTC) and COM segments. */
+/** Losslessly strips JPEG APP1 (EXIF/XMP/GPS), APP2 (MPF/ICC), APP12, APP13 (IPTC), COM and trailing bytes after EOI. */
 export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
   const parts: Uint8Array[] = [bytes.subarray(0, 2)];
   let pos = 2;
   let removed = false;
+  let unexpected = false;
   while (pos + 1 < bytes.length) {
-    if (bytes[pos] !== 0xff) break;
+    if (bytes[pos] !== 0xff) { unexpected = true; break; }
     let markerStart = pos;
     while (pos < bytes.length && bytes[pos] === 0xff) pos++;
-    if (pos >= bytes.length) break;
+    if (pos >= bytes.length) { unexpected = true; break; }
     const marker = bytes[pos++];
-    // Start of Scan (DA) or End of Image (D9): copy the rest verbatim.
-    if (marker === 0xda || marker === 0xd9) {
-      parts.push(bytes.subarray(markerStart));
+    // Start of Scan (DA): copy scan data up to and including the final EOI marker (FF D9), dropping trailing bytes.
+    if (marker === 0xda) {
+      let eoi = -1;
+      for (let i = bytes.length - 2; i >= markerStart; i--) {
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) { eoi = i + 2; break; }
+      }
+      if (eoi > 0 && eoi < bytes.length) {
+        parts.push(bytes.subarray(markerStart, eoi));
+        removed = true;
+      } else {
+        parts.push(bytes.subarray(markerStart));
+      }
+      pos = bytes.length;
+      break;
+    }
+    if (marker === 0xd9) {
+      parts.push(bytes.subarray(markerStart, pos));
+      if (pos < bytes.length) removed = true;
       pos = bytes.length;
       break;
     }
@@ -217,22 +233,22 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
       parts.push(bytes.subarray(markerStart, pos));
       continue;
     }
-    if (pos + 2 > bytes.length) break;
+    if (pos + 2 > bytes.length) { unexpected = true; break; }
     const length = (bytes[pos] << 8) | bytes[pos + 1];
     if (length < 2 || pos + length > bytes.length) {
-      parts.push(bytes.subarray(markerStart));
-      pos = bytes.length;
+      unexpected = true;
       break;
     }
     const segEnd = pos + length;
-    // Strip APP1 (0xE1: EXIF/GPS/XMP), APP12 (0xEC), APP13 (0xED: IPTC), COM (0xFE).
-    if (marker === 0xe1 || marker === 0xec || marker === 0xed || marker === 0xfe) {
+    // Strip APP1 (EXIF/GPS/XMP), APP2 (MPF/extended metadata), APP12, APP13 (IPTC), COM.
+    if (marker === 0xe1 || marker === 0xe2 || marker === 0xec || marker === 0xed || marker === 0xfe) {
       removed = true;
     } else {
       parts.push(bytes.subarray(markerStart, segEnd));
     }
     pos = segEnd;
   }
+  if (unexpected) throw new Error("JPEG metadata stripping failed on unexpected marker layout");
   if (!removed) return bytes;
   const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
   const out = new Uint8Array(total);
@@ -258,43 +274,68 @@ function pngHasMetadata(bytes: Uint8Array): boolean {
   return false;
 }
 
-/** Re-encodes image files to drop EXIF/GPS/XMP metadata when requested; JPEG is stripped losslessly. */
+/** Re-encodes image files to drop EXIF/GPS/XMP metadata when requested; fail-closed if stripping fails. */
 export async function stripImageMetadata(file: File, enabled: boolean): Promise<File> {
   if (!enabled || !compressibleTypes.has(file.type)) return file;
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    if (file.type === "image/jpeg") {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (file.type === "image/png" && !pngHasMetadata(bytes)) return file;
+  if (file.type === "image/jpeg") {
+    // Re-encode when EXIF orientation may be present, or strip losslessly first.
+    const hasApp1 = (() => {
+      for (let i = 2; i + 3 < Math.min(bytes.length, 65_536); i++) {
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xda) return false;
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xe1) return true;
+      }
+      return false;
+    })();
+    if (!hasApp1) {
       const cleaned = stripJpegMetadata(bytes);
       if (cleaned === bytes) return file;
       const copy = new Uint8Array(cleaned.byteLength);
       copy.set(cleaned);
       return new File([copy], file.name, { type: file.type, lastModified: file.lastModified });
     }
-    if (file.type === "image/png" && !pngHasMetadata(bytes)) return file;
-    const sourceUrl = URL.createObjectURL(file);
-    try {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const element = new Image();
-        element.onload = () => resolve(element);
-        element.onerror = () => reject(new Error("decode failed"));
-        element.src = sourceUrl;
+  }
+  // Check dimensions before decoding to prevent decompression bombs.
+  checkImageDimensions(bytes);
+  const sourceUrl = URL.createObjectURL(file);
+  try {
+    let source: ImageBitmap | HTMLImageElement;
+    let width = 0;
+    let height = 0;
+    if (typeof createImageBitmap === "function") {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } else {
+      const element = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("decode failed"));
+        img.src = sourceUrl;
       });
+      source = element;
+      width = element.naturalWidth;
+      height = element.naturalHeight;
+    }
+    try {
       const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
+      canvas.width = width;
+      canvas.height = height;
       const context = canvas.getContext("2d");
-      if (!context) return file;
-      context.drawImage(image, 0, 0);
+      if (!context) throw new Error("Canvas context unavailable for metadata stripping");
+      context.drawImage(source, 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, file.type, 0.92));
       canvas.width = 0;
       canvas.height = 0;
-      if (!blob || blob.type !== file.type) return file;
+      if (!blob || blob.type !== file.type) throw new Error("Metadata stripping re-encode failed");
       return new File([blob], file.name, { type: file.type, lastModified: file.lastModified });
     } finally {
-      URL.revokeObjectURL(sourceUrl);
+      if ("close" in source && typeof source.close === "function") source.close();
     }
-  } catch {
-    return file;
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
   }
 }
 
