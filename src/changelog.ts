@@ -10,6 +10,24 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.15.0",
+    date: "2026-12-29",
+    items: {
+      de: [
+        "Pre-1.0-Audit behoben: alle P0/P1-Befunde (Portable-Schutz, Tresor-Löschung, Link-Sicherheit, Sende-Queue, Einstellungs-Sync, Logout, CI-Gate).",
+        "KI-Assistent (Mini-LLM), Modell-Katalog, natürliche Suche, 10 Klingeltöne & Auflege-/Besetzt-Ton, lokale Anrufaufnahme, Live-Mitschrift mit Wortkorrektur.",
+        "Feature-Roadmap Phasen 1–5: Link-Sicherheitswarnung, EXIF-Stripping, Anti-Screenshot, Benachrichtigungsvorschau, Raum-Wallpaper, Spellcheck-Sprachen, Force-TURN u. a.",
+        "Erweiterungen: Audit A–C (Resume-Downloads, Katalog-Schema v2, Community-Asset-Packs); Markdown-Reader für .txt/.md-Anhänge; 2-Schritt-Senden bei zu großen Nachrichten.",
+      ],
+      en: [
+        "Pre-1.0 audit fixed: every P0/P1 finding (portable install protection, vault removal, link safety, send queue, settings sync, logout, CI gate).",
+        "AI assistant (mini LLM), model catalog, natural search, 10 ringtones & hangup/busy tone, local call recording, live transcript word correction.",
+        "Feature roadmap phases 1–5: link safety warnings, EXIF stripping, anti-screenshot, notification preview, room wallpapers, spellcheck languages, force TURN, and more.",
+        "Extensions: audit A–C (resumable downloads, catalog schema v2, community asset packs); Markdown reader for .txt/.md attachments; two-step send for oversized messages.",
+      ],
+    },
+  },
+  {
     version: "0.14.2",
     date: "2026-12-28",
     items: {

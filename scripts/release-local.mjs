@@ -42,6 +42,12 @@ const publicKey = "release/update-public.pem";
 console.log(`KoalaChat ${version} (${publish ? "publish" : "dry run"})`);
 if (process.platform !== "win32" || process.arch !== "x64") throw new Error("Desktop releases are built on Windows x64");
 if (!existsSync(notes)) throw new Error(`Missing release notes ${notes}`);
+// The "What's new" dialog in src/changelog.ts only lists entries hardcoded there; releasing
+// without adding the new version would show the previous release as the newest one.
+const newestChangelogVersion = /export const changelogEntries[^=]*=\s*\[\s*\{\s*version:\s*"([^"]+)"/u.exec(readFileSync("src/changelog.ts", "utf8"))?.[1];
+if (newestChangelogVersion !== version) {
+  throw new Error(`src/changelog.ts newest entry is ${newestChangelogVersion ?? "missing"}; add ${version} to changelogEntries before releasing`);
+}
 if (!existsSync(keyFile)) throw new Error(`Missing update signing key ${keyFile} (set KOALA_UPDATE_KEY_FILE)`);
 const requiredNode = readFileSync(".node-version", "utf8").trim();
 if (process.versions.node !== requiredNode) throw new Error(`Use Node ${requiredNode} (found ${process.versions.node})`);
