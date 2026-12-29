@@ -7,7 +7,7 @@
  * runtime sheets (pixels copied 1:1, cells cropped to each clip's union bounding box, indexed PNG when
  * the colours fit) and writes the atlas the runtime reads. Previews, drafts and raw sheets stay where they are. Outputs:
  *
- *   public/koala/sprites/<clip>.png   (one sheet per manifest animation)
+ *   public/koala/sprites/<clip>.webp  (one lossless WebP sheet per manifest animation)
  *   public/koala/koala-still.png      (start screen before JS: first idle frame)
  *   src/koala/atlas.json              (cell size, ground row, per clip: grid, fps, loop range,
  *                                      follow-ups, anchors, the frames a loop may be left at and
@@ -15,7 +15,8 @@
  *
  *   node scripts/build-koala-sprites.mjs [--from <dir>]     (default .local/koala-art, or $KOALA_ART)
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
@@ -252,8 +253,15 @@ for (const anim of manifest.animations) {
   const box = unionBox(sheet, anim, cell);
   const packed = pack(sheet, anim, cell, box);
   const png = encodePng(packed.width, packed.height, packed.rgba);
-  writeFileSync(join(outDir, `${anim.name}.png`), png);
-  bytes += png.length;
+  const tmpPng = join(outDir, `${anim.name}.tmp.png`);
+  const outWebp = join(outDir, `${anim.name}.webp`);
+  writeFileSync(tmpPng, png);
+  try {
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", tmpPng, "-c:v", "libwebp", "-lossless", "1", "-compression_level", "6", outWebp]);
+  } finally {
+    rmSync(tmpPng, { force: true });
+  }
+  bytes += statSync(outWebp).size;
   decodedBytes += packed.width * packed.height * 4;
   frames += anim.frames;
 

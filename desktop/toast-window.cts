@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, ipcMain, powerMonitor, screen, type IpcMainInvokeEvent } from "electron";
 import { parseToastConfig, toastGap, toastMargin, toastPosition, type ToastConfig } from "./toast-placement.cjs";
 
 type Options = {
@@ -24,24 +24,29 @@ const toastWidth = 360;
 const toastHeight = 92;
 const gutter = toastMargin;
 const maxToasts = 3;
+/** Destroy the hidden renderer after a quiet minute so idle apps spend 0 MB on toasts. */
+const idleDestroyMs = 60_000;
 
 type Item = {
-  win: BrowserWindow;
-  ready: boolean;
-  payload?: ToastPayload;
-  queued?: ToastPayload;
+  id: number;
+  payload: ToastPayload;
   timer?: ReturnType<typeof setTimeout>;
 };
 
 /**
- * Custom frameless desktop toasts, one window per message, stacked away from the chosen corner of
- * the chosen monitor. They work independently of OS notification settings (Focus Assist and the
- * Windows notification switch would otherwise swallow everything).
+ * Custom frameless desktop toasts rendered in a single reused BrowserWindow so bursts never spin
+ * up multiple Chromium renderer processes. The window resizes to the exact visible stack height
+ * (zero transparent dead zone) and destroys itself after an idle timeout.
  */
 export function setupToastWindow({ window, restoreWindow, origin, preload, config }: Options) {
   const page = origin + "/toast.html";
   let settings: ToastConfig = parseToastConfig(config);
   const items: Item[] = [];
+  let nextId = 1;
+  let host: BrowserWindow | undefined;
+  let ready = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let screenLocked = false;
 
   const anchor = () => (window.isDestroyed() ? undefined : window);
 
@@ -58,79 +63,114 @@ export function setupToastWindow({ window, restoreWindow, origin, preload, confi
     return screen.getPrimaryDisplay();
   };
 
-  /** Places every visible toast again, so the stack follows the corner after a config change. */
+  const stackHeight = (count: number) => count * toastHeight + Math.max(0, count - 1) * toastGap;
+
+  const cancelIdleDestroy = () => {
+    if (!idleTimer) return;
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+
+  const destroyHost = () => {
+    cancelIdleDestroy();
+    ready = false;
+    const old = host;
+    host = undefined;
+    if (old && !old.isDestroyed()) old.destroy();
+  };
+
+  const scheduleIdleDestroy = () => {
+    cancelIdleDestroy();
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (!items.length) destroyHost();
+    }, idleDestroyMs);
+  };
+
+  /** Sizes and anchors the single stack window strictly around the visible toasts. */
   const layout = () => {
-    if (!items.length) return;
+    if (!host || host.isDestroyed() || !items.length) return;
     const { workArea } = displayFor();
-    const size = { width: toastWidth, height: toastHeight };
-    items.forEach((item, slot) => {
-      if (item.win.isDestroyed()) return;
-      const { x, y } = toastPosition(workArea, size, settings.corner, slot, gutter, toastGap);
-      item.win.setBounds({ x, y, width: size.width, height: size.height });
+    const size = { width: toastWidth, height: stackHeight(items.length) };
+    const { x, y } = toastPosition(workArea, size, settings.corner, 0, gutter, toastGap);
+    host.setBounds({ x, y, width: size.width, height: size.height });
+  };
+
+  const sync = () => {
+    if (!host || host.isDestroyed() || !ready) return;
+    if (!items.length || screenLocked) {
+      host.webContents.send("toast:data", { corner: settings.corner, items: [] });
+      if (host.isVisible()) host.hide();
+      scheduleIdleDestroy();
+      return;
+    }
+    cancelIdleDestroy();
+    layout();
+    host.webContents.send("toast:data", {
+      corner: settings.corner,
+      items: items.map((item) => ({ id: item.id, ...item.payload })),
     });
+    if (!host.isVisible()) host.showInactive();
+  };
+
+  const clearItemTimer = (item: Item) => {
+    if (!item.timer) return;
+    clearTimeout(item.timer);
+    item.timer = undefined;
   };
 
   const remove = (item: Item) => {
-    clearTimeout(item.timer);
-    item.timer = undefined;
+    clearItemTimer(item);
     const index = items.indexOf(item);
     if (index >= 0) items.splice(index, 1);
-    if (!item.win.isDestroyed()) item.win.destroy();
-    layout();
+    sync();
+  };
+
+  const removeById = (id: number) => {
+    const item = items.find((entry) => entry.id === id);
+    if (item) remove(item);
+    return item;
   };
 
   const close = () => {
-    for (const item of [...items]) remove(item);
+    for (const item of items) clearItemTimer(item);
+    items.length = 0;
+    destroyHost();
   };
 
-  const arm = (item: Item) => {
-    clearTimeout(item.timer);
-    item.timer = setTimeout(() => remove(item), settings.durationMs);
-  };
-
-  const deliver = (item: Item, payload: ToastPayload) => {
-    if (item.win.isDestroyed()) return;
-    item.payload = payload;
-    layout();
-    item.win.webContents.send("toast:data", payload);
-    if (!item.win.isVisible()) item.win.showInactive();
-    arm(item);
-  };
-
-  const open = (payload: ToastPayload) => {
-    // A full stack drops its oldest toast; keeping the newest is what people look at.
-    while (items.length >= maxToasts) remove(items[0]!);
+  const ensureHost = () => {
+    if (host && !host.isDestroyed()) return host;
+    ready = false;
     const win = new BrowserWindow({
       width: toastWidth, height: toastHeight, resizable: false, minimizable: false, maximizable: false,
       fullscreenable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, frame: false,
       transparent: true, hasShadow: false, show: false, backgroundColor: "#00000000",
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
+    host = win;
     win.setMenu(null);
     // Above full-screen games and other always-on-top windows, otherwise a toast is worthless there.
     win.setAlwaysOnTop(true, "screen-saver");
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => event.preventDefault());
     win.webContents.on("will-attach-webview", (event) => event.preventDefault());
-    const item: Item = { win, ready: false, queued: payload };
-    items.push(item);
     win.once("ready-to-show", () => {
-      if (win.isDestroyed()) return;
-      item.ready = true;
-      const queued = item.queued;
-      item.queued = undefined;
-      if (queued) deliver(item, queued);
+      if (host !== win || win.isDestroyed()) return;
+      ready = true;
+      sync();
     });
     win.on("closed", () => {
-      const index = items.indexOf(item);
-      if (index >= 0) items.splice(index, 1);
-      layout();
+      if (host !== win) return;
+      host = undefined;
+      ready = false;
+      cancelIdleDestroy();
     });
-    void win.loadURL(page);
-    return item;
+    void win.loadURL(page).catch(() => { if (!win.isDestroyed()) win.destroy(); });
+    return win;
   };
 
   const show = (payload: ToastPayload) => {
+    if (screenLocked) return;
     const clean: ToastPayload = {
       title: String(payload.title ?? "").slice(0, 120),
       body: String(payload.body ?? "").slice(0, 280),
@@ -140,42 +180,64 @@ export function setupToastWindow({ window, restoreWindow, origin, preload, confi
       ...(typeof payload.avatar === "string" ? { avatar: payload.avatar } : {}),
       ...(typeof payload.initials === "string" ? { initials: payload.initials } : {}),
     };
-    open(clean);
+    // A full stack drops its oldest toast; keeping the newest is what people look at.
+    while (items.length >= maxToasts) {
+      const oldest = items.shift();
+      if (oldest) clearItemTimer(oldest);
+    }
+    const item: Item = { id: nextId++, payload: clean };
+    item.timer = setTimeout(() => remove(item), settings.durationMs);
+    items.push(item);
+    cancelIdleDestroy();
+    ensureHost();
+    sync();
   };
-
-  const itemFor = (event: IpcMainInvokeEvent) => items.find((item) => !item.win.isDestroyed() && event.sender === item.win.webContents);
 
   const validateToast = (event: IpcMainInvokeEvent) => {
-    const item = itemFor(event);
-    if (!item || event.senderFrame?.parent !== null || event.senderFrame?.url !== page) {
+    if (!host || host.isDestroyed() || event.sender !== host.webContents ||
+        event.senderFrame?.parent !== null || event.senderFrame?.url !== page) {
       throw new Error("Invalid platform request");
     }
-    return item;
   };
 
-  ipcMain.handle("toast:open", (event, roomId: unknown) => {
-    const item = validateToast(event);
+  ipcMain.handle("toast:open", (event, rawId: unknown) => {
+    validateToast(event);
+    if (typeof rawId !== "number" || !Number.isInteger(rawId)) return;
+    const item = removeById(rawId);
+    if (!item) return;
     const payload = item.payload;
-    remove(item);
     restoreWindow();
     if (window.isDestroyed()) return;
-    if (payload?.kind === "update") {
+    if (payload.kind === "update") {
       window.webContents.send("notification:open-update");
       return;
     }
-    if (typeof roomId === "string" && roomId.length > 0 && roomId.length <= 256) {
-      window.webContents.send("notification:open-room", roomId);
+    // Always use the server-stored roomId rather than trusting the renderer.
+    if (payload.roomId) {
+      window.webContents.send("notification:open-room", payload.roomId);
     }
   });
-  ipcMain.handle("toast:dismiss", (event) => {
-    remove(validateToast(event));
+  ipcMain.handle("toast:dismiss", (event, rawId: unknown) => {
+    validateToast(event);
+    if (typeof rawId !== "number" || !Number.isInteger(rawId)) return;
+    removeById(rawId);
   });
 
   // A toast keeps its own place: moving or resizing the main window only matters for "follow window".
   const relayoutOnMove = () => { if (settings.display === "window") layout(); };
+  const onLockScreen = () => { screenLocked = true; close(); };
+  const onUnlockScreen = () => { screenLocked = false; };
   window.on("move", relayoutOnMove);
   window.on("resize", relayoutOnMove);
-  window.on("closed", close);
+  powerMonitor.on("lock-screen", onLockScreen);
+  powerMonitor.on("unlock-screen", onUnlockScreen);
+  window.once("closed", () => {
+    window.off("move", relayoutOnMove);
+    window.off("resize", relayoutOnMove);
+    powerMonitor.off("lock-screen", onLockScreen);
+    powerMonitor.off("unlock-screen", onUnlockScreen);
+    close();
+  });
 
   return {
     show,
@@ -183,7 +245,7 @@ export function setupToastWindow({ window, restoreWindow, origin, preload, confi
     config: () => settings,
     setConfig(next: unknown) {
       settings = parseToastConfig(next);
-      layout();
+      sync();
     },
     count: () => items.length,
   };

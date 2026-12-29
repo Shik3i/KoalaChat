@@ -115,20 +115,24 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     await page.getByRole("button", { name: "Anmelden" }).click();
     await expect(page.locator("#sync")).toHaveText("Verbunden", { timeout: 30_000 });
 
-    // Toasts land in the chosen corner of the chosen monitor, also while the window is not focused.
+    // Toasts share one reused window in the chosen corner of the chosen monitor, also while unfocused.
     const toastState = () => desktop.evaluate(async ({ BrowserWindow, screen }) => {
       const { workArea } = screen.getPrimaryDisplay();
       const found: { x: number; y: number; width: number; height: number; title: string; body: string; kind: string }[] = [];
+      let windowCount = 0;
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.webContents.getURL().endsWith("/toast.html")) continue;
-        const [title, body, kind] = await win.webContents.executeJavaScript(
-          "[(document.getElementById('toast-title') || {}).textContent, (document.getElementById('toast-body') || {}).textContent," +
-          " (document.getElementById('toast') || { dataset: {} }).dataset.kind]",
-        ) as [string, string, string];
+        windowCount++;
         const { x, y, width, height } = win.getBounds();
-        found.push({ x, y, width, height, title, body, kind });
+        const rows = await win.webContents.executeJavaScript(
+          "Array.from(document.querySelectorAll('.toast')).map((el) => ({" +
+          " title: (el.querySelector('.toast-text strong') || {}).textContent || ''," +
+          " body: (el.querySelector('.toast-text span') || {}).textContent || ''," +
+          " kind: el.dataset.kind || '' }))",
+        ) as { title: string; body: string; kind: string }[];
+        for (const row of rows) found.push({ x, y, width, height, ...row });
       }
-      return { workArea, found };
+      return { workArea, windowCount, found };
     });
     await page.evaluate(() => window.koalaPlatform.configureDesktop?.({
       toast: { corner: "top-left", display: "primary", durationMs: 20_000 },
@@ -136,6 +140,7 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     await page.evaluate(() => window.koalaPlatform.notify?.("Raum Alpha", "Eine neue Nachricht"));
     await expect.poll(async () => (await toastState()).found.length).toBe(1);
     const first = await toastState();
+    expect(first.windowCount).toBe(1);
     expect(first.found[0]).toMatchObject({
       x: first.workArea.x + 16,
       y: first.workArea.y + 16,
@@ -146,17 +151,16 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
       kind: "message",
     });
 
-    // A new corner moves the whole stack; the next toast stacks below the first one.
+    // A new corner moves the whole stack inside the same single window, sized strictly around its items.
     await page.evaluate(() => window.koalaPlatform.configureDesktop?.({ toast: { corner: "bottom-right" } }));
     await page.evaluate(() => window.koalaPlatform.notify?.("Raum Beta", "Zweite Nachricht"));
     await expect.poll(async () => (await toastState()).found.length).toBe(2);
     const stacked = await toastState();
     const right = stacked.workArea.x + stacked.workArea.width - 376;
-    const bottom = stacked.workArea.y + stacked.workArea.height - 108;
-    expect(stacked.found.map((toast) => [toast.x, toast.y]).sort((a, b) => a[1]! - b[1]!)).toEqual([
-      [right, bottom - 100],
-      [right, bottom],
-    ]);
+    const bottom = stacked.workArea.y + stacked.workArea.height - 16 - (2 * 92 + 8);
+    expect(stacked.windowCount).toBe(1);
+    expect(stacked.found[0]).toMatchObject({ x: right, y: bottom, width: 360, height: 192 });
+    expect(stacked.found.map((toast) => toast.title)).toEqual(["Raum Alpha", "Raum Beta"]);
 
     // A found release is announced the same way, marked as an update instead of a chat message.
     await page.evaluate(() => window.koalaPlatform.announceUpdate?.("9.9.9", true));
@@ -166,13 +170,9 @@ test("Close-to-tray, toast placement, and Ctrl + wheel zoom on the desktop", asy
     await desktop.evaluate(async ({ BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (win.isDestroyed() || !win.webContents.getURL().endsWith("/toast.html")) continue;
-        let kind = "";
-        try {
-          kind = await win.webContents.executeJavaScript("(document.getElementById('toast') || { dataset: {} }).dataset.kind || ''");
-        } catch { continue; }
-        if (kind !== "update") continue;
-        // The main process closes the toast while answering, so the invoke itself may not resolve.
-        await win.webContents.executeJavaScript("window.koalaToast.open('')").catch(() => {});
+        await win.webContents.executeJavaScript(
+          "const el = document.querySelector('.toast[data-kind=\"update\"]'); if (el) el.click();",
+        ).catch(() => {});
         return;
       }
     });

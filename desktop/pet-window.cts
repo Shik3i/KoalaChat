@@ -77,6 +77,17 @@ export function setupPetWindow({ owner, origin, preload, positionFile, restoreWi
     win.webContents.send("pet:view", next);
   }
 
+  function stopIdleTimer() {
+    clearInterval(idleTimer);
+    idleTimer = undefined;
+  }
+
+  function startIdleTimer() {
+    stopIdleTimer();
+    if (!win || win.isDestroyed() || screenLocked || !win.isVisible()) return;
+    idleTimer = setInterval(refreshIdle, 2000);
+  }
+
   function refreshIdle() {
     systemIdle = screenLocked || powerMonitor.getSystemIdleTime() >= idleSeconds;
     send();
@@ -184,22 +195,24 @@ export function setupPetWindow({ owner, origin, preload, positionFile, restoreWi
       else popup.showInactive();
       if (settings) applyWindowLevel(popup, settings);
       updateHit();
+      startIdleTimer();
     });
+    popup.on("show", startIdleTimer);
+    popup.on("hide", stopIdleTimer);
     popup.once("closed", () => {
       if (win !== popup) return;
       win = undefined;
       ready = hovered = menuOpen = false;
       grab = undefined;
       stopAct();
+      stopIdleTimer();
       previousView = "";
-      clearInterval(idleTimer);
       clearTimeout(petTimer);
       petUntil = 0;
     });
     layout();
     updateHit();
     refreshIdle();
-    idleTimer = setInterval(refreshIdle, 2000);
     void popup.loadURL(page).catch(() => { if (!popup.isDestroyed()) popup.destroy(); });
   }
 
@@ -332,8 +345,8 @@ export function setupPetWindow({ owner, origin, preload, positionFile, restoreWi
   });
 
   const relayout = () => { if (!grab) { stopAct(); layout(); send(); } };
-  const lock = () => { screenLocked = true; grab = undefined; hovered = false; updateHit(); send(); };
-  const unlock = () => { screenLocked = false; refreshIdle(); updateHit(); };
+  const lock = () => { screenLocked = true; stopIdleTimer(); grab = undefined; hovered = false; updateHit(); send(); };
+  const unlock = () => { screenLocked = false; refreshIdle(); startIdleTimer(); updateHit(); };
   const suspend = () => { activity = "sleep"; appLocked = true; petUntil = 0; send(); updateTray(); };
   screen.on("display-added", relayout);
   screen.on("display-removed", relayout);

@@ -114,6 +114,7 @@ export class StatsAccumulator {
   private readonly days = new Map<number, number>();
   private readonly months = new Map<string, number>();
   private readonly words = new Map<string, number>();
+  private nextWordPruneAt = WORD_MAP_SOFT_LIMIT + 1;
   private readonly emojis = new Map<string, number>();
   private readonly reactions = new Map<string, number>();
   private readonly domains = new Map<string, number>();
@@ -173,10 +174,11 @@ export class StatsAccumulator {
   }
 
   private pruneWordsIfNeeded() {
-    if (this.words.size <= WORD_MAP_SOFT_LIMIT) return;
+    if (this.words.size < this.nextWordPruneAt) return;
     for (const [key, count] of this.words) {
       if (count <= 1) this.words.delete(key);
     }
+    this.nextWordPruneAt = Math.max(WORD_MAP_SOFT_LIMIT + 1, this.words.size + 5_000);
   }
 
   private recordPopular(id: string, sender: string, excerpt: string, reactionCount: number) {

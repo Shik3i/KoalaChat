@@ -8853,10 +8853,12 @@ async function sweepExpiredMessages() {
     for (const room of roomList) {
       const owner = registry.connectorForRoom(room.id, room.accountId);
       if (!owner.ready || !room.canSend) continue;
-      const allMsgs = [...room.messages, ...(room.threadReplies ?? [])];
-      for (const msg of allMsgs) {
-        const key = JSON.stringify([room.accountId ?? owner.account, room.id, msg.id]);
-        if (msg.expiresAt && msg.expiresAt <= now && msg.canRemove && !removing.has(key)) {
+      const lists = room.threadReplies?.length ? [room.messages, room.threadReplies] : [room.messages];
+      for (const msgs of lists) {
+        for (const msg of msgs) {
+          if (!msg.expiresAt || msg.expiresAt > now || !msg.canRemove) continue;
+          const key = JSON.stringify([room.accountId ?? owner.account, room.id, msg.id]);
+          if (removing.has(key)) continue;
           removing.add(key);
           const txn = transactions[key] ??= crypto.randomUUID();
           try {

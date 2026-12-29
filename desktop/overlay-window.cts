@@ -163,7 +163,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
   };
 
   const ensureVisibility = () => {
-    const shouldShow = config.enabled && state.active;
+    const shouldShow = config.enabled && state.active && !screenLocked;
     if (!shouldShow) {
       grab = undefined;
       if (win && !win.isDestroyed()) win.hide();
@@ -200,7 +200,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
       if (popup.isDestroyed()) return;
       layout();
       applyHit();
-      if (config.enabled && state.active) {
+      if (config.enabled && state.active && !screenLocked) {
         if (testBackground) popup.show();
         else popup.showInactive();
       }
@@ -301,6 +301,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
     }
   });
 
+  let screenLocked = false;
   const clearOverlay = () => {
     grab = undefined;
     state = { active: false, roomName: "", muted: false, deafened: false, participants: [] };
@@ -309,8 +310,10 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
       if (ready) win.webContents.send("overlay:update", { config, state });
     }
   };
-  const onLockScreen = () => clearOverlay();
+  const onLockScreen = () => { screenLocked = true; clearOverlay(); };
+  const onUnlockScreen = () => { screenLocked = false; };
   powerMonitor.on("lock-screen", onLockScreen);
+  powerMonitor.on("unlock-screen", onUnlockScreen);
   const relayout = () => { if (!grab) layout(); };
   screen.on("display-added", relayout);
   screen.on("display-removed", relayout);
@@ -318,6 +321,7 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
   owner.once("closed", () => {
     win?.destroy();
     powerMonitor.off("lock-screen", onLockScreen);
+    powerMonitor.off("unlock-screen", onUnlockScreen);
     screen.off("display-added", relayout);
     screen.off("display-removed", relayout);
     screen.off("display-metrics-changed", relayout);

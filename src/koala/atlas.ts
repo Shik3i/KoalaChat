@@ -105,7 +105,7 @@ function notify() {
 }
 
 function load(clip: ClipName, entry: Entry) {
-  entry.loading = fetch(`/koala/sprites/${clip}.png`)
+  entry.loading = fetch(`/koala/sprites/${clip}.webp`)
     .then((response) => {
       if (!response.ok) throw new Error(String(response.status));
       return response.blob();

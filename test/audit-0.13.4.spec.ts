@@ -393,15 +393,19 @@ test("B-10: toast.js renders avatar via Blob URL under strict img-src 'self' blo
   // 1x1 transparent PNG
   const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   await page.evaluate((avatar) => (window as unknown as { __pushToast: (p: unknown) => void }).__pushToast({
-    title: "Alice",
-    body: "Hi",
-    roomId: "!r:example.org",
-    avatar,
-    initials: "AL",
+    corner: "bottom-right",
+    items: [{
+      id: 1,
+      title: "Alice",
+      body: "Hi",
+      roomId: "!r:example.org",
+      avatar,
+      initials: "AL",
+    }],
   }), png);
   await expect.poll(async () => page.evaluate(() => {
-    const img = document.getElementById("toast-icon") as HTMLImageElement;
-    return img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
+    const img = document.querySelector(".toast-icon") as HTMLImageElement | null;
+    return Boolean(img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1);
   })).toBe(true);
   expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
   expect(violations).toEqual([]);

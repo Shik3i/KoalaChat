@@ -1,9 +1,11 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, open as openFile, readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import * as nodeModule from "node:module";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
 import { types } from "node:util";
 import "./release-env.cjs";
 import { Autostart, isManagedWindowsInstall } from "./autostart.cjs";
@@ -112,6 +114,14 @@ if (process.env.KOALA_LAB_PROFILE) {
 }
 
 setupTestBackground();
+
+// Enable Node's built-in V8 compile cache (Node 22+/26) for faster CJS cold starts in normal runs.
+if (!process.env.KOALA_LAB_PROFILE) {
+  try {
+    const enableCache = (nodeModule as { enableCompileCache?: (dir?: string) => unknown }).enableCompileCache;
+    if (typeof enableCache === "function") enableCache(join(app.getPath("userData"), "compile-cache"));
+  } catch { /* compile cache is purely an optimization */ }
+}
 
 // Apply GPU hardware-acceleration toggle before app.whenReady() takes effect.
 if (!process.env.KOALA_LAB_PROFILE) {
@@ -262,12 +272,29 @@ async function open() {
       const file = resolve(assets, "." + decodeURIComponent(url.pathname));
       const type = mime[extname(file)];
       if (!type || !file.startsWith(assets + sep)) return new Response(null, { status: 404 });
-      return new Response(await readFile(file), { headers: {
+      const info = await stat(file);
+      if (!info.isFile()) return new Response(null, { status: 404 });
+      const isHashedAsset = /^\/assets\/.+-[\w-]{6,}\.(?:js|css|wasm|woff2|png|webp|svg)$/u.test(url.pathname);
+      const headers: Record<string, string> = {
         "Content-Type": type,
+        "Content-Length": String(info.size),
         "Content-Security-Policy": /^\/assets\/ocr-worker-[\w-]+\.js$/u.test(url.pathname)
           ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" : csp,
         "X-Content-Type-Options": "nosniff",
-      } });
+        ...(isHashedAsset ? { "Cache-Control": "public, max-age=31536000, immutable" } : {}),
+      };
+      // Stream large bundles/WASM instead of buffering megabytes in the main process heap.
+      if (info.size >= 64 * 1024) {
+        const handle = await openFile(file, "r");
+        try {
+          const body = Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
+          return new Response(body, { headers });
+        } catch (error) {
+          await handle.close().catch(() => {});
+          throw error;
+        }
+      }
+      return new Response(await readFile(file), { headers });
     } catch {
       return new Response(null, { status: 404 });
     }

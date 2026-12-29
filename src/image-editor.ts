@@ -65,11 +65,20 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
   canvas.height = img.naturalHeight || 480;
   ctx.drawImage(img, 0, 0);
 
+  const maxHistoryBytes = 64 * 1024 * 1024;
+  const maxHistorySteps = 12;
+  const minHistorySteps = 2;
+  let historyBytes = 0;
   let tool: Tool = "pixelate";
   const history: ImageData[] = [];
   const pushHistory = () => {
-    history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
-    if (history.length > 12) history.shift();
+    const snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    history.push(snapshot);
+    historyBytes += snapshot.data.byteLength;
+    while (history.length > maxHistorySteps || (history.length > minHistorySteps && historyBytes > maxHistoryBytes)) {
+      const removed = history.shift();
+      if (removed) historyBytes -= removed.data.byteLength;
+    }
   };
 
   const titleEl = document.getElementById("image-editor-title");
@@ -94,6 +103,7 @@ export async function openImageEditor(opts: ImageEditorOptions): Promise<void> {
     undoBtn.onclick = () => {
       const prev = history.pop();
       if (!prev) return;
+      historyBytes = Math.max(0, historyBytes - prev.data.byteLength);
       canvas.width = prev.width;
       canvas.height = prev.height;
       ctx.putImageData(prev, 0, 0);
