@@ -142,7 +142,12 @@ test("desktop pet validates IPC, renders its pose and restores a clamped drag po
     await app.close();
     app = await launch();
     owner = await app.firstWindow();
+    const touringOpened = app.waitForEvent("window", { predicate: async (page) => {
+      await page.waitForLoadState("domcontentloaded");
+      return page.url().endsWith("/pet.html");
+    } });
     await owner.evaluate((settings) => window.koalaPlatform.configureDesktopPet!(settings), config);
+    const touring = await touringOpened;
     await expect.poll(async () => {
       const bounds = await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith("/pet.html"))?.getBounds());
@@ -150,7 +155,6 @@ test("desktop pet validates IPC, renders its pose and restores a clamped drag po
     }).toBeLessThanOrEqual(1);
 
     // Choose a native menu item without interacting with the user's physical pointer.
-    const touring = app.windows().find((candidate) => candidate.url().endsWith("/pet.html"))!;
     await app.evaluate(({ Menu, powerMonitor }) => {
       powerMonitor.getSystemIdleTime = () => 0;
       powerMonitor.emit("unlock-screen");
