@@ -7,6 +7,7 @@ import { expandSlashCommand, matchingSlashCommands } from "./extensions";
 import { AttachmentAccessError, InvalidRelation, TooLarge, attachmentLimit, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { matchingMentions } from "./mentions";
 import { format, htmlToPlainText, safeHtml } from "./format";
+import { looksLikeMarkdown } from "./text-preview";
 import { bindCommandPalette, type CommandItem } from "./command-palette";
 import { createLlmController, type LlmController } from "./llm-ui";
 import { attachPersistentMediaCache, clearMediaCache, clearPersistentMediaCache, clearRoomMedia, detachPersistentMediaCache, getCachedMediaBlob, getCachedMediaUrl, loadCachedAudioUrl, loadCachedImageUrl, maybeCompressImage, mediaCacheStats } from "./media-cache";
@@ -184,6 +185,17 @@ let visibleRoom: string | undefined;
 let timeline: VirtualTimeline;
 let sendFlight: SendFlightController | undefined;
 let allowFile = false;
+let oversizedArmed = false;
+function highlightOversizedChoices() {
+  const sendFileBtn = element("send-file");
+  const sendSplitBtn = element("send-split");
+  const row = sendFileBtn.closest<HTMLElement>(".actions");
+  if (row) row.dataset.oversizedArmed = oversizedArmed ? "true" : "false";
+  if (oversizedArmed) {
+    if (!sendFileBtn.hidden) replay(sendFileBtn, "oversized-glow");
+    if (!sendSplitBtn.hidden) replay(sendSplitBtn, "oversized-glow");
+  }
+}
 let selected: Conversation | undefined;
 let unreadDivider: { room: string; firstUnreadId: string } | undefined;
 let roomList: Conversation[] = [];
@@ -3070,8 +3082,8 @@ async function open(session: Session) {
     event.preventDefault();
     void submit(false);
   };
-  element("send-split").onclick = () => void submit(false, true);
-  element("send-file").onclick = () => void submit(true);
+  element("send-split").onclick = () => { oversizedArmed = false; void submit(false, true); };
+  element("send-file").onclick = () => { oversizedArmed = false; void submit(true); };
   element("retry").onclick = () => void submit();
   element("cancel-relation").onclick = () => {
     const current = draft();
@@ -7533,6 +7545,9 @@ function updateControls() {
   element("send-split").hidden = !allowFile;
   element<HTMLButtonElement>("send-file").disabled = sending || !room?.canSend || Boolean(current?.pending || room?.unencrypted);
   element("send-file").hidden = !allowFile || Boolean(room?.unencrypted);
+  if (!allowFile || room?.unencrypted) oversizedArmed = false;
+  const actionsRow = element("send-file").closest<HTMLElement>(".actions");
+  if (actionsRow) actionsRow.dataset.oversizedArmed = oversizedArmed && allowFile && !room?.unencrypted ? "true" : "false";
   const lengthBadge = element("draft-length");
   const textLen = active?.text.length ?? 0;
   lengthBadge.hidden = textLen < 20_000;
@@ -7605,6 +7620,18 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
     return;
   }
   if (!current || !active || !room) return;
+  if (!queuedItem && !asFile && !split && !fromAssistant && allowFile && !current.editing && !current.pending && !waitingFiles && !selected?.unencrypted) {
+    if (!oversizedArmed) {
+      oversizedArmed = true;
+      highlightOversizedChoices();
+      status(t("composer.tooLargeArmedHint"));
+      return;
+    }
+    oversizedArmed = false;
+    asFile = true;
+    const actionsRow = element("send-file").closest<HTMLElement>(".actions");
+    if (actionsRow) actionsRow.dataset.oversizedArmed = "false";
+  }
   if (!queuedItem && (attachmentQueue.busy || (!current.pending && !active.text.trim() && !waitingFiles))) return;
   if (waitingFiles) {
     // Files lying ready go out with Enter; what is typed becomes their caption.
@@ -7873,9 +7900,17 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
         if (state.selected === room) {
           if (isNormalText && current!.text === operation.text) loadComposer(current!);
           allowFile = error instanceof TooLarge && !operation.editOf;
-          status(allowFile ? t("composer.tooLargeHint") : error instanceof TooLarge ?
-            t("composer.editTooLarge") : operation.editOf ?
-              t("composer.cannotEditAnymore") : t("composer.relationMissing"), "error");
+          if (allowFile && !selected?.unencrypted) {
+            oversizedArmed = true;
+            updateControls();
+            highlightOversizedChoices();
+            status(t("composer.tooLargeArmedHint"));
+          } else {
+            oversizedArmed = false;
+            status(allowFile ? t("composer.tooLargeHint") : error instanceof TooLarge ?
+              t("composer.editTooLarge") : operation.editOf ?
+                t("composer.cannotEditAnymore") : t("composer.relationMissing"), "error");
+          }
         }
       } catch {
         current!.pending = operation;
@@ -8356,6 +8391,13 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     mediaUrl = undefined;
     ownsMediaUrl = false;
     image.hidden = video.hidden = download.hidden = copy.hidden = true;
+    const mdEl = element("attachment-markdown");
+    mdEl.innerHTML = "";
+    mdEl.hidden = true;
+    const modeToggle = element<HTMLButtonElement>("attachment-mode-toggle");
+    modeToggle.hidden = true;
+    modeToggle.onclick = null;
+    delete dialog.dataset.textView;
     element("attachment-text").textContent = "";
   };
   clear();
@@ -8607,7 +8649,36 @@ async function showAttachment(room: string, message: Message, kind: "original" |
     if (isText) {
       const bytes = await resolveBytes();
       const text = new TextDecoder().decode(bytes);
-      element("attachment-text").textContent = text;
+      const rawEl = element("attachment-text");
+      const mdEl = element("attachment-markdown");
+      const modeToggle = element<HTMLButtonElement>("attachment-mode-toggle");
+      rawEl.textContent = text;
+      const renderMarkdownView = () => {
+        if (!mdEl.childNodes.length) {
+          const clean = format(text);
+          const tpl = document.createElement("template");
+          tpl.innerHTML = clean;
+          mdEl.replaceChildren(tpl.content);
+        }
+      };
+      const setTextView = (mode: "markdown" | "raw") => {
+        dialog.dataset.textView = mode;
+        if (mode === "markdown") {
+          renderMarkdownView();
+          mdEl.hidden = false;
+          modeToggle.textContent = t("panels.attachmentViewRaw");
+        } else {
+          mdEl.hidden = true;
+          modeToggle.textContent = t("panels.attachmentViewMarkdown");
+        }
+      };
+      const defaultMode: "markdown" | "raw" = looksLikeMarkdown(attachment.name, text) ? "markdown" : "raw";
+      setTextView(defaultMode);
+      modeToggle.hidden = false;
+      modeToggle.onclick = () => {
+        setTextView(dialog.dataset.textView === "markdown" ? "raw" : "markdown");
+        wakeChrome(true);
+      };
       delete dialog.dataset.loading;
       dialog.dataset.mode = "text";
       copy.hidden = false;

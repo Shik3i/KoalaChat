@@ -1772,7 +1772,8 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   box-shadow: 0 18px 48px rgb(0 0 0 / 0.4);
   overflow: auto;
 }
-#attachment[data-mode="text"] #attachment-text {
+#attachment[data-mode="text"] #attachment-text,
+#attachment[data-mode="text"] #attachment-markdown {
   width: min(56rem, 92vw);
   max-height: 78vh;
   margin: 0;
@@ -1787,6 +1788,71 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
   overflow: auto;
   overscroll-behavior: contain;
 }
+#attachment[data-mode="text"] #attachment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+#attachment[data-mode="text"][data-text-view="markdown"] #attachment-text { display: none; }
+#attachment[data-mode="text"][data-text-view="raw"] #attachment-markdown { display: none; }
+#attachment-markdown {
+  line-height: 1.58;
+  font-size: .95rem;
+}
+#attachment-markdown :is(h1, h2, h3, h4) {
+  margin: 1.1em 0 .45em;
+  line-height: 1.25;
+}
+#attachment-markdown :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+#attachment-markdown pre {
+  padding: .75rem .9rem;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  overflow: auto;
+}
+#attachment-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: .8rem 0;
+  font-size: .88rem;
+}
+#attachment-markdown :is(th, td) {
+  border: 1px solid var(--line);
+  padding: .4rem .6rem;
+  text-align: left;
+  vertical-align: top;
+}
+#attachment-markdown th {
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+#attachment-markdown blockquote {
+  margin: .7rem 0;
+  padding: .2rem .9rem;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+#attachment-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1rem 0;
+}
+@keyframes oversized-glow {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 68%, transparent); transform: scale(1); }
+  45% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 28%, transparent); transform: scale(1.03); }
+  100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent); transform: scale(1); }
+}
+#composer .actions[data-oversized-armed="true"] :is(#send-file, #send-split) {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
+  border-color: var(--accent);
+}
+#composer .actions[data-oversized-armed="true"] #send-file {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 48%, transparent), 0 0 0 2px var(--accent);
+}
+.oversized-glow {
+  animation: oversized-glow .55s ease-out 2;
+}
+:root[data-reduce-motion="true"] .oversized-glow { animation: none; }
+@media (prefers-reduced-motion: reduce) { .oversized-glow { animation: none; } }
 :root[data-reduce-motion="true"] #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) :is(.attachment-head, .attachment-actions, #attachment-status, #attachment-image) {
   transition: none;
 }

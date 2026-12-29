@@ -578,7 +578,7 @@ export function renderWorkspaceTemplate(): string {
         <button id="composer-timer-state" type="button" class="composer-state" data-i18n-aria-label="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" hidden></button>
         <button type="button" id="send-attachments" data-i18n="composer.sendPendingFiles" hidden>${t("composer.sendPendingFiles")}</button>
         <button type="button" id="send-split" data-i18n="composer.splitSend" hidden>${t("composer.splitSend")}</button>
-        <button type="button" id="send-file" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
+        <button type="button" id="send-file" class="primary" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
         <button type="button" id="retry" data-i18n="common.retry" hidden>${t("common.retry")}</button>
         <span id="draft-length" class="draft-length" hidden></span>
       </div>
@@ -872,6 +872,7 @@ export function renderWorkspaceTemplate(): string {
       <video id="attachment-video" controls playsinline hidden></video>
       <div id="attachment-pdf" tabindex="0" data-i18n-aria-label="pdf.aria" aria-label="${t("pdf.aria")}" hidden></div>
       <pre id="attachment-text"></pre>
+      <div id="attachment-markdown" class="attachment-markdown formatted" hidden></div>
     </div>
     <div class="attachment-actions">
       <div id="attachment-zoom-bar" class="accent-picker-row" hidden>
@@ -879,6 +880,7 @@ export function renderWorkspaceTemplate(): string {
         <button id="attachment-zoom-reset" type="button">100%</button>
         <button id="attachment-zoom-in" type="button" data-i18n-aria-label="panels.attachmentZoomIn" aria-label="${t("panels.attachmentZoomIn")}">+</button>
       </div>
+      <button id="attachment-mode-toggle" type="button" hidden></button>
       <button id="attachment-original" class="primary" data-i18n="panels.attachmentOpenOriginal" hidden>${t("panels.attachmentOpenOriginal")}</button>
       <button id="attachment-ocr" type="button" data-i18n="extensions.ocrStart" hidden>${t("extensions.ocrStart")}</button>
       <button id="attachment-copy" data-i18n="common.copy" hidden>${t("common.copy")}</button>

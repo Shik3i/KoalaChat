@@ -1148,7 +1148,7 @@ export class MatrixConnector implements ChatProvider {
                 : typeof info.size === "number" && info.size > 12 * 1024 * 1024 ? undefined : supportedImageType(info.mimetype))
               : undefined;
             message.attachment = {
-              name, text: info.mimetype === "text/plain" || /\.txt$/i.test(name),
+              name, text: info.mimetype === "text/plain" || info.mimetype === "text/markdown" || info.mimetype === "text/x-markdown" || /\.(?:txt|md|markdown)$/i.test(name),
               imageType,
               // Senders without a thumbnail (pasted pictures, other clients) still get a preview: the picture itself.
               previewType,
