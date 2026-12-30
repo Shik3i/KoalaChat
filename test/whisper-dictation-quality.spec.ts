@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { joinDictationText } from "../src/dictation-stream";
 import { detectDictationCommand, parseConfirmationAnswer } from "../src/dictation-commands";
 import { conditionSpeechPcm } from "../src/call-transcript-audio";
+import { embeddingInput } from "../src/semantic-index";
 
 const require = createRequire(import.meta.url);
 const { optimalWhisperThreads, WhisperExtension } = require("../dist-main/whisper-extension.cjs") as typeof import("../desktop/whisper-extension.cts");
@@ -99,7 +100,6 @@ test("detectDictationCommand and parseConfirmationAnswer handle DE/EN commands s
 test("pre-release 0.17.6 regressions: embedding-only discovery, task prompts, and signed CUDA catalog", () => {
   const { pickRecommendedModels } = require("../dist-main/llm-discover.cjs") as typeof import("../desktop/llm-discover.cts");
   const { bundledCatalog, validWhisperCuda } = require("../dist-main/extension-catalog.cjs") as typeof import("../desktop/extension-catalog.cts");
-  const { embeddingInput } = require("../src/semantic-index");
   expect(pickRecommendedModels(["nomic-embed-text"])).toEqual({ chat: "", embedding: "nomic-embed-text" });
   expect(pickRecommendedModels(["nomic-embed-text", "qwen3:4b"])).toEqual({ chat: "qwen3:4b", embedding: "nomic-embed-text" });
   expect(embeddingInput("Qwen3-Embedding-0.6B-Q8_0.gguf", "query", "überrascht", "emoji")).toContain("emoji");
