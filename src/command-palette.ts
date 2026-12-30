@@ -130,7 +130,10 @@ export function bindCommandPalette(getItems: () => CommandItem[], onError: (msg:
     previousFocus = null;
     ranCommand = false;
     if (shouldRestore && target && target.isConnected) {
-      target.focus({ preventScroll: true });
+      const current = document.activeElement;
+      if (!current || current === document.body || current === document.documentElement || dialog.contains(current)) {
+        target.focus({ preventScroll: true });
+      }
     }
   });
   return { open };
