@@ -114,3 +114,12 @@ test("createAppUpdater follows GitHub-style 302 redirects on BOTH manifest check
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("verifyCatalog accepts the repository's real signed extension-catalog.json", () => {
+  const { verifyCatalog } = require("../dist-main/extension-catalog.cjs") as typeof import("../desktop/extension-catalog.cts");
+  const key = readFileSync("release/extension-catalog-public.pem", "utf8");
+  const envelope = readFileSync("extensions/extension-catalog.json", "utf8");
+  const verified = verifyCatalog(envelope, key, Date.now());
+  expect(verified.revision).toBeGreaterThanOrEqual(1);
+  expect(verified.expiresAt).toBeGreaterThan(Date.now());
+});

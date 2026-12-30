@@ -264,7 +264,7 @@ export function compareCatalogChanges(
   };
 }
 
-const maxCatalogLifetimeMs = 180 * 86_400_000;
+const maxCatalogLifetimeMs = 366 * 86_400_000;
 
 export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
   if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");

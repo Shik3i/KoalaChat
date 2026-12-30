@@ -10,6 +10,20 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.3",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Erweiterungskatalog-Update behoben: `maxCatalogLifetimeMs` in `desktop/extension-catalog.cts` war auf 180 Tage begrenzt und wies den offiziellen signierten Katalog (Ablauf `2027-06-30`, ~181,5 Tage) fälschlich ab. Grenze auf 366 Tage angehoben.",
+        "Neuer Regressionstest prüft `verifyCatalog()` gegen das echte signierte `extensions/extension-catalog.json` des Repositories.",
+      ],
+      en: [
+        "Fixed extension catalog updates: `maxCatalogLifetimeMs` in `desktop/extension-catalog.cts` was set to 180 days, falsely rejecting the official signed catalog (expires `2027-06-30`, ~181.5 days). Raised limit to 366 days.",
+        "Added regression test validating `verifyCatalog()` against the repository's real signed `extensions/extension-catalog.json`.",
+      ],
+    },
+  },
+  {
     version: "0.17.2",
     date: "2026-12-30",
     items: {
