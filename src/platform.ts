@@ -149,6 +149,8 @@ export interface Platform {
     changes: Array<{ id: string; fromVersion: string; toVersion: string; size: number; changelog?: string }>;
   }>;
   applyExtensionUpdates?(): Promise<boolean>;
+  extensionCatalogSnapshot?(): Promise<{ revision: number; expiresAt: number; catalog: Record<string, unknown> }>;
+  onExtensionCatalogUpdated?(listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void): () => void;
   cancelExtensionInstall?(id: "whisper" | "ocr" | "mini-llm"): Promise<void>;
   onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr" | "mini-llm", received: number, total: number, bytesPerSec?: number) => void): void;
   profileProtectionStatus?(): Promise<{ enabled: boolean; locked: boolean }>;
@@ -166,6 +168,8 @@ export interface Platform {
   copyImage?(png: Uint8Array): Promise<void>;
   /** Current clipboard image as PNG, or null when the clipboard holds no image. */
   readClipboardImage?(): Promise<Uint8Array | null>;
+  gifSearch?(config: { enabled: boolean; endpoint: string; apiKey: string }, query: string): Promise<Array<{ id: string; title: string; previewUrl: string; fullUrl: string }>>;
+  gifFetch?(url: string, kind: "preview" | "full"): Promise<{ bytes: Uint8Array; mime: string }>;
   openLink(url: string): Promise<void>;
   download(name: string, bytes: Uint8Array): Promise<void>;
   downloadMedia?(url: string, userId: string, deviceId: string, priority?: "high"): Promise<Uint8Array>;

@@ -1,7 +1,8 @@
 // MatrixRTC media transport (MSC4143/MSC4195): exchanges a Matrix identity for a LiveKit SFU
 // token. Runs in the main process so the renderer only ever reaches the SFU that the token
 // exchange returned (see the request filter in main.cts).
-import { guardedFetch, isLabHomeserver, isLabUrl, isPublicHttpsName, resolvePublic, type GuardedInit } from "./net-guard.cjs";
+import { httpFetch } from "./http-client.cjs";
+import { isLabHomeserver, isLabUrl, isPublicHttpsName, resolvePublic, type GuardedInit } from "./net-guard.cjs";
 
 export const rtcSlotId = "m.call#room";
 
@@ -118,7 +119,7 @@ export async function fetchSfuToken(session: MatrixSession, request: RtcTokenReq
     { authorization: "Bearer " + session.accessToken });
   // The service is not the homeserver: resolved, private addresses refused, address pinned.
   const data = await postJson(service + "/sfu/get", { room: request.roomId, openid_token: openid, device_id: session.deviceId }, {},
-    (target, init) => guardedFetch(target, { ...init, allowLab }));
+    (target, init) => httpFetch(target, { ...init, allowLab }));
   const url = sfuUrl(data.url, allowLab);
   await checkSfuResolves(url);
   return { url, jwt: jwt(data.jwt), service };
@@ -126,7 +127,7 @@ export async function fetchSfuToken(session: MatrixSession, request: RtcTokenReq
 
 /** What answers at an address someone entered as the call token service. */
 export async function checkRtcService(value: unknown, allowLab = false,
-  send: (url: string, init: GuardedInit) => Promise<Response> = guardedFetch): Promise<"ok" | "sfu-only" | "other" | "unreachable" | "invalid"> {
+  send: (url: string, init: GuardedInit) => Promise<Response> = httpFetch): Promise<"ok" | "sfu-only" | "other" | "unreachable" | "invalid"> {
   let service: string;
   try { service = rtcServiceUrl(value, allowLab); }
   catch { return "invalid"; }

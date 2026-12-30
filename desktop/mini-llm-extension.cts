@@ -24,6 +24,7 @@ export const gbnfGrammars = {
     'ws ::= [ \\t\\n\\r]*',
   ].join("\n"),
   wordSuggestions: 'root ::= [^\\r\\n]+',
+  awayState: 'root ::= "{\\"state\\":\\"" ("away" | "back" | "none") "\\",\\"reason\\":\\"" ("toilette" | "essen" | "kaffee" | "telefon" | "tuer" | "rauchen" | "kurz" | "sonstiges") "\\"}"',
 } as const;
 
 export type GbnfGrammarId = keyof typeof gbnfGrammars;

@@ -21,6 +21,7 @@ const library = {
   low: { wave: "triangle", notes: [[330, 0, 0.16], [247, 0.14, 0.24]] },
   micOff: { wave: "sine", notes: [[698, 0, 0.06], [466, 0.07, 0.1]] },
   micOn: { wave: "sine", notes: [[466, 0, 0.06], [698, 0.07, 0.1]] },
+  mutedSpeakingWarn: { wave: "sine", notes: [[880, 0, 0.055], [660, 0.065, 0.06], [880, 0.17, 0.055], [660, 0.235, 0.08]] },
   join: { wave: "triangle", notes: [[587, 0, 0.08], [784, 0.07, 0.08], [988, 0.14, 0.16]] },
   leave: { wave: "triangle", notes: [[988, 0, 0.08], [784, 0.07, 0.08], [587, 0.14, 0.16]] },
   phoneRetro: { wave: "triangle", notes: [
@@ -93,11 +94,11 @@ export function isValidSoundId(value: unknown): value is SoundId {
 }
 
 export const soundEvents = [
-  "call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callJoin", "callLeave", "message", "mention", "error",
+  "call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callMutedSpeaking", "callJoin", "callLeave", "message", "mention", "error",
 ] as const;
 /** Played on the call's audio output at the call volume, not on the notification output. */
 export const callSoundEvents: ReadonlySet<SoundEvent> = new Set(
-  ["call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callJoin", "callLeave"]);
+  ["call", "callAccept", "callBusy", "callEnd", "callMute", "callUnmute", "callMutedSpeaking", "callJoin", "callLeave"]);
 export type SoundEvent = typeof soundEvents[number];
 export type SoundChoice = { sound: SoundId; volume: number };
 export type SoundSettings = Record<SoundEvent, SoundChoice>;
@@ -109,6 +110,7 @@ export const defaultSounds: SoundSettings = {
   callEnd: { sound: "hangup", volume: 100 },
   callMute: { sound: "micOff", volume: 70 },
   callUnmute: { sound: "micOn", volume: 70 },
+  callMutedSpeaking: { sound: "mutedSpeakingWarn", volume: 75 },
   callJoin: { sound: "join", volume: 80 },
   callLeave: { sound: "leave", volume: 80 },
   message: { sound: "chime", volume: 100 },

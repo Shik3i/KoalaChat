@@ -51,6 +51,8 @@ import { setupPetWindow } from "./pet-window.cjs";
 import { parseToastConfig } from "./toast-placement.cjs";
 import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
+import { clearAllowedGifUrls, proxyGifFetch, proxyGifSearch } from "./gif-proxy.cjs";
+import { setMainProxyRules } from "./http-client.cjs";
 import { isLabHomeserver } from "./net-guard.cjs";
 import {
   accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
@@ -591,8 +593,23 @@ async function open() {
     miniLlm = nextMiniLlm;
     ocrVersions.set(next.catalog.extensions[1].version, ocr);
     pendingCatalogEnvelope = undefined;
+    if (!window.isDestroyed()) {
+      window.webContents.send("extensions:catalog-updated", {
+        revision: release.revision,
+        expiresAt: "expiresAt" in release ? (release as { expiresAt: number }).expiresAt : 0,
+        catalog: release.catalog,
+      });
+    }
     return true;
   }
+  ipcMain.handle("extensions:catalog-snapshot", (event) => {
+    validateSender(event);
+    return {
+      revision: release.revision,
+      expiresAt: "expiresAt" in release ? (release as { expiresAt: number }).expiresAt : 0,
+      catalog: release.catalog,
+    };
+  });
   ipcMain.handle("extensions:apply", async (event) => {
     validateSender(event);
     assertUnlockedProfile();
@@ -1312,6 +1329,7 @@ async function open() {
     closePopup?.();
     closeToast?.();
     overlayWindow?.clear();
+    clearAllowedGifUrls();
     approvedCallHosts.clear();
     pendingDeepLinks.length = 0;
     void recordings.closeAll().catch(() => {});
@@ -2379,9 +2397,13 @@ async function open() {
     }
     if (typeof obj.proxyRules === "string") {
       const trimmed = obj.proxyRules.trim().slice(0, 256);
-      const validProxy = trimmed === "" || /^(?:https?|socks[45]):\/\/[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
+      const validProxy = trimmed === "" || /^(?:https?|socks[45]h?):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
       if (validProxy) {
-        void session.defaultSession.setProxy(trimmed ? { proxyRules: trimmed, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" }).catch(() => {});
+        try {
+          setMainProxyRules(trimmed);
+          const chromiumRules = trimmed.replace(/^socks5h:\/\//iu, "socks5://").replace(/^socks4a:\/\//iu, "socks4://");
+          void session.defaultSession.setProxy(chromiumRules ? { proxyRules: chromiumRules, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" }).catch(() => {});
+        } catch {}
       }
     }
     if (autostartUsable && typeof obj.launchAtLogin === "boolean") {
@@ -2401,6 +2423,28 @@ async function open() {
       }
     }
     if (startupDirty && !process.env.KOALA_LAB_PROFILE) saveStartupConfig();
+  });
+  ipcMain.handle("platform:gif-search", async (event, rawConfig: unknown, rawQuery: unknown) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (!rawConfig || typeof rawConfig !== "object" || typeof rawQuery !== "string") return [];
+    const cfg = rawConfig as { enabled?: unknown; endpoint?: unknown; apiKey?: unknown };
+    if (cfg.enabled !== true || typeof cfg.endpoint !== "string" || typeof cfg.apiKey !== "string") return [];
+    return await proxyGifSearch(
+      { enabled: true, endpoint: cfg.endpoint, apiKey: cfg.apiKey },
+      rawQuery.slice(0, 120),
+      { allowLab: Boolean(process.env.KOALA_LAB_PROFILE) || isLabHomeserver(active?.origin) },
+    );
+  });
+  ipcMain.handle("platform:gif-fetch", async (event, rawUrl: unknown, rawKind: unknown) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (typeof rawUrl !== "string" || (rawKind !== "preview" && rawKind !== "full")) {
+      throw new Error("Invalid GIF fetch request");
+    }
+    return await proxyGifFetch(rawUrl, rawKind, {
+      allowLab: Boolean(process.env.KOALA_LAB_PROFILE) || isLabHomeserver(active?.origin),
+    });
   });
   ipcMain.handle("platform:badge", (event, count: unknown) => {
     validateSender(event);

@@ -1,7 +1,13 @@
+import DOMPurify from "dompurify";
+import MarkdownIt from "markdown-it";
 import { getLocale, onLocaleChange, t } from "./i18n";
 import { parseWhen } from "./intent-chips";
+import { formatOcrToMarkdown } from "./ocr-format";
+import { pickOcrRegion } from "./ocr-region";
 import type { Platform } from "./platform";
 import { checkImageDimensions } from "./qr-image-size";
+
+const ocrMd = new MarkdownIt({ html: false, linkify: false, breaks: true });
 
 export type OcrAssistHooks = {
   canRunQuick(): boolean;
@@ -62,6 +68,55 @@ export function bindOcrTools(platform: Platform, signal?: AbortSignal, assist?: 
   let enabled = false;
   let job: AbortController | undefined;
   let assistBar: HTMLElement | undefined;
+  let formattedCard: HTMLElement | undefined;
+
+  function renderFormattedResult(rawText: string) {
+    formattedCard?.remove();
+    formattedCard = undefined;
+    const md = formatOcrToMarkdown(rawText);
+    if (!md) return;
+    const card = document.createElement("div");
+    card.className = "ocr-result-card";
+
+    const bar = document.createElement("div");
+    bar.className = "ocr-result-tabs";
+    const tabMd = document.createElement("button");
+    tabMd.type = "button";
+    tabMd.className = "smart-chip";
+    tabMd.setAttribute("aria-pressed", "true");
+    tabMd.textContent = getLocale() === "de" ? "Formatiert (Markdown)" : "Formatted (Markdown)";
+    const tabRaw = document.createElement("button");
+    tabRaw.type = "button";
+    tabRaw.className = "smart-chip";
+    tabRaw.setAttribute("aria-pressed", "false");
+    tabRaw.textContent = getLocale() === "de" ? "Roh-Text" : "Raw text";
+    const copyMd = document.createElement("button");
+    copyMd.type = "button";
+    copyMd.className = "smart-chip";
+    copyMd.textContent = getLocale() === "de" ? "Markdown kopieren" : "Copy Markdown";
+    copyMd.onclick = () => void navigator.clipboard?.writeText(md).then(() => {
+      status.textContent = getLocale() === "de" ? "Markdown kopiert" : "Markdown copied";
+    }).catch(() => {});
+    bar.append(tabMd, tabRaw, copyMd);
+
+    const preview = document.createElement("div");
+    preview.className = "ocr-result-preview message-body";
+    preview.innerHTML = DOMPurify.sanitize(ocrMd.render(md));
+
+    const setMode = (showFormatted: boolean) => {
+      tabMd.setAttribute("aria-pressed", String(showFormatted));
+      tabRaw.setAttribute("aria-pressed", String(!showFormatted));
+      preview.hidden = !showFormatted;
+      result.hidden = showFormatted;
+    };
+    tabMd.onclick = () => setMode(true);
+    tabRaw.onclick = () => setMode(false);
+    setMode(true);
+
+    card.append(bar, preview);
+    result.insertAdjacentElement("beforebegin", card);
+    formattedCard = card;
+  }
 
   function renderAssist(text: string) {
     assistBar?.remove();
@@ -143,18 +198,31 @@ export function bindOcrTools(platform: Platform, signal?: AbortSignal, assist?: 
   uninstall.onclick = () => void action(() => platform.uninstallOcr!());
   cancel.onclick = () => job?.abort();
   start.onclick = async () => {
-    const file = image.files?.[0];
-    if (!enabled || !file || job) return;
+    const rawFile = image.files?.[0];
+    if (!enabled || !rawFile || job) return;
+    const isDe = getLocale() === "de";
+    const selected = await pickOcrRegion(rawFile, {
+      title: isDe ? "Bereich für Texterkennung wählen" : "Select region for OCR",
+      hint: isDe ? "Rahmen aufziehen für bessere Ergebnisse · Enter = Erkennen · Esc = Abbruch" : "Drag a box for sharper results · Enter = Scan · Esc = Cancel",
+      scanRegion: isDe ? "Bereich erkennen" : "Scan region",
+      scanFull: isDe ? "Ganzes Bild" : "Full image",
+      cancel: isDe ? "Abbrechen" : "Cancel",
+    });
+    if (!selected) return;
     job = new AbortController();
     start.disabled = toggle.disabled = uninstall.disabled = true;
     cancel.hidden = false;
     result.value = "";
+    formattedCard?.remove();
+    formattedCard = undefined;
+    result.hidden = false;
     status.textContent = t("extensions.ocrWorking");
     try {
       const current = await platform.ocrStatus!();
       if (!current.enabled || !current.installed) return;
-      result.value = await runOcr(file, current.version, job.signal);
+      result.value = await runOcr(selected, current.version, job.signal);
       status.textContent = result.value ? "" : t("extensions.ocrEmpty");
+      renderFormattedResult(result.value);
       renderAssist(result.value);
     } catch (error) {
       status.textContent = job.signal.aborted ? t("extensions.cancelled") :

@@ -10,6 +10,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.0",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Stats for Nerds (F-52) komplett neu gestaltet: Ampel-Farbcodierung (`gut`/`mittel`/`schlecht`), Richtungs- und Trend-Pfeile (`↓`/`↑`, `↗`/`↘`/`→`), KPI-Karten inkl. geschätzter Sprachqualität (MOS), visuelle Route-Pipeline (`Lokal ⇄ P2P/TURN ⇄ Gegenüber`), 2×2-SVG-Verlaufsdiagramme mit Gradient-Fill (Ping, Verlust, Dual-Series-Durchsatz, Jitter) sowie Audio-Pegelbalken.",
+        "Main-Prozess-Proxy (`#84`) & Desktop-GIF-Suche (`#83`): neuer zentraler `http-client.cts` mit HTTP-CONNECT/HTTPS/SOCKS5-Tunneling (Remote-DNS ohne DNS-Leak, Fail-Closed) für OAuth, RTC, Kartenkacheln, Erweiterungskatalog und Updater; GIF-Suche & Download laufen sicher über Main-IPC mit TTL-URL-Allowlist, Magic-Byte-Check und Blob-Previews (CSP bleibt geschlossen).",
+        "Rapid-Send Neustart-Persistierung (`#94`): `PendingSendStore` sichert wartende Schnellsendungen verschlüsselt im Profil-Vault und stellt sie nach Reload/Crash mit identischer `txnId` idempotent wieder her.",
+        "OCR-Bereichsauswahl & Markdown (`#86`): interaktives Snipping-Crop-Modal (HiDPI, Enter/Esc, Ganzes-Bild-Option) sowie Umschalter zwischen formatierter Markdown-Vorschau (Überschriften, Listen, Key-Value, Tabellen, sicher mit DOMPurify) und Roh-Text.",
+        "Erweiterungen v2 (`#98`), Sprach-Grundbausteine (`#99`, `#100`, `#101`) & Release-Engineering (`#95`, `#97`): `SEC-24`-Origin-Härtung, dynamischer Katalog-Snapshot-IPC, `ExtensionHost` mit `apiVersion`/`AbortSignal`/`onDispose`, `settings-search-semantic`-Adapter, gemeinsamer Rohspur-Mikrofon-Manager, LocalAgreement-2-Whisper-Kern + persistenter `whisper-server`-Controller, Muted-Speaking-Detektor + Sound, Call-Away-Klassifikator + GBNF-Grammatik sowie abwärtskompatible Update-Manifest-v2-Prüfung (`platform`/`arch`/`commit`) und automatischer Stable-Channel ab `1.0.0`.",
+      ],
+      en: [
+        "Stats for Nerds (F-52) redesigned: color-coded quality thresholds, directional and trend arrows (`↓`/`↑`, `↗`/`↘`/`→`), KPI cards with estimated voice quality (MOS), visual route pipeline (`Local ⇄ P2P/TURN ⇄ Remote`), 2×2 shaded SVG area sparklines (ping, loss, dual-series throughput, jitter) and live audio level bars.",
+        "Main-process proxy (`#84`) & desktop GIF search (`#83`): centralized `http-client.cts` with HTTP-CONNECT/HTTPS/SOCKS5 tunneling (remote DNS without leaks, fail-closed) wired into OAuth, RTC, map tiles, extension catalog and updater; GIF search & download run safely through Main IPC with TTL URL allowlist, magic-byte validation and blob previews while keeping CSP closed.",
+        "Rapid-send restart persistence (`#94`): `PendingSendStore` saves queued sends encrypted in the profile vault and recovers them after reload/crash using the same `txnId` for idempotency.",
+        "OCR region selection & Markdown (`#86`): interactive snipping-style crop modal (HiDPI, Enter/Esc, full-image option) plus formatted Markdown preview (headings, lists, key-value, tables, sanitized via DOMPurify) with raw text toggle.",
+        "Extensions v2 (`#98`), voice core modules (`#99`, `#100`, `#101`) & release engineering (`#95`, `#97`): `SEC-24` origin allowlist hardening, dynamic catalog snapshot IPC, `ExtensionHost` `apiVersion`/`AbortSignal`/`onDispose`, cached settings semantic search adapter, shared raw mic capture manager, LocalAgreement-2 Whisper streaming core + persistent `whisper-server` controller, muted-speaking detector + tone, call-away classifier + GBNF grammar, backward-compatible update manifest v2 (`platform`/`arch`/`commit`), and automatic stable channel starting at `1.0.0`.",
+      ],
+    },
+  },
+  {
     version: "0.15.2",
     date: "2026-12-29",
     items: {

@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
-  buildStatsReport, formatValue, lossPct, pingMs, statEntries, statsLines, summarizeStats, totalKbps, type StatEntry,
+  audioLevelPct, buildStatsReport, estimateMos, formatValue, jitterQuality, lossPct, lossQuality,
+  mosQuality, overallQuality, pingMs, pingQuality, seriesStats, statEntries, statsLines,
+  summarizeStats, totalKbps, trendDirection, type StatEntry,
 } from "../src/call-stats";
 
 /** A 1:1 call over TURN with audio and a shared screen, as Chrome reports it; `at` is the report time in ms. */
@@ -125,4 +127,46 @@ test("The copied report masks addresses unless allowed, and lists the call's swi
   // An audio-only call has no video section at all.
   const audioOnly = summarizeStats(report(1_000, 0).filter((entry) => entry.kind !== "video"));
   expect(statsLines(audioOnly).map((section) => section.section)).toEqual(["Verbindung", "Audio"]);
+});
+
+test("Quality thresholds, MOS estimation, trends, seriesStats and audioLevelPct work cleanly", () => {
+  expect(pingQuality(undefined)).toBe("unknown");
+  expect(pingQuality(35)).toBe("good");
+  expect(pingQuality(95)).toBe("warn");
+  expect(pingQuality(220)).toBe("bad");
+
+  expect(lossQuality(0)).toBe("good");
+  expect(lossQuality(2.5)).toBe("warn");
+  expect(lossQuality(8)).toBe("bad");
+
+  expect(jitterQuality(8)).toBe("good");
+  expect(jitterQuality(35)).toBe("warn");
+  expect(jitterQuality(80)).toBe("bad");
+
+  const empty = summarizeStats([]);
+  expect(estimateMos(empty)).toBeUndefined();
+  expect(overallQuality(empty)).toBe("unknown");
+
+  const good = summarizeStats(report(2_000, 1).map((e) => e.id === "IA" ? { ...e, packetsLost: 10 } : e), report(1_000, 0));
+  const goodMos = estimateMos(good)!;
+  expect(goodMos).toBeGreaterThanOrEqual(4.0);
+  expect(mosQuality(goodMos)).toBe("good");
+  expect(overallQuality(good)).toBe("good");
+
+  const bad = summarizeStats(report(2_000, 1).map((e) => e.id === "IA" ? { ...e, packetsLost: 30, jitter: 0.08 } : e.id === "CP1" ? { ...e, currentRoundTripTime: 0.3 } : e), report(1_000, 0));
+  expect(estimateMos(bad)!).toBeLessThan(3.3);
+  expect(overallQuality(bad)).toBe("bad");
+
+  expect(trendDirection([10, 11, 10, 10, 10, 30], 3)).toBe("up");
+  expect(trendDirection([40, 38, 42, 39, 41, 20], 3)).toBe("down");
+  expect(trendDirection([20, 21, 20, 19], 3)).toBe("flat");
+  expect(trendDirection([20], 3)).toBe("flat");
+
+  expect(seriesStats([undefined, 10, 20, 30])).toEqual({ min: 10, avg: 20, max: 30, latest: 30 });
+  expect(seriesStats([undefined])).toEqual({});
+
+  expect(audioLevelPct(undefined)).toBe(0);
+  expect(audioLevelPct(-0.2)).toBe(0);
+  expect(audioLevelPct(0.456)).toBe(46);
+  expect(audioLevelPct(1.5)).toBe(100);
 });

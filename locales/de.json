@@ -1464,7 +1464,14 @@
     "switchTranscript": "Mitschrift läuft",
     "modeDirect": "1:1 (direkt)",
     "modeGroup": "Gruppe (Mesh, {count} Personen)",
-    "modeRtc": "MatrixRTC über Anrufserver ({count} Personen)"
+    "modeRtc": "MatrixRTC über Anrufserver ({count} Personen)",
+    "throughput": "Durchsatz",
+    "routeLocal": "Lokal",
+    "routeRemote": "Gegenüber",
+    "qualityExcellent": "Ausgezeichnet",
+    "qualityGood": "Gut",
+    "qualityFair": "Mittel",
+    "qualityPoor": "Schlecht"
   },
   "calls": {
     "voiceAvatars": "Teilnehmer und Voice-Avatare",
@@ -2146,6 +2153,7 @@
       "mention": "Erwähnung",
       "callEnd": "Anruf beendet",
       "callMute": "Mikrofon stumm",
+      "callMutedSpeaking": "Stumm geschaltet & am Reden",
       "callUnmute": "Mikrofon an",
       "callJoin": "Jemand kommt in den Anruf",
       "callLeave": "Jemand verlässt den Anruf",
@@ -2170,6 +2178,7 @@
       "pulse": "Puls",
       "low": "Tief",
       "micOff": "Mikro aus",
+      "mutedSpeakingWarn": "Warnung: Stumm & am Reden",
       "micOn": "Mikro an",
       "join": "Beitreten",
       "leave": "Verlassen",

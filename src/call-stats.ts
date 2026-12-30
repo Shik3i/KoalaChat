@@ -249,6 +249,92 @@ export function formatValue(value: number | undefined, unit = "", digits = 0): s
   return unit ? `${text} ${unit}` : text;
 }
 
+export type QualityLevel = "good" | "warn" | "bad" | "unknown";
+export type TrendDirection = "up" | "down" | "flat";
+
+/** Thresholds aligned with real-time voice/video UX expectations. */
+export function pingQuality(ms: number | undefined): QualityLevel {
+  if (ms === undefined || !Number.isFinite(ms)) return "unknown";
+  return ms < 60 ? "good" : ms <= 150 ? "warn" : "bad";
+}
+
+export function lossQuality(pct: number | undefined): QualityLevel {
+  if (pct === undefined || !Number.isFinite(pct)) return "unknown";
+  return pct < 1 ? "good" : pct <= 5 ? "warn" : "bad";
+}
+
+export function jitterQuality(ms: number | undefined): QualityLevel {
+  if (ms === undefined || !Number.isFinite(ms)) return "unknown";
+  return ms < 20 ? "good" : ms <= 50 ? "warn" : "bad";
+}
+
+/**
+ * Simplified ITU-T G.107 E-model approximation for conversational voice quality (MOS 1.0–4.5).
+ * Returns `undefined` when neither RTT nor packet loss is available yet.
+ */
+export function estimateMos(metrics: PeerMetrics): number | undefined {
+  const rtt = pingMs(metrics);
+  const loss = lossPct(metrics) ?? metrics.audioOut.remoteLossPct;
+  const jitter = metrics.audioIn.jitterMs ?? 0;
+  if (rtt === undefined && loss === undefined) return undefined;
+  const effectiveLatency = (rtt ?? 0) / 2 + jitter * 2 + 10;
+  let r = 93.2;
+  r -= effectiveLatency < 160 ? effectiveLatency / 40 : (effectiveLatency - 120) / 10;
+  r -= Math.max(0, Math.min(100, loss ?? 0)) * 2.5;
+  r = Math.max(0, Math.min(100, r));
+  if (r <= 0) return 1.0;
+  const mos = 1 + 0.035 * r + r * (r - 60) * (100 - r) * 7e-6;
+  return Math.max(1.0, Math.min(4.5, mos));
+}
+
+export function mosQuality(mos: number | undefined): QualityLevel {
+  if (mos === undefined || !Number.isFinite(mos)) return "unknown";
+  return mos >= 4.0 ? "good" : mos >= 3.3 ? "warn" : "bad";
+}
+
+export function overallQuality(metrics: PeerMetrics): QualityLevel {
+  const levels = [
+    pingQuality(pingMs(metrics)),
+    lossQuality(lossPct(metrics)),
+    jitterQuality(metrics.audioIn.jitterMs),
+  ].filter((level) => level !== "unknown");
+  if (!levels.length) return "unknown";
+  if (levels.includes("bad")) return "bad";
+  if (levels.includes("warn")) return "warn";
+  return "good";
+}
+
+/** Compares the latest reading with the average of up to 5 prior samples. */
+export function trendDirection(values: readonly (number | undefined)[], minDelta = 1): TrendDirection {
+  const known = values.filter((value): value is number => value !== undefined && Number.isFinite(value));
+  if (known.length < 2) return "flat";
+  const latest = known[known.length - 1];
+  const window = known.slice(Math.max(0, known.length - 6), known.length - 1);
+  const avg = window.reduce((sum, v) => sum + v, 0) / window.length;
+  const delta = latest - avg;
+  if (Math.abs(delta) < minDelta) return "flat";
+  return delta > 0 ? "up" : "down";
+}
+
+export function seriesStats(values: readonly (number | undefined)[]): {
+  min?: number; avg?: number; max?: number; latest?: number;
+} {
+  const known = values.filter((value): value is number => value !== undefined && Number.isFinite(value));
+  if (!known.length) return {};
+  return {
+    min: Math.min(...known),
+    avg: known.reduce((sum, v) => sum + v, 0) / known.length,
+    max: Math.max(...known),
+    latest: known[known.length - 1],
+  };
+}
+
+/** Safe 0–100 bar width for WebRTC `audioLevel` (0.0–1.0). */
+export function audioLevelPct(level: number | undefined): number {
+  if (level === undefined || !Number.isFinite(level) || level <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round(level * 100)));
+}
+
 export function formatRoute(connection: ConnectionMetrics): string {
   if (connection.relay === undefined) return "–";
   const local = [connection.localType, connection.relayProtocol ?? connection.protocol].filter(Boolean).join("/");

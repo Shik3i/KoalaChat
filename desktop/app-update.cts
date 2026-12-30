@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { httpFetch } from "./http-client.cjs";
 import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { compareSemver, verifySignedUpdateManifest, type TrustedUpdateKeys } from "./updater.cjs";
@@ -48,7 +49,12 @@ const allowedUpdateOrigins = new Set([
 ]);
 
 export function createAppUpdater(options: Options) {
-  const request: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+  const request: typeof fetch = options.fetch ?? ((input, init) => httpFetch(input as string | URL, {
+    method: init?.method,
+    headers: init?.headers as Record<string, string> | undefined,
+    body: typeof init?.body === "string" ? init.body : undefined,
+    signal: init?.signal ?? undefined,
+  }));
   const base = { current: options.current, canInstall: options.canInstall };
   let state: UpdateState = { ...base, phase: "idle" };
   let found: { version: string; url: string; sha512: string } | undefined;

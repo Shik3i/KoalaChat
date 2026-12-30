@@ -30,6 +30,7 @@ import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMe
 import { bindKoalaPet, callKoalaState, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
 import { KoalaActivityController } from "./koala/activity";
+import { PendingSendStore, type PersistedQueuedSend } from "./pending-send-store";
 import { KoalaCallActivity } from "./koala/call-activity";
 import { bindCallVoiceView, type CallVoiceParticipant } from "./call-voice-view";
 import { bindTooltips } from "./tooltips";
@@ -137,6 +138,7 @@ type State = {
   bookmarks?: BookmarkEntry[];
   dismissedInbox?: string[];
   outbox?: OutboxItem[];
+  queuedSends?: PersistedQueuedSend[];
   onboarding?: { dismissed?: boolean; palette?: boolean; settings?: boolean };
   callLog?: CallLogEntry[];
 };
@@ -177,6 +179,10 @@ let busy = false;
 type QueuedSend = { operation: Operation; flight?: ReturnType<SendFlightController["launch"]> };
 let activeSendOp: Operation | undefined;
 const pendingSendQueue: QueuedSend[] = [];
+const pendingSendStore = new PendingSendStore();
+function syncQueuedSendsState() {
+  state.queuedSends = pendingSendStore.size ? pendingSendStore.snapshot() : undefined;
+}
 let writeQueue: Promise<void> = Promise.resolve();
 let draftTimer: number | undefined;
 let draftRevision = 0;
@@ -802,6 +808,23 @@ async function open(session: Session) {
     semanticIndex.load(),
   ]);
   if (saved) state = JSON.parse(saved);
+  {
+    const recoveredQueue = new PendingSendStore(state.queuedSends);
+    const { replay, failed } = recoveredQueue.recover();
+    pendingSendStore.clear();
+    pendingSendQueue.length = 0;
+    for (const item of replay) {
+      pendingSendStore.enqueue(item.operation, item.createdAt);
+      pendingSendQueue.push({ operation: { ...item.operation, asFile: Boolean(item.operation.asFile) } });
+    }
+    for (const item of failed) {
+      const fKey = roomStateKey(item.operation.room, item.operation.accountId);
+      const fDraft = state.drafts[fKey] ??= { text: "", markdown: item.operation.markdown };
+      if (!fDraft.text) fDraft.text = item.operation.text;
+      else if (!fDraft.text.includes(item.operation.text)) fDraft.text = `${fDraft.text}\n${item.operation.text}`;
+    }
+    syncQueuedSendsState();
+  }
   state.bots = parseBots(state.bots);
   state.botStamps = parseBotStamps(state.botStamps);
   state.threadSeenSince ??= Date.now();
@@ -2010,6 +2033,10 @@ async function open(session: Session) {
   if (outboxTimerId !== undefined) clearInterval(outboxTimerId);
   outboxTimerId = window.setInterval(() => {
     void flushOutbox();
+    if (!busy && !appLocked && pendingSendQueue.length > 0 && connector?.ready) {
+      const nextQueued = pendingSendQueue.shift()!;
+      void submit(false, false, false, nextQueued);
+    }
     void sweepExpiredMessages();
     const lockMin = state.preferences?.autoLockMinutes ?? 0;
     if (lockMin > 0 && (privateProfileEnabled || state.preferences?.lockPinHash) && !appLocked &&
@@ -5216,9 +5243,14 @@ function openEmojiPicker(
       resultsGrid.className = "gif-grid";
       let timer: number | undefined;
       let abort: AbortController | undefined;
+      const previewUrls: string[] = [];
+      const revokePreviews = () => {
+        for (const u of previewUrls.splice(0)) URL.revokeObjectURL(u);
+      };
       searchInput.oninput = () => {
         if (timer !== undefined) window.clearTimeout(timer);
         abort?.abort();
+        revokePreviews();
         const term = searchInput.value.trim();
         if (term.length < 2) {
           resultsGrid.replaceChildren();
@@ -5226,14 +5258,23 @@ function openEmojiPicker(
           return;
         }
         timer = window.setTimeout(() => {
-          abort = new AbortController();
+          const searchAbort = new AbortController();
+          abort = searchAbort;
           searchStatus.hidden = false;
           searchStatus.textContent = t("gifSearch.searching");
-          void searchGifs({
-            enabled: true,
-            endpoint: prefs.gifSearchEndpoint,
-            apiKey: prefs.gifSearchApiKey,
-          }, term, abort.signal).then((hits) => {
+          const doSearch = platform.gifSearch
+            ? platform.gifSearch({
+              enabled: true,
+              endpoint: prefs.gifSearchEndpoint,
+              apiKey: prefs.gifSearchApiKey,
+            }, term)
+            : searchGifs({
+              enabled: true,
+              endpoint: prefs.gifSearchEndpoint,
+              apiKey: prefs.gifSearchApiKey,
+            }, term, searchAbort.signal);
+          void doSearch.then((hits) => {
+            if (searchAbort.signal.aborted) return;
             searchStatus.hidden = hits.length > 0;
             searchStatus.textContent = hits.length ? "" : t("gifSearch.noResults");
             resultsGrid.replaceChildren(...hits.map((hit) => {
@@ -5245,13 +5286,27 @@ function openEmojiPicker(
               btn.title = hit.title;
               btn.setAttribute("aria-label", hit.title);
               const img = document.createElement("img");
-              img.src = hit.previewUrl;
+              if (platform.gifFetch) {
+                void platform.gifFetch(hit.previewUrl, "preview").then(({ bytes, mime }) => {
+                  const blobUrl = URL.createObjectURL(new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: mime }));
+                  if (searchAbort.signal.aborted) { URL.revokeObjectURL(blobUrl); return; }
+                  previewUrls.push(blobUrl);
+                  img.src = blobUrl;
+                }).catch(() => {});
+              } else {
+                img.src = hit.previewUrl;
+              }
               img.alt = hit.title;
               img.referrerPolicy = "no-referrer";
               btn.append(img);
               btn.onclick = () => {
                 btn.disabled = true;
-                void downloadGifBytes(hit.fullUrl).then((bytes) => {
+                const doFetch = platform.gifFetch
+                  ? platform.gifFetch(hit.fullUrl, "full").then((r) => r.bytes)
+                  : downloadGifBytes(hit.fullUrl);
+                void doFetch.then((bytes) => {
+                  for (const u of previewUrls) URL.revokeObjectURL(u);
+                  previewUrls.length = 0;
                   closeEmojiPicker();
                   void onSendGif(`${hit.id || "gif"}.gif`, bytes);
                 }).catch(() => {
@@ -7674,6 +7729,8 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
           replay(element("composer"), "composer-sent");
         }
         pendingSendQueue.push({ operation: followOp, flight: followFlight });
+        pendingSendStore.enqueue(followOp);
+        syncQueuedSendsState();
         void persist().catch(() => {});
         updateControls();
         renderSidebar();
@@ -7918,6 +7975,10 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
   }
   updateControls();
   let sendFailed = false;
+  if (queuedItem) {
+    pendingSendStore.markSending(operation.id);
+    syncQueuedSendsState();
+  }
   try {
     await persist();
     await owner.send(operation, persist);
@@ -7930,6 +7991,8 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
       delete current!.fileCaption;
     }
     delete current!.pending;
+    pendingSendStore.remove(operation.id);
+    syncQueuedSendsState();
     try {
       await persist();
     } catch {
@@ -7949,15 +8012,18 @@ async function submit(asFile?: boolean, split?: boolean, fromAssistant = false, 
   } catch (error) {
     sendFailed = true;
     flight?.cancel();
+    pendingSendStore.remove(operation.id);
     for (const queued of pendingSendQueue.splice(0)) {
       queued.flight?.cancel();
       queued.flight = undefined;
+      pendingSendStore.remove(queued.operation.id);
       const qKey = roomStateKey(queued.operation.room, queued.operation.accountId);
       const qDraft = state.drafts[qKey] ??= { text: "", markdown: queued.operation.markdown };
       if (!qDraft.text) qDraft.text = queued.operation.text;
       else qDraft.text = `${qDraft.text}\n${queued.operation.text}`;
       if (state.selected === queued.operation.room) loadComposer(qDraft);
     }
+    syncQueuedSendsState();
     if (error instanceof InvalidRelation || (error instanceof TooLarge && !operation.asFile)) {
       delete current!.pending;
       if (isNormalText) {
@@ -8893,6 +8959,8 @@ function clearTranscription() {
 
 async function forgetSession() {
   endSessionScope();
+  pendingSendStore.clear();
+  pendingSendQueue.length = 0;
   callTranscripts?.shutdown();
   void callRecordings?.stop();
   transcriptSummarizer?.abortAll();

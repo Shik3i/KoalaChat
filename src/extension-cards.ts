@@ -1,4 +1,5 @@
 import catalog from "../extensions/catalog.json" with { type: "json" };
+import { validateAssetPack, type ValidatedAssetPack } from "./asset-pack";
 import type { ExtensionCapability, KoalaExtension } from "./extension-host";
 import { onLocaleChange, t } from "./i18n";
 
@@ -52,8 +53,8 @@ const icons: Record<string, string> = {
   check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
 };
 
-const entries = (catalog as { extensions: CatalogEntry[] }).extensions;
-const miniLlmCatalogEntry = (catalog as {
+let liveEntries: CatalogEntry[] = (catalog as { extensions: CatalogEntry[] }).extensions;
+let miniLlmCatalogEntry = (catalog as {
   miniLlm?: {
     id: string;
     version: string;
@@ -64,7 +65,64 @@ const miniLlmCatalogEntry = (catalog as {
     files: CatalogFile[];
   };
 }).miniLlm;
-const entry = (id: string) => entries.find((item) => item.id === id);
+const entry = (id: string) => liveEntries.find((item) => item.id === id);
+
+/** Updates the rendered card catalog dynamically after a signed catalog update without reloading. */
+export function updateExtensionCardCatalog(nextCatalog: Record<string, unknown>): void {
+  if (Array.isArray(nextCatalog.extensions)) {
+    liveEntries = nextCatalog.extensions as CatalogEntry[];
+  }
+  if (nextCatalog.miniLlm && typeof nextCatalog.miniLlm === "object") {
+    miniLlmCatalogEntry = nextCatalog.miniLlm as typeof miniLlmCatalogEntry;
+  }
+}
+
+const ownPacksStorageKey = "koalachat.ownAssetPacks.v1";
+const activePackIdsKey = "koalachat.activeAssetPacks.v1";
+
+function loadOwnPacks(): ValidatedAssetPack[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ownPacksStorageKey) ?? "[]");
+    if (!Array.isArray(raw)) return [];
+    const valid: ValidatedAssetPack[] = [];
+    for (const item of raw) {
+      const check = validateAssetPack(JSON.stringify(item));
+      if (check.ok) valid.push(check.pack);
+    }
+    return valid;
+  } catch { return []; }
+}
+
+function saveOwnPacks(packs: ValidatedAssetPack[]): void {
+  try { localStorage.setItem(ownPacksStorageKey, JSON.stringify(packs)); } catch {}
+}
+
+function loadActivePackIds(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(activePackIdsKey) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
+  } catch { return new Set(); }
+}
+
+function saveActivePackIds(ids: Set<string>): void {
+  try { localStorage.setItem(activePackIdsKey, JSON.stringify([...ids])); } catch {}
+}
+
+/** Applies CSS token overrides from enabled declarative asset packs safely (allowlisted `--koala-*` only). */
+export function applyActiveAssetPackTokens(): void {
+  const packs = loadOwnPacks();
+  const activeIds = loadActivePackIds();
+  const root = document.documentElement;
+  for (const attr of [...root.style]) {
+    if (attr.startsWith("--koala-pack-")) root.style.removeProperty(attr);
+  }
+  for (const pack of packs) {
+    if (!activeIds.has(pack.id) || !pack.variables) continue;
+    for (const [k, v] of Object.entries(pack.variables)) {
+      if (k.startsWith("--koala-")) root.style.setProperty(k, v);
+    }
+  }
+}
 
 function mib(bytes: number) {
   return t("extensions.sizeMib", { size: (bytes / 1_048_576).toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) });

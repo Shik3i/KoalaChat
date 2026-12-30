@@ -3,7 +3,8 @@
 // loopback redirect (RFC 8252), refresh and revocation. Runs only in the main process;
 // refresh tokens never reach the renderer.
 import { createHash, randomBytes } from "node:crypto";
-import { guardedFetch, isLabHomeserver, isLabUrl, isPublicHttpsName } from "./net-guard.cjs";
+import { httpFetch } from "./http-client.cjs";
+import { isLabHomeserver, isLabUrl, isPublicHttpsName } from "./net-guard.cjs";
 
 export type OAuthMetadata = {
   issuer: string;
@@ -46,7 +47,7 @@ export function oauthUrl(value: unknown, allowLab = false): string {
 
 /** Endpoints were checked by `oauthUrl` when stored; lab ones only passed for a lab homeserver. */
 function oauthFetch(endpoint: string, init: { method: string; headers: Record<string, string>; body: string; timeout: number }) {
-  return guardedFetch(endpoint, {
+  return httpFetch(endpoint, {
     method: init.method, headers: init.headers, body: init.body,
     signal: AbortSignal.timeout(init.timeout), allowLab: isLabUrl(new URL(endpoint)),
   });

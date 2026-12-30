@@ -1,3 +1,4 @@
+import { httpFetch } from "./http-client.cjs";
 import { verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -174,7 +175,7 @@ export function miniLlmManifest(catalog: ExtensionCatalog): MiniLlmManifest | un
 }
 
 const validPackageKinds = new Set<CatalogPackageKind>(["runtime", "model", "font-pack", "emoji-pack", "sound-pack", "asset-pack"]);
-const allowedPackageOrigins = /^https:\/\/(?:github\.com|raw\.githubusercontent\.com|huggingface\.co)\//u;
+const allowedPackageOrigins = /^https:\/\/(?:github\.com\/(?:Shik3i\/KoalaChat|ggml-org\/[\w.-]+|ggerganov\/[\w.-]+)\/releases\/download\/[\w.-]+\/[\w.-]+|raw\.githubusercontent\.com\/(?:Shik3i\/KoalaChat|tesseract-ocr\/tessdata_fast)\/[\da-f]{40}\/[\w./-]+|huggingface\.co\/(?:ggerganov|ggml-org|unsloth|BAAI|intfloat)\/[\w.-]+\/resolve\/[\da-f]{40}\/[\w./-]+)$/u;
 
 function validPackages(packages: CatalogPackage[] | undefined): boolean {
   if (packages === undefined) return true;
@@ -187,7 +188,7 @@ function validPackages(packages: CatalogPackage[] | undefined): boolean {
     if (typeof pkg.license !== "string" || !pkg.license.trim() || pkg.license.length > 64) return false;
     if (pkg.platform !== undefined && !["win32-x64", "darwin-arm64", "linux-x64", "any"].includes(pkg.platform)) return false;
     if (pkg.changelog !== undefined && (typeof pkg.changelog !== "string" || pkg.changelog.length > 240)) return false;
-    if (pkg.url !== undefined && (typeof pkg.url !== "string" || !allowedPackageOrigins.test(pkg.url))) return false;
+    if (pkg.url !== undefined && (typeof pkg.url !== "string" || pkg.url.includes("..") || pkg.url.includes("?") || pkg.url.includes("#") || !allowedPackageOrigins.test(pkg.url))) return false;
     if (!Array.isArray(pkg.files) || !pkg.files.length || pkg.files.length > 64) return false;
     const maxFileSize = pkg.kind === "model" ? 4_000_000_000 : 250_000_000;
     for (const file of pkg.files) {
@@ -295,7 +296,7 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
 }
 
 export async function fetchSignedCatalog(signal: AbortSignal) {
-  const response = await fetch(releaseUrl, { signal, redirect: "error", cache: "no-store" });
+  const response = await httpFetch(releaseUrl, { signal });
   if (!response.ok || !response.body) throw new Error("Official extension catalog unavailable");
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];

@@ -47,6 +47,10 @@ export type ExtensionContext = {
   openLink(url: string): Promise<void>;
   /** Shows a themed panel with a title, any content and action buttons. */
   showPanel(options: { title: string; body: HTMLElement; actions?: PanelAction[] }): { close(): void };
+  /** Aborted when the extension is disabled or the host is disposed. */
+  signal?: AbortSignal;
+  /** Registers cleanup invoked when the extension is disabled or disposed. */
+  onDispose?(fn: () => void): void;
 };
 
 export type MessageAction = {
@@ -110,6 +114,9 @@ export type KoalaExtension = {
 };
 
 export class ExtensionHost {
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly disposers = new Map<string, Array<() => void>>();
+
   constructor(
     private readonly extensions: readonly KoalaExtension[],
     private readonly enabledState: () => Readonly<Record<string, boolean>>,
@@ -118,7 +125,46 @@ export class ExtensionHost {
     const ids = new Set<string>();
     for (const extension of extensions) {
       if (!/^[a-z0-9-]{2,40}$/u.test(extension.id) || ids.has(extension.id)) throw new Error(`Invalid extension id: ${extension.id}`);
+      if (extension.apiVersion !== undefined && extension.apiVersion !== 1) {
+        throw new Error(`Unsupported extension apiVersion for ${extension.id}: ${String(extension.apiVersion)}`);
+      }
       ids.add(extension.id);
+    }
+  }
+
+  private scopedContext(id: string): ExtensionContext {
+    let controller = this.controllers.get(id);
+    if (!controller || controller.signal.aborted) {
+      controller = new AbortController();
+      this.controllers.set(id, controller);
+    }
+    const base = this.context();
+    return {
+      ...base,
+      signal: controller.signal,
+      onDispose: (fn: () => void) => {
+        let list = this.disposers.get(id);
+        if (!list) this.disposers.set(id, list = []);
+        list.push(fn);
+      },
+    };
+  }
+
+  private runDisposers(id: string): void {
+    this.controllers.get(id)?.abort();
+    this.controllers.delete(id);
+    const list = this.disposers.get(id);
+    if (list) {
+      this.disposers.delete(id);
+      for (const fn of list.reverse()) {
+        try { fn(); } catch {}
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const id of new Set([...this.controllers.keys(), ...this.disposers.keys()])) {
+      this.runDisposers(id);
     }
   }
 
@@ -142,7 +188,7 @@ export class ExtensionHost {
       .filter((action) => {
         try { return action.appliesTo(message); } catch { return false; }
       })
-      .map((action) => ({ label: action.label(), run: () => void this.guard(() => action.run(message, this.context())) })));
+      .map((action) => ({ label: action.label(), run: () => void this.guard(() => action.run(message, this.scopedContext(extension.id))) })));
   }
 
   commands(): Array<{ id: string; label: string; hint?: string; keywords?: string; run(): void }> {
@@ -151,7 +197,7 @@ export class ExtensionHost {
       label: command.label(),
       hint: command.hint?.(),
       keywords: command.keywords,
-      run: () => void this.guard(() => command.run(this.context())),
+      run: () => void this.guard(() => command.run(this.scopedContext(extension.id))),
     })));
   }
 
@@ -160,15 +206,16 @@ export class ExtensionHost {
       id: `ext:${extension.id}:${action.id}`,
       label: action.label(),
       icon: action.icon,
-      run: () => void this.guard(() => action.run(this.context())),
+      run: () => void this.guard(() => action.run(this.scopedContext(extension.id))),
     })));
   }
 
   notifyToggle(id: string, enabled: boolean): void {
     const extension = this.extensions.find((entry) => entry.id === id);
     if (!extension) return;
+    if (!enabled) this.runDisposers(id);
     const hook = enabled ? extension.onEnable : extension.onDisable;
-    if (hook) void this.guard(() => hook(this.context()));
+    if (hook) void this.guard(() => hook(this.scopedContext(id)));
   }
 
   /** Offers pasted files to enabled extensions; returns the files the app should still attach. */
@@ -180,7 +227,7 @@ export class ExtensionHost {
         for (const handler of extension.pasteHandlers ?? []) {
           if (consumed || !handler.accepts(file)) continue;
           try {
-            consumed = await handler.handle(file, this.context()) === "consumed";
+            consumed = await handler.handle(file, this.scopedContext(extension.id)) === "consumed";
           } catch (error) {
             this.context().status(error instanceof Error ? error.message : String(error), "error");
           }

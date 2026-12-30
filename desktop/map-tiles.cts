@@ -1,4 +1,5 @@
 import { app, ipcMain, type IpcMainInvokeEvent } from "electron";
+import { httpFetch } from "./http-client.cjs";
 
 /**
  * Map tiles for shared locations. The renderer only names tile numbers; the main process builds the
@@ -56,8 +57,8 @@ export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => voi
     const existing = inFlight.get(path);
     if (existing) return existing;
     const job = (async () => {
-      const response = await fetch(`https://tile.openstreetmap.org/${path}.png`, {
-        headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
+      const response = await httpFetch(`https://tile.openstreetmap.org/${path}.png`, {
+        headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok || Number(response.headers.get("content-length") ?? 0) > tileLimit) throw new Error("Map tile unavailable");
       const bytes = await readBoundedBytes(response, tileLimit);

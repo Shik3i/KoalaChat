@@ -128,6 +128,12 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   updateExtensions: () => ipcRenderer.invoke("extensions:update"),
   checkExtensionUpdates: () => ipcRenderer.invoke("extensions:check"),
   applyExtensionUpdates: () => ipcRenderer.invoke("extensions:apply"),
+  extensionCatalogSnapshot: () => ipcRenderer.invoke("extensions:catalog-snapshot"),
+  onExtensionCatalogUpdated: (listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => listener(snapshot);
+    ipcRenderer.on("extensions:catalog-updated", handler);
+    return () => { ipcRenderer.removeListener("extensions:catalog-updated", handler); };
+  },
   cancelExtensionInstall: (id: "whisper" | "ocr" | "mini-llm") => ipcRenderer.invoke("extensions:cancel-install", id),
   onExtensionDownloadProgress: (handler: typeof downloadProgress) => { downloadProgress = handler; },
   profileProtectionStatus: () => ipcRenderer.invoke("profile-protection:status"),
@@ -164,6 +170,10 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   copy: (value: string) => ipcRenderer.invoke("platform:copy", value),
   copyImage: (png: Uint8Array) => ipcRenderer.invoke("platform:copy-image", png),
   readClipboardImage: () => ipcRenderer.invoke("platform:read-clipboard-image"),
+  gifSearch: (config: { enabled: boolean; endpoint: string; apiKey: string }, query: string) =>
+    ipcRenderer.invoke("platform:gif-search", config, query),
+  gifFetch: (url: string, kind: "preview" | "full") =>
+    ipcRenderer.invoke("platform:gif-fetch", url, kind),
   openLink: (url: string) => ipcRenderer.invoke("platform:open-link", url),
   download: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("platform:download", name, bytes),
   downloadMedia: (url: string, userId: string, deviceId: string, priority?: "high") =>

@@ -9,6 +9,9 @@ export type UpdateManifest = {
   keyId: string;
   signature: string;
   commit?: string;
+  manifestVersion?: 2;
+  platform?: string;
+  arch?: string;
 };
 
 /** Trusted update keys by key id. Rotation ships the next key alongside the current one; removal revokes it. */
@@ -40,8 +43,22 @@ export function compareSemver(a: string, b: string): number {
 }
 
 export function canonicalManifest(
-  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version">,
+  manifest: Pick<UpdateManifest, "expiresAt" | "keyId" | "releasedAt" | "sha512" | "url" | "version" | "commit" | "manifestVersion" | "platform" | "arch">,
 ): string {
+  if (manifest.manifestVersion === 2) {
+    return JSON.stringify({
+      arch: manifest.arch ?? "",
+      commit: manifest.commit ?? "",
+      expiresAt: manifest.expiresAt,
+      keyId: manifest.keyId,
+      manifestVersion: 2,
+      platform: manifest.platform ?? "",
+      releasedAt: manifest.releasedAt,
+      sha512: manifest.sha512,
+      url: manifest.url,
+      version: manifest.version,
+    });
+  }
   return JSON.stringify({
     expiresAt: manifest.expiresAt, keyId: manifest.keyId, releasedAt: manifest.releasedAt,
     sha512: manifest.sha512, url: manifest.url, version: manifest.version,
@@ -56,22 +73,31 @@ function timestamp(value: string): number {
 
 export function verifySignedUpdateManifest(
   manifestJson: string, keys: TrustedUpdateKeys | string, currentVersion: string, now = Date.now(),
+  expected?: { platform?: string; arch?: string },
 ): UpdateManifest {
   if (manifestJson.length > 16_384) throw new Error("Manifest too large");
   const parsed = JSON.parse(manifestJson) as Partial<UpdateManifest>;
   if (!parsed || typeof parsed !== "object") throw new Error("Invalid manifest");
-  const { version, url, sha512, releasedAt, expiresAt, keyId, signature, commit } = parsed;
+  const { version, url, sha512, releasedAt, expiresAt, keyId, signature, commit, manifestVersion, platform, arch } = parsed;
   if (typeof version !== "string" || typeof url !== "string" || typeof sha512 !== "string" ||
       typeof releasedAt !== "string" || typeof expiresAt !== "string" || typeof keyId !== "string" ||
       typeof signature !== "string") throw new Error("Invalid manifest");
   if (commit !== undefined && (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/iu.test(commit))) {
     throw new Error("Invalid manifest commit");
   }
+  if (manifestVersion !== undefined && manifestVersion !== 2) throw new Error("Unsupported manifest version");
+  if (expected?.platform && ((manifestVersion === 2 && !platform) || (platform !== undefined && platform !== expected.platform))) {
+    throw new Error("Update manifest platform mismatch");
+  }
+  if (expected?.arch && ((manifestVersion === 2 && !arch) || (arch !== undefined && arch !== expected.arch))) {
+    throw new Error("Update manifest architecture mismatch");
+  }
   if (!/^[0-9a-f]{128}$/u.test(sha512)) throw new Error("Invalid checksum");
   const trusted = typeof keys === "string" ? trustedUpdateKeys([keys]) : keys;
   const publicKeyPem = Object.hasOwn(trusted, keyId) ? trusted[keyId] : undefined;
   if (!publicKeyPem) throw new Error("Untrusted or revoked update key");
-  const valid = verify(null, Buffer.from(canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version }), "utf8"),
+  const canonical = canonicalManifest({ expiresAt, keyId, releasedAt, sha512, url, version, commit, manifestVersion, platform, arch });
+  const valid = verify(null, Buffer.from(canonical, "utf8"),
     publicKeyPem, Buffer.from(signature, "base64"));
   if (!valid) throw new Error("Invalid update signature");
   const target = new URL(url);
@@ -82,8 +108,11 @@ export function verifySignedUpdateManifest(
   if (released > now + 5 * 60 * 1000) throw new Error("Manifest is not yet valid");
   if (expires <= now) throw new Error("Update manifest expired");
   if (compareSemver(version, currentVersion) <= 0) throw new Error("Update is not newer than the installed version");
-  return commit ? { version, url, sha512, releasedAt, expiresAt, keyId, signature, commit }
-    : { version, url, sha512, releasedAt, expiresAt, keyId, signature };
+  return {
+    version, url, sha512, releasedAt, expiresAt, keyId, signature,
+    ...(commit ? { commit } : {}),
+    ...(manifestVersion === 2 ? { manifestVersion: 2 as const, platform, arch } : {}),
+  };
 }
 
 export function verifyArchiveSha512(bytes: Uint8Array, expectedHex: string): boolean {

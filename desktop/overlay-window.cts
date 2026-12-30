@@ -33,6 +33,10 @@ export type OverlayParticipant = {
   deafened: boolean;
   self: boolean;
   koala?: boolean;
+  /** True when the local user speaks into a muted microphone (#101). */
+  mutedSpeaking?: boolean;
+  /** Transient local away status from live transcript (#100). */
+  away?: { reason: string; since: number };
 };
 
 export type OverlayState = {

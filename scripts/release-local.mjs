@@ -116,15 +116,17 @@ if (!publish) {
 if (git("rev-parse", "HEAD") !== releaseCommit || git("status", "--porcelain")) {
   throw new Error(`HEAD or the working tree changed during the release; nothing was tagged or published (built from ${releaseCommit})`);
 }
+const isStableRelease = Number(version.split(".")[0]) >= 1 && !version.includes("-");
+const releaseTitle = isStableRelease ? `KoalaChat ${version}` : `KoalaChat ${version} Alpha`;
 if (releaseTagActionForPublish === "reuse") {
   console.log(`Reusing verified local tag ${tag} at HEAD.`);
 } else if (releaseTagActionForPublish === "move") {
   git("tag", "-d", tag);
-  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`, releaseCommit);
+  git("tag", "-a", tag, "-m", releaseTitle, releaseCommit);
 } else {
-  git("tag", "-a", tag, "-m", `KoalaChat ${version} Alpha`, releaseCommit);
+  git("tag", "-a", tag, "-m", releaseTitle, releaseCommit);
 }
 run("git", ["push", "origin", tag]);
-run("gh", ["release", "create", tag, "--repo", repo, "--prerelease", "--verify-tag",
-  "--title", `KoalaChat ${version} Alpha`, "--notes-file", notes, ...assets]);
+run("gh", ["release", "create", tag, "--repo", repo, ...(isStableRelease ? [] : ["--prerelease"]), "--verify-tag",
+  "--title", releaseTitle, "--notes-file", notes, ...assets]);
 console.log(`\nPublished https://github.com/${repo}/releases/tag/${tag}`);
