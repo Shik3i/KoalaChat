@@ -37,15 +37,18 @@ export function findOpenFollowups(
 
   for (const room of rooms) {
     const sorted = [...room.messages].sort((a, b) => a.timestamp - b.timestamp);
-    for (let i = 0; i < sorted.length; i++) {
+    let seenLaterOwn = false;
+    for (let i = sorted.length - 1; i >= 0; i--) {
       const msg = sorted[i];
+      const laterOwn = seenLaterOwn;
+      if (msg.sender === ownUserId) seenLaterOwn = true;
+      if (laterOwn) continue;
       const ageMs = now - msg.timestamp;
       if (ageMs < minAgeMs || ageMs > maxAgeMs) continue;
       const body = msg.body.trim();
       if (!body) continue;
-      const laterOwn = sorted.slice(i + 1).some((m) => m.sender === ownUserId);
 
-      if (msg.sender !== ownUserId && !laterOwn && questionHint.test(body)) {
+      if (msg.sender !== ownUserId && questionHint.test(body)) {
         items.push({
           kind: "unanswered-question",
           roomId: room.roomId,
@@ -55,7 +58,7 @@ export function findOpenFollowups(
           timestamp: msg.timestamp,
           ageMs,
         });
-      } else if (msg.sender === ownUserId && !laterOwn && promisePattern.test(body)) {
+      } else if (msg.sender === ownUserId && promisePattern.test(body)) {
         items.push({
           kind: "open-promise",
           roomId: room.roomId,

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { basename, extname, join, resolve, sep } from "node:path";
 
 /**
@@ -153,6 +153,10 @@ export class CustomAssetsStore {
     const dir = this.kindDir(kind, profileKey);
     const target = resolve(dir, basename(file));
     if (!target.startsWith(dir + sep) || !existsSync(target)) return undefined;
+    try {
+      const info = await lstat(target);
+      if (info.isSymbolicLink() || !info.isFile()) return undefined;
+    } catch { return undefined; }
     return { bytes: await readFile(target), mime };
   }
 
@@ -165,13 +169,17 @@ export class CustomAssetsStore {
     const dir = this.kindDir(kind, profileKey);
     const target = resolve(dir, basename(file));
     if (!target.startsWith(dir + sep) || !existsSync(target)) return undefined;
+    try {
+      const info = lstatSync(target);
+      if (info.isSymbolicLink() || !info.isFile()) return undefined;
+    } catch { return undefined; }
     return { bytes: require("node:fs").readFileSync(target), mime };
   }
 
   private writeAtomic(target: string, data: Uint8Array | Buffer): void {
-    const part = `${target}.part`;
+    const part = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.part`;
     try {
-      writeFileSync(part, data, { mode: 0o600 });
+      writeFileSync(part, data, { mode: 0o600, flush: true });
       renameSync(part, target);
     } catch (error) {
       rmSync(part, { force: true });

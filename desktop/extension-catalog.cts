@@ -264,6 +264,8 @@ export function compareCatalogChanges(
   };
 }
 
+const maxCatalogLifetimeMs = 180 * 86_400_000;
+
 export function verifyCatalog(envelope: string, key: string, now = Date.now()): SignedCatalog {
   if (Buffer.byteLength(envelope) > sizeLimit) throw new Error("Extension catalog is too large");
   const { payload, signature } = JSON.parse(envelope) as { payload: string; signature: string };
@@ -277,6 +279,7 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
     .exec(whisper?.runtime?.url);
   if (!Number.isSafeInteger(signed.revision) || signed.revision < 1 ||
       !Number.isSafeInteger(signed.expiresAt) || signed.expiresAt <= now ||
+      (now > 0 && signed.expiresAt - now > maxCatalogLifetimeMs) ||
       (signed.catalog.schemaVersion !== 1 && signed.catalog.schemaVersion !== 2) ||
       signed.catalog.extensions.length !== 2 ||
       whisper?.id !== "whisper" || whisper.platform !== "win32-x64" || !semver.test(whisper.version) ||

@@ -230,9 +230,10 @@ export function setupOverlayWindow({ owner, origin, preload, positionFile, valid
 
   const savePosition = () => {
     if (!customPos) return;
+    const tmp = `${positionFile}.${process.pid}.part`;
     try {
-      writeFileSync(`${positionFile}.part`, JSON.stringify(customPos), { mode: 0o600 });
-      renameSync(`${positionFile}.part`, positionFile);
+      writeFileSync(tmp, JSON.stringify(customPos), { mode: 0o600, flush: true });
+      renameSync(tmp, positionFile);
     } catch { /* keep in memory */ }
   };
 

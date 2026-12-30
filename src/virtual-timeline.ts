@@ -13,10 +13,17 @@ const arrivalMs = 320;
 /** More new messages than this at once (catching up after a break) appear without the entrance. */
 const maxArrivals = 6;
 
+const dayKeyCache = new Map<number, string>();
 function localDayKey(timestamp: number): string {
+  const bucket = Math.floor(timestamp / 60_000);
+  const cached = dayKeyCache.get(bucket);
+  if (cached !== undefined) return cached;
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) return "";
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  if (dayKeyCache.size > 4096) dayKeyCache.clear();
+  dayKeyCache.set(bucket, key);
+  return key;
 }
 
 function formatDayLabel(timestamp: number): string {
@@ -52,6 +59,7 @@ export class VirtualTimeline {
   /** Whether the user is pinned to the end; preserved across async row growth (images, link previews). */
   private atEnd = true;
   private lastScrollTop = 0;
+  private cachedPadBottom?: number;
   /** When a message came in; a row that is rendered anew meanwhile continues its entrance. */
   private readonly arrivals = new Map<string, number>();
   private readonly animatedOutgoing = new Map<string, number>();
@@ -138,14 +146,30 @@ export class VirtualTimeline {
     this.unreadStart = unreadStart;
     this.ready = ready;
     if (!sameRoom || !sameItems) {
-      this.indices = new Map(items.map((message, index) => [message.id, index]));
-      this.lastBySender = new Map();
-      for (let i = items.length - 1; i >= 0; i--) {
-        const msg = items[i];
-        if (!msg.missingKeys && !this.lastBySender.has(msg.sender)) this.lastBySender.set(msg.sender, msg.id);
+      const prevLen = this.messages.length;
+      const canAppendTail = sameRoom && items.length > prevLen && prevLen > 0 &&
+        this.offsets.length === prevLen + 1 &&
+        items[prevLen - 1] === this.messages[prevLen - 1] &&
+        items[0] === this.messages[0];
+      if (canAppendTail) {
+        let offset = this.offsets[prevLen];
+        for (let i = prevLen; i < items.length; i++) {
+          const msg = items[i];
+          this.indices.set(msg.id, i);
+          if (!msg.missingKeys) this.lastBySender.set(msg.sender, msg.id);
+          offset += this.heights.get(msg.id) ?? estimatedHeight;
+          this.offsets.push(offset);
+        }
+      } else {
+        this.indices = new Map(items.map((message, index) => [message.id, index]));
+        this.lastBySender = new Map();
+        for (let i = items.length - 1; i >= 0; i--) {
+          const msg = items[i];
+          if (!msg.missingKeys && !this.lastBySender.has(msg.sender)) this.lastBySender.set(msg.sender, msg.id);
+        }
+        for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
+        this.measureOffsets();
       }
-      for (const id of this.heights.keys()) if (!this.indices.has(id)) this.heights.delete(id);
-      this.measureOffsets();
     }
     if (follow && !sameItems) {
       this.noteArrivals(follow);
@@ -325,7 +349,10 @@ export class VirtualTimeline {
       return;
     }
     const index = anchor === "end" ? undefined : this.indices.get(anchor.id);
-    const padBottom = index === undefined ? (parseFloat(getComputedStyle(this.scroller).paddingBottom) || 0) : 0;
+    if (this.cachedPadBottom === undefined) {
+      this.cachedPadBottom = parseFloat(getComputedStyle(this.scroller).paddingBottom) || 0;
+    }
+    const padBottom = index === undefined ? this.cachedPadBottom : 0;
     const offset = index === undefined ? Math.max(0, this.offsets.at(-1)! + padBottom - this.scroller.clientHeight) :
       this.offsets[index] + (anchor === "end" ? 0 : anchor.offset);
     this.renderAt(offset);

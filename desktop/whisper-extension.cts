@@ -169,6 +169,9 @@ export class WhisperExtension {
     }
   }
 
+  private serverBinaryPromise?: Promise<string | undefined>;
+  private serverBinaryFailedAt = 0;
+
   /** Returns the verified local whisper-server binary path if present in the installed extension. */
   async serverBinary(): Promise<string | undefined> {
     if (!this.status().installed) return undefined;
@@ -179,37 +182,58 @@ export class WhisperExtension {
       return undefined;
     }
     const macPath = join(this.path, "whisper-server");
-    return existsSync(macPath) ? macPath : undefined;
+    try {
+      const info = await lstat(macPath);
+      if (!info.isFile() || info.isSymbolicLink()) return undefined;
+      return macPath;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Ensures the verified whisper-server binary is extracted for an already-installed Whisper extension. */
   async ensureServerBinary(signal: AbortSignal): Promise<string | undefined> {
     const existing = await this.serverBinary();
     if (existing) return existing;
-    if (this.manifest.platform !== "win32-x64" || this.installing || !this.status().installed) return undefined;
+    if (this.serverBinaryPromise) return this.serverBinaryPromise;
+    if (this.manifest.platform !== "win32-x64" || this.installing || this.running || !this.status().installed) return undefined;
+    if (Date.now() - this.serverBinaryFailedAt < 5 * 60_000) return undefined;
     this.installing = true;
-    let staging: string | undefined;
-    try {
-      await mkdir(this.parent, { recursive: true, mode: 0o700 });
-      staging = await mkdtemp(join(this.parent, ".whisper-srv-"));
-      const archive = join(staging, this.manifest.runtime.name);
-      await downloadAsset(this.manifest.runtime, this.manifest.runtime.url,
-        "https://release-assets.githubusercontent.com", staging, signal);
-      await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
-        ["-xf", archive, "-C", staging, "--strip-components", "1", "Release/" + winWhisperServerAsset.name],
-        { windowsHide: true, signal });
-      await unlink(archive).catch(() => {});
-      if (!await verifyFile(staging, winWhisperServerAsset)) return undefined;
-      const target = join(this.path, winWhisperServerAsset.name);
-      await atomicRenameWithRetry(join(staging, winWhisperServerAsset.name), target);
-      this.verifiedStamps.delete(target);
-      return target;
-    } catch {
-      return undefined;
-    } finally {
-      this.installing = false;
-      if (staging) await this.removePackage(staging).catch(() => {});
-    }
+    const run = (async (): Promise<string | undefined> => {
+      let staging: string | undefined;
+      const scopedSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+      try {
+        await mkdir(this.parent, { recursive: true, mode: 0o700 });
+        staging = await mkdtemp(join(this.parent, ".whisper-srv-"));
+        const archive = join(staging, this.manifest.runtime.name);
+        await downloadAsset(this.manifest.runtime, this.manifest.runtime.url,
+          "https://release-assets.githubusercontent.com", staging, scopedSignal);
+        await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+          ["-xf", archive, "-C", staging, "--strip-components", "1", "Release/" + winWhisperServerAsset.name],
+          { windowsHide: true, signal: scopedSignal });
+        await unlink(archive).catch(() => {});
+        if (!await verifyFile(staging, winWhisperServerAsset)) {
+          this.serverBinaryFailedAt = Date.now();
+          console.warn("[whisper] whisper-server.exe checksum mismatch after extraction");
+          return undefined;
+        }
+        const target = join(this.path, winWhisperServerAsset.name);
+        await atomicRenameWithRetry(join(staging, winWhisperServerAsset.name), target);
+        this.verifiedStamps.delete(target);
+        this.serverBinaryFailedAt = 0;
+        return target;
+      } catch (error) {
+        this.serverBinaryFailedAt = Date.now();
+        console.warn("[whisper] ensureServerBinary failed:", error instanceof Error ? error.message : String(error));
+        return undefined;
+      } finally {
+        this.installing = false;
+        this.serverBinaryPromise = undefined;
+        if (staging) await this.removePackage(staging).catch(() => {});
+      }
+    })();
+    this.serverBinaryPromise = run;
+    return run;
   }
 
   async verified(forceRuntimeHash = false): Promise<boolean> {

@@ -74,10 +74,12 @@ export async function resolvePublic(host: string, resolve: Resolver = systemReso
 export type GuardedInit = {
   method?: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   signal?: AbortSignal;
   /** The homeserver is the local lab, so lab addresses are fine. */
   allowLab?: boolean;
+  /** Return 3xx responses instead of rejecting them so callers can validate redirects explicitly. */
+  redirect?: "error" | "manual";
 };
 
 function toHeaders(raw: IncomingHttpHeaders): Headers {
@@ -99,7 +101,8 @@ export async function guardedFetch(input: string | URL, init: GuardedInit = {}, 
   const { allowLab, ...rest } = init;
   if (isLabUrl(url)) {
     if (!allowLab) throw new Error("Blocked unsafe external URL");
-    return fetch(url, { ...rest, redirect: "error" });
+    const labBody = rest.body instanceof Uint8Array ? Buffer.from(rest.body) : rest.body;
+    return fetch(url, { method: rest.method, headers: rest.headers, body: labBody, signal: rest.signal, redirect: rest.redirect === "manual" ? "manual" : "error" });
   }
   if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) throw new Error("Blocked unsafe external URL");
   const target = await resolvePublic(url.hostname, resolve);
@@ -117,12 +120,16 @@ export async function guardedFetch(input: string | URL, init: GuardedInit = {}, 
       }) as never,
     }, (incoming) => {
       const status = incoming.statusCode ?? 502;
+      const headers = toHeaders(incoming.headers);
       if (status >= 300 && status < 400) {
         incoming.destroy();
+        if (rest.redirect === "manual") {
+          resolveResponse(new Response(null, { status, headers }));
+          return;
+        }
         reject(new TypeError("Redirect refused"));
         return;
       }
-      const headers = toHeaders(incoming.headers);
       if (status < 200 || [204, 205, 304].includes(status)) {
         incoming.destroy();
         resolveResponse(new Response(null, { status: status < 200 ? 502 : status, headers }));

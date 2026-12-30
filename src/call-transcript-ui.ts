@@ -91,6 +91,8 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
   let liveView: ReturnType<typeof bindLiveTranscript>;
   let liveSession: TranscriptSession | undefined;
   let visibleSession: TranscriptSession | undefined;
+  let whisperServerGen = 0;
+  let whisperServerActive = false;
   let recent: { callId: string; owner: MatrixConnector; session: TranscriptSession; done: boolean } | undefined;
   const sections = (): HeadSections => deps.preferences().transcriptSections;
   /** M4: suggestions of the running call, newest first; they live only in this window. */
@@ -216,14 +218,16 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       session.keepAudio = keepAudio;
       const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error), render);
       if (deps.platform.whisperServerStart && deps.platform.whisperServerInfer && deps.platform.whisperServerStop) {
-        const lang = session.language === "auto" ? "de" : session.language;
+        const srvGen = ++whisperServerGen;
+        const lang = session.language;
         void deps.platform.whisperServerStart({ language: lang }).then(() => {
-          if (running?.session !== session || !deps.platform.whisperServerInfer) {
-            void deps.platform.whisperServerStop?.().catch(() => {});
+          if (srvGen !== whisperServerGen || running?.session !== session || !deps.platform.whisperServerInfer) {
+            if (srvGen === whisperServerGen) void deps.platform.whisperServerStop?.().catch(() => {});
             return;
           }
+          whisperServerActive = true;
           transcriber.setLiveBridge({
-            infer: (wavBytes, opts) => deps.platform.whisperServerInfer!(wavBytes, opts),
+            infer: (wavBytes, opts) => deps.platform.whisperServerInfer!(wavBytes, { language: opts.language, prompt: opts.prompt }),
             onTentative: (speaker, text) => {
               if (visibleSession === session) liveView?.setTentative(speaker, text);
             },
@@ -232,7 +236,10 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
             },
             stop: () => {
               liveView?.clearTentative();
-              void deps.platform.whisperServerStop?.().catch(() => {});
+              if (srvGen === whisperServerGen && whisperServerActive) {
+                whisperServerActive = false;
+                void deps.platform.whisperServerStop?.().catch(() => {});
+              }
             },
           });
         }).catch(() => {
@@ -691,7 +698,11 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       liveSession = undefined;
       visibleSession = undefined;
       liveView?.clear();
-      void deps.platform.whisperServerStop?.().catch(() => {});
+      whisperServerGen += 1;
+      if (whisperServerActive) {
+        whisperServerActive = false;
+        void deps.platform.whisperServerStop?.().catch(() => {});
+      }
       failures.clear();
       profile = "";
       lastCall = undefined;

@@ -517,7 +517,7 @@ export class TranscriptSession {
 type TapMessage = { frame: number; samples: Float32Array } | { gap: true } | { flushed: number };
 
 /** One continuous stretch of a track, between start, pauses and stop. Its sections count from its first sample. */
-type Run = { down: Downsampler; segmenter: SpeechSegmenter; origin: number; nextFrame: number; live?: WhisperLiveSession; liveDown?: Downsampler; liveTimer?: ReturnType<typeof setInterval> };
+type Run = { down: Downsampler; segmenter: SpeechSegmenter; origin: number; nextFrame: number; live?: WhisperLiveSession; liveTimer?: ReturnType<typeof setInterval>; liveActiveFrames?: number; liveSilenceFrames?: number };
 
 type Tap = { track: MediaStreamTrack; speaker: string; node?: AudioWorkletNode; source?: MediaStreamAudioSourceNode; run?: Run };
 
@@ -530,6 +530,15 @@ export type LiveStreamBridge = {
   stop?(): void;
 };
 
+const liveSpeechRmsThreshold = 0.012;
+const liveSilenceTailSamples = 16_000 * 0.9;
+
+function chunkHasSpeech(samples: Float32Array): boolean {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / Math.max(1, samples.length)) >= liveSpeechRmsThreshold;
+}
+
 /** Web Audio side: one tap per track, each with its own segmenter, so speakers come from tracks, not from guessing. */
 export class CallTranscriber {
   private context?: AudioContext;
@@ -540,13 +549,73 @@ export class CallTranscriber {
   private readonly taps = new Map<string, Tap>();
   private stopped = false;
   private syncGeneration = 0;
+  private liveFailures = 0;
+  private liveDisabled = false;
   paused = false;
 
   constructor(readonly session: TranscriptSession, private readonly ownName: string, private readonly failed: (message: string) => void,
     private readonly captureChanged: () => void = () => {}, private liveBridge?: LiveStreamBridge) {}
 
+  private createLiveForTap(tap: Tap): { live: WhisperLiveSession; liveTimer: ReturnType<typeof setInterval> } | undefined {
+    const bridge = this.liveBridge;
+    if (!bridge || this.liveDisabled || this.stopped) return undefined;
+    const live = new WhisperLiveSession({
+      language: this.session.language,
+      glossary: () => this.session.glossary,
+      infer: bridge.infer,
+      onCommitted: () => {
+        this.liveFailures = 0;
+        bridge.onCommitted?.(tap.speaker);
+      },
+      onTentative: (words) => {
+        this.liveFailures = 0;
+        bridge.onTentative(tap.speaker, words.map((w) => w.word).join(" "));
+      },
+    });
+    const liveTimer = setInterval(() => {
+      if (this.stopped || this.paused || this.liveDisabled) return;
+      void live.step(false).catch(() => {
+        this.liveFailures += 1;
+        if (this.liveFailures >= 3 && !this.liveDisabled) {
+          this.liveDisabled = true;
+          this.teardownAllLive();
+          this.liveBridge?.stop?.();
+        }
+      });
+    }, 900);
+    return { live, liveTimer };
+  }
+
+  private teardownAllLive() {
+    for (const tap of this.taps.values()) {
+      const run = tap.run;
+      if (!run) continue;
+      if (run.liveTimer) { clearInterval(run.liveTimer); run.liveTimer = undefined; }
+      if (run.live) {
+        run.live.abort();
+        run.live = undefined;
+      }
+      this.liveBridge?.onTentative(tap.speaker, "");
+    }
+  }
+
   setLiveBridge(bridge: LiveStreamBridge | undefined) {
+    if (this.liveBridge === bridge) return;
+    this.teardownAllLive();
     this.liveBridge = bridge;
+    this.liveFailures = 0;
+    this.liveDisabled = false;
+    if (!bridge || this.stopped) return;
+    for (const tap of this.taps.values()) {
+      if (!tap.run || tap.run.live) continue;
+      const attached = this.createLiveForTap(tap);
+      if (attached) {
+        tap.run.live = attached.live;
+        tap.run.liveTimer = attached.liveTimer;
+        tap.run.liveActiveFrames = 0;
+        tap.run.liveSilenceFrames = 0;
+      }
+    }
   }
 
   get captureSuspended() { return this.context?.state === "suspended"; }
@@ -627,30 +696,36 @@ export class CallTranscriber {
       if (!tap.run || data.frame !== tap.run.nextFrame) {
         this.endRun(tap);
         const origin = this.wallAt(data.frame);
-        const liveBridge = this.liveBridge;
-        const live = liveBridge ? new WhisperLiveSession({
-          language: this.session.language === "auto" ? "de" : this.session.language,
-          glossary: this.session.glossary,
-          infer: liveBridge.infer,
-          onCommitted: () => { liveBridge.onCommitted?.(tap.speaker); },
-          onTentative: (words) => { liveBridge.onTentative(tap.speaker, words.map((w) => w.word).join(" ")); },
-        }) : undefined;
-        const liveTimer = live ? setInterval(() => {
-          if (!this.stopped && !this.paused) void live.step(false).catch(() => {});
-        }, 900) : undefined;
+        const attached = this.createLiveForTap(tap);
         tap.run = {
           origin, nextFrame: data.frame, down: new Downsampler(context.sampleRate),
           segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples, section.overlapMs),
             this.session.usesVad ? sileroAssistedTranscriptAudioOptions : liveTranscriptAudioOptions),
-          live,
-          liveTimer,
+          live: attached?.live,
+          liveTimer: attached?.liveTimer,
+          liveActiveFrames: 0,
+          liveSilenceFrames: 0,
         };
       }
       const run = tap.run;
       run.nextFrame = data.frame + data.samples.length;
       const downsampled = run.down.push(data.samples);
       run.segmenter.push(downsampled);
-      if (run.live && !this.paused && downsampled.length > 0) run.live.pushAudio(downsampled);
+      // Energy gate: skip silent/muted tracks so 4–8 participants never trigger a silence decode storm.
+      if (run.live && !this.paused && downsampled.length > 0) {
+        if (chunkHasSpeech(downsampled)) {
+          run.liveActiveFrames = (run.liveActiveFrames ?? 0) + downsampled.length;
+          run.liveSilenceFrames = 0;
+          run.live.pushAudio(downsampled);
+        } else if ((run.liveActiveFrames ?? 0) > 0) {
+          run.liveSilenceFrames = (run.liveSilenceFrames ?? 0) + downsampled.length;
+          if (run.liveSilenceFrames <= liveSilenceTailSamples) {
+            run.live.pushAudio(downsampled);
+          } else {
+            run.liveActiveFrames = 0;
+          }
+        }
+      }
     };
     if (this.paused) tap.node.port.postMessage({ paused: true });
     tap.source.connect(tap.node);

@@ -911,7 +911,7 @@ summary::-webkit-details-marker { display: none; }
 
 @keyframes anim-edit-highlight { 0% { background: color-mix(in srgb, var(--accent) 26%, transparent); } 100% { background: transparent; } }
 @keyframes anim-edit-flip { 0% { opacity: .4; transform: rotateX(22deg); } 100% { opacity: 1; transform: rotateX(0); } }
-@keyframes anim-edit-shimmer { 0% { filter: brightness(1); } 45% { filter: brightness(1.18); } 100% { filter: brightness(1); } }
+@keyframes anim-edit-shimmer { 0% { opacity: 1; } 45% { opacity: .72; } 100% { opacity: 1; } }
 
 :root[data-anim-edit="highlight"] article.message-edited-flash { animation: anim-edit-highlight calc(520ms * var(--motion-scale, 1)) ease-out; }
 :root[data-anim-edit="flip"] article.message-edited-flash { animation: anim-edit-flip calc(320ms * var(--motion-scale, 1)) ease-out; }
@@ -920,7 +920,7 @@ summary::-webkit-details-marker { display: none; }
 
 @keyframes anim-reply-glow { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 50%, transparent); } }
 @keyframes anim-reply-bounce { 0%, 100% { translate: 0 0; } 35% { translate: 0 -5px; } 65% { translate: 0 2px; } }
-@keyframes anim-reply-spotlight { 0% { filter: brightness(1); } 35% { filter: brightness(1.22); } 100% { filter: brightness(1); } }
+@keyframes anim-reply-spotlight { 0% { opacity: 1; } 35% { opacity: .7; } 100% { opacity: 1; } }
 
 :root[data-anim-reply="glow"] article.jump-highlight { animation: anim-reply-glow calc(650ms * var(--motion-scale, 1)) ease-out; }
 :root[data-anim-reply="bounce"] article.jump-highlight { animation: anim-reply-bounce calc(440ms * var(--motion-scale, 1)) ease-out; }
@@ -946,7 +946,7 @@ summary::-webkit-details-marker { display: none; }
 :root[data-anim-reaction="float"] .reaction-chip.anim-preview, :root[data-anim-reaction="float"] .reaction-chip:active { animation: anim-react-float calc(320ms * var(--motion-scale, 1)) ease-out; }
 
 @keyframes anim-modal-spring { 0% { opacity: 0; scale: .92; translate: 0 10px; } 70% { opacity: 1; scale: 1.015; translate: 0 -1px; } 100% { opacity: 1; scale: 1; translate: 0 0; } }
-@keyframes anim-modal-blur { from { opacity: 0; filter: blur(8px); } to { opacity: 1; filter: blur(0); } }
+@keyframes anim-modal-blur { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 @keyframes anim-modal-slide-up { from { opacity: 0; translate: 0 28px; } to { opacity: 1; translate: 0 0; } }
 
 :root[data-anim-modal="spring"] dialog[open] { animation: anim-modal-spring calc(260ms * var(--motion-scale, 1)) var(--ease-spring); }
@@ -1855,6 +1855,11 @@ dialog[open]::backdrop { opacity: 1; @starting-style { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .oversized-glow { animation: none; } }
 :root[data-reduce-motion="true"] #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) :is(.attachment-head, .attachment-actions, #attachment-status, #attachment-image) {
   transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) :is(.attachment-head, .attachment-actions, #attachment-status, #attachment-image) {
+    transition: none;
+  }
 }
 #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-head,
 #attachment:is([data-mode="image"], [data-mode="video"], [data-mode="pdf"], [data-mode="text"]) .attachment-actions {
@@ -3349,9 +3354,9 @@ article.keyword-match {
 
 /* Removing a message: blur, fade and shrink, then the row collapses so neighbours slide together. */
 @keyframes koala-dissolve {
-  0% { opacity: 1; filter: blur(0); transform: scale(1); }
-  45% { opacity: .55; filter: blur(1.5px) saturate(.6); transform: scale(.985) translateY(-1px); }
-  100% { opacity: 0; filter: blur(7px) saturate(0); transform: scale(.94) translateY(-4px); }
+  0% { opacity: 1; transform: scale(1); }
+  45% { opacity: .55; transform: scale(.985) translateY(-1px); }
+  100% { opacity: 0; transform: scale(.94) translateY(-4px); }
 }
 :is(#timeline, #thread-messages) article.message-dissolving,
 #anim-preview-article.message-dissolving {
@@ -3367,9 +3372,9 @@ article.keyword-match {
 
 /* Send becomes available: a short, soft pulse instead of a hard switch. */
 @keyframes koala-ready {
-  0% { transform: scale(.96); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
-  55% { transform: scale(1.03); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); }
-  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+  0% { transform: scale(.96); opacity: .8; }
+  55% { transform: scale(1.03); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
 }
 #send.ready-pulse { animation: koala-ready var(--dur-slow) var(--ease-out); }
 #send:disabled { transform: scale(.97); }
@@ -3923,7 +3928,7 @@ article.keyword-match {
 :root:not([data-composer="expanded"]) .composer-extra { display: none; }
 #composer > .actions:not(:has(> :not([hidden]))) { display: none; }
 #composer > .actions { padding: 0 8px; }
-#composer > :is(#preview, #file-caption-label, #attachment-queue, #attachment-queue-status, #voice-recorder-bar, #outbox-bar, #smart-strip, #composer-relation) { margin: 6px 8px 0; }
+#composer > :is(#preview, #file-caption-label, #attachment-queue, #attachment-queue-status, #voice-recorder-bar, #outbox-bar, #followup-radar-bar, #smart-strip, #bot-command-chips, #composer-relation) { margin: 6px 8px 0; }
 
 .composer-options > .room-action-list { min-width: 300px; width: max-content; max-width: min(400px, 90vw); padding: 6px; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow-popover); }
 .composer-options .menu-row {
@@ -5131,8 +5136,8 @@ article.keyword-match {
 
 /* #101 Speaking-while-muted warning banner, button pulse & snooze menu */
 @keyframes kc-mute-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 55%, transparent); }
-  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 0%, transparent); }
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(1.04); }
 }
 #call-toggle-mic.muted-speaking-warn {
   background: color-mix(in srgb, var(--danger) 24%, var(--surface));

@@ -2,7 +2,14 @@ import { setCallServerProvider } from "./settings-extras";
 import { EndGlide, scrollIntoNearest } from "./scroll";
 import { SendFlightController } from "./send-flight";
 import "./style.css";
-import hljs from "highlight.js/lib/common";
+type HljsApi = { getLanguage(name: string): unknown; highlight(code: string, options: { language: string; ignoreIllegals?: boolean }): { value: string } };
+let hljsLoader: Promise<HljsApi> | undefined;
+let hljsModule: HljsApi | undefined;
+function loadHljs(): Promise<HljsApi> {
+  if (hljsModule) return Promise.resolve(hljsModule);
+  hljsLoader ??= import("highlight.js/lib/common").then((m) => (hljsModule = m.default));
+  return hljsLoader;
+}
 import { expandSlashCommand, matchingSlashCommands } from "./extensions";
 import { AttachmentAccessError, InvalidRelation, TooLarge, attachmentLimit, type Connector, type Contact, type Conversation, type Message, type Operation } from "./connector";
 import { matchingMentions } from "./mentions";
@@ -73,7 +80,7 @@ import { AttachmentQueue, type AttachmentDrafts } from "./attachment-queue";
 import { directChatActivity, directChats } from "./direct-chats";
 import { SearchIndex } from "./search-index";
 import { TimelineCache } from "./timeline-cache";
-import { botBadge, createMessageArticle, sendStateIcon } from "./timeline-item";
+import { botBadge, clearAudioPositions, createMessageArticle, sendStateIcon } from "./timeline-item";
 import { emojiCategories, getRecentEmojis, recordRecentEmoji, searchEmojis, type EmojiCategoryId } from "./emojis";
 import { youtubeLink } from "./call-live-chips";
 import { VirtualTimeline } from "./virtual-timeline";
@@ -1053,7 +1060,7 @@ async function open(session: Session) {
     },
     onNotifyHidden: () => {
       const c = registry.activeCallConnector()?.activeCall();
-      void platform.notify?.("KoalaChat", "Du bist stumm — dein Mikro nimmt dich auf.", c?.roomId ?? "")?.catch?.(() => {});
+      void platform.notify?.("KoalaChat", t("auditUi.mutedSpeakingNotify"), c?.roomId ?? "")?.catch?.(() => {});
     },
     onChange: () => {
       renderCallPanel(false);
@@ -1213,6 +1220,7 @@ async function open(session: Session) {
     llm: () => llmUi,
     selected: () => selected,
     ownAccount: (accountId) => accountId ?? registry.primary.account,
+    ignoredUsers: (accountId) => new Set(registry.connectorForAccount(accountId)?.ignoredUsers?.() ?? []),
     transcript: roomTranscript,
     insert: insertIntoDraft,
     replaceDraft: (text) => {
@@ -1723,6 +1731,11 @@ async function open(session: Session) {
     await timelineCache?.flush().catch(() => {});
     await searchIndex.flush();
   });
+  dismissedFollowups.clear();
+  lastRadarMessages = undefined;
+  settingsEmbedEngine = "";
+  wireSettingsSemanticSearch(undefined, getLocale);
+  clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();
   transcriptSummarizer?.abortAll();
@@ -1817,7 +1830,7 @@ async function open(session: Session) {
             if (!fast || !isLocalEndpoint(fast.baseUrl) || !platform.llmQuick) return undefined;
             const res = await platform.llmQuick({
               profileId: fast.id,
-              channel: "live-chips",
+              channel: "call-away",
               messages: [
                 { role: "system", content: "Classify if the speaker says they are stepping away right now or returning. Output JSON matching the schema." },
                 { role: "user", content: text.slice(0, 300) },
@@ -3485,18 +3498,24 @@ function bindWorkspace() {
       event.preventDefault();
       closeThread();
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !event.defaultPrevented && !appLocked && !document.querySelector("dialog[open]")) {
+      let handled = false;
       for (const id of ["room-actions", "composer-options", "search-filters"]) {
         const disclosure = element<HTMLDetailsElement>(id);
-        if (disclosure.open && disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
-        disclosure.open = false;
+        if (disclosure.open) {
+          handled = true;
+          if (disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
+          disclosure.open = false;
+        }
       }
-      closeEmojiPicker();
-      element("message-context-menu").hidden = true;
-      if (selectedMessageIds.size > 0) {
+      if (!element("emoji-picker").hidden) { closeEmojiPicker(); handled = true; }
+      if (!element("message-context-menu").hidden) { element("message-context-menu").hidden = true; handled = true; }
+      if (!handled && selectedMessageIds.size > 0) {
         selectedMessageIds.clear();
         syncMultiSelectBar();
+        handled = true;
       }
+      if (handled) event.preventDefault();
     }
     if (event.defaultPrevented || event.repeat || appLocked || document.querySelector("dialog[open]")) return;
     if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1 && !event.isComposing && view !== "ai" && selected?.canSend) {
@@ -3546,8 +3565,9 @@ function bindWorkspace() {
       event.preventDefault();
       return;
     }
-    if (event.key === "Escape" && slashMenu.hidden && smartCompose?.dismissOverlay()) {
+    if (event.key === "Escape" && slashMenu.hidden && element("mention-menu").hidden && smartCompose?.dismissOverlay()) {
       event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if (!slashMenu.hidden) {
@@ -3565,6 +3585,7 @@ function bindWorkspace() {
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         slashMenu.hidden = true;
         return;
       }
@@ -3585,6 +3606,7 @@ function bindWorkspace() {
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopPropagation();
         mentionMenu.hidden = true;
         return;
       }
@@ -3832,6 +3854,11 @@ function lockApp() {
   const overlay = element("app-lock-overlay");
   const form = element("app-lock-form");
   overlay.hidden = false;
+  dismissedFollowups.clear();
+  lastRadarMessages = undefined;
+  settingsEmbedEngine = "";
+  wireSettingsSemanticSearch(undefined, getLocale);
+  clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();
   registry.endCalls();
@@ -3913,27 +3940,41 @@ async function assistantRelated(room: Conversation, question: string): Promise<R
 
 let settingsEmbedEngine = "";
 const dismissedFollowups = new Set<string>();
+let lastRadarMessages: readonly Message[] | undefined;
+let lastRadarOwnId = "";
 
 function renderFollowupRadar() {
   const bar = document.getElementById("followup-radar-bar");
   if (!bar) return;
-  if (!selected || selected.invited || view === "ai") {
+  if (appLocked || !selected || selected.invited || view === "ai") {
     bar.hidden = true;
+    bar.dataset.sig = "";
     bar.replaceChildren();
+    lastRadarMessages = undefined;
     return;
   }
-  const ownId = registry.connectorForRoom(selected.id, selected.accountId).account;
+  const owner = registry.connectorForRoom(selected.id, selected.accountId);
+  const ownId = owner.account;
+  if (selected.messages === lastRadarMessages && ownId === lastRadarOwnId && bar.dataset.sig !== "") return;
+  lastRadarMessages = selected.messages;
+  lastRadarOwnId = ownId;
+  const ignored = new Set(owner.ignoredUsers?.() ?? []);
   const items = findOpenFollowups(
     [{
       roomId: selected.id,
       messages: selected.messages
-        .filter((m) => Boolean(m.body?.trim()))
+        .filter((m) =>
+          Boolean(m.body?.trim()) &&
+          !m.missingKeys &&
+          m.expiresAt === undefined &&
+          !ignored.has(m.sender) &&
+          !(m.encrypted === false && !selected!.unencrypted))
         .map((m) => ({ roomId: selected!.id, eventId: m.id, sender: m.sender, body: m.body, timestamp: m.timestamp })),
     }],
     ownId,
     { limit: 2 },
   ).filter((item) => !dismissedFollowups.has(item.eventId));
-  const sig = items.map((i) => i.eventId).join(",");
+  const sig = `${getLocale()}:${items.map((i) => i.eventId).join(",")}`;
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   if (!items.length) {
@@ -3948,7 +3989,7 @@ function renderFollowupRadar() {
     const jump = document.createElement("button");
     jump.type = "button";
     jump.className = "link-button";
-    const label = item.kind === "unanswered-question" ? "Offene Frage:" : "Offenes Versprechen:";
+    const label = t(item.kind === "unanswered-question" ? "auditUi.radarQuestion" : "auditUi.radarPromise");
     jump.textContent = label;
     jump.onclick = () => void jumpToMessage(item.eventId);
     const excerpt = document.createElement("span");
@@ -3962,6 +4003,7 @@ function renderFollowupRadar() {
     dismiss.onclick = () => {
       dismissedFollowups.add(item.eventId);
       bar.dataset.sig = "";
+      lastRadarMessages = undefined;
       renderFollowupRadar();
     };
     chip.append(jump, excerpt, dismiss);
@@ -3998,8 +4040,8 @@ function syncSemanticIndex() {
   if (modeHint) {
     modeHint.hidden = false;
     modeHint.textContent = profile && platform.llmEmbed
-      ? `Semantische Suche aktiv (${profile.embeddingModel})`
-      : "Wort- & Synonym-Suche aktiv (lokal)";
+      ? t("auditUi.searchSemanticActive", { model: profile.embeddingModel })
+      : t("auditUi.searchKeywordActive");
   }
   semanticIndex.ingest(roomList);
 }
@@ -4106,11 +4148,15 @@ function renderSidebar() {
   if (!folderFilterEl.hidden) {
     const currentFolder = state.activeFolder && folders.some((f) => f.id === state.activeFolder) ? state.activeFolder : "";
     if (state.activeFolder && !currentFolder) delete state.activeFolder;
-    folderFilterEl.replaceChildren(
-      new Option(t("sidebar.allFolders"), ""),
-      ...folders.map((folder) => new Option(`${folder.name} (${folder.rooms.length})`, folder.id)),
-    );
-    folderFilterEl.value = currentFolder;
+    const folderSig = `${getLocale()}:${folders.map((f) => `${f.id}:${f.name}:${f.rooms.length}`).join("|")}`;
+    if (folderFilterEl.dataset.sig !== folderSig) {
+      folderFilterEl.dataset.sig = folderSig;
+      folderFilterEl.replaceChildren(
+        new Option(t("sidebar.allFolders"), ""),
+        ...folders.map((folder) => new Option(`${folder.name} (${folder.rooms.length})`, folder.id)),
+      );
+    }
+    if (folderFilterEl.value !== currentFolder) folderFilterEl.value = currentFolder;
   }
   const spaces = registry.spaces();
   const spaceById = new Map(spaces.map((space) => [space.id, space]));
@@ -4496,7 +4542,10 @@ function renderHistorySearch(term: string) {
   const rawSemanticDocs = semanticEligible && semanticSearch?.key === semanticKey
     ? semanticSearch.hits.flatMap((hit) => {
       const doc = searchIndex.getDoc(hit.roomId, hit.eventId, hit.accountId);
-      return doc && matchesExtraFilters(doc) ? [{ doc, score: hit.score }] : [];
+      if (!doc || doc.untrusted) return [];
+      const ownerIgnored = new Set(registry.connectorForRoom(doc.roomId, doc.accountId).ignoredUsers?.() ?? []);
+      if (ownerIgnored.has(doc.sender)) return [];
+      return matchesExtraFilters(doc) ? [{ doc, score: hit.score }] : [];
     })
     : [];
   const keywordIds = new Set(results.map(docKey));
@@ -5106,8 +5155,11 @@ function updateJumpBottom() {
 }
 
 let emojiPickerBlobUrls: string[] = [];
+let emojiPickerCleanup: (() => void) | undefined;
 
 function revokeEmojiPickerBlobs() {
+  emojiPickerCleanup?.();
+  emojiPickerCleanup = undefined;
   for (const url of emojiPickerBlobUrls) URL.revokeObjectURL(url);
   emojiPickerBlobUrls = [];
 }
@@ -5340,6 +5392,11 @@ function openEmojiPicker(
       const previewUrls: string[] = [];
       const revokePreviews = () => {
         for (const u of previewUrls.splice(0)) URL.revokeObjectURL(u);
+      };
+      emojiPickerCleanup = () => {
+        if (timer !== undefined) window.clearTimeout(timer);
+        abort?.abort();
+        revokePreviews();
       };
       searchInput.oninput = () => {
         if (timer !== undefined) window.clearTimeout(timer);
@@ -6109,7 +6166,9 @@ function bindCallPanelInteractions() {
     }
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && callViewMode === "expanded" && document.fullscreenElement !== panel) {
+    if (event.key === "Escape" && !event.defaultPrevented && !appLocked && !document.querySelector("dialog[open]") &&
+        element("emoji-picker").hidden && element("message-context-menu").hidden &&
+        callViewMode === "expanded" && document.fullscreenElement !== panel) {
       callViewMode = "docked";
       renderCallPanel(lastCallFresh);
     }
@@ -6528,7 +6587,7 @@ function renderCallPanel(fresh: boolean) {
         if (!selfBadge) {
           selfBadge = document.createElement("span");
           selfBadge.className = "call-muted-speaking-tile-badge";
-          selfBadge.textContent = "Stumm, aber du sprichst";
+          selfBadge.textContent = t("auditUi.mutedSpeakingBadge");
           person.tile.append(selfBadge);
         }
       } else {
@@ -6541,7 +6600,10 @@ function renderCallPanel(fresh: boolean) {
     let awayBadge = person.tile.querySelector<HTMLElement>(".call-away-pill");
     if (away) {
       const elapsedSec = Math.max(0, Math.floor((Date.now() - away.since) / 1000));
-      const label = `💤 weg seit ${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, "0")} · ${away.reason}`;
+      const label = t("auditUi.awayPill", {
+        time: `${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, "0")}`,
+        reason: away.reason,
+      });
       if (!awayBadge) {
         awayBadge = document.createElement("span");
         awayBadge.className = "call-away-pill";
@@ -8272,8 +8334,18 @@ function decorateCode(parent: HTMLElement) {
         return cls ? `<span${cls}>${escaped}</span>` : escaped;
       });
       code.innerHTML = linesHtml.join("\n");
-    } else if (withinHighlightLimit && language && hljs.getLanguage(language)) {
-      code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
+    } else if (withinHighlightLimit && language && source) {
+      if (hljsModule) {
+        if (hljsModule.getLanguage(language)) {
+          code.innerHTML = hljsModule.highlight(source, { language, ignoreIllegals: true }).value;
+        }
+      } else {
+        void loadHljs().then((hljs) => {
+          if (code.isConnected && code.textContent === source && hljs.getLanguage(language)) {
+            code.innerHTML = hljs.highlight(source, { language, ignoreIllegals: true }).value;
+          }
+        }).catch(() => {});
+      }
     }
     // Markdown ends every block with a line break that is not a line of its own.
     const wrapper = document.createElement("div");
@@ -9096,6 +9168,11 @@ async function forgetSession() {
   endSessionScope();
   pendingSendStore.clear();
   pendingSendQueue.length = 0;
+  dismissedFollowups.clear();
+  lastRadarMessages = undefined;
+  settingsEmbedEngine = "";
+  wireSettingsSemanticSearch(undefined, getLocale);
+  clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();
   transcriptSummarizer?.abortAll();
@@ -9107,6 +9184,7 @@ async function forgetSession() {
   smartCompose?.reset();
   smartCompose = undefined;
   semanticIndex?.reset();
+  searchIndex?.reset();
   confirmOverlay.dispose();
   clearInAppNotifications();
   clearLinkPreviews();

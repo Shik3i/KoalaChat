@@ -23,8 +23,17 @@ function buildEntryText(entry: SettingsSearchEntry): string {
   return [entry.section, entry.label, entry.description].filter(Boolean).join(" — ");
 }
 
+function hashText(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function cacheKey(locale: string, entries: readonly SettingsSearchEntry[]): string {
-  const sig = entries.map((e) => `${e.id}:${e.label.length}`).join("|");
+  const sig = entries.map((e) => `${e.id}:${hashText(buildEntryText(e)).toString(36)}`).join("|");
   return `${locale}:${entries.length}:${sig}`;
 }
 
@@ -32,8 +41,11 @@ export function createSettingsSemanticScorer(
   embed: SettingsEmbedder,
   getLocale: () => string,
   minSimilarity = 0.35,
+  failureCooldownMs = 20_000,
 ): SemanticScorer {
   let inflight: Promise<Map<string, number[]>> | undefined;
+  let inflightKey = "";
+  let lastFailedAt = 0;
 
   return async (query: string, entries: readonly SettingsSearchEntry[]) => {
     const trimmed = query.trim();
@@ -42,9 +54,11 @@ export function createSettingsSemanticScorer(
     let vectors = cache?.key === key ? cache.vectors : undefined;
 
     if (!vectors) {
-      if (!inflight) {
+      if (Date.now() - lastFailedAt < failureCooldownMs) return undefined;
+      if (!inflight || inflightKey !== key) {
+        inflightKey = key;
         const texts = entries.map(buildEntryText);
-        inflight = embed(texts)
+        const promise = embed(texts)
           .then((result) => {
             const map = new Map<string, number[]>();
             if (result.length === entries.length) {
@@ -52,10 +66,21 @@ export function createSettingsSemanticScorer(
                 if (Array.isArray(result[i]) && result[i].length > 0) map.set(entries[i].id, result[i]);
               }
             }
-            cache = { key, vectors: map };
+            if (inflightKey === key) cache = { key, vectors: map };
+            lastFailedAt = 0;
             return map;
           })
-          .finally(() => { inflight = undefined; });
+          .catch((err) => {
+            lastFailedAt = Date.now();
+            throw err;
+          })
+          .finally(() => {
+            if (inflight === promise) {
+              inflight = undefined;
+              inflightKey = "";
+            }
+          });
+        inflight = promise;
       }
       try { vectors = await inflight; } catch { return undefined; }
     }

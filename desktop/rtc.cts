@@ -70,7 +70,8 @@ export function sfuOrigins(value: string): string[] {
 }
 
 async function postJson(url: string, body: unknown, headers: Record<string, string> = {},
-  send: (url: string, init: GuardedInit) => Promise<Response> = (target, init) => fetch(target, { ...init, redirect: "error" })): Promise<Record<string, unknown>> {
+  send: (url: string, init: GuardedInit) => Promise<Response> = (target, init) =>
+    fetch(target, { ...init, body: init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body, redirect: "error" })): Promise<Record<string, unknown>> {
   const response = await send(url, {
     method: "POST", signal: AbortSignal.timeout(15_000),
     headers: { "content-type": "application/json", accept: "application/json", ...headers },

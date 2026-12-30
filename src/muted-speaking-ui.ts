@@ -5,6 +5,7 @@
  * adds right-click pause menu on `#call-toggle-mic`, and plays `callMutedSpeaking` via call output.
  */
 import { MutedSpeakingDetector, type MutedSpeakingSnooze, type MutedSpeakingState } from "./muted-speaking";
+import { t } from "./i18n";
 import type { RawMicCapture } from "./raw-mic-capture";
 
 export type MutedSpeakingUiDeps = {
@@ -32,7 +33,10 @@ export class MutedSpeakingController {
   private banner?: HTMLElement;
   private durationEl?: HTMLElement;
   private menu?: HTMLElement;
+  private menuAbort?: AbortController;
+  private menuAnchor?: HTMLElement;
   private unsubMic?: () => void;
+  private attachedStream?: MediaStream;
   private micOwned = false;
   private active = false;
   private toastedThisBurst = false;
@@ -69,8 +73,10 @@ export class MutedSpeakingController {
   }
 
   private attachStream(stream: MediaStream | undefined): void {
+    if (stream && this.attachedStream === stream && this.audioCtx) return;
     this.detachAudio();
     if (!stream || !this.micOwned || typeof AudioContext === "undefined") return;
+    this.attachedStream = stream;
     try {
       const ctx = new AudioContext();
       const source = ctx.createMediaStreamSource(stream);
@@ -126,7 +132,7 @@ export class MutedSpeakingController {
     const micBtn = document.getElementById("call-toggle-mic");
     if (micBtn) {
       micBtn.classList.toggle("muted-speaking-warn", next);
-      if (next) micBtn.setAttribute("aria-label", "Du bist stumm — dein Mikro nimmt dich auf");
+      if (next) micBtn.setAttribute("aria-label", t("auditUi.mutedSpeakingNotify"));
     }
     this.updateBanner();
     this.deps.onChange(next);
@@ -145,16 +151,17 @@ export class MutedSpeakingController {
 
     const text = document.createElement("span");
     text.className = "muted-speaking-text";
-    text.textContent = "Du bist stumm — aber du sprichst";
+    text.textContent = t("auditUi.mutedSpeakingBanner");
     const dur = document.createElement("span");
     dur.className = "muted-speaking-dur";
+    dur.setAttribute("aria-live", "off");
     dur.textContent = "0:00";
     this.durationEl = dur;
 
     const unmuteBtn = document.createElement("button");
     unmuteBtn.type = "button";
     unmuteBtn.className = "primary";
-    unmuteBtn.textContent = "Entstummen";
+    unmuteBtn.textContent = t("auditUi.mutedSpeakingUnmute");
     unmuteBtn.onclick = () => {
       this.deps.onUnmute();
       this.sync();
@@ -162,7 +169,7 @@ export class MutedSpeakingController {
 
     const pauseBtn = document.createElement("button");
     pauseBtn.type = "button";
-    pauseBtn.textContent = "Pausieren ▾";
+    pauseBtn.textContent = t("auditUi.mutedSpeakingPauseMenu");
     pauseBtn.onclick = (e) => {
       e.stopPropagation();
       this.toggleMenu(pauseBtn);
@@ -202,13 +209,18 @@ export class MutedSpeakingController {
     });
   }
 
-  private closeMenu(): void {
+  private closeMenu(restoreFocus = false): void {
+    this.menuAbort?.abort();
+    this.menuAbort = undefined;
+    const anchor = this.menuAnchor;
+    this.menuAnchor = undefined;
     this.menu?.remove();
     this.menu = undefined;
+    if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
   }
 
   private toggleMenu(anchor: HTMLElement): void {
-    if (this.menu) { this.closeMenu(); return; }
+    if (this.menu) { this.closeMenu(true); return; }
     const menu = document.createElement("div");
     menu.className = "muted-speaking-menu";
     menu.setAttribute("role", "menu");
@@ -217,24 +229,24 @@ export class MutedSpeakingController {
       btn.type = "button";
       btn.setAttribute("role", "menuitem");
       btn.textContent = label;
-      btn.onclick = () => { this.closeMenu(); run(); };
+      btn.onclick = () => { this.closeMenu(true); run(); };
       menu.append(btn);
     };
-    add("Bis ich entstumme", () => {
+    add(t("auditUi.mutedSpeakingSnoozeUnmute"), () => {
       const ev = this.detector.setSnooze("until-unmute");
       if (ev?.type === "stop") this.setActive(false);
       this.sync();
     });
-    add("Für diesen Anruf", () => {
+    add(t("auditUi.mutedSpeakingSnoozeCall"), () => {
       const ev = this.detector.setSnooze("call");
       if (ev?.type === "stop") this.setActive(false);
       this.sync();
     });
     const soundOn = this.deps.getState().soundEnabled;
-    add(soundOn ? "Nur Anzeige, kein Ton" : "Warn-Ton wieder aktivieren", () => {
+    add(t(soundOn ? "auditUi.mutedSpeakingVisualOnly" : "auditUi.mutedSpeakingEnableSound"), () => {
       this.deps.onToggleSound(!soundOn);
     });
-    add("Dauerhaft aus", () => {
+    add(t("auditUi.mutedSpeakingDisableForever"), () => {
       const ev = this.detector.setSnooze("never");
       if (ev?.type === "stop") this.setActive(false);
       this.deps.onDisableForever();
@@ -247,10 +259,30 @@ export class MutedSpeakingController {
     menu.style.zIndex = "130";
     document.body.append(menu);
     this.menu = menu;
+    this.menuAnchor = anchor;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    items[0]?.focus({ preventScroll: true });
+    const abort = new AbortController();
+    this.menuAbort = abort;
+    menu.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.closeMenu(true);
+      } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = ev.key === "ArrowDown"
+          ? (idx + 1) % items.length
+          : (idx - 1 + items.length) % items.length;
+        items[next]?.focus({ preventScroll: true });
+      }
+    }, { signal: abort.signal });
     setTimeout(() => {
+      if (abort.signal.aborted) return;
       window.addEventListener("pointerdown", (ev) => {
-        if (this.menu && !this.menu.contains(ev.target as Node)) this.closeMenu();
-      }, { once: true });
+        if (this.menu && !this.menu.contains(ev.target as Node)) this.closeMenu(false);
+      }, { signal: abort.signal });
     }, 0);
   }
 

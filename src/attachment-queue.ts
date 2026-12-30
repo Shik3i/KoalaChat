@@ -110,13 +110,18 @@ export class AttachmentQueue {
   }
 
   private readonly previews = new Map<string, string>();
+  private disposed = false;
 
   private preview(id: string, mime: string, image: HTMLImageElement) {
     const known = this.previews.get(id);
     if (known) { image.src = known; return; }
     void this.platform.readAttachment(this.scope, id).then((bytes) => {
+      if (this.disposed || !image.isConnected) return;
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
-      if (this.previews.has(id)) { URL.revokeObjectURL(url); return; }
+      if (this.disposed || !image.isConnected || this.previews.has(id)) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       this.previews.set(id, url);
       image.src = url;
     }).catch(() => { image.remove(); });
@@ -129,6 +134,7 @@ export class AttachmentQueue {
   }
 
   dispose() {
+    this.disposed = true;
     for (const url of this.previews.values()) URL.revokeObjectURL(url);
     this.previews.clear();
   }

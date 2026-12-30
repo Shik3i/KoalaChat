@@ -1,7 +1,7 @@
 // Start at login. The operating system owns the state: the user can switch the entry off in the Task
 // Manager, macOS settings or Linux autostart directory, so the app reads it there and writes only
 // when the user changes it.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -58,7 +58,16 @@ export class Autostart {
       configHome: linux?.configHome ?? (process.env.XDG_CONFIG_HOME || join(homedir(), ".config")),
       exists: linux?.exists ?? existsSync,
       read: linux?.read ?? ((file) => readFileSync(file, "utf8")),
-      write: linux?.write ?? ((file, content) => writeFileSync(file, content, { encoding: "utf8", mode: 0o600 })),
+      write: linux?.write ?? ((file, content) => {
+        const tmp = `${file}.${process.pid}.tmp`;
+        try {
+          writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flush: true });
+          renameSync(tmp, file);
+        } catch (err) {
+          rmSync(tmp, { force: true });
+          throw err;
+        }
+      }),
       mkdir: linux?.mkdir ?? ((dir) => mkdirSync(dir, { recursive: true, mode: 0o700 })),
       remove: linux?.remove ?? ((file) => rmSync(file, { force: true })),
     };

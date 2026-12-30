@@ -40,8 +40,14 @@ function unseal(bytes: Buffer, key: Buffer, context: string): Buffer {
 }
 
 function atomicWrite(path: string, bytes: Buffer) {
-  writeFileSync(path + ".tmp", bytes, { mode: 0o600, flush: true });
-  renameSync(path + ".tmp", path);
+  const tmp = path + ".tmp";
+  try {
+    writeFileSync(tmp, bytes, { mode: 0o600, flush: true });
+    renameSync(tmp, path);
+  } catch (err) {
+    try { unlinkSync(tmp); } catch {}
+    throw err;
+  }
 }
 
 async function renameWithRetry(from: string, to: string) {
@@ -62,8 +68,13 @@ async function renameWithRetry(from: string, to: string) {
 
 async function atomicWriteAsync(path: string, bytes: Buffer, flush = false) {
   const tmp = path + ".tmp";
-  await writeFile(tmp, bytes, { mode: 0o600, flush });
-  await renameWithRetry(tmp, path);
+  try {
+    await writeFile(tmp, bytes, { mode: 0o600, flush });
+    await renameWithRetry(tmp, path);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 // Operate only on app-owned migration directories. Never follow links.

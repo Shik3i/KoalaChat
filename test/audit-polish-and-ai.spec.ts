@@ -51,7 +51,9 @@ test("buildMiniLlmServerArgs supports GPU offload, Flash Attention, KV quantizat
   });
   expect(args).toContain("-ngl");
   expect(args).toContain("auto");
+  expect(args).toContain("--jinja");
   expect(args).toContain("-fa");
+  expect(args).toContain("on");
   expect(args).toContain("-ctk");
   expect(args).toContain("q8_0");
   expect(args).toContain("-ctv");

@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, open as openFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, open as openFile, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { cpus } from "node:os";
 import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { createServer } from "node:http";
 import * as nodeModule from "node:module";
@@ -54,7 +55,7 @@ import { parseToastConfig } from "./toast-placement.cjs";
 import { checkRtcService, fetchSfuToken, ownCallHost, sfuOrigins, sfuUrl, transportHost, wellKnownTransports, type RtcTokenRequest } from "./rtc.cjs";
 import { discoverLoginFlows, fetchPublicMedia, login, loginWithToken, parseSession, registration, profileKeys, publicSession, type Session } from "./profile.cjs";
 import { clearAllowedGifUrls, proxyGifFetch, proxyGifSearch } from "./gif-proxy.cjs";
-import { setMainProxyRules } from "./http-client.cjs";
+import { httpFetch, setMainProxyRules } from "./http-client.cjs";
 import { isLabHomeserver } from "./net-guard.cjs";
 import {
   accountActionUrl, authorizationUrl, deviceScope, discoverOAuth, exchangeCode, newDeviceId, pkcePair, refreshTokens,
@@ -198,7 +199,7 @@ async function open() {
   let release = { revision: 0, catalog: bundledCatalog };
   if (catalogPublicKey) {
     try {
-      const cached = verifyCatalog(readFileSync(catalogCache, "utf8"), catalogPublicKey, 0);
+      const cached = verifyCatalog(readFileSync(catalogCache, "utf8"), catalogPublicKey, Date.now());
       if (cached.catalog.extensions.every(({ version }, index) =>
         compareSemver(version, bundledCatalog.extensions[index].version) >= 0) &&
         (!bundledCatalog.macWhisper || !cached.catalog.macWhisper ||
@@ -239,10 +240,10 @@ async function open() {
     catch { return parseStartupConfig(undefined); }
   })();
   const saveStartupConfig = () => {
-    const partial = startupConfigFile + ".part";
+    const partial = `${startupConfigFile}.${process.pid}.${randomUUID().slice(0, 8)}.part`;
     void writeFile(partial, JSON.stringify(startupConfig), { mode: 0o600, flush: true })
       .then(() => atomicRenameWithRetry(partial, startupConfigFile))
-      .catch(() => {});
+      .catch(async () => { await unlink(partial).catch(() => {}); });
   };
   const autostart = new Autostart(app, process.platform, process.argv);
   const autostartPortable = process.platform === "win32" && app.isPackaged &&
@@ -268,6 +269,7 @@ async function open() {
       }
       const modelPath = /^\/ocr-model\/([\d.]+)\/([a-z]+\.traineddata)$/u.exec(url.pathname);
       if (modelPath) {
+        if (!active || protectedVault.locked) return new Response(null, { status: 403 });
         const model = await ocrVersions.get(modelPath[1])?.model(modelPath[2]);
         return model ? new Response(new Uint8Array(model), { headers: {
           "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
@@ -276,8 +278,8 @@ async function open() {
       const file = resolve(assets, "." + decodeURIComponent(url.pathname));
       const type = mime[extname(file)];
       if (!type || !file.startsWith(assets + sep)) return new Response(null, { status: 404 });
-      const info = await stat(file);
-      if (!info.isFile()) return new Response(null, { status: 404 });
+      const info = await lstat(file);
+      if (info.isSymbolicLink() || !info.isFile()) return new Response(null, { status: 404 });
       const isHashedAsset = /^\/assets\/.+-[\w-]{6,}\.(?:js|css|wasm|woff2|png|webp|svg)$/u.test(url.pathname);
       const headers: Record<string, string> = {
         "Content-Type": type,
@@ -633,6 +635,7 @@ async function open() {
   ipcMain.handle("whisper-server:start", async (event, rawOpts: unknown) => {
     validateSender(event);
     assertUnlockedProfile();
+    if (protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.notInstalled"));
     if (!rawOpts || typeof rawOpts !== "object") throw new Error("Invalid whisper-server options");
     const opts = rawOpts as { language?: unknown; threads?: unknown; useGpu?: unknown };
     const status = whisper.status();
@@ -641,25 +644,30 @@ async function open() {
     const binaryPath = await whisper.ensureServerBinary(profileAbort.signal);
     if (!binaryPath) throw new Error("whisper-server binary unavailable");
     const modelPath = join(baseDir, "ggml-base-q5_1.bin");
+    const safeLang = typeof opts.language === "string" && ["de", "en", "auto"].includes(opts.language.toLowerCase()) ? opts.language.toLowerCase() : "de";
+    const defaultThreads = Math.max(1, Math.min(8, Math.floor(cpus().length / 2)));
     await persistentWhisperServer.start({
       binaryPath,
       modelPath,
-      language: typeof opts.language === "string" && /^[a-z]{2,3}$/iu.test(opts.language) ? opts.language : "de",
-      threads: typeof opts.threads === "number" ? opts.threads : 4,
+      language: safeLang,
+      threads: typeof opts.threads === "number" && Number.isFinite(opts.threads) ? opts.threads : defaultThreads,
       useGpu: opts.useGpu === true,
-    });
+    }, profileAbort.signal);
     return { running: persistentWhisperServer.isRunning, modelLoadCount: persistentWhisperServer.modelLoadCount };
   });
   ipcMain.handle("whisper-server:infer", async (event, rawWav: unknown, rawOpts: unknown) => {
     validateSender(event);
     assertUnlockedProfile();
-    if (!(rawWav instanceof Uint8Array) || rawWav.byteLength === 0 || rawWav.byteLength > 20 * 1024 * 1024) {
+    if (protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.notInstalled"));
+    if (!types.isUint8Array(rawWav) || rawWav.byteLength === 0 || rawWav.byteLength > 20 * 1024 * 1024) {
       throw new Error("Invalid WAV audio payload");
     }
     const opts = rawOpts && typeof rawOpts === "object" ? rawOpts as { language?: unknown; prompt?: unknown } : {};
+    const safeLang = typeof opts.language === "string" && ["de", "en", "auto"].includes(opts.language.toLowerCase()) ? opts.language.toLowerCase() : "de";
     return await persistentWhisperServer.infer(rawWav, {
-      language: typeof opts.language === "string" && /^[a-z]{2,3}$/iu.test(opts.language) ? opts.language : "de",
+      language: safeLang,
       prompt: typeof opts.prompt === "string" ? opts.prompt.slice(-200) : undefined,
+      signal: profileAbort.signal,
     });
   });
   ipcMain.handle("whisper-server:stop", async (event) => {
@@ -805,6 +813,7 @@ async function open() {
     whisperPreference();
     if (quality !== "base" && quality !== "small" && quality !== "turbo") throw new Error(mt("extensions.downloadFailed"));
     if (whisperJob || transcriptJob || transcriptRefineJob) throw new Error(mt("extensions.busy"));
+    await persistentWhisperServer.stop();
     await installExtension("whisper", 900_000, (signal) => whisper.installQuality(quality, signal));
   });
   ipcMain.handle("extensions:enable", async (event, enabled: unknown) => {
@@ -860,7 +869,10 @@ async function open() {
     if (checkingExtensionUpdates || installingExtensions || whisperJob || transcriptJob || transcriptRefineJob) throw new Error(mt("extensions.busy"));
     protectedVault.write(whisperPreference(), "false");
     installingExtensions++;
-    try { await whisper.uninstall(); }
+    try {
+      await persistentWhisperServer.stop();
+      await whisper.uninstall();
+    }
     finally { installingExtensions--; }
   });
   // F-46: call transcripts. Files live in a folder of the owner's choice; audio waits encrypted in the vault spool.
@@ -1407,6 +1419,7 @@ async function open() {
     llmStreams.clear();
     for (const ctrl of llmQuickAborts.values()) ctrl.abort();
     llmQuickAborts.clear();
+    void persistentWhisperServer.stop();
     miniLlm.stop();
     for (const note of visibleNotifications) note.close();
     visibleNotifications.clear();
@@ -1632,16 +1645,28 @@ async function open() {
             res.writeHead(409).end();
             return;
           }
-          const url = new URL(req.url || "/", "http://127.0.0.1");
+          let url: URL;
+          try {
+            url = new URL(req.url || "/", "http://127.0.0.1");
+          } catch {
+            res.writeHead(400).end();
+            return;
+          }
           const expectedPath = metadata ? "/callback" : `/callback/${state}`;
           if (url.pathname !== expectedPath) {
             res.writeHead(404).end();
             return;
           }
+          const sameState = (candidate: string | null) => {
+            if (!candidate) return false;
+            const a = Buffer.from(candidate, "utf8");
+            const b = Buffer.from(state, "utf8");
+            return a.length === b.length && timingSafeEqual(a, b);
+          };
           const valid = metadata
-            ? url.searchParams.get("state") === state && Boolean(url.searchParams.get("code"))
+            ? sameState(url.searchParams.get("state")) && Boolean(url.searchParams.get("code"))
             : Boolean(url.searchParams.get("loginToken"));
-          if (metadata && url.searchParams.get("state") !== state) {
+          if (metadata && !sameState(url.searchParams.get("state"))) {
             // Not our request (stale tab or a forged redirect): ignore it and keep waiting.
             res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page(false));
             return;
@@ -1683,13 +1708,20 @@ async function open() {
         });
       });
       if (!metadata || !oauthInfo) return loginWithToken(flows.baseUrl, params.get("loginToken")!);
+      if (protectedVault.locked) throw new Error(mt("vault.locked"));
       const tokens = await exchangeCode(oauthInfo, params.get("code")!, redirectUri, pkce.verifier);
-      const whoami = await fetch(flows.baseUrl + "/_matrix/client/v3/account/whoami", {
-        redirect: "error", signal: AbortSignal.timeout(15_000), headers: { authorization: "Bearer " + tokens.accessToken },
+      if (protectedVault.locked) {
+        void revokeTokens(oauthInfo, { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }).catch(() => {});
+        throw new Error(mt("vault.locked"));
+      }
+      const whoami = await httpFetch(flows.baseUrl + "/_matrix/client/v3/account/whoami", {
+        allowLab: isLabHomeserver(flows.baseUrl),
+        signal: AbortSignal.timeout(15_000),
+        headers: { authorization: "Bearer " + tokens.accessToken },
       });
       if (!whoami.ok) throw new Error("OAUTH_WHOAMI_FAILED:" + whoami.status);
       const identity = await whoami.json() as { user_id?: unknown; device_id?: unknown };
-      if (typeof identity.device_id === "string" && identity.device_id !== deviceId) throw new Error("OAUTH_DEVICE_MISMATCH");
+      if (typeof identity.device_id !== "string" || identity.device_id !== deviceId) throw new Error("OAUTH_DEVICE_MISMATCH");
       return parseSession(JSON.stringify({
         baseUrl: flows.baseUrl, userId: identity.user_id, deviceId, accessToken: tokens.accessToken,
         storagePassword: randomUUID() + randomUUID(), refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt,
@@ -2124,6 +2156,7 @@ async function open() {
   // PNG images only, bounded: used by the QR extension to copy and read codes.
   ipcMain.handle("platform:copy-image", async (event, value: unknown) => {
     validateSender(event);
+    assertUnlockedProfile();
     const bytes = value instanceof Uint8Array ? Buffer.from(value) : undefined;
     const png = bytes && bytes.byteLength >= 24 && bytes.byteLength <= 8 * 1024 * 1024 &&
       bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
@@ -2138,6 +2171,7 @@ async function open() {
   });
   ipcMain.handle("platform:read-clipboard-image", async (event) => {
     validateSender(event);
+    assertUnlockedProfile();
     for (const item of await clipboard.read()) {
       const type = item.types.find((entry) => entry === "image/png") ?? item.types.find((entry) => entry.startsWith("image/"));
       if (!type) continue;
@@ -2163,6 +2197,7 @@ async function open() {
   });
   ipcMain.handle("platform:download", async (event, name: unknown, bytes: unknown) => {
     validateSender(event);
+    assertUnlockedProfile();
     if (typeof name !== "string" || !types.isUint8Array(bytes) || bytes.byteLength > 25 * 1024 * 1024) {
       throw new Error("Invalid download");
     }
@@ -2172,7 +2207,16 @@ async function open() {
     const target = await dialog.showSaveDialog(window, {
       defaultPath: join(app.getPath("downloads"), filename),
     });
-    if (!target.canceled && target.filePath) await writeFile(target.filePath, bytes);
+    if (!target.canceled && target.filePath) {
+      const partial = `${target.filePath}.${process.pid}.${randomUUID().slice(0, 8)}.part`;
+      try {
+        await writeFile(partial, bytes, { flush: true });
+        await atomicRenameWithRetry(partial, target.filePath);
+      } catch (err) {
+        await unlink(partial).catch(() => {});
+        throw err;
+      }
+    }
   });
   const activeMediaReads = new Set<Promise<void>>();
   /**
@@ -2219,8 +2263,9 @@ async function open() {
       for (let hop = 0; hop < 4; hop++) {
         const sameOrigin = current.origin === ownerOrigin;
         if (sameOrigin && !isMediaPath(current)) throw new Error("Invalid media URL");
-        const next = sameOrigin ? await fetch(current, {
+        const next = sameOrigin ? await httpFetch(current, {
           headers: { Authorization: "Bearer " + ownerSession.accessToken },
+          allowLab: isLabHomeserver(ownerOrigin),
           redirect: "manual",
           signal,
         }) : await fetchPublicMedia(current, signal);
@@ -2421,10 +2466,10 @@ async function open() {
         toastConfig = next;
         toastPopup?.setConfig(next);
         // Atomic rename: a reader (or a crash) never sees a half-written file.
-        const partial = toastConfigFile + ".part";
+        const partial = `${toastConfigFile}.${process.pid}.${randomUUID().slice(0, 8)}.part`;
         void writeFile(partial, JSON.stringify(next), { mode: 0o600, flush: true })
           .then(() => atomicRenameWithRetry(partial, toastConfigFile))
-          .catch(() => {});
+          .catch(async () => { await unlink(partial).catch(() => {}); });
       }
     }
     if (typeof obj.locale === "string" && obj.locale.length <= 32) {
@@ -2470,14 +2515,15 @@ async function open() {
     }
     if (typeof obj.proxyRules === "string") {
       const trimmed = obj.proxyRules.trim().slice(0, 256);
-      const validProxy = trimmed === "" || /^(?:https?|socks[45]h?):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
-      if (validProxy) {
-        try {
-          setMainProxyRules(trimmed);
-          const chromiumRules = trimmed.replace(/^socks5h:\/\//iu, "socks5://").replace(/^socks4a:\/\//iu, "socks4://");
-          void session.defaultSession.setProxy(chromiumRules ? { proxyRules: chromiumRules, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" }).catch(() => {});
-        } catch {}
-      }
+      const validProxy = trimmed === "" || /^(?:https?|socks5h?):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
+      if (!validProxy) throw new Error("Unsupported proxy URL (allowed: http://, https://, socks5://, socks5h://)");
+      setMainProxyRules(trimmed);
+      const chromiumRules = trimmed.replace(/^socks5h:\/\//iu, "socks5://");
+      void session.defaultSession.setProxy(
+        chromiumRules ? { proxyRules: chromiumRules, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" },
+      ).catch((err) => {
+        console.warn("[proxy] Chromium setProxy failed:", err instanceof Error ? err.message : String(err));
+      });
     }
     if (autostartUsable && typeof obj.launchAtLogin === "boolean") {
       try { autostart.set(obj.launchAtLogin); } catch {}
@@ -2569,10 +2615,12 @@ async function open() {
   });
   ipcMain.handle("overlay:toggle", (event) => {
     validateSender(event);
+    assertUnlockedProfile();
     return overlayWindow!.toggleEnabled();
   });
   ipcMain.handle("overlay:toggle-lock", (event) => {
     validateSender(event);
+    assertUnlockedProfile();
     return overlayWindow!.toggleLocked();
   });
   closePopup = setupGlobalShortcuts({
@@ -2628,6 +2676,7 @@ async function open() {
   setupMapTiles(validateSender);
   ipcMain.handle("platform:diagnostics", (event) => {
     validateSender(event);
+    assertUnlockedProfile();
     let buildInfo: { commit?: string; builtAt?: string } = {};
     try {
       const infoPath = join(app.getAppPath(), "build-info.json");

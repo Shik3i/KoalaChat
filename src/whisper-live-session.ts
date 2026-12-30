@@ -10,6 +10,7 @@
  * - Words are never discarded by timestamp cutoff.
  */
 import { encodeWav } from "./call-transcript-audio";
+import { cleanTranscriptLine, isWhisperNoise } from "./call-transcript-text";
 import {
   buildScrolledPrompt,
   HypothesisBuffer,
@@ -23,7 +24,7 @@ import {
 
 export type WhisperInferFn = (
   wavBytes: Uint8Array,
-  opts: { language: string; prompt?: string },
+  opts: { language: string; prompt?: string; signal?: AbortSignal },
 ) => Promise<{ text?: string; segments?: WhisperSegment[] }>;
 
 export type WhisperLiveSessionOptions = {
@@ -33,12 +34,31 @@ export type WhisperLiveSessionOptions = {
   trimThresholdSec?: number;
   maxWindowSec?: number;
   logprobThreshold?: number;
-  glossary?: string;
+  glossary?: string | (() => string | undefined);
   infer: WhisperInferFn;
   onCommitted: (words: WhisperWord[]) => void;
   onTentative: (words: WhisperWord[]) => void;
   nowMs?: () => number;
 };
+
+const maxCommittedHistory = 120;
+const maxLatencySamples = 256;
+
+function sanitizeLivePrompt(raw?: string): string {
+  if (!raw) return "";
+  return raw.replace(/[\r\n\t\x00-\x1f\x7f]+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+
+function buildLivePrompt(glossaryRaw: string | undefined, scrolledRaw: string, maxChars = 200): string | undefined {
+  const glossary = sanitizeLivePrompt(glossaryRaw).slice(0, Math.floor(maxChars * 0.6));
+  const scrolled = sanitizeLivePrompt(scrolledRaw);
+  if (!glossary && !scrolled) return undefined;
+  if (!glossary) return scrolled.slice(-maxChars);
+  if (!scrolled) return glossary;
+  const remaining = Math.max(0, maxChars - glossary.length - 1);
+  if (remaining < 16) return glossary;
+  return `${glossary} ${scrolled.slice(-remaining)}`;
+}
 
 export class WhisperLiveSession {
   private readonly sampleRate: number;
@@ -57,6 +77,10 @@ export class WhisperLiveSession {
   private latencySamplesMs: number[] = [];
   private inFlight = false;
   private pendingDecode = false;
+  private pendingTimer?: ReturnType<typeof setTimeout>;
+  private closed = false;
+  private generation = 0;
+  private abortController?: AbortController;
   private streamStartWallMs?: number;
 
   constructor(private readonly opts: WhisperLiveSessionOptions) {
@@ -106,7 +130,7 @@ export class WhisperLiveSession {
   }
 
   pushAudio(samples16k: Float32Array): void {
-    if (!samples16k.length) return;
+    if (this.closed || !samples16k.length) return;
     if (this.streamStartWallMs === undefined) this.streamStartWallMs = this.nowMs();
     this.audioSamples.push(samples16k.slice());
     this.totalSamples += samples16k.length;
@@ -116,7 +140,30 @@ export class WhisperLiveSession {
     }
   }
 
+  private resolveGlossary(): string | undefined {
+    return typeof this.opts.glossary === "function" ? this.opts.glossary() : this.opts.glossary;
+  }
+
+  private pushCommitted(words: WhisperWord[]): void {
+    this.committedAll.push(...words);
+    if (this.committedAll.length > maxCommittedHistory) {
+      this.committedAll.splice(0, this.committedAll.length - maxCommittedHistory);
+    }
+  }
+
+  abort(): void {
+    this.closed = true;
+    this.generation += 1;
+    this.pendingDecode = false;
+    if (this.pendingTimer) { clearTimeout(this.pendingTimer); this.pendingTimer = undefined; }
+    this.abortController?.abort();
+    this.abortController = undefined;
+    this.audioSamples = [];
+    this.totalSamples = 0;
+  }
+
   async step(force = false): Promise<WhisperWord[]> {
+    if (this.closed) return [];
     const endSec = this.bufferOffsetSec + this.bufferDurationSec;
     if (!force && endSec - this.lastDecodedEndSec < this.minStepSec) return [];
     if (this.totalSamples < Math.floor(this.sampleRate * 0.25)) return [];
@@ -125,6 +172,9 @@ export class WhisperLiveSession {
       return [];
     }
 
+    const gen = this.generation;
+    const ctrl = new AbortController();
+    this.abortController = ctrl;
     this.inFlight = true;
     try {
       const pcm = this.flattenBuffer();
@@ -132,35 +182,46 @@ export class WhisperLiveSession {
       this.lastDecodedEndSec = windowStartSec + pcm.length / this.sampleRate;
       const wav = encodeWav(pcm);
       const scrolled = buildScrolledPrompt(this.committedAll, windowStartSec, 200);
-      const prompt = [this.opts.glossary?.trim(), scrolled].filter(Boolean).join(" ").slice(-200) || undefined;
+      const prompt = buildLivePrompt(this.resolveGlossary(), scrolled, 200);
 
-      const res = await this.opts.infer(wav, { language: this.opts.language, prompt });
+      const res = await this.opts.infer(wav, { language: this.opts.language, prompt, signal: ctrl.signal });
+      if (this.closed || gen !== this.generation || ctrl.signal.aborted) return [];
       const rawSegments = Array.isArray(res?.segments) ? res.segments : [];
-      const keptSegments = rawSegments.filter((seg) => !isLowConfidenceSegment(seg, this.logprobThreshold));
+      const keptSegments = rawSegments.filter((seg) => {
+        if (isLowConfidenceSegment(seg, this.logprobThreshold)) return false;
+        const text = typeof seg.text === "string" ? seg.text : "";
+        return !isWhisperNoise(text) && Boolean(cleanTranscriptLine(text));
+      });
 
       const rawWords: WhisperWord[] = [];
       for (const seg of keptSegments) {
         if (Array.isArray(seg.words) && seg.words.length > 0) {
-          rawWords.push(...seg.words);
-        } else if (typeof seg.text === "string" && seg.text.trim()) {
-          rawWords.push({ start: seg.start, end: seg.end, word: seg.text });
+          for (const w of seg.words) {
+            if (!isWhisperNoise(w.word)) rawWords.push(w);
+          }
+        } else if (typeof seg.text === "string") {
+          const cleaned = cleanTranscriptLine(seg.text);
+          if (cleaned) rawWords.push({ start: seg.start, end: seg.end, word: cleaned });
         }
       }
       const words = mergeBpeWords(rawWords);
       this.hyp.insert(words, windowStartSec);
       const committed = this.hyp.flush();
       if (committed.length > 0) {
-        this.committedAll.push(...committed);
+        this.pushCommitted(committed);
         const wallNow = this.nowMs();
         if (this.streamStartWallMs !== undefined) {
           for (const w of committed) {
             const latency = wallNow - (this.streamStartWallMs + w.end * 1000);
-            if (latency >= 0) this.latencySamplesMs.push(latency);
+            if (latency >= 0) {
+              this.latencySamplesMs.push(latency);
+              if (this.latencySamplesMs.length > maxLatencySamples) this.latencySamplesMs.shift();
+            }
           }
         }
-        this.opts.onCommitted(committed);
+        if (!this.closed && gen === this.generation) this.opts.onCommitted(committed);
       }
-      this.opts.onTentative([...this.hyp.tentative]);
+      if (!this.closed && gen === this.generation) this.opts.onTentative([...this.hyp.tentative]);
 
       const trimTo = selectSegmentTrimTime(
         keptSegments,
@@ -172,22 +233,34 @@ export class WhisperLiveSession {
       if (trimTo !== undefined) this.dropBeforeSec(trimTo);
       return committed;
     } finally {
+      if (this.abortController === ctrl) this.abortController = undefined;
       this.inFlight = false;
-      if (this.pendingDecode) {
+      if (!this.closed && this.pendingDecode && gen === this.generation) {
         this.pendingDecode = false;
-        void this.step(false);
+        this.pendingTimer = setTimeout(() => {
+          this.pendingTimer = undefined;
+          if (!this.closed && gen === this.generation) void this.step(false).catch(() => {});
+        }, 150);
       }
     }
   }
 
   /** Final pass on utterance end (Silero silence >= 0.8–1.0 s or speaker switch): replaces tentative words. */
   async finalize(): Promise<WhisperWord[]> {
-    if (this.totalSamples > 0) {
+    if (this.closed) return [];
+    const hadInFlight = this.inFlight;
+    if (this.totalSamples > 0 && !hadInFlight) {
       await this.step(true);
     }
+    this.closed = true;
+    this.generation += 1;
+    this.pendingDecode = false;
+    if (this.pendingTimer) { clearTimeout(this.pendingTimer); this.pendingTimer = undefined; }
+    this.abortController?.abort();
+    this.abortController = undefined;
     const rest = this.hyp.complete();
     if (rest.length > 0) {
-      this.committedAll.push(...rest);
+      this.pushCommitted(rest);
       this.opts.onCommitted(rest);
     }
     this.opts.onTentative([]);

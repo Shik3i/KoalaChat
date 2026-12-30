@@ -10,6 +10,24 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.1",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Whisper Live-Streaming (#99) stabilisiert: Pipe-Deadlock (`stderr`) in `whisper-server.cts` behoben, RMS-Energie-/Silence-Gate + Single-Flight-Queue gegen Decode-Stürme, Noise-/Halluzinationsfilter, geschützter `finalize()`/`abort()`-Lebenszyklus ohne Geister-Zeilen, Circuit-Breaker mit Fallback auf `whisper-cli` sowie sauberes Beenden bei Lock, Logout und Deinstallation.",
+        "Mini-LLM & 1-Klick-Setup (#65) repariert: `embeddedMiniLlm` aktiviert KI-Panel & Raumzusammenfassung automatisch ohne externes Profil; Embedding-Server erhält `error`-Listener, RAM-Guard, Generation-Guard und eigenen Idle-Unload-Timer; Windows-CPU-only-Runtime löst keinen GPU-Fehlstart mehr aus; deterministische Staging-Ordner für echtes Download-Resume; `--jinja` & `-fa on`.",
+        "Sicherheit, Proxy (#84) & Privatsphäre: `Uint8Array`-Uploads laufen über `guardedFetch` (SSRF/DNS-Rebinding-Schutz), Proxy-Routing in Media-Downloads, Login/Register, OAuth und `extension-download.cts` geschlossen, `socks4://`/`socks4a://` abgewiesen, Magic-Byte-EXIF-Prüfung in `stripImageMetadata()`, Katalog-Ablauf- & Symlink-Prüfung, atomare Schreibpfade mit `flush: true` und `atomicRenameWithRetry`, sowie Ignorier-/E2EE-Filter in Follow-up-Radar, Suche und Smart-Compose.",
+        "Performance, Fokus, Barrierefreiheit & i18n: `highlight.js` als lazy `hljs-vendor`-Chunk ausgelagert (`markdown-vendor`: 294,5 KB → 134,5 KB), `O(n)`-Follow-up-Radar, `WeakSet`-Snapshot-Cache im `SemanticIndex`, GIF-Blob-URL-Cleanup, inkrementeller `VirtualTimeline`-Append, `O(1)`-AudioWorklet-Limiter, Compositor-only-Animationen inkl. Overlay-Reduced-Motion, priorisierte `Escape`-Kaskade, `ocr-region`-Fokus-Trap, Screenreader-Ruhe und vollständige DE/EN-Übersetzung (`auditUi`).",
+      ],
+      en: [
+        "Whisper live streaming (#99) hardened: fixed `stderr` pipe deadlock in `whisper-server.cts`, added RMS silence gate + single-flight serialization queue to prevent decode storms, hallucination/noise filtering, guarded `finalize()`/`abort()` lifecycle preventing ghost tentative rows, circuit breaker falling back cleanly to `whisper-cli`, and clean shutdown on lock, logout, and uninstall.",
+        "Mini-LLM & 1-click setup (#65) fixed: `embeddedMiniLlm` now automatically enables AI panel & room summary without an external profile; embedding server gained `error` listener, RAM guard, generation guard, and idle-unload timer; Windows CPU-only bundles no longer attempt GPU offload; deterministic staging directories enable real download resume; added `--jinja` and `-fa on`.",
+        "Security, proxy (#84) & privacy: `Uint8Array` uploads now route through `guardedFetch` (SSRF/DNS-rebinding protection), closed proxy bypasses in media downloads, login/register, OAuth, and `extension-download.cts`, rejected `socks4://`/`socks4a://`, added magic-byte EXIF detection in `stripImageMetadata()`, catalog expiry & symlink checks, atomic writes with `flush: true` and `atomicRenameWithRetry`, and ignored-user/E2EE filters in Follow-up Radar, search, and smart compose.",
+        "Performance, focus, accessibility & i18n: lazy-loaded `highlight.js` into `hljs-vendor` (`markdown-vendor`: 294.5 KB → 134.5 KB), `O(n)` Follow-up Radar, `WeakSet` snapshot cache in `SemanticIndex`, GIF blob URL cleanup, incremental `VirtualTimeline` tail append, `O(1)` AudioWorklet limiter, compositor-only animations with overlay reduced-motion support, prioritized `Escape` cascade, `ocr-region` focus trap, calmer `aria-live` regions, and complete DE/EN translations (`auditUi`).",
+      ],
+    },
+  },
+  {
     version: "0.17.0",
     date: "2026-12-30",
     items: {

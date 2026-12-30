@@ -12,6 +12,10 @@ import { clockLabel, setAvatar, type AvatarLoader } from "./workspace";
 
 const audioPositions = new Map<string, number>();
 
+export function clearAudioPositions(): void {
+  audioPositions.clear();
+}
+
 export const quickEmojis = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🔥", "👀"];
 
 export type TimelineItemContext = {
@@ -698,10 +702,18 @@ export function botBadge(): HTMLElement {
 
 const fileIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>';
 
+const fileSizeFormatters = new Map<string, Intl.NumberFormat>();
 function fileSize(bytes: number): string {
   const [value, unit] = bytes >= 1024 * 1024 ? [bytes / 1024 / 1024, "megabyte"] :
     bytes >= 1024 ? [bytes / 1024, "kilobyte"] : [bytes, "byte"];
-  return new Intl.NumberFormat(getLocale(), { style: "unit", unit, maximumFractionDigits: value < 10 ? 1 : 0 }).format(value);
+  const frac = value < 10 ? 1 : 0;
+  const key = `${getLocale()}:${unit}:${frac}`;
+  let fmt = fileSizeFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(getLocale(), { style: "unit", unit, maximumFractionDigits: frac });
+    fileSizeFormatters.set(key, fmt);
+  }
+  return fmt.format(value);
 }
 
 /** A file is one quiet card that opens as a whole. */

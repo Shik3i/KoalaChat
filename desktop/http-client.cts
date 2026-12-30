@@ -287,7 +287,7 @@ export async function openProxyTunnel(proxy: ProxyConfig, targetHost: string, ta
  */
 export async function httpFetch(
   input: string | URL,
-  init: Omit<GuardedInit, "body"> & { body?: string | Uint8Array; proxy?: ProxyConfig | null } = {},
+  init: GuardedInit & { proxy?: ProxyConfig | null } = {},
   resolve?: Resolver,
 ): Promise<Response> {
   const url = new URL(input);
@@ -297,16 +297,12 @@ export async function httpFetch(
   if (isLabUrl(url)) {
     if (!init.allowLab) throw new Error("Blocked unsafe external URL");
     const labBody = init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body;
-    return fetch(url, { method: init.method, headers: init.headers, body: labBody, signal: init.signal, redirect: "error" });
+    return fetch(url, { method: init.method, headers: init.headers, body: labBody, signal: init.signal, redirect: init.redirect === "manual" ? "manual" : "error" });
   }
 
   const proxy = init.proxy === undefined ? configuredProxy : (init.proxy ?? undefined);
   if (!proxy) {
-    if (init.body instanceof Uint8Array) {
-      if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) throw new Error("Blocked unsafe external URL");
-      return fetch(url, { method: init.method, headers: init.headers, body: Buffer.from(init.body), signal: init.signal, redirect: "error" });
-    }
-    return guardedFetch(url, { ...init, body: init.body }, resolve);
+    return guardedFetch(url, init, resolve);
   }
 
   if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) {
@@ -345,14 +341,20 @@ export async function httpFetch(
         signal: init.signal,
       }, (incoming) => {
         const status = incoming.statusCode ?? 502;
+        const headers = toHeaders(incoming.headers);
         if (status >= 300 && status < 400) {
           incoming.destroy();
+          if (init.redirect === "manual") {
+            settled = true;
+            init.signal?.removeEventListener("abort", onAbort);
+            resolveResponse(new Response(null, { status, headers }));
+            return;
+          }
           fail(new TypeError("Redirect refused"));
           return;
         }
         settled = true;
         init.signal?.removeEventListener("abort", onAbort);
-        const headers = toHeaders(incoming.headers);
         if (status < 200 || [204, 205, 304].includes(status)) {
           incoming.destroy();
           resolveResponse(new Response(null, { status: status < 200 ? 502 : status, headers }));

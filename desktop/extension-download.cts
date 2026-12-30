@@ -58,12 +58,7 @@ async function officialAsset(
       headers.Range = `bytes=${rangeStart}-`;
       if (etag) headers["If-Range"] = etag;
     }
-    const response = getMainProxyConfig()
-      ? await httpFetch(target, { signal, headers }).catch(async (err) => {
-        if (err instanceof TypeError && err.message === "Redirect refused") throw err;
-        throw err;
-      })
-      : await fetch(target, { redirect: "manual", signal, headers });
+    const response = await httpFetch(target, { signal, headers, redirect: "manual" });
     if (response.status < 300 || response.status >= 400) return response;
     await response.body?.cancel();
     const location = response.headers.get("location");

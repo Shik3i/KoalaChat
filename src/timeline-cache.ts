@@ -164,11 +164,16 @@ export class TimelineCache {
     if (this.pendingSignature === signature) return;
     const value = JSON.stringify({ version: 1, rooms });
     if (value.length * 2 > maxSerializedBytes) {
-      let trimmed = rooms;
-      while (trimmed.length > 0 && new TextEncoder().encode(JSON.stringify({ version: 1, rooms: trimmed })).byteLength > maxSerializedBytes) {
-        trimmed = trimmed.slice(0, trimmed.length - 1);
+      const encoder = new TextEncoder();
+      let total = encoder.encode('{"version":1,"rooms":[]}').byteLength;
+      const kept: typeof rooms = [];
+      for (const room of rooms) {
+        const bytes = encoder.encode(JSON.stringify(room)).byteLength + (kept.length ? 1 : 0);
+        if (total + bytes > maxSerializedBytes) break;
+        total += bytes;
+        kept.push(room);
       }
-      const trimmedValue = JSON.stringify({ version: 1, rooms: trimmed });
+      const trimmedValue = JSON.stringify({ version: 1, rooms: kept });
       this.pendingSignature = signature;
       this.writes = this.writes.then(async () => {
         await this.platform.save(this.key, trimmedValue);

@@ -483,7 +483,7 @@ export function renderWorkspaceTemplate(): string {
     <button id="jump-bottom" class="jump-bottom" type="button" data-icon="arrow-down" data-i18n="chat.jumpBottom" data-i18n-aria-label="chat.jumpBottomAria" aria-label="${t("chat.jumpBottomAria")}" hidden>${t("chat.jumpBottom")}</button>
     <div id="composer-dock" class="composer-dock">
     <div id="pending-send" class="pending-send" role="status" hidden></div>
-    <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
+    <div id="typing-indicator" class="typing-indicator" hidden></div>
     <form id="composer" hidden>
       <!-- All suggestions, previews, menus, queues and toolbars sit ABOVE the textbox (mobile-keyboard style). -->
       <div id="composer-relation" class="composer-relation" hidden>
@@ -564,8 +564,8 @@ export function renderWorkspaceTemplate(): string {
           </div>
         </details>
       </div>
-      <div id="followup-radar-bar" class="followup-radar-bar" aria-live="polite" hidden></div>
-      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
+      <div id="followup-radar-bar" class="followup-radar-bar" role="region" data-i18n-aria-label="auditUi.radarQuestion" aria-label="${t("auditUi.radarQuestion")}" hidden></div>
+      <div id="smart-strip" class="smart-strip" hidden></div>
       <div id="bot-command-chips" class="bot-command-chips" hidden></div>
       <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
       <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
@@ -660,7 +660,7 @@ export function renderWorkspaceTemplate(): string {
         </select></label>
       </div>
       <p id="ai-panel-privacy" class="setting-hint"></p>
-      <div id="ai-panel-entries" class="ai-panel-entries" aria-live="polite"></div>
+      <div id="ai-panel-entries" class="ai-panel-entries"></div>
       <form id="ai-panel-form" class="thread-form">
         <label class="sr-only" for="ai-panel-input" data-i18n="assistant.inputLabel">${t("assistant.inputLabel")}</label>
         <input id="ai-panel-input" maxlength="4000" autocomplete="off" data-i18n-placeholder="assistant.inputPlaceholder" placeholder="${t("assistant.inputPlaceholder")}" required>
@@ -702,14 +702,14 @@ export function renderWorkspaceTemplate(): string {
     </aside>
     <div id="emoji-picker" class="emoji-picker" role="dialog" data-i18n-aria-label="composer.emojiPickerAria" aria-label="${t("composer.emojiPickerAria")}" hidden></div>
     <div id="message-context-menu" class="context-menu" role="menu" hidden></div>
-    <dialog id="dev-json-dialog" class="modal">
+    <dialog id="dev-json-dialog" class="modal" data-i18n-aria-label="phase1.devSourceTitle" aria-label="${t("phase1.devSourceTitle")}">
       <div class="dialog-header">
         <h2 data-i18n="phase1.devSourceTitle">${t("phase1.devSourceTitle")}</h2>
         <button id="dev-json-close" type="button" data-i18n="common.close">${t("common.close")}</button>
       </div>
       <pre id="dev-json-pre" class="dev-json-pre"></pre>
     </dialog>
-    <dialog id="drafts-dialog" class="modal">
+    <dialog id="drafts-dialog" class="modal" data-i18n-aria-label="optionA.draftsTitle" aria-label="${t("optionA.draftsTitle")}">
       <div class="dialog-header">
         <h2 data-i18n="optionA.draftsTitle">${t("optionA.draftsTitle")}</h2>
         <button id="drafts-close" type="button" data-i18n="common.close">${t("common.close")}</button>
@@ -820,7 +820,7 @@ export function renderWorkspaceTemplate(): string {
     </div>
   </dialog>
   <div id="in-app-notifications" class="in-app-notifications" aria-live="polite"></div>
-  <div id="app-lock-overlay" class="app-lock-overlay" hidden>
+  <div id="app-lock-overlay" class="app-lock-overlay" role="dialog" aria-modal="true" data-i18n-aria-label="auditUi.lockOverlayLabel" aria-label="${t("auditUi.lockOverlayLabel")}" hidden>
     <p id="vault-lock-error" class="app-lock-card" role="alert" hidden></p>
     <form id="app-lock-form" class="app-lock-card">
       <h2 data-i18n="settings.lockTitle">${t("settings.lockTitle")}</h2>

@@ -163,6 +163,7 @@ export class SemanticIndex {
   private muteCache = new Map<string, string | null>();
   private ignoredUsers: (accountId?: string) => ReadonlySet<string> = () => new Set();
   private senders = new Map<string, string>();
+  private ingestedSnapshots = new WeakSet<Conversation>();
 
   constructor(
     private readonly platform: Platform,
@@ -249,8 +250,10 @@ export class SemanticIndex {
     const changed = Boolean(this.engine) || this.entries.size > 0;
     this.engine = engine;
     this.entries.clear();
+    this.senders.clear();
     this.topics = [];
     this.muteCache.clear();
+    this.ingestedSnapshots = new WeakSet();
     this.dimension = 0;
     this.pending = [];
     this.queued.clear();
@@ -284,6 +287,7 @@ export class SemanticIndex {
     } else {
       this.features.delete(key);
       this.rooms.delete(key);
+      this.ingestedSnapshots = new WeakSet();
       this.removeRoom(roomId, accountId);
     }
     this.scheduleSave();
@@ -330,11 +334,18 @@ export class SemanticIndex {
 
   removeRoom(roomId: string, accountId?: string) {
     for (const [key, entry] of this.entries) {
-      if (entry.roomId === roomId && (accountId === undefined || entry.accountId === accountId)) this.entries.delete(key);
+      if (entry.roomId === roomId && (accountId === undefined || entry.accountId === accountId)) {
+        this.entries.delete(key);
+        this.senders.delete(key);
+        this.muteCache.delete(key);
+      }
     }
     this.pending = this.pending.filter((item) => {
       const drop = item.roomId === roomId && (accountId === undefined || item.accountId === accountId);
-      if (drop) this.queued.delete(item.key);
+      if (drop) {
+        this.queued.delete(item.key);
+        this.senders.delete(item.key);
+      }
       return !drop;
     });
     this.scheduleSave();
@@ -490,6 +501,8 @@ export class SemanticIndex {
     if (!this.available) return;
     for (const room of rooms) {
       if (!this.isEnabled(room.id, room.accountId)) continue;
+      if (this.ingestedSnapshots.has(room)) continue;
+      this.ingestedSnapshots.add(room);
       const ignored = this.ignoredUsers(room.accountId);
       for (const message of room.threadReplies ? [...room.messages, ...room.threadReplies] : room.messages) {
         const text = message.body?.replace(/\s+/gu, " ").trim() ?? "";

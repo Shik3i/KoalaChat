@@ -5,6 +5,7 @@ import { get as httpsGet } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import { discoverOAuth, oauthUrl as checkOAuthUrl, type OAuthSessionInfo } from "./oauth.cjs";
+import { httpFetch } from "./http-client.cjs";
 import { isDisallowedHost, isLabHomeserver, isPrivateIp } from "./net-guard.cjs";
 
 export type Session = {
@@ -151,17 +152,7 @@ async function getPublicHttps(url: URL, signal: AbortSignal): Promise<IncomingMe
 }
 
 export async function fetchPublicMedia(url: URL, signal: AbortSignal): Promise<Response> {
-  const incoming = await getPublicHttps(url, signal);
-  const status = incoming.statusCode ?? 502;
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(incoming.headers)) {
-    if (typeof value === "string") headers.set(name, value);
-  }
-  if (status < 200 || status >= 300 || status === 204 || status === 205) {
-    incoming.destroy();
-    return new Response(null, { status: status < 200 ? 502 : status, headers });
-  }
-  return new Response(Readable.toWeb(incoming) as ReadableStream<Uint8Array>, { status, headers });
+  return httpFetch(url, { signal, redirect: "error" });
 }
 
 export async function login(server: unknown, user: unknown, password: unknown): Promise<Session> {
@@ -170,8 +161,8 @@ export async function login(server: unknown, user: unknown, password: unknown): 
       !password || password.length > 8192) throw new Error("Invalid login details");
   let response: Response;
   try {
-    response = await fetch(baseUrl + "/_matrix/client/v3/login", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+    response = await httpFetch(baseUrl + "/_matrix/client/v3/login", {
+      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         type: "m.login.password",
@@ -211,7 +202,7 @@ export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
   const baseUrl = await resolveHomeserver(homeserver(server));
   const [oauth, response] = await Promise.all([
     discoverOAuth(baseUrl),
-    fetch(baseUrl + "/_matrix/client/v3/login", { redirect: "error", signal: AbortSignal.timeout(10_000) })
+    httpFetch(baseUrl + "/_matrix/client/v3/login", { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000) })
       .catch(() => undefined),
   ]);
   let types = new Set<string>();
@@ -230,8 +221,8 @@ export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
 /** An empty request is answered with the required steps (401) only where accounts can be created. */
 async function registrationOpen(baseUrl: string): Promise<boolean> {
   try {
-    const response = await fetch(baseUrl + "/_matrix/client/v3/register", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+    const response = await httpFetch(baseUrl + "/_matrix/client/v3/register", {
+      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000),
       headers: { "content-type": "application/json" }, body: "{}",
     });
     if (response.status !== 401) return false;
@@ -270,8 +261,8 @@ export async function registration(server: unknown, step: unknown): Promise<Regi
       ...(auth ? { auth } : {}),
     };
   } else throw new Error("Invalid registration details");
-  const response = await fetch(`${baseUrl}/_matrix/client/v3/${path}`, {
-    method: body ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(30_000),
+  const response = await httpFetch(`${baseUrl}/_matrix/client/v3/${path}`, {
+    method: body ? "POST" : "GET", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(30_000),
     ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -285,8 +276,8 @@ export async function registration(server: unknown, step: unknown): Promise<Regi
 
 export async function loginWithToken(baseUrl: string, loginToken: string): Promise<Session> {
   if (!loginToken || loginToken.length > 2048) throw new Error("Invalid SSO login token");
-  const response = await fetch(baseUrl + "/_matrix/client/v3/login", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
+  const response = await httpFetch(baseUrl + "/_matrix/client/v3/login", {
+    method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       type: "m.login.token",

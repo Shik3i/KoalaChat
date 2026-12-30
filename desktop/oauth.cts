@@ -105,7 +105,7 @@ export async function discoverOAuth(baseUrl: string): Promise<OAuthMetadata | un
   for (const path of ["/_matrix/client/v1/auth_metadata", "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata"]) {
     let response: Response;
     try {
-      response = await fetch(baseUrl + path, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+      response = await httpFetch(baseUrl + path, { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000) });
     } catch {
       return undefined;
     }

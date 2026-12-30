@@ -240,8 +240,8 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
       break;
     }
     const segEnd = pos + length;
-    // Strip APP1 (EXIF/GPS/XMP), APP2 (MPF/extended metadata), APP12, APP13 (IPTC), COM.
-    if (marker === 0xe1 || marker === 0xe2 || marker === 0xec || marker === 0xed || marker === 0xfe) {
+    // Strip APP1..APP15 (EXIF/GPS/XMP/ICC/IPTC/extended metadata) and COM.
+    if ((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe) {
       removed = true;
     } else {
       parts.push(bytes.subarray(markerStart, segEnd));
@@ -260,6 +260,37 @@ export function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
+/** True when a JPEG contains an APP1 segment (may hold EXIF orientation) anywhere before SOS. */
+function jpegHasApp1(bytes: Uint8Array): boolean {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  let pos = 2;
+  while (pos + 2 <= bytes.length) {
+    if (bytes[pos] !== 0xff) return false;
+    while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+    if (pos >= bytes.length) return false;
+    const marker = bytes[pos++];
+    if (marker === 0xda || marker === 0xd9) return false;
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+    if (pos + 2 > bytes.length) return true;
+    const len = (bytes[pos] << 8) | bytes[pos + 1];
+    if (len < 2 || pos + len > bytes.length) return true;
+    if (marker === 0xe1) return true;
+    pos += len;
+  }
+  return false;
+}
+
+function sniffMimeFromMagic(bytes: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | "image/gif" | undefined {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "image/png";
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+      (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return "image/gif";
+  return undefined;
+}
+
 /** True when a PNG contains metadata chunks (eXIf, tEXt, zTXt, iTXt, tIME). */
 function pngHasMetadata(bytes: Uint8Array): boolean {
   if (bytes.length < 16 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return false;
@@ -276,25 +307,18 @@ function pngHasMetadata(bytes: Uint8Array): boolean {
 
 /** Re-encodes image files to drop EXIF/GPS/XMP metadata when requested; fail-closed if stripping fails. */
 export async function stripImageMetadata(file: File, enabled: boolean): Promise<File> {
-  if (!enabled || !compressibleTypes.has(file.type)) return file;
+  if (!enabled) return file;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (file.type === "image/png" && !pngHasMetadata(bytes)) return file;
-  if (file.type === "image/jpeg") {
-    // Re-encode when EXIF orientation may be present, or strip losslessly first.
-    const hasApp1 = (() => {
-      for (let i = 2; i + 3 < Math.min(bytes.length, 65_536); i++) {
-        if (bytes[i] === 0xff && bytes[i + 1] === 0xda) return false;
-        if (bytes[i] === 0xff && bytes[i + 1] === 0xe1) return true;
-      }
-      return false;
-    })();
-    if (!hasApp1) {
-      const cleaned = stripJpegMetadata(bytes);
-      if (cleaned === bytes) return file;
-      const copy = new Uint8Array(cleaned.byteLength);
-      copy.set(cleaned);
-      return new File([copy], file.name, { type: file.type, lastModified: file.lastModified });
-    }
+  const detectedMime = sniffMimeFromMagic(bytes);
+  const effectiveType = detectedMime ?? file.type;
+  if (!compressibleTypes.has(effectiveType)) return file;
+  if (effectiveType === "image/png" && !pngHasMetadata(bytes)) return file;
+  if (effectiveType === "image/jpeg" && !jpegHasApp1(bytes)) {
+    const cleaned = stripJpegMetadata(bytes);
+    if (cleaned === bytes) return file;
+    const copy = new Uint8Array(cleaned.byteLength);
+    copy.set(cleaned);
+    return new File([copy], file.name, { type: "image/jpeg", lastModified: file.lastModified });
   }
   // Check dimensions before decoding to prevent decompression bombs.
   checkImageDimensions(bytes);

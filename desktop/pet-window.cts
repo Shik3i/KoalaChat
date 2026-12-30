@@ -162,9 +162,10 @@ export function setupPetWindow({ owner, origin, preload, positionFile, restoreWi
     if (!win || win.isDestroyed()) return;
     const { x, y } = win.getBounds();
     position = { x, y };
+    const tmp = `${positionFile}.${process.pid}.part`;
     try {
-      writeFileSync(positionFile + ".part", JSON.stringify(position), { mode: 0o600 });
-      renameSync(positionFile + ".part", positionFile);
+      writeFileSync(tmp, JSON.stringify(position), { mode: 0o600, flush: true });
+      renameSync(tmp, positionFile);
     } catch { /* keep the in-memory position for this session */ }
   }
 

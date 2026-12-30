@@ -224,22 +224,33 @@ export class HannSincDownsampler {
 
   process(input: Float32Array): Float32Array {
     if (this.inputRate === this.targetRate) return input.slice();
-    const out: number[] = [];
+    const outCap = Math.max(1, Math.ceil((input.length + this.phase) / this.step) + 1);
+    const out = new Float32Array(outCap);
+    let outLen = 0;
     const n = this.taps.length;
+    const ring = this.ring;
+    const taps = this.taps;
+    let ringPos = this.ringPos;
+    let phase = this.phase;
     for (let i = 0; i < input.length; i++) {
-      this.ring[this.ringPos] = input[i];
-      this.ringPos = (this.ringPos + 1) % n;
-      this.phase += 1;
-      if (this.phase >= this.step) {
-        this.phase -= this.step;
+      ring[ringPos] = input[i];
+      ringPos += 1;
+      if (ringPos === n) ringPos = 0;
+      phase += 1;
+      if (phase >= this.step) {
+        phase -= this.step;
         let acc = 0;
+        let idx = ringPos - 1;
         for (let t = 0; t < n; t++) {
-          const idx = (this.ringPos - 1 - t + n) % n;
-          acc += this.ring[idx] * this.taps[t];
+          if (idx < 0) idx = n - 1;
+          acc += ring[idx] * taps[t];
+          idx -= 1;
         }
-        out.push(acc);
+        out[outLen++] = acc;
       }
     }
-    return Float32Array.from(out);
+    this.ringPos = ringPos;
+    this.phase = phase;
+    return outLen === out.length ? out : out.slice(0, outLen);
   }
 }

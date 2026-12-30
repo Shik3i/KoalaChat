@@ -63,6 +63,8 @@
 @media (prefers-reduced-motion: reduce) {
   .koala-bubble, .koala-bubble i { animation: none; }
 }
+:root[data-reduce-motion="true"] .koala-bubble,
+:root[data-reduce-motion="true"] .koala-bubble i { animation: none; }
 
 /* Call tiles: the koala fills the tile and scales in whole steps. */
 .call-koala .koala { width: 100%; height: 100%; }

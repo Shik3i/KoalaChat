@@ -438,6 +438,8 @@ export async function completeLlmQuick(opts: {
   jsonObject?: boolean;
   /** Optional validated GBNF grammar string (supplied only by main process for embedded llama-server). */
   grammar?: string;
+  /** Optional stop sequences for concise completions (rewrites, ghost text). */
+  stop?: string[];
   disableThinking?: boolean;
   signal: AbortSignal;
 }): Promise<{ text: string; durationMs: number }> {
@@ -448,13 +450,15 @@ export async function completeLlmQuick(opts: {
   const timeoutMs = Math.max(500, Math.min(30_000, Math.round(opts.timeoutMs ?? 6_000)));
   const maxTokens = Math.max(1, Math.min(2048, Math.round(opts.maxTokens)));
   const temperature = Math.max(0, Math.min(2, opts.temperature));
+  const local = isLocalLlmEndpoint(baseUrl);
   const body: Record<string, unknown> = {
     model: opts.model,
     messages: opts.messages,
     temperature,
     max_tokens: maxTokens,
     stream: false,
-    cache_prompt: true,
+    ...(local ? { cache_prompt: true } : {}),
+    ...(Array.isArray(opts.stop) && opts.stop.length > 0 ? { stop: opts.stop.slice(0, 8) } : {}),
   };
   if (opts.grammar) body.grammar = opts.grammar;
   else if (opts.jsonObject) body.response_format = { type: "json_object" };

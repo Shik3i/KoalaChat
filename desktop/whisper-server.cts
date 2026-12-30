@@ -23,8 +23,14 @@ export type WhisperVerboseSegment = { start: number; end: number; text: string; 
 export type WhisperVerboseResponse = { text?: string; segments?: WhisperVerboseSegment[] };
 
 const allowedEnv = Object.fromEntries(
-  ["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "PATH"].map((k) => [k, process.env[k]]).filter(([, v]) => v !== undefined),
+  ["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP"].map((k) => [k, process.env[k]]).filter(([, v]) => v !== undefined),
 );
+
+function sanitizePrompt(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/[\r\n\t\x00-\x1f\x7f]+/gu, " ").replace(/\s+/gu, " ").trim();
+  return cleaned ? cleaned.slice(-200) : undefined;
+}
 
 async function pickLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -49,9 +55,12 @@ export class PersistentWhisperServer {
   private modelLoaded = "";
   private loadCount = 0;
   private startGeneration = 0;
+  private inferChain: Promise<unknown> = Promise.resolve();
+  private lifecycleChain: Promise<void> = Promise.resolve();
+  private lastStderr = "";
 
   get isRunning(): boolean {
-    return Boolean(this.child && this.port && !this.child.killed);
+    return Boolean(this.child && this.port && this.child.exitCode === null && this.child.signalCode === null);
   }
 
   get modelLoadCount(): number {
@@ -62,19 +71,30 @@ export class PersistentWhisperServer {
     return this.modelLoaded;
   }
 
+  get lastErrorOutput(): string {
+    return this.lastStderr;
+  }
+
   async start(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
+    const next = this.lifecycleChain.then(() => this.startInner(opts, signal));
+    this.lifecycleChain = next.catch(() => {});
+    return next;
+  }
+
+  private async startInner(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
     if (!existsSync(opts.binaryPath)) throw new Error("whisper-server binary not found");
     if (!existsSync(opts.modelPath)) throw new Error("Whisper model file not found");
     if (this.isRunning && this.modelLoaded === opts.modelPath) return;
-    await this.stop();
+    await this.stopInner();
 
     const gen = ++this.startGeneration;
     const port = await pickLoopbackPort();
     const threads = Math.max(1, Math.min(16, Math.trunc(opts.threads ?? 4)));
+    const lang = ["de", "en", "auto"].includes((opts.language || "").toLowerCase()) ? opts.language.toLowerCase() : "de";
     const args = [
       "-m", opts.modelPath,
       "-t", String(threads),
-      "-l", opts.language || "de",
+      "-l", lang,
       "--host", "127.0.0.1",
       "--port", String(port),
       "--no-speech-thold", "0.6",
@@ -83,12 +103,19 @@ export class PersistentWhisperServer {
       ...(opts.useGpu ? [] : ["-ng"]),
     ];
 
+    this.lastStderr = "";
     const child = spawn(opts.binaryPath, args, {
       cwd: join(opts.binaryPath, ".."),
       env: allowedEnv,
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
     });
+    // Drain stderr continuously into a bounded tail buffer so Windows pipe fills never deadlock the server.
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const next = this.lastStderr + chunk.toString("utf8");
+      this.lastStderr = next.length > 2048 ? next.slice(-2048) : next;
+    });
+    child.stderr?.on("error", () => {});
     this.child = child;
     this.port = port;
     this.modelLoaded = opts.modelPath;
@@ -107,52 +134,74 @@ export class PersistentWhisperServer {
     const deadline = Date.now() + (opts.startupTimeoutMs ?? 30_000);
     while (Date.now() < deadline) {
       if (gen !== this.startGeneration || signal?.aborted) {
-        await this.stop();
+        await this.stopInner();
         throw new Error("whisper-server startup aborted");
       }
-      if (spawnError) { await this.stop(); throw spawnError; }
-      if (exited) { await this.stop(); throw new Error("whisper-server exited during startup"); }
+      if (spawnError) { await this.stopInner(); throw spawnError; }
+      if (exited) { await this.stopInner(); throw new Error("whisper-server exited during startup"); }
       try {
         const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(800) });
-        if (res.status < 500) {
+        if (res.ok || res.status === 405) {
           this.loadCount += 1;
           return;
         }
       } catch {}
       await new Promise((r) => setTimeout(r, 150));
     }
-    await this.stop();
+    await this.stopInner();
     throw new Error("whisper-server startup timed out");
   }
 
   async infer(wavBytes: Uint8Array, options: { language: string; prompt?: string; signal?: AbortSignal }): Promise<WhisperVerboseResponse> {
-    if (!this.port || !this.child) throw new Error("whisper-server is not running");
-    const form = new FormData();
-    form.append("file", new Blob([wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer], { type: "audio/wav" }), "chunk.wav");
-    form.append("response_format", "verbose_json");
-    form.append("language", options.language || "de");
-    form.append("temperature", "0.0");
-    if (options.prompt) form.append("prompt", options.prompt.slice(-200));
+    if (!this.isRunning || !this.port) throw new Error("whisper-server is not running");
+    const run = async (): Promise<WhisperVerboseResponse> => {
+      if (options.signal?.aborted) throw new Error("whisper-server inference aborted");
+      if (!this.isRunning || !this.port) throw new Error("whisper-server is not running");
+      const form = new FormData();
+      form.append("file", new Blob([wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer], { type: "audio/wav" }), "chunk.wav");
+      form.append("response_format", "verbose_json");
+      const lang = ["de", "en", "auto"].includes((options.language || "").toLowerCase()) ? options.language.toLowerCase() : "de";
+      form.append("language", lang);
+      form.append("temperature", "0.0");
+      const cleanPrompt = sanitizePrompt(options.prompt);
+      if (cleanPrompt) form.append("prompt", cleanPrompt);
 
-    const signal = options.signal
-      ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)])
-      : AbortSignal.timeout(30_000);
-    const response = await fetch(`http://127.0.0.1:${this.port}/inference`, {
-      method: "POST",
-      body: form,
-      signal,
-    });
-    if (!response.ok) throw new Error(`whisper-server inference failed (${response.status})`);
-    return (await response.json()) as WhisperVerboseResponse;
+      const signal = options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000);
+      const response = await fetch(`http://127.0.0.1:${this.port}/inference`, {
+        method: "POST",
+        body: form,
+        signal,
+      });
+      if (!response.ok) throw new Error(`whisper-server inference failed (${response.status})`);
+      const data: unknown = await response.json();
+      if (!data || typeof data !== "object") throw new Error("whisper-server returned invalid JSON");
+      const rec = data as { text?: unknown; segments?: unknown };
+      return {
+        text: typeof rec.text === "string" ? rec.text : undefined,
+        segments: Array.isArray(rec.segments) ? (rec.segments as WhisperVerboseSegment[]) : undefined,
+      };
+    };
+    // Enforce strict single-flight inference so parallel speaker tracks never saturate CPU/GPU simultaneously.
+    const next = this.inferChain.then(run, run);
+    this.inferChain = next.catch(() => {});
+    return next;
   }
 
   async stop(): Promise<void> {
+    const next = this.lifecycleChain.then(() => this.stopInner());
+    this.lifecycleChain = next.catch(() => {});
+    return next;
+  }
+
+  private async stopInner(): Promise<void> {
     this.startGeneration += 1;
     const child = this.child;
     this.child = undefined;
     this.port = undefined;
     this.modelLoaded = "";
-    if (!child || child.exitCode !== null) return;
+    if (!child || (child.exitCode !== null || child.signalCode !== null)) return;
     await new Promise<void>((resolve) => {
       const killTimer = setTimeout(() => {
         try { child.kill("SIGKILL"); } catch {}

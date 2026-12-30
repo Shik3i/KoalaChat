@@ -56,8 +56,12 @@ export default defineConfig({
             return "livekit";
           }
           if (
+            id.includes("node_modules/highlight.js") || id.includes("node_modules\\highlight.js")
+          ) {
+            return "hljs-vendor";
+          }
+          if (
             id.includes("node_modules/markdown-it") || id.includes("node_modules\\markdown-it") ||
-            id.includes("node_modules/highlight.js") || id.includes("node_modules\\highlight.js") ||
             id.includes("node_modules/dompurify") || id.includes("node_modules\\dompurify")
           ) {
             return "markdown-vendor";

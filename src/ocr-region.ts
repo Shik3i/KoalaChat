@@ -143,10 +143,12 @@ export async function pickOcrRegion(
       scanRegionBtn.disabled = !crop || !isValidCrop(crop);
     };
 
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const cleanup = () => {
-      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       overlay.remove();
       URL.revokeObjectURL(url);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
     };
 
     const exportCrop = (rect: CropRect) => {
@@ -185,15 +187,37 @@ export async function pickOcrRegion(
     });
     canvas.addEventListener("pointerup", () => { dragging = false; draw(); });
 
+    const focusables = () => Array.from(overlay.querySelectorAll<HTMLElement>("button:not([disabled]), [tabindex]:not([tabindex='-1'])"));
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); cleanup(); resolve(undefined); }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cleanup();
+        resolve(undefined);
+        return;
+      }
+      if (e.key === "Tab") {
+        const items = focusables();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !overlay.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       if (e.key === "Enter") {
         e.preventDefault();
+        e.stopPropagation();
         if (crop && isValidCrop(crop)) exportCrop(crop);
         else { cleanup(); resolve(file); }
       }
     };
-    window.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
 
     scanRegionBtn.onclick = () => { if (crop && isValidCrop(crop)) exportCrop(crop); };
     scanFullBtn.onclick = () => { cleanup(); resolve(file); };

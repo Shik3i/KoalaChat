@@ -96,7 +96,9 @@ export function bindCallDeviceTests(dialog: HTMLDialogElement, refreshDevices: (
         meter.hidden = false;
         const measure = () => {
           analyser.getFloatTimeDomainData(samples);
-          const power = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length;
+          let sum = 0;
+          for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+          const power = sum / samples.length;
           meter.value = Math.min(1, Math.sqrt(power) * 4);
           frame = requestAnimationFrame(measure);
         };

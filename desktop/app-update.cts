@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { httpFetch } from "./http-client.cjs";
-import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, open, readdir, rm } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { join } from "node:path";
 import { compareSemver, verifySignedUpdateManifest, type TrustedUpdateKeys } from "./updater.cjs";
 
@@ -187,11 +188,12 @@ export function createAppUpdater(options: Options) {
           if (percent !== shown) publish({ phase: "downloading", version: target.version, percent: shown = percent });
         }
         await flushPending();
+        await handle.sync();
       } finally {
         await handle.close();
       }
       if (hash.digest("hex") !== target.sha512) throw new Error("Update checksum mismatch");
-      await rename(partial, file);
+      await atomicRenameWithRetry(partial, file);
       archive = file;
       publish({ phase: "ready", version: target.version });
       return file;

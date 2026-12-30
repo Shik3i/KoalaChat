@@ -136,14 +136,15 @@ export function syncCallStats(call: ActiveCallState | undefined) {
   button.setAttribute("aria-label", label);
   section.hidden = !open || !call;
   panel.dataset.stats = String(!section.hidden);
-  if (section.hidden) stopTimer();
+  if (section.hidden || document.hidden || panel.dataset.view === "collapsed") stopTimer();
   else if (!timer) timer = setInterval(() => void poll(), pollMs);
   section.dataset.polls = String(polls);
 }
 
 async function poll() {
   const call = deps?.call();
-  if (!open || !call || polling) return;
+  const panel = document.getElementById("call-panel");
+  if (!open || !call || polling || document.hidden || panel?.dataset.view === "collapsed") return;
   const request = deps?.stats();
   if (!request) return;
   polling = true;

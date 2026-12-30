@@ -49,22 +49,33 @@ test("Desktop OCR installs official language models and recognizes a selected im
     await expect(page.locator("#ocr-workbench")).toBeHidden();
     await page.locator("#ocr-toggle").click();
     await expect(page.locator("#ocr-workbench")).toBeVisible();
-    await desktop.evaluate((_, envelope) => {
-      const fetch = globalThis.fetch;
+    const origFetchKey = "__origFetchForOcrTest";
+    await desktop.evaluate(({ envelope, key }) => {
+      const g = globalThis as Record<string, unknown>;
+      g[key] ??= globalThis.fetch;
+      const orig = g[key] as typeof globalThis.fetch;
       globalThis.fetch = (input, init) => typeof input === "string" &&
         input === "https://raw.githubusercontent.com/Shik3i/KoalaChat/main/extensions/extension-catalog.json"
-        ? Promise.resolve(new Response(envelope)) : fetch(input, init);
-    }, signRelease(2));
+        ? Promise.resolve(new Response(envelope)) : orig(input, init);
+    }, { envelope: signRelease(2), key: origFetchKey });
     await page.locator("#extension-update").click();
     await expect(page.locator("#extension-update-status")).toHaveText("Erweiterungen wurden aktualisiert.");
-    await desktop.evaluate((_, envelope) => {
-      const fetch = globalThis.fetch;
+    await desktop.evaluate(({ envelope, key }) => {
+      const g = globalThis as Record<string, unknown>;
+      const orig = g[key] as typeof globalThis.fetch;
       globalThis.fetch = (input, init) => typeof input === "string" &&
         input === "https://raw.githubusercontent.com/Shik3i/KoalaChat/main/extensions/extension-catalog.json"
-        ? Promise.resolve(new Response(envelope)) : fetch(input, init);
-    }, signRelease(1));
+        ? Promise.resolve(new Response(envelope)) : orig(input, init);
+    }, { envelope: signRelease(1), key: origFetchKey });
     await page.locator("#extension-update").click();
     await expect(page.locator("#extension-update-status")).toHaveText("Das Erweiterungsupdate konnte nicht angewendet werden.");
+    await desktop.evaluate((key) => {
+      const g = globalThis as Record<string, unknown>;
+      if (g[key]) {
+        globalThis.fetch = g[key] as typeof globalThis.fetch;
+        delete g[key];
+      }
+    }, origFetchKey);
     const png = await page.evaluate(() => {
       const canvas = document.createElement("canvas");
       canvas.width = 1000;

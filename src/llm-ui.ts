@@ -255,7 +255,8 @@ export function createLlmController(opts: {
     if (preferredId === "__embedded_mini_llm__") return embeddedProfile();
     return profiles.find((p) => p.id === preferredId) ??
       profiles.find((p) => p.id === vaultData.activeProfileId) ??
-      profiles[0];
+      profiles[0] ??
+      embeddedProfile();
   };
 
   const streamProfile = (
@@ -1003,7 +1004,7 @@ export function createLlmController(opts: {
       vaultData = parseLlmVaultData(rawVault);
       profiles = loadedProfiles;
     },
-    hasProfiles: () => profiles.length > 0 && profiles.some((p) => Boolean(p.model)),
+    hasProfiles: () => Boolean(embeddedProfile()) || (profiles.length > 0 && profiles.some((p) => Boolean(p.model))),
     hasTranscriptionProfile: () => Boolean(resolveProfile()?.transcriptionModel),
     profiles: () => profiles.slice(),
     threads: () => vaultData.threads.slice(),
@@ -1057,8 +1058,9 @@ export function createLlmController(opts: {
       if (!profile || !opts.platform.llmTranscribe) {
         throw new Error(t("ai.configureTranscribeError"));
       }
-      const { hostname, origin } = new URL(profile.baseUrl);
-      if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname) &&
+      const { origin } = new URL(profile.baseUrl);
+      const local = isLocalEndpoint(profile.baseUrl);
+      if (!local &&
           !await confirmAction(t("ai.confirmExternalTranscription", { origin }))) return;
       const res = await opts.platform.llmTranscribe({
         profileId: profile.id,
@@ -1279,6 +1281,7 @@ export function createLlmController(opts: {
       vaultKey = "";
       vaultData = { threads: [], hostRooms: {} };
       profiles = [];
+      embeddedMiniLlm = undefined;
       renderedMessages?.list.replaceChildren();
       renderedMessages = undefined;
       sidebarSignature = "";

@@ -54,6 +54,7 @@ export type MiniLlmStatus = {
   version: string;
   size: number;
   running: boolean;
+  embeddingRunning?: boolean;
   lowMemory: boolean;
   modelName: string;
   backend?: "gpu" | "cpu";
@@ -166,8 +167,9 @@ export function buildMiniLlmServerArgs(opts: {
     "--parallel", "1",
     "--no-webui",
     "--cache-reuse", "256",
+    "--jinja",
     ...(opts.gpuOffload ? ["-ngl", "auto"] : []),
-    ...(opts.flashAttention ? ["-fa"] : []),
+    ...(opts.flashAttention ? ["-fa", "on"] : []),
     ...(opts.kvCacheQuant ? ["-ctk", "q8_0", "-ctv", "q8_0"] : []),
     ...(opts.embedding ? ["--embedding"] : []),
   ];
@@ -183,10 +185,18 @@ export function buildMiniLlmServerArgs(opts: {
  * - No Web UI (--no-webui), bounded threads, RAM guard, idle-unload timer, and clean termination on app exit.
  * - On macOS, additionally confined via `sandbox-exec` (no external network, no user-folder reads, no writes).
  */
+function runtimeSupportsGpu(manifest: MiniLlmManifest): boolean {
+  const withFlag = manifest as MiniLlmManifest & { supportsGpu?: boolean };
+  if (typeof withFlag.supportsGpu === "boolean") return withFlag.supportsGpu;
+  if (manifest.platform === "darwin-arm64") return true;
+  return !/-cpu-/iu.test(manifest.runtime.name);
+}
+
 let cachedHasGpu: boolean | undefined;
-async function detectLocalGpu(platform: "win32-x64" | "darwin-arm64"): Promise<boolean> {
+async function detectLocalGpu(manifest: MiniLlmManifest): Promise<boolean> {
+  if (!runtimeSupportsGpu(manifest)) return false;
   if (cachedHasGpu !== undefined) return cachedHasGpu;
-  if (platform === "darwin-arm64") {
+  if (manifest.platform === "darwin-arm64") {
     cachedHasGpu = true;
     return true;
   }
@@ -211,6 +221,8 @@ export class MiniLlmExtension {
   private embedStarting?: Promise<MiniLlmEndpoint>;
   private embedChild?: ChildProcess;
   private embedEndpoint?: MiniLlmEndpoint;
+  private embedIdleTimer?: NodeJS.Timeout;
+  private embedGeneration = 0;
   private activeBackend: "gpu" | "cpu" = "cpu";
   private idleTimer?: NodeJS.Timeout;
   private lastUsedAt = 0;
@@ -237,7 +249,8 @@ export class MiniLlmExtension {
     const supported = Boolean(manifest) && `${process.platform}-${process.arch}` === manifest!.platform;
     const minFree = this.lifecycle.minFreeBytes ?? defaultMinFreeBytes;
     const totalGb = totalmem() / (1024 ** 3);
-    const tier: "eco" | "balanced" | "quality" = cachedHasGpu && totalGb >= 15 ? "quality" : totalGb >= 7.5 ? "balanced" : "eco";
+    const canGpu = Boolean(manifest && runtimeSupportsGpu(manifest) && cachedHasGpu);
+    const tier: "eco" | "balanced" | "quality" = canGpu && totalGb >= 15 ? "quality" : totalGb >= 7.5 ? "balanced" : "eco";
     const embeddingInstalled = Boolean(
       supported && manifest?.embeddingModel && existsSync(join(this.path, manifest.embeddingModel.name)),
     );
@@ -249,6 +262,7 @@ export class MiniLlmExtension {
       version: manifest?.version ?? "",
       size: manifest ? manifest.runtime.size + manifest.model.size : 0,
       running: this.active,
+      embeddingRunning: Boolean(this.embedEndpoint && this.embedChild && this.embedChild.exitCode === null && this.embedChild.signalCode === null),
       lowMemory: this.freeBytes < minFree,
       modelName: manifest?.model.name ?? "",
       backend: this.activeBackend,
@@ -268,19 +282,24 @@ export class MiniLlmExtension {
     const emb = manifest?.embeddingModel;
     if (!manifest || !emb || !this.status().installed || this.installing) throw new Error("Embedding model unavailable");
     this.installing = true;
-    let staging: string | undefined;
+    const staging = join(this.parent, `.staging-mini-llm-emb-${manifest.version}`);
+    let keepStaging = true;
     try {
-      if (await verifyAsset(this.path, emb, this.verifiedStamps)) return;
-      staging = await mkdtemp(join(this.parent, ".mini-llm-emb-"));
+      if (await verifyAsset(this.path, emb, this.verifiedStamps)) { keepStaging = false; return; }
+      await mkdir(staging, { recursive: true, mode: 0o700 });
       await downloadAsset(emb, emb.url, HF_REDIRECT_ORIGINS, staging, signal, progress);
       signal.throwIfAborted();
       const stagedPath = join(staging, emb.name);
-      if (!await verifyAsset(staging, emb)) throw new Error("Embedding model integrity check failed");
+      if (!await verifyAsset(staging, emb)) {
+        keepStaging = false;
+        throw new Error("Embedding model integrity check failed");
+      }
       await atomicRenameWithRetry(stagedPath, join(this.path, emb.name));
       this.verifiedStamps.delete(join(this.path, emb.name));
+      keepStaging = false;
     } finally {
       this.installing = false;
-      if (staging) await this.removeDir(staging).catch(() => {});
+      if (!keepStaging) await this.removeDir(staging).catch(() => {});
     }
   }
 
@@ -297,38 +316,45 @@ export class MiniLlmExtension {
     const manifest = this.manifest;
     if (!manifest || !this.status().supported || this.installing) throw new Error("Mini-LLM package unavailable");
     this.installing = true;
-    let staging: string | undefined;
+    const staging = join(this.parent, `.staging-mini-llm-${manifest.version}`);
+    let keepStaging = true;
     try {
-      if (await this.verified()) return;
+      if (await this.verified()) { keepStaging = false; return; }
       await mkdir(this.parent, { recursive: true, mode: 0o700 });
-      staging = await mkdtemp(join(this.parent, ".mini-llm-"));
-      const archive = join(staging, manifest.runtime.name);
-      await downloadAsset(manifest.runtime, manifest.runtime.url,
-        "https://release-assets.githubusercontent.com", staging, signal, progress);
-      if (manifest.platform === "darwin-arm64") {
-        await extractArchive("/usr/bin/tar", ["-xzf", archive, "-C", staging, "--strip-components", "1",
-          ...manifest.files.map(({ name }) => name)], { signal });
-        await chmod(join(staging, "llama-server"), 0o755);
-      } else {
-        await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
-          ["-xf", archive, "-C", staging, ...manifest.files.map(({ name }) => name)],
-          { windowsHide: true, signal });
+      await mkdir(staging, { recursive: true, mode: 0o700 });
+      const runtimeReady = (await Promise.all(manifest.files.map((file) => verifyAsset(staging, file)))).every(Boolean);
+      if (!runtimeReady) {
+        const archive = join(staging, manifest.runtime.name);
+        await downloadAsset(manifest.runtime, manifest.runtime.url,
+          "https://release-assets.githubusercontent.com", staging, signal, progress);
+        if (manifest.platform === "darwin-arm64") {
+          await extractArchive("/usr/bin/tar", ["-xzf", archive, "-C", staging, "--strip-components", "1",
+            ...manifest.files.map(({ name }) => name)], { signal });
+          await chmod(join(staging, "llama-server"), 0o755);
+        } else {
+          await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+            ["-xf", archive, "-C", staging, ...manifest.files.map(({ name }) => name)],
+            { windowsHide: true, signal });
+        }
+        await unlink(archive).catch(() => {});
+        const runtimeOk = (await Promise.all(manifest.files.map((file) => verifyAsset(staging, file)))).every(Boolean);
+        if (!runtimeOk) {
+          keepStaging = false;
+          throw new Error("Mini-LLM runtime integrity check failed");
+        }
       }
-      await unlink(archive);
-      const runtimeOk = (await Promise.all(manifest.files.map((file) => verifyAsset(staging!, file)))).every(Boolean);
-      if (!runtimeOk) throw new Error("Mini-LLM runtime integrity check failed");
       await downloadAsset(manifest.model, manifest.modelUrl, HF_REDIRECT_ORIGINS, staging, signal,
         (received, metrics) => progress?.(manifest.runtime.size + received, metrics));
       signal.throwIfAborted();
       if (existsSync(this.path)) await this.removeDir(this.path);
       await atomicRenameWithRetry(staging, this.path);
-      staging = undefined;
+      keepStaging = false;
       this.verifiedStamps.clear();
       this.verifiedOnce = false;
       this.crashes = 0;
     } finally {
       this.installing = false;
-      if (staging) await this.removeDir(staging).catch(() => {});
+      if (!keepStaging) await this.removeDir(staging).catch(() => {});
     }
   }
 
@@ -368,7 +394,7 @@ export class MiniLlmExtension {
       if (!await this.verified()) throw new Error("Mini-LLM integrity check failed");
       if (this.startGeneration !== generation) throw new Error("Embedded mini-LLM startup cancelled");
       const totalGb = totalmem() / (1024 ** 3);
-      const hasGpu = await detectLocalGpu(this.manifest!.platform);
+      const hasGpu = await detectLocalGpu(this.manifest!);
       const ctxSize = this.lifecycle.contextSize ?? (hasGpu && totalGb >= 15 ? 4096 : totalGb >= 7.5 ? 2048 : 1024);
       const modelPath = join(this.path, this.manifest!.model.name);
       const attemptStart = async (useGpu: boolean): Promise<MiniLlmEndpoint> => {
@@ -465,14 +491,45 @@ export class MiniLlmExtension {
     return this.starting;
   }
 
+  touchEmbedding() {
+    if (!this.embedEndpoint || !this.embedChild) return;
+    if (this.embedIdleTimer) clearTimeout(this.embedIdleTimer);
+    const delay = Math.max(5_000, this.lifecycle.idleUnloadMs ?? defaultIdleUnloadMs);
+    this.embedIdleTimer = setTimeout(() => {
+      this.embedIdleTimer = undefined;
+      this.stopEmbedding();
+    }, delay);
+    this.embedIdleTimer.unref?.();
+  }
+
+  stopEmbedding() {
+    this.embedGeneration++;
+    if (this.embedIdleTimer) { clearTimeout(this.embedIdleTimer); this.embedIdleTimer = undefined; }
+    const embedChild = this.embedChild;
+    this.embedChild = undefined;
+    this.embedEndpoint = undefined;
+    if (embedChild && embedChild.exitCode === null && embedChild.signalCode === null) {
+      try { embedChild.kill(); } catch { /* already exited */ }
+    }
+  }
+
   async startEmbedding(): Promise<MiniLlmEndpoint> {
-    if (this.embedEndpoint && this.embedChild && !this.embedChild.killed) return this.embedEndpoint;
+    if (this.embedEndpoint && this.embedChild && this.embedChild.exitCode === null && this.embedChild.signalCode === null) {
+      this.touchEmbedding();
+      return this.embedEndpoint;
+    }
     if (this.embedStarting) return this.embedStarting;
     const emb = this.manifest?.embeddingModel;
     if (!this.manifest || !emb || !this.status().installed) throw new Error("Embedded embedding model unavailable");
-    if (!await verifyAsset(this.path, emb, this.verifiedStamps)) throw new Error("Embedding model integrity check failed");
+    if (this.freeBytes < (this.lifecycle.minFreeBytes ?? defaultMinFreeBytes)) {
+      throw new Error("Insufficient free RAM to start embedded embedding server");
+    }
+    const gen = this.embedGeneration;
     this.embedStarting = (async () => {
+      if (!await verifyAsset(this.path, emb, this.verifiedStamps)) throw new Error("Embedding model integrity check failed");
+      if (this.embedGeneration !== gen) throw new Error("Embedded embedding startup cancelled");
       const port = await freeLoopbackPort();
+      if (this.embedGeneration !== gen) throw new Error("Embedded embedding startup cancelled");
       const apiKey = randomBytes(24).toString("base64url");
       const serverArgs = buildMiniLlmServerArgs({
         modelPath: join(this.path, emb.name),
@@ -497,6 +554,14 @@ export class MiniLlmExtension {
         try { setPriority(child.pid, 10); } catch { /* best-effort */ }
       }
       this.embedChild = child;
+      let spawnError: Error | undefined;
+      child.once("error", (err) => {
+        spawnError = err;
+        if (this.embedChild === child) {
+          this.embedChild = undefined;
+          this.embedEndpoint = undefined;
+        }
+      });
       child.once("exit", () => {
         if (this.embedChild === child) {
           this.embedChild = undefined;
@@ -506,20 +571,24 @@ export class MiniLlmExtension {
       const deadline = Date.now() + 30_000;
       let healthy = false;
       while (Date.now() < deadline) {
-        if (this.embedChild !== child) throw new Error("Embedded embedding server exited");
+        if (spawnError) throw new Error(`Embedded embedding server failed to start: ${spawnError.message}`);
+        if (this.embedChild !== child || this.embedGeneration !== gen) {
+          if (this.embedChild === child) this.stopEmbedding();
+          throw new Error("Embedded embedding server exited");
+        }
         try {
           const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) });
           if (res.ok) { healthy = true; break; }
         } catch { /* warming up */ }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      if (!healthy) {
-        try { child.kill(); } catch {}
-        this.embedChild = undefined;
+      if (!healthy || this.embedChild !== child || this.embedGeneration !== gen) {
+        if (this.embedChild === child) this.stopEmbedding();
         throw new Error("Embedded embedding server timed out");
       }
       const ep: MiniLlmEndpoint = { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey, model: emb.name };
       this.embedEndpoint = ep;
+      this.touchEmbedding();
       return ep;
     })().finally(() => {
       this.embedStarting = undefined;
@@ -532,15 +601,10 @@ export class MiniLlmExtension {
     const child = this.child;
     this.child = undefined;
     this.currentEndpoint = undefined;
-    const embedChild = this.embedChild;
-    this.embedChild = undefined;
-    this.embedEndpoint = undefined;
+    this.stopEmbedding();
     this.markStopped();
-    if (child && !child.killed) {
+    if (child && child.exitCode === null && child.signalCode === null) {
       try { child.kill(); } catch { /* already exited */ }
-    }
-    if (embedChild && !embedChild.killed) {
-      try { embedChild.kill(); } catch { /* already exited */ }
     }
   }
 
@@ -588,19 +652,23 @@ export class MiniLlmExtension {
 
   async uninstall(): Promise<void> {
     const runningChild = this.child;
+    const runningEmbed = this.embedChild;
     this.stop();
-    if (runningChild && runningChild.exitCode === null && runningChild.signalCode === null) {
-      await new Promise<void>((resolve) => {
+    const waitExit = (proc?: ChildProcess) => {
+      if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 3_000);
-        runningChild.once("exit", () => { clearTimeout(timer); resolve(); });
+        proc.once("exit", () => { clearTimeout(timer); resolve(); });
       });
-    }
+    };
+    await Promise.all([waitExit(runningChild), waitExit(runningEmbed)]);
     this.verifiedStamps.clear();
     this.verifiedOnce = false;
     this.crashes = 0;
     if (!existsSync(this.parent)) return;
     for (const entry of await readdir(this.parent, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^mini-llm-\d+\.\d+\.\d+$/u.test(entry.name)) continue;
+      if (!entry.isDirectory()) continue;
+      if (!/^(mini-llm-\d+\.\d+\.\d+|\.staging-mini-llm(-emb)?-\d+\.\d+\.\d+)$/u.test(entry.name)) continue;
       await this.removeDir(join(this.parent, entry.name));
     }
   }

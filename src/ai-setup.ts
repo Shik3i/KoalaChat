@@ -69,24 +69,32 @@ export type OneClickDeps = {
   isRunning: () => Promise<boolean>;
   start: () => Promise<void>;
   probe: () => Promise<boolean>;
+  signal?: AbortSignal;
   onStep?: (step: OneClickStep) => void;
 };
 
 /** Executes the full local AI assistant setup in one deterministic, idempotent call. */
-export async function runOneClickAiSetup(deps: OneClickDeps): Promise<{ ok: true; step: "ready" } | { ok: false; failedAt: OneClickStep; error: string }> {
+export async function runOneClickAiSetup(
+  deps: OneClickDeps,
+): Promise<{ ok: true; step: "ready" } | { ok: false; failedAt: OneClickStep; error: string; cancelled?: boolean }> {
   let step: OneClickStep = "checking";
   try {
+    deps.signal?.throwIfAborted();
     deps.onStep?.("checking");
     if (!(await deps.isInstalled())) {
+      deps.signal?.throwIfAborted();
       step = "installing";
       deps.onStep?.("installing");
       await deps.install();
     }
+    deps.signal?.throwIfAborted();
     if (!(await deps.isRunning())) {
+      deps.signal?.throwIfAborted();
       step = "starting";
       deps.onStep?.("starting");
       await deps.start();
     }
+    deps.signal?.throwIfAborted();
     step = "probing";
     deps.onStep?.("probing");
     const healthy = await deps.probe();
@@ -94,6 +102,9 @@ export async function runOneClickAiSetup(deps: OneClickDeps): Promise<{ ok: true
     deps.onStep?.("ready");
     return { ok: true, step: "ready" };
   } catch (error) {
+    if (deps.signal?.aborted || (error instanceof Error && (error.name === "AbortError" || /abort|cancel/iu.test(error.message)))) {
+      return { ok: false, failedAt: step, error: error instanceof Error ? error.message : String(error), cancelled: true };
+    }
     return { ok: false, failedAt: step, error: error instanceof Error ? error.message : String(error) };
   }
 }

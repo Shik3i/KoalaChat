@@ -132,14 +132,14 @@ export function bindMiniLlmTools(
       const meta = [state.backend ? state.backend.toUpperCase() : "", state.tier ? state.tier : ""].filter(Boolean).join(" · ");
       info.textContent = meta ? `${base} (${meta})` : base;
     }
-    let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
+    embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
     if (state.installed && state.hasEmbeddingModel && !state.embeddingInstalled && platform.miniLlmInstallEmbedding) {
       if (!embBtn) {
         embBtn = document.createElement("button");
         embBtn.id = "mini-llm-install-embedding";
         embBtn.type = "button";
         embBtn.onclick = () => void action(async () => {
-          info.textContent = "Installiere lokales Embedding-Modell (Semantische Suche) …";
+          info.textContent = t("auditUi.embeddingInstalling");
           cancelInstall.hidden = !platform.cancelExtensionInstall;
           progress.removeAttribute("value");
           progress.hidden = !platform.onExtensionDownloadProgress;
@@ -150,24 +150,39 @@ export function bindMiniLlmTools(
       }
       const mb = Math.round((state.embeddingSize ?? 0) / 1_000_000);
       embBtn.hidden = false;
-      embBtn.textContent = mb > 0 ? `Semantische Suche aktivieren (${mb} MB)` : "Semantische Suche aktivieren";
+      embBtn.textContent = mb > 0 ? t("auditUi.embeddingEnableSize", { mb }) : t("auditUi.embeddingEnable");
     } else if (embBtn) {
       embBtn.hidden = true;
     }
   }
 
+  let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
+  let oneClickAbort: AbortController | undefined;
+
+  function setBusy(state: boolean) {
+    busy = state;
+    install.disabled = startBtn.disabled = stopBtn.disabled = testBtn.disabled = uninstall.disabled = state;
+    if (embBtn) embBtn.disabled = state;
+    const oc = document.getElementById("mini-llm-one-click") as HTMLButtonElement | null;
+    if (oc) oc.disabled = state;
+    if (!state && lastState?.lowMemory) startBtn.disabled = true;
+  }
+
+  function clearDownloadRate() {
+    const rateEl = document.getElementById("mini-llm-download-rate");
+    if (rateEl) { rateEl.textContent = ""; rateEl.hidden = true; }
+  }
+
   async function action(run: () => Promise<unknown>) {
-    busy = true;
-    install.disabled = startBtn.disabled = stopBtn.disabled = testBtn.disabled = uninstall.disabled = true;
+    setBusy(true);
     try {
       await run();
       await refresh();
     } catch (error) {
       info.textContent = error instanceof Error ? error.message : t("extensions.downloadFailed");
     } finally {
-      busy = false;
-      install.disabled = startBtn.disabled = stopBtn.disabled = testBtn.disabled = uninstall.disabled = false;
-      if (lastState?.lowMemory) startBtn.disabled = true;
+      clearDownloadRate();
+      setBusy(false);
     }
   }
 
@@ -177,45 +192,53 @@ export function bindMiniLlmTools(
     oneClickBtn.id = "mini-llm-one-click";
     oneClickBtn.type = "button";
     oneClickBtn.className = "primary";
-    oneClickBtn.textContent = "1-Klick einrichten";
+    oneClickBtn.textContent = t("auditUi.oneClickSetup");
     const tier = recommendAiTier({
       totalRamGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8,
       hasGpu: false,
     });
     oneClickBtn.title = tier.reason;
     oneClickBtn.onclick = () => void action(async () => {
-      oneClickBtn.disabled = true;
+      oneClickAbort?.abort();
+      const ctrl = new AbortController();
+      oneClickAbort = ctrl;
       const stepLabels: Record<string, string> = {
-        checking: "Prüfe lokalen Assistenten …",
-        installing: "Installiere Modell & Laufzeit …",
-        starting: "Starte lokalen Server …",
-        probing: "Prüfe Verbindung …",
-        ready: "Bereit! Lokaler Assistent ist aktiv.",
+        checking: t("auditUi.oneClickChecking"),
+        installing: t("auditUi.oneClickInstalling"),
+        starting: t("auditUi.oneClickStarting"),
+        probing: t("auditUi.oneClickProbing"),
+        ready: t("auditUi.oneClickReady"),
       };
-      const result = await runOneClickAiSetup({
-        isInstalled: async () => Boolean((await platform.miniLlmStatus!()).installed),
-        install: async () => {
-          cancelInstall.hidden = !platform.cancelExtensionInstall;
-          progress.removeAttribute("value");
-          progress.hidden = !platform.onExtensionDownloadProgress;
-          try { await platform.miniLlmInstall!(); }
-          finally { cancelInstall.hidden = progress.hidden = true; }
-        },
-        isRunning: async () => Boolean((await platform.miniLlmStatus!()).running),
-        start: async () => { await platform.miniLlmStart?.(); },
-        probe: async () => {
-          if (!platform.llmProbe) return true;
-          try {
-            const res = await platform.llmProbe({ profileId: "__embedded_mini_llm__" });
-            return Boolean(res?.ok);
-          } catch { return false; }
-        },
-        onStep: (step) => { testStatus.textContent = stepLabels[step] ?? step; },
-      });
-      if (!result.ok) {
-        testStatus.textContent = `Fehler (${result.failedAt}): ${result.error}`;
+      try {
+        const result = await runOneClickAiSetup({
+          signal: ctrl.signal,
+          isInstalled: async () => Boolean((await platform.miniLlmStatus!()).installed),
+          install: async () => {
+            cancelInstall.hidden = !platform.cancelExtensionInstall;
+            progress.removeAttribute("value");
+            progress.hidden = !platform.onExtensionDownloadProgress;
+            try { await platform.miniLlmInstall!(); }
+            finally { cancelInstall.hidden = progress.hidden = true; }
+          },
+          isRunning: async () => Boolean((await platform.miniLlmStatus!()).running),
+          start: async () => { await platform.miniLlmStart?.(); },
+          probe: async () => {
+            if (!platform.llmProbe) return true;
+            try {
+              const res = await platform.llmProbe({ profileId: "__embedded_mini_llm__" });
+              return Boolean(res?.ok);
+            } catch { return false; }
+          },
+          onStep: (step) => { testStatus.textContent = stepLabels[step] ?? step; },
+        });
+        if (!result.ok) {
+          testStatus.textContent = result.cancelled
+            ? t("auditUi.oneClickCancelled")
+            : t("auditUi.oneClickError", { step: result.failedAt, error: result.error });
+        }
+      } finally {
+        if (oneClickAbort === ctrl) oneClickAbort = undefined;
       }
-      oneClickBtn.disabled = false;
     });
     install.insertAdjacentElement("beforebegin", oneClickBtn);
   }
@@ -227,7 +250,10 @@ export function bindMiniLlmTools(
     try { await platform.miniLlmInstall!(); }
     finally { cancelInstall.hidden = progress.hidden = true; }
   });
-  cancelInstall.onclick = () => void platform.cancelExtensionInstall?.("mini-llm").catch(() => {});
+  cancelInstall.onclick = () => {
+    oneClickAbort?.abort();
+    void platform.cancelExtensionInstall?.("mini-llm").catch(() => {});
+  };
   startBtn.onclick = () => void action(async () => {
     info.textContent = t("extensions.miniLlmStarting");
     await platform.miniLlmStart?.();

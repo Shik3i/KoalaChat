@@ -493,7 +493,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       const importBtn = document.createElement("button");
       importBtn.type = "button";
       importBtn.className = "primary";
-      importBtn.textContent = "Asset-Pack (.json) importieren";
+      importBtn.textContent = t("auditUi.assetPackImport");
       importBtn.onclick = () => fileInput.click();
       fileInput.onchange = async () => {
         const file = fileInput.files?.[0];
@@ -502,7 +502,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
         const text = await file.text().catch(() => "");
         const check = validateAssetPack(text);
         if (!check.ok) {
-          ownStatus = `Fehler: ${check.error}`;
+          ownStatus = t("auditUi.assetPackError", { error: check.error });
           renderOwnTab();
           return;
         }
@@ -513,7 +513,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
         ids.add(check.pack.id);
         saveActivePackIds(ids);
         applyActiveAssetPackTokens();
-        ownStatus = `Importiert & aktiviert: ${check.pack.name} (${check.pack.version})`;
+        ownStatus = t("auditUi.assetPackImported", { name: check.pack.name, version: check.pack.version });
         renderOwnTab();
       };
       bar.append(importBtn, fileInput);
@@ -544,7 +544,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       const isOn = activeIds.has(pack.id);
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
-      toggleBtn.textContent = isOn ? "Deaktivieren" : "Aktivieren";
+      toggleBtn.textContent = t(isOn ? "auditUi.assetPackDisable" : "auditUi.assetPackEnable");
       toggleBtn.onclick = () => {
         const next = loadActivePackIds();
         if (next.has(pack.id)) next.delete(pack.id);
@@ -555,7 +555,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       };
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
-      removeBtn.textContent = "Entfernen";
+      removeBtn.textContent = t("auditUi.assetPackRemove");
       removeBtn.onclick = () => {
         saveOwnPacks(loadOwnPacks().filter((p) => p.id !== pack.id));
         const next = loadActivePackIds();

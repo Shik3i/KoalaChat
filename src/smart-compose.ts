@@ -35,6 +35,7 @@ export type SmartComposeDeps = {
   selected: () => Conversation | undefined;
   /** The owner's Matrix ID for an account (undefined = primary account). */
   ownAccount: (accountId?: string) => string;
+  ignoredUsers?: (accountId?: string) => ReadonlySet<string>;
   transcript: (room: Conversation) => RoomTranscriptLine[];
   insert: (text: string) => void;
   replaceDraft?: (text: string) => void;
@@ -55,10 +56,19 @@ const prepareDebounceMs = 450;
 const requestPattern = /\?|\b(?:kannst|könntest|hast du|willst|magst|lust|kommst|bist du|machst du|wollen wir|sollen wir|treffen|morgen|heute|später|sag bescheid|wann|wo|wie|warum|can you|could you|do you|would you|are you|will you|shall we|let'?s|when|where)\b/iu;
 
 /** The latest message from someone else that still invites an answer. */
-export function latestIncoming(messages: readonly Message[], own: string, now = Date.now()): Message | undefined {
+export function latestIncoming(
+  messages: readonly Message[],
+  own: string,
+  now = Date.now(),
+  options?: { unencryptedRoom?: boolean; ignoredUsers?: ReadonlySet<string> },
+): Message | undefined {
+  const ignored = options?.ignoredUsers;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (message.sender === own) return undefined;
+    if (ignored?.has(message.sender)) continue;
+    if (message.expiresAt !== undefined) continue;
+    if (message.encrypted === false && !options?.unencryptedRoom) continue;
     if (!message.missingKeys && message.body.trim() && now - message.timestamp < 7 * 86_400_000) return message;
   }
   return undefined;
@@ -188,7 +198,10 @@ export function createSmartCompose(deps: SmartComposeDeps) {
     const rows: HTMLElement[] = [];
     if (room && focused && !draft) {
       const own = deps.ownAccount(room.accountId);
-      const incoming = latestIncoming(room.messages, own);
+      const incoming = latestIncoming(room.messages, own, Date.now(), {
+        unencryptedRoom: room.unencrypted,
+        ignoredUsers: deps.ignoredUsers?.(room.accountId),
+      });
       if (incoming) {
         const similar = similarCache.get(incoming.id) ?? [];
         const smart = smartCache.get(incoming.id);
@@ -333,7 +346,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
     const lastFailure = failedAt.get(incoming.id) ?? 0;
     const wantsModel = suggestAllowed(room) && !smartCache.has(incoming.id) && !quickPending.has(incoming.id) &&
       Date.now() - lastFailure >= failureCooldownMs &&
-      (requestPattern.test(incoming.body) || Boolean(deps.llm().fastProfile?.()));
+      (requestPattern.test(incoming.body) || (Boolean(deps.llm().fastProfile?.()) && incoming.body.trim().length >= 24));
     if (wantsModel) {
       quickPending.add(incoming.id);
       const llm = deps.llm();
@@ -342,6 +355,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
         : await llm.quickReplies({ roomId: room.id, transcript: deps.transcript(room), budgetMs: quickBudgetMs })
           .then((legacy) => (legacy ? { replies: [legacy.yes, legacy.no] } : undefined)).catch(() => undefined);
       quickPending.delete(incoming.id);
+      if (run !== generation) return;
       if (result?.replies.length) {
         setBounded(smartCache, incoming.id, result);
         failedAt.delete(incoming.id);

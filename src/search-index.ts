@@ -171,6 +171,18 @@ export class SearchIndex {
     return changed;
   }
 
+  reset() {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.docs.clear();
+    this.roomKeys.clear();
+    this.ingestedSnapshots = new WeakSet<Conversation>();
+    this.approxBytes = 64;
+    this.dirty = false;
+  }
+
   rebuild(rooms: readonly Conversation[]) {
     this.docs.clear();
     this.roomKeys.clear();
