@@ -423,22 +423,25 @@ export class MiniLlmExtension {
       this.crashes = 0;
       this.lastError = "";
     }
-    if (!this.manifest || !this.status().installed) {
-      throw new Error("Embedded mini-LLM is not installed");
-    }
-    if (this.status().lowMemory) {
-      const freeMb = Math.round(this.freeBytes / (1024 * 1024));
-      const needMb = Math.round((this.lifecycle.minFreeBytes ?? defaultMinFreeBytes) / (1024 * 1024));
-      const msg = `Not enough free RAM to start Mini-LLM (${freeMb} MiB free, ${needMb} MiB required)`;
-      this.lastError = msg;
-      this.emitStatus();
-      throw new Error(msg);
-    }
-    if (this.crashes > maxRestarts) {
-      const msg = "Embedded mini-LLM paused after repeated startup errors; click Start to retry";
-      this.lastError = msg;
-      this.emitStatus();
-      throw new Error(msg);
+    if (!this.canStart()) {
+      if (!this.manifest || !this.status().installed) {
+        throw new Error("Embedded mini-LLM is not installed");
+      }
+      if (this.status().lowMemory) {
+        const freeMb = Math.round(this.freeBytes / (1024 * 1024));
+        const needMb = Math.round((this.lifecycle.minFreeBytes ?? defaultMinFreeBytes) / (1024 * 1024));
+        const msg = `Not enough free RAM to start Mini-LLM (${freeMb} MiB free, ${needMb} MiB required)`;
+        this.lastError = msg;
+        this.emitStatus();
+        throw new Error(msg);
+      }
+      if (this.crashes > maxRestarts) {
+        const msg = "Embedded mini-LLM paused after repeated startup errors; click Start to retry";
+        this.lastError = msg;
+        this.emitStatus();
+        throw new Error(msg);
+      }
+      throw new Error("Embedded mini-LLM cannot start right now");
     }
     const generation = this.startGeneration;
     this.starting = (async () => {
