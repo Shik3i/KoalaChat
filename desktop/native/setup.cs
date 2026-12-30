@@ -356,12 +356,14 @@ static class Setup
                 Directory.Move(source, destination);
                 return;
             }
-            catch (IOException) when (attempt < 7)
+            catch (IOException)
             {
+                if (attempt == 7) throw;
                 System.Threading.Thread.Sleep(150 * (attempt + 1));
             }
-            catch (UnauthorizedAccessException) when (attempt < 7)
+            catch (UnauthorizedAccessException)
             {
+                if (attempt == 7) throw;
                 System.Threading.Thread.Sleep(150 * (attempt + 1));
             }
         }
