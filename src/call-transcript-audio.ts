@@ -20,7 +20,7 @@ export class Downsampler {
 
   constructor(private readonly inputRate: number) {
     if (!Number.isFinite(inputRate) || inputRate < speechRate) throw new RangeError("inputRate");
-    this.fir = new HannSincDownsampler(inputRate, speechRate, 15);
+    this.fir = new HannSincDownsampler(inputRate, speechRate, 31);
   }
 
   push(input: Float32Array): Float32Array {
@@ -133,6 +133,48 @@ export class TranscriptAudioConditioner {
     this.gain = Math.min(limit, start + (this.target - start) * 0.2);
     for (let i = 0; i < frame.length; i++) frame[i] *= start + (this.gain - start) * (i + 1) / frame.length;
   }
+}
+
+/**
+ * Offline 75 Hz high-pass + active-frame RMS normalization (~ -19 dBFS) + smooth tanh limiter
+ * so quiet microphones reach Whisper with clean speech dynamics and zero clipping.
+ */
+export function conditionSpeechPcm(input: Float32Array, rate = speechRate): Float32Array {
+  if (!input.length) return input;
+  const rc = 1 / (2 * Math.PI * 75);
+  const dt = 1 / rate;
+  const alpha = rc / (rc + dt);
+  const out = new Float32Array(input.length);
+  let prevX = 0;
+  let prevY = 0;
+  for (let i = 0; i < input.length; i++) {
+    prevY = alpha * (prevY + input[i] - prevX);
+    prevX = input[i];
+    out[i] = prevY;
+  }
+  const frameLen = Math.max(1, Math.round(rate * 0.02));
+  let activeSq = 0;
+  let activeN = 0;
+  for (let i = 0; i < out.length; i += frameLen) {
+    const end = Math.min(out.length, i + frameLen);
+    let fSq = 0;
+    for (let j = i; j < end; j++) fSq += out[j] * out[j];
+    if (Math.sqrt(fSq / (end - i)) > 0.005) {
+      activeSq += fSq;
+      activeN += end - i;
+    }
+  }
+  if (!activeN) return out;
+  const activeRms = Math.sqrt(activeSq / activeN);
+  const gain = Math.min(4.0, Math.max(0.5, 0.11 / Math.max(0.005, activeRms)));
+  for (let i = 0; i < out.length; i++) {
+    let v = out[i] * gain;
+    if (Math.abs(v) > 0.85) {
+      v = Math.sign(v) * (0.85 + 0.14 * Math.tanh((Math.abs(v) - 0.85) / 0.14));
+    }
+    out[i] = v;
+  }
+  return out;
 }
 
 export type SpeechSection = {

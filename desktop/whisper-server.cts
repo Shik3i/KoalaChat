@@ -15,6 +15,8 @@ export type WhisperServerStartOptions = {
   language: string;
   threads?: number;
   useGpu?: boolean;
+  greedy?: boolean;
+  idleUnloadMs?: number;
   startupTimeoutMs?: number;
 };
 
@@ -53,11 +55,26 @@ export class PersistentWhisperServer {
   private child?: ChildProcess;
   private port?: number;
   private modelLoaded = "";
+  private langLoaded = "";
+  private gpuLoaded = false;
+  private greedyLoaded = false;
+  private idleTimer?: ReturnType<typeof setTimeout>;
+  private idleUnloadMs = 5 * 60_000;
   private loadCount = 0;
   private startGeneration = 0;
   private inferChain: Promise<unknown> = Promise.resolve();
   private lifecycleChain: Promise<void> = Promise.resolve();
   private lastStderr = "";
+
+  private touchIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.idleUnloadMs <= 0) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = undefined;
+      void this.stop();
+    }, this.idleUnloadMs);
+    this.idleTimer.unref?.();
+  }
 
   get isRunning(): boolean {
     return Boolean(this.child && this.port && this.child.exitCode === null && this.child.signalCode === null);
@@ -84,13 +101,20 @@ export class PersistentWhisperServer {
   private async startInner(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
     if (!existsSync(opts.binaryPath)) throw new Error("whisper-server binary not found");
     if (!existsSync(opts.modelPath)) throw new Error("Whisper model file not found");
-    if (this.isRunning && this.modelLoaded === opts.modelPath) return;
+    const lang = ["de", "en", "auto"].includes((opts.language || "").toLowerCase()) ? opts.language.toLowerCase() : "de";
+    const useGpu = opts.useGpu === true;
+    const greedy = opts.greedy === true;
+    this.idleUnloadMs = opts.idleUnloadMs ?? 5 * 60_000;
+    if (this.isRunning && this.modelLoaded === opts.modelPath && this.langLoaded === lang &&
+        this.gpuLoaded === useGpu && this.greedyLoaded === greedy) {
+      this.touchIdle();
+      return;
+    }
     await this.stopInner();
 
     const gen = ++this.startGeneration;
     const port = await pickLoopbackPort();
     const threads = Math.max(1, Math.min(16, Math.trunc(opts.threads ?? 4)));
-    const lang = ["de", "en", "auto"].includes((opts.language || "").toLowerCase()) ? opts.language.toLowerCase() : "de";
     const args = [
       "-m", opts.modelPath,
       "-t", String(threads),
@@ -100,7 +124,9 @@ export class PersistentWhisperServer {
       "--no-speech-thold", "0.6",
       "--entropy-thold", "2.4",
       "--logprob-thold", "-1.0",
-      ...(opts.useGpu ? [] : ["-ng"]),
+      "-sns",
+      ...(greedy ? ["-bo", "1", "-bs", "1"] : []),
+      ...(useGpu ? ["--flash-attn"] : ["-ng"]),
     ];
 
     this.lastStderr = "";
@@ -119,6 +145,9 @@ export class PersistentWhisperServer {
     this.child = child;
     this.port = port;
     this.modelLoaded = opts.modelPath;
+    this.langLoaded = lang;
+    this.gpuLoaded = useGpu;
+    this.greedyLoaded = greedy;
 
     let spawnError: Error | undefined;
     let exited = false;
@@ -143,6 +172,7 @@ export class PersistentWhisperServer {
         const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(800) });
         if (res.ok || res.status === 405) {
           this.loadCount += 1;
+          this.touchIdle();
           return;
         }
       } catch {}
@@ -157,6 +187,7 @@ export class PersistentWhisperServer {
     const run = async (): Promise<WhisperVerboseResponse> => {
       if (options.signal?.aborted) throw new Error("whisper-server inference aborted");
       if (!this.isRunning || !this.port) throw new Error("whisper-server is not running");
+      this.touchIdle();
       const form = new FormData();
       form.append("file", new Blob([wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength) as ArrayBuffer], { type: "audio/wav" }), "chunk.wav");
       form.append("response_format", "verbose_json");
@@ -197,10 +228,17 @@ export class PersistentWhisperServer {
 
   private async stopInner(): Promise<void> {
     this.startGeneration += 1;
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = undefined;
+    }
     const child = this.child;
     this.child = undefined;
     this.port = undefined;
     this.modelLoaded = "";
+    this.langLoaded = "";
+    this.gpuLoaded = false;
+    this.greedyLoaded = false;
     if (!child || (child.exitCode !== null || child.signalCode !== null)) return;
     await new Promise<void>((resolve) => {
       const killTimer = setTimeout(() => {

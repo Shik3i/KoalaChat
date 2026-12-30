@@ -85,8 +85,9 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   whisperQualityStatus: () => ipcRenderer.invoke("extensions:whisper-quality-status"),
   installWhisperQuality: (quality: string) => ipcRenderer.invoke("extensions:whisper-quality-install", quality),
   enableWhisper: (enabled: boolean) => ipcRenderer.invoke("extensions:enable", enabled),
-  transcribeWhisper: (bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt") =>
-    ipcRenderer.invoke("extensions:transcribe", bytes, language, format),
+  transcribeWhisper: (bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt",
+    options?: { quality?: "base" | "small" | "turbo"; vad?: boolean; prompt?: string }) =>
+    ipcRenderer.invoke("extensions:transcribe", bytes, language, format, options),
   cancelWhisper: () => ipcRenderer.invoke("extensions:cancel"),
   uninstallWhisper: () => ipcRenderer.invoke("extensions:uninstall"),
   transcriptsStatus: () => ipcRenderer.invoke("transcripts:status"),
@@ -132,7 +133,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   applyExtensionUpdates: () => ipcRenderer.invoke("extensions:apply"),
   extensionCatalogSnapshot: () => ipcRenderer.invoke("extensions:catalog-snapshot"),
   whisperServerStatus: () => ipcRenderer.invoke("whisper-server:status"),
-  whisperServerStart: (opts: { language?: string; threads?: number; useGpu?: boolean }) => ipcRenderer.invoke("whisper-server:start", opts),
+  whisperServerStart: (opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean }) => ipcRenderer.invoke("whisper-server:start", opts),
   whisperServerInfer: (wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }) => ipcRenderer.invoke("whisper-server:infer", wavBytes, opts),
   whisperServerStop: () => ipcRenderer.invoke("whisper-server:stop"),
   onExtensionCatalogUpdated: (listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void) => {

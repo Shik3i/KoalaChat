@@ -3531,11 +3531,10 @@ article.keyword-match {
    above the timeline, and the spoiler for messages under a muted topic.
    --------------------------------------------------------------------------------------------- */
 .smart-strip { display: grid; gap: 3px; min-width: 0; }
+/* Remove stale redundant smart-strip/dictation-dock rules superseded by unified smooth transitions above. */
 .smart-strip:not([hidden]) {
   padding: 3px 6px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
-  transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
-  @starting-style { opacity: 0; transform: translateY(6px); }
 }
 .smart-row-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }
 .smart-row-bar[data-collapsed="true"] { justify-content: flex-start; }
@@ -3937,14 +3936,117 @@ article.keyword-match {
 #composer-expand[aria-expanded="true"] { background: var(--selected); color: var(--accent-text); }
 .composer-row #send { flex: none; min-height: 36px; margin: 0 0 1px 4px; }
 /* Formatting and the occasional tools stay behind the expand button. */
+/* Native smooth height/auto interpolation (Chromium 129+ / Electron 45) so EVERY collapsible bar animates smoothly. */
+:root { interpolate-size: allow-keywords; }
+
+#composer-ai-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent-text, var(--accent));
+}
+#composer-ai-toggle, #composer-expand {
+  transition: transform 130ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+#composer-ai-toggle:active, #composer-expand:active { transform: scale(.9); }
+
+/* Universal smooth height + opacity transitions for ALL composer docks & bars (no sudden jumps!). */
+#composer > :is(
+  #smart-strip,
+  #followup-radar-bar,
+  #bot-command-chips,
+  #dictation-dock,
+  #composer-relation,
+  #preview,
+  #attachment-queue,
+  #attachment-queue-status,
+  #outbox-bar,
+  #voice-recorder-bar
+),
+.composer-extra,
+#topic-digest,
+#multi-select-bar {
+  transition:
+    height 180ms var(--ease-out),
+    opacity 160ms var(--ease-out),
+    transform 180ms var(--ease-out),
+    margin 180ms var(--ease-out),
+    padding 180ms var(--ease-out),
+    border-width 180ms var(--ease-out),
+    display 180ms allow-discrete;
+}
+#composer > :is(
+  #smart-strip,
+  #followup-radar-bar,
+  #bot-command-chips,
+  #dictation-dock,
+  #composer-relation,
+  #preview,
+  #attachment-queue,
+  #attachment-queue-status,
+  #outbox-bar,
+  #voice-recorder-bar
+)[hidden],
+#topic-digest[hidden],
+#multi-select-bar[hidden] {
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  transform: translateY(4px);
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-width: 0;
+}
+@starting-style {
+  #composer > :is(
+    #smart-strip,
+    #followup-radar-bar,
+    #bot-command-chips,
+    #dictation-dock,
+    #composer-relation,
+    #preview,
+    #attachment-queue,
+    #attachment-queue-status,
+    #outbox-bar,
+    #voice-recorder-bar
+  ):not([hidden]),
+  #topic-digest:not([hidden]),
+  #multi-select-bar:not([hidden]) {
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+    transform: translateY(4px);
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
+
 .composer-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px 0; }
 .composer-extra .format-bar { padding: 0; }
 .composer-extra .icon-button, .composer-extra > details > summary.icon-button { width: 32px; height: 32px; border-color: transparent; background: transparent; color: var(--muted); }
 .composer-extra .icon-button:hover { background: var(--hover); color: var(--ink); }
-:root:not([data-composer="expanded"]) .composer-extra { display: none; }
+:root:not([data-composer="expanded"]) .composer-extra {
+  display: none;
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  padding-top: 0;
+  transform: translateY(4px);
+}
+@starting-style {
+  :root[data-composer="expanded"] .composer-extra {
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+    padding-top: 0;
+    transform: translateY(4px);
+  }
+}
 #composer > .actions:not(:has(> :not([hidden]))) { display: none; }
 #composer > .actions { padding: 0 8px; }
-#composer > :is(#preview, #file-caption-label, #attachment-queue, #attachment-queue-status, #voice-recorder-bar, #outbox-bar, #followup-radar-bar, #smart-strip, #bot-command-chips, #composer-relation) { margin: 6px 8px 0; }
+#composer > :is(#preview, #file-caption-label, #attachment-queue, #attachment-queue-status, #voice-recorder-bar, #outbox-bar, #followup-radar-bar, #smart-strip, #bot-command-chips, #dictation-dock, #composer-relation) { margin: 6px 8px 0; }
 
 .composer-options > .room-action-list { min-width: 300px; width: max-content; max-width: min(400px, 90vw); padding: 6px; border-radius: var(--radius-lg); background: var(--popover); box-shadow: var(--shadow-popover); }
 .composer-options .menu-row {
@@ -5216,12 +5318,12 @@ article.keyword-match {
 }
 #rooms { transition: opacity 120ms var(--ease-out); }
 
-:root[data-reduce-motion="true"] :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
+:root[data-reduce-motion="true"] :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #attachment-queue-status, #preview, #voice-recorder-bar, #smart-strip, #followup-radar-bar, #dictation-dock, .composer-extra, #multi-select-bar, #composer-ai-toggle, #composer-expand, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
   animation: none !important;
   transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
+  :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #attachment-queue-status, #preview, #voice-recorder-bar, #smart-strip, #followup-radar-bar, #dictation-dock, .composer-extra, #multi-select-bar, #composer-ai-toggle, #composer-expand, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
     animation: none !important;
     transition: none !important;
   }
@@ -5297,9 +5399,177 @@ article.keyword-match {
 .profile-qr-wrap { display: grid; justify-items: start; gap: 6px; margin-top: 10px; }
 .profile-qr-wrap canvas { border-radius: var(--radius-sm); background: #fff; padding: 6px; }
 .ext-font-packs { display: grid; gap: 10px; }
+/* Live dictation trigger, waveform dock, and voice-command confirmation dialog.
+   All animations are compositor-only (transform + opacity) and honor reduce-motion. */
+.dictate-trigger {
+  position: relative;
+  transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+}
+.dictate-trigger:active { transform: scale(.9); }
+.dictate-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--danger);
+  opacity: 0;
+  transform: scale(.92);
+  pointer-events: none;
+}
 #dictate-draft[aria-pressed="true"] {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 15%, var(--surface));
+  background: color-mix(in srgb, var(--danger) 16%, var(--surface));
+}
+#dictate-draft[aria-pressed="true"]::after {
+  opacity: .75;
+  animation: kc-dictate-ring 1.35s ease-out infinite;
+}
+@keyframes kc-dictate-ring {
+  0% { transform: scale(.94); opacity: .75; }
+  70% { transform: scale(1.26); opacity: 0; }
+  100% { transform: scale(1.26); opacity: 0; }
+}
+@keyframes kc-dictate-spin {
+  to { transform: rotate(360deg); }
+}
+.dictation-dock:not([hidden]) {
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+  @starting-style { opacity: 0; transform: translateY(6px) scale(.985); }
+}
+.dictation-dock[data-state="listening"]:not([hidden]) {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+.dictation-dock[data-state="confirming"]:not([hidden]) {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--line));
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+}
+.dictation-dock-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dictation-wave {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 18px;
+}
+.dictation-wave-bar {
+  width: 3px;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--danger);
+  transform-origin: center;
+  transition: transform 80ms linear;
+}
+.dictation-dock[data-state="warming"] .dictation-wave-bar { background: var(--accent); }
+.dictation-dock[data-state="confirming"] .dictation-wave-bar { background: var(--warn); }
+.dictation-spinner {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: kc-dictate-spin .75s linear infinite;
+}
+.dictation-label {
+  flex: 1;
+  min-width: 0;
+  font-size: .8rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dictation-meta {
+  flex: none;
+  font-size: .74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dictation-model-badge {
+  flex: none;
+  padding: 2px 7px;
+  min-height: 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  color: var(--muted);
+  font-size: .71rem;
+  white-space: nowrap;
+  transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.dictation-model-badge:hover { background: var(--hover); color: var(--ink); }
+.dictation-model-badge:active { transform: scale(.94); }
+.dictation-model-badge[data-warn="true"] {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+}
+.dictation-actions { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.dictation-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  font-size: .86rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.dictation-btn:active { transform: scale(.88); }
+.dictation-btn-cancel { border: 1px solid var(--line); background: transparent; color: var(--muted); }
+.dictation-btn-cancel:hover { background: var(--hover); color: var(--ink); }
+.dictation-btn-stop { border: 1px solid transparent; background: var(--accent); color: var(--accent-ink, #fff); }
+.dictation-btn-stop:hover { opacity: .92; }
+.dictation-confirm-dialog { display: grid; gap: 5px; }
+.dictation-confirm-head { display: flex; align-items: center; gap: 8px; font-size: .86rem; }
+.dictation-confirm-hint { margin: 0; font-size: .76rem; color: var(--muted); }
+.dictation-confirm-preview {
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  font-size: .8rem;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dictation-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 2px; }
+.dictation-confirm-btn {
+  padding: 4px 10px;
+  min-height: 26px;
+  border-radius: var(--radius-pill);
+  font-size: .78rem;
+  font-weight: 500;
+  transition: transform 120ms var(--ease-out), background-color 140ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+.dictation-confirm-btn:active { transform: scale(.93); }
+.dictation-confirm-btn.primary { background: var(--accent); color: var(--accent-ink, #fff); border-color: transparent; }
+.dictation-confirm-btn.danger { background: var(--danger); color: #fff; border-color: transparent; }
+.dictation-confirm-btn.subtle { background: transparent; border-color: transparent; color: var(--muted); }
+.dictation-confirm-btn.subtle:hover { color: var(--ink); background: var(--hover); }
+:root[data-reduce-motion="true"] :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn) {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn) {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 .call-transcript-tentative {
   color: var(--muted);

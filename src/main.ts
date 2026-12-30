@@ -33,6 +33,7 @@ import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { hybridRrf, SemanticIndex, cosineInt8, quantizeVector, embeddingInput, type SemanticHit } from "./semantic-index";
 import { parseNaturalSearch } from "./nl-search-parser";
 import { wireSettingsSemanticSearch } from "./settings-search-semantic";
+import { isEmojiSemanticSearchReady, searchEmojisSemantic, wireEmojiSemanticSearch } from "./emoji-search-semantic";
 import { findOpenFollowups } from "./followup-radar";
 import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
@@ -53,6 +54,7 @@ import { showExtensionPanel } from "./extension-panel";
 import { bundledExtensions } from "./extensions/index";
 import { createSmartCompose, type SmartCompose } from "./smart-compose";
 import { createHomeserverChecker, hostOf, normalizeHomeserver, serverFromUserId, type HomeserverCheckState } from "./homeserver-check";
+import { createDictationUi } from "./dictation-ui";
 import { bindWhisperTools, toSpeechWav } from "./whisper-tools";
 import { bindCallMenuPlacement } from "./call-menu";
 import { createCallTranscriptUi, createTranscriptSummarizer, type CallTranscriptUi } from "./call-transcript-ui";
@@ -1735,6 +1737,7 @@ async function open(session: Session) {
   lastRadarMessages = undefined;
   settingsEmbedEngine = "";
   wireSettingsSemanticSearch(undefined, getLocale);
+  wireEmojiSemanticSearch(undefined);
   clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();
@@ -1966,7 +1969,14 @@ async function open(session: Session) {
     timeline.invalidate();
     render();
     if (enabled) void transcriptUi.resumeLeftovers().catch(() => {});
-  }, sessionSignal);
+  }, sessionSignal, () => {
+    const prefs = state.preferences ?? defaultPreferences;
+    return {
+      quality: prefs.transcriptQuality,
+      vad: prefs.transcriptVad,
+      prompt: prefs.transcriptGlossary || undefined,
+    };
+  });
   if (platform.miniLlmStatus) {
     void import("./mini-llm-tools").then(({ bindMiniLlmTools }) => bindMiniLlmTools(platform, sessionSignal, (state) => {
       llmUi.setEmbeddedMiniLlm?.({
@@ -2444,44 +2454,34 @@ async function open(session: Session) {
     }));
     dialog.showModal();
   }
-  const dictateRecorder = new VoiceRecorder();
   const dictateBtn = element<HTMLButtonElement>("dictate-draft");
-  let dictating = false;
-  dictateBtn.onclick = async () => {
-    if (!selected?.canSend || !whisperEnabled || !platform.transcribeWhisper) return;
-    if (!dictating) {
-      try {
-        await dictateRecorder.start();
-        dictating = true;
-        dictateBtn.setAttribute("aria-pressed", "true");
-        dictateBtn.title = t("optionA.dictateStop");
-      } catch (error) {
-        status(error instanceof Error ? error.message : t("voice.micDenied"), "error");
-      }
-      return;
-    }
-    dictating = false;
-    dictateBtn.setAttribute("aria-pressed", "false");
-    dictateBtn.title = t("optionA.dictateDraft");
-    try {
-      const recorded = await dictateRecorder.finishPreview();
-      if (!recorded?.file?.size) return;
-      status(t("optionA.dictateWorking"));
-      const rawBytes = new Uint8Array(await recorded.file.arrayBuffer());
-      URL.revokeObjectURL(recorded.previewUrl);
-      const wav = await toSpeechWav(rawBytes);
+  const dictationUi = createDictationUi({
+    platform,
+    draft: () => element<HTMLTextAreaElement>("draft"),
+    dock: () => element("dictation-dock"),
+    button: () => dictateBtn,
+    getPrefs: () => {
       const prefs = state.preferences ?? defaultPreferences;
-      const text = (await platform.transcribeWhisper(wav, prefs.transcriptLanguage, "text")).trim();
-      if (!text) { status(t("optionA.dictateEmpty")); return; }
-      const draft = element<HTMLTextAreaElement>("draft");
-      draft.value = draft.value.trim() ? `${draft.value.trimEnd()} ${text}` : text;
-      draft.dispatchEvent(new Event("input"));
-      draft.focus();
-      status(t("optionA.dictateDone"), "success");
-    } catch {
-      status(t("extensions.transcribeFailed"), "error");
-    }
-  };
+      return {
+        language: prefs.transcriptLanguage,
+        quality: prefs.transcriptQuality,
+        vad: prefs.transcriptVad,
+        glossary: prefs.transcriptGlossary,
+        voiceCommands: prefs.dictationVoiceCommands,
+      };
+    },
+    roomGlossary: () => selected ? buildRoomWhisperGlossary(
+      (selected.members ?? []).map((m) => m.displayName || m.userId),
+      selected.messages.slice(-20).map((m) => m.body),
+      120,
+    ) : "",
+    canDictate: () => Boolean(selected?.canSend && whisperEnabled && platform.transcribeWhisper),
+    status,
+    sendMessage: () => submit(false, false, false),
+    openQualitySettings: () => openSettingsAt("transcripts"),
+    signal: sessionSignal,
+  });
+  dictateBtn.onclick = () => dictationUi.toggle();
   const syncWindowFocus = () => {
     document.documentElement.dataset.windowFocused = String(document.hasFocus());
   };
@@ -3314,6 +3314,10 @@ function bindWorkspace() {
   });
   element("composer-expand").setAttribute("aria-expanded", String(Boolean(state.preferences?.composerExpanded)));
   element("composer-expand").onclick = () => setComposerExpanded(!state.preferences?.composerExpanded);
+  const aiToggleBtn = element("composer-ai-toggle");
+  aiToggleBtn.setAttribute("aria-expanded", String(Boolean(smartCompose?.isStripOpen())));
+  aiToggleBtn.onmousedown = (event) => event.preventDefault();
+  aiToggleBtn.onclick = () => { smartCompose?.toggleStrip(); };
   element("composer-timer-state").onclick = () => {
     setComposerExpanded(true);
     element<HTMLDetailsElement>("composer-options").open = true;
@@ -3861,6 +3865,7 @@ function lockApp() {
   lastRadarMessages = undefined;
   settingsEmbedEngine = "";
   wireSettingsSemanticSearch(undefined, getLocale);
+  wireEmojiSemanticSearch(undefined);
   clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();
@@ -4022,7 +4027,7 @@ function syncSemanticIndex() {
   if (engineKey !== settingsEmbedEngine) {
     settingsEmbedEngine = engineKey;
     if (profile && platform.llmEmbed) {
-      wireSettingsSemanticSearch(async (texts) => {
+      const embedTexts = async (texts: readonly string[]) => {
         const out: number[][] = [];
         for (let i = 0; i < texts.length; i += 32) {
           const batch = texts.slice(i, i + 32);
@@ -4034,9 +4039,12 @@ function syncSemanticIndex() {
           out.push(...vecs);
         }
         return out;
-      }, getLocale);
+      };
+      wireSettingsSemanticSearch(embedTexts, getLocale);
+      wireEmojiSemanticSearch(embedTexts);
     } else {
       wireSettingsSemanticSearch(undefined, getLocale);
+      wireEmojiSemanticSearch(undefined);
     }
   }
   const modeHint = document.getElementById("settings-search-mode");
@@ -5224,13 +5232,9 @@ function openEmojiPicker(
     const grid = document.createElement("div");
     grid.className = "emoji-grid";
 
-    const renderGrid = () => {
-      const q = search.value.trim();
-      const chars = q
-        ? searchEmojis(q).map((item) => item.char)
-        : activeCat === "recent" ? recent
-        : activeCat === "all" ? emojiCategories.flatMap((c) => c.emojis.map((item) => item.char))
-        : (emojiCategories.find((c) => c.id === activeCat)?.emojis.map((item) => item.char) ?? []);
+    let searchSeq = 0;
+    let semanticTimer: ReturnType<typeof setTimeout> | undefined;
+    const renderChars = (chars: string[]) => {
       if (!chars.length) {
         const empty = document.createElement("p");
         empty.className = "gif-empty";
@@ -5249,6 +5253,27 @@ function openEmojiPicker(
         };
         return button;
       }));
+    };
+
+    const renderGrid = () => {
+      const q = search.value.trim();
+      const seq = ++searchSeq;
+      clearTimeout(semanticTimer);
+      const chars = q
+        ? searchEmojis(q).map((item) => item.char)
+        : activeCat === "recent" ? recent
+        : activeCat === "all" ? emojiCategories.flatMap((c) => c.emojis.map((item) => item.char))
+        : (emojiCategories.find((c) => c.id === activeCat)?.emojis.map((item) => item.char) ?? []);
+      renderChars(chars);
+      if (q.length >= 2 && isEmojiSemanticSearchReady()) {
+        semanticTimer = setTimeout(() => {
+          void searchEmojisSemantic(q).then((hits) => {
+            if (!hits || seq !== searchSeq || picker.hidden || search.value.trim() !== q) return;
+            renderChars(hits.map((item) => item.char));
+            positionEmojiPicker(picker, anchorRect);
+          }).catch(() => {});
+        }, 120);
+      }
     };
 
     const catButtons = catDefs.map((def) => {
@@ -8520,8 +8545,13 @@ function renderMessageArticle(room: string, message: Message, quoted?: Message, 
         if (!isCurrent()) return;
         const wav = mode === "local" ? await toSpeechWav(bytes) : undefined;
         if (!isCurrent()) return;
+        const prefs = state.preferences ?? defaultPreferences;
         const transcript = wav
-          ? await platform.transcribeWhisper?.(wav)
+          ? await platform.transcribeWhisper?.(wav, prefs.transcriptLanguage, "text", {
+            quality: prefs.transcriptQuality,
+            vad: prefs.transcriptVad,
+            prompt: prefs.transcriptGlossary || undefined,
+          })
           : await llmUi.transcribeAudio(
           bytes,
           msg.attachment?.audioType || "audio/webm",
@@ -9175,6 +9205,7 @@ async function forgetSession() {
   lastRadarMessages = undefined;
   settingsEmbedEngine = "";
   wireSettingsSemanticSearch(undefined, getLocale);
+  wireEmojiSemanticSearch(undefined);
   clearAudioPositions();
   callTranscripts?.shutdown();
   void callRecordings?.stop();

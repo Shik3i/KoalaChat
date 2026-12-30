@@ -201,14 +201,16 @@ export class HannSincDownsampler {
   private readonly ring: Float32Array;
   private ringPos = 0;
   private phase = 0;
+  private prevFiltered = 0;
+  private hasPrev = false;
   private readonly step: number;
 
-  constructor(private readonly inputRate: number, private readonly targetRate = 16_000, tapCount = 15) {
+  constructor(private readonly inputRate: number, private readonly targetRate = 16_000, tapCount = 31) {
     this.step = inputRate / targetRate;
     const n = tapCount % 2 === 1 ? tapCount : tapCount + 1;
     this.taps = new Float32Array(n);
     this.ring = new Float32Array(n);
-    const cutoff = Math.min(0.46, (7_500 / inputRate));
+    const cutoff = Math.min(0.46, 7_200 / inputRate);
     const half = (n - 1) / 2;
     let sum = 0;
     for (let i = 0; i < n; i++) {
@@ -222,6 +224,21 @@ export class HannSincDownsampler {
     if (sum !== 0) for (let i = 0; i < n; i++) this.taps[i] /= sum;
   }
 
+  private convolveAt(pos: number): number {
+    const n = this.taps.length;
+    const ring = this.ring;
+    const taps = this.taps;
+    let acc = 0;
+    let idx = pos - 1;
+    if (idx < 0) idx += n;
+    for (let t = 0; t < n; t++) {
+      acc += ring[idx] * taps[t];
+      idx -= 1;
+      if (idx < 0) idx = n - 1;
+    }
+    return acc;
+  }
+
   process(input: Float32Array): Float32Array {
     if (this.inputRate === this.targetRate) return input.slice();
     const outCap = Math.max(1, Math.ceil((input.length + this.phase) / this.step) + 1);
@@ -229,24 +246,24 @@ export class HannSincDownsampler {
     let outLen = 0;
     const n = this.taps.length;
     const ring = this.ring;
-    const taps = this.taps;
     let ringPos = this.ringPos;
     let phase = this.phase;
     for (let i = 0; i < input.length; i++) {
+      const needOutput = phase + 1 >= this.step;
+      const prev = needOutput ? (this.hasPrev ? this.prevFiltered : this.convolveAt(ringPos)) : 0;
       ring[ringPos] = input[i];
       ringPos += 1;
       if (ringPos === n) ringPos = 0;
       phase += 1;
-      if (phase >= this.step) {
-        phase -= this.step;
-        let acc = 0;
-        let idx = ringPos - 1;
-        for (let t = 0; t < n; t++) {
-          if (idx < 0) idx = n - 1;
-          acc += ring[idx] * taps[t];
-          idx -= 1;
+      if (needOutput) {
+        const curr = this.convolveAt(ringPos);
+        this.hasPrev = true;
+        this.prevFiltered = curr;
+        while (phase >= this.step) {
+          phase -= this.step;
+          const frac = Math.max(0, Math.min(1, 1 - phase));
+          out[outLen++] = prev + (curr - prev) * frac;
         }
-        out[outLen++] = acc;
       }
     }
     this.ringPos = ringPos;

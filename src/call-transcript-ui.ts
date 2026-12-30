@@ -220,7 +220,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       if (deps.platform.whisperServerStart && deps.platform.whisperServerInfer && deps.platform.whisperServerStop) {
         const srvGen = ++whisperServerGen;
         const lang = session.language;
-        void deps.platform.whisperServerStart({ language: lang }).then(() => {
+        void deps.platform.whisperServerStart({ language: lang, quality: deps.preferences().transcriptQuality }).then(() => {
           if (srvGen !== whisperServerGen || running?.session !== session || !deps.platform.whisperServerInfer) {
             if (srvGen === whisperServerGen) void deps.platform.whisperServerStop?.().catch(() => {});
             return;

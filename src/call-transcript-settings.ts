@@ -50,6 +50,10 @@ export function renderTranscriptSettings(): string {
             <label class="setting-checkbox">
               <input id="pref-transcript-vad" type="checkbox" disabled> <span>${t("transcripts.whisperVad")}</span>
             </label>
+            <label class="setting-checkbox">
+              <input id="pref-dictation-commands" type="checkbox"> <span>${t("optionA.dictationCommandsSetting")}</span>
+              <span class="setting-hint">${t("optionA.dictationCommandsHint")}</span>
+            </label>
             <p class="setting-hint" id="transcript-base-de-hint" hidden>${t("transcripts.whisperBaseDeHint")}</p>
             <label class="setting-field"><span>${t("transcripts.whisperGlossary")}</span>
               <input id="pref-transcript-glossary" type="text" maxlength="220" placeholder="${t("transcripts.whisperGlossaryPlaceholder")}" autocomplete="off">

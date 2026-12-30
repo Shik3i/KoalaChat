@@ -10,6 +10,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.6",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Whisper & Live-Diktat komplett repariert: `extensions:transcribe` und `whisper-server:start` nutzen jetzt durchgängig deine echte Modellwahl (`Base`/`Small`/`Large v3 Turbo`), VAD und Glossar statt hart verdrahtetem `ggml-base-q5_1.bin`.",
+        "Echtes Live-Streaming-Diktat (`src/dictation-stream.ts` + `src/dictation-ui.ts`): Text erscheint live direkt im Entwurf, kompaktes `#dictation-dock` über `.composer-row` mit 5-Balken-Waveform, Modell-Badge, Wortzähler, Abbruch-/Übernehmen-Buttons, Sprachbefehlen (`„senden“`, `„abschicken“`, `„abbrechen“`) mit Bestätigungsdialog (`„Ja“`/`„Nein“`, Klick oder `Enter`/`Escape`) sowie GPU-Compositor-Animationen.",
+        "Audioqualität deutlich verbessert: `conditionSpeechPcm` (75-Hz-High-Pass + RMS-Normalisierung + `tanh`-Limiter), `-sns` (Suppress Non-Speech), `optimalWhisperThreads()` (`~75 %`, max. 12), Sandbox-RAM-Limit auf 2,5 GB & `CpuRate = 90 %`, sowie **31-Tap Hann-sinc Downsampler mit linearer Interpolation** (`+17,4 dB` SNR bei 44,1 kHz, `+10,8 dB` bei 48 kHz).",
+        "KI-Streifen (`Vorschläge:` + `Entwurf:` + `Ghost`) standardmäßig aus hinter dem neuen `✦`-Button direkt neben `Aa` (`#composer-ai-toggle`); alle Composer-Leisten und `.composer-extra` animieren jetzt über `interpolate-size: allow-keywords` weich in Höhe und Deckkraft.",
+        "Natural-Language- & KI-Emoji-Suche: Kategorie-Aliase, Stoppwörter, Tippfehler-Toleranz (z. B. `„fröhglich“` → `😃`/`😄`) und optionale lokale semantische Suche über unser Embedding-Modell (`src/emoji-search-semantic.ts`).",
+      ],
+      en: [
+        "Fixed Whisper & live dictation end-to-end: `extensions:transcribe` and `whisper-server:start` now consistently honor your selected quality (`Base`/`Small`/`Large v3 Turbo`), VAD, and glossary instead of hardcoding `ggml-base-q5_1.bin`.",
+        "Added true live streaming dictation (`src/dictation-stream.ts` + `src/dictation-ui.ts`): text streams live into the draft, slim `#dictation-dock` above `.composer-row` with 5-bar waveform, model badge, word count, cancel/confirm controls, spoken commands (`send`/`cancel`) with confirmation dialog (voice `Yes`/`No`, click, or `Enter`/`Escape`), and compositor-only animations.",
+        "Upgraded audio quality: `conditionSpeechPcm` (75 Hz high-pass + RMS normalization + `tanh` limiter), `-sns`, `optimalWhisperThreads()` (`~75%`, max 12), sandbox 2.5 GB RAM / 90% CPU cap, and **31-tap interpolated Hann-sinc downsampler** (`+17.4 dB` SNR at 44.1 kHz, `+10.8 dB` at 48 kHz).",
+        "AI helper strip (`Suggestions`, `Rewrite`, `Ghost`) now defaults to OFF behind the new sparkle toggle button next to `Aa` (`#composer-ai-toggle`); all composer bars and `.composer-extra` animate height and opacity smoothly via `interpolate-size: allow-keywords`.",
+        "Natural-language & semantic emoji search: category aliases, stopword filtering, typo tolerance (e.g. `fröhglich` → `😃`/`😄`), and optional local embedding ranking (`src/emoji-search-semantic.ts`).",
+      ],
+    },
+  },
+  {
     version: "0.17.5",
     date: "2026-12-30",
     items: {

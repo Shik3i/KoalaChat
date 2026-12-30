@@ -1208,6 +1208,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   const transcriptQuality = $<HTMLSelectElement>("#pref-transcript-quality");
   const transcriptVad = $<HTMLInputElement>("#pref-transcript-vad");
   const transcriptGlossary = $<HTMLInputElement>("#pref-transcript-glossary");
+  const dictationCommands = $<HTMLInputElement>("#pref-dictation-commands");
   const transcriptBaseDeHint = $<HTMLElement>("#transcript-base-de-hint");
   const syncTranscriptBaseHint = () => {
     transcriptBaseDeHint.hidden = !(transcriptLanguage.value === "de" && transcriptQuality.value === "base");
@@ -1730,6 +1731,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     transcriptQuality.value = prefs.transcriptQuality;
     transcriptVad.checked = prefs.transcriptVad;
     transcriptGlossary.value = prefs.transcriptGlossary;
+    dictationCommands.checked = prefs.dictationVoiceCommands;
     syncTranscriptBaseHint();
     transcriptRetention.value = String(prefs.transcriptRetentionDays);
     transcriptAudio.value = String(prefs.transcriptAudioDays);
@@ -1871,6 +1873,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       transcriptQuality: transcriptQuality.value,
       transcriptVad: transcriptVad.checked,
       transcriptGlossary: transcriptGlossary.value,
+      dictationVoiceCommands: dictationCommands.checked,
       transcriptRetentionDays: Number(transcriptRetention.value),
       transcriptAudioDays: Number(transcriptAudio.value),
       transcriptSummaryProfile: transcriptProfile.value,
@@ -2034,7 +2037,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (value) preview(value, prefDraft);
   };
   for (const input of [languageSelect, callMicrophone, callSpeaker, callCamera, callRing, callNoise, callEcho, callGain, callCompression, callClarity,
-      transcriptAuto, transcriptChips, transcriptLanguage, transcriptQuality, transcriptVad, transcriptGlossary, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
+      transcriptAuto, transcriptChips, transcriptLanguage, transcriptQuality, transcriptVad, transcriptGlossary, dictationCommands, transcriptRetention, transcriptProfile, ...transcriptSectionBoxes.map(([, box]) => box),
       readOnOpen, messageTtl,
       chatStyle, ownSide, ownBubble, metaPlacement, sidebarWidth, wallpaper, fontFamily, codeFont, groupMessages, reduceMotion, koalaPet,
       desktopPet, desktopPetSize, desktopPetAlwaysOnTop, desktopPetLevel,

@@ -18,7 +18,7 @@ import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { PersistentWhisperServer } from "./whisper-server.cjs";
-import { WhisperExtension } from "./whisper-extension.cjs";
+import { optimalWhisperThreads, WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { isValidArchivedWav, mixTranscriptAudioToFile, parseArchivedAudioName, type ExportAudioSection, type TranscriptAudioSegmentInfo } from "./transcript-audio-export.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
@@ -674,24 +674,32 @@ async function open() {
     if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     if (protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.notInstalled"));
     if (!rawOpts || typeof rawOpts !== "object") throw new Error("Invalid whisper-server options");
-    const opts = rawOpts as { language?: unknown; threads?: unknown; useGpu?: unknown };
+    const opts = rawOpts as { language?: unknown; quality?: unknown; greedy?: unknown; threads?: unknown; useGpu?: unknown };
     const status = whisper.status();
     if (!status.installed) throw new Error(mt("extensions.notInstalled"));
     if (!await whisper.verified()) throw new Error(mt("extensions.integrityFailed"));
-    const baseDir = join(userData, "extensions", `whisper-${status.version}`);
     const binaryPath = await whisper.ensureServerBinary(profileAbort.signal);
     if (!binaryPath) throw new Error("whisper-server binary unavailable");
-    const modelPath = join(baseDir, "ggml-base-q5_1.bin");
+    const requestedQuality = opts.quality === "turbo" || opts.quality === "small" || opts.quality === "base" ? opts.quality : "base";
+    const resolved = await whisper.resolveModel(requestedQuality);
     const safeLang = typeof opts.language === "string" && ["de", "en", "auto"].includes(opts.language.toLowerCase()) ? opts.language.toLowerCase() : "de";
-    const defaultThreads = Math.max(1, Math.min(8, Math.floor(cpus().length / 2)));
+    const defaultThreads = optimalWhisperThreads();
+    const useGpu = opts.useGpu === true || whisper.hasGpuBackend();
     await persistentWhisperServer.start({
       binaryPath,
-      modelPath,
+      modelPath: resolved.path,
       language: safeLang,
       threads: typeof opts.threads === "number" && Number.isFinite(opts.threads) ? opts.threads : defaultThreads,
-      useGpu: opts.useGpu === true,
+      useGpu,
+      greedy: opts.greedy === true,
     }, profileAbort.signal);
-    return { running: persistentWhisperServer.isRunning, modelLoadCount: persistentWhisperServer.modelLoadCount };
+    return {
+      running: persistentWhisperServer.isRunning,
+      modelLoadCount: persistentWhisperServer.modelLoadCount,
+      quality: resolved.quality,
+      modelName: resolved.name,
+      backend: useGpu ? "gpu" : "cpu",
+    };
   });
   ipcMain.handle("whisper-server:infer", async (event, rawWav: unknown, rawOpts: unknown) => {
     validateSender(event);
@@ -886,7 +894,7 @@ async function open() {
     whisperTail = next.catch(() => {});
     return next;
   }
-  ipcMain.handle("extensions:transcribe", async (event, bytes: unknown, language: unknown = "auto", format: unknown = "text") => {
+  ipcMain.handle("extensions:transcribe", async (event, bytes: unknown, language: unknown = "auto", format: unknown = "text", rawOpts?: unknown) => {
     validateSender(event);
     if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     if (protectedVault.read(whisperPreference()) !== "true" || !types.isUint8Array(bytes) ||
@@ -894,13 +902,21 @@ async function open() {
       throw new Error(mt("extensions.invalidAudio"));
     }
     if (whisperJob) throw new Error(mt("extensions.busy"));
+    const optsObj = rawOpts && typeof rawOpts === "object" ? rawOpts as { quality?: unknown; vad?: unknown; prompt?: unknown } : undefined;
+    const requestedQuality = optsObj?.quality === "turbo" || optsObj?.quality === "small" || optsObj?.quality === "base"
+      ? optsObj.quality : "base";
     const job = new AbortController();
     whisperJob = job;
     try {
+      const resolved = await whisper.resolveModel(requestedQuality);
       // A call transcript section may hold Whisper for a few seconds; the voice message waits its turn.
       return await withWhisper(() => whisper.transcribe(bytes, language, AbortSignal.any([
         job.signal, profileAbort.signal, AbortSignal.timeout(300_000),
-      ]), format));
+      ]), format, {
+        quality: resolved.quality,
+        vad: optsObj?.vad === true,
+        prompt: typeof optsObj?.prompt === "string" ? optsObj.prompt : undefined,
+      }));
     } finally { whisperJob = undefined; }
   });
   ipcMain.handle("extensions:cancel", (event) => {

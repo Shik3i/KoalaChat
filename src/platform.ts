@@ -115,7 +115,8 @@ export interface Platform {
   whisperQualityStatus?(): Promise<{ vad: boolean; small: boolean; turbo: boolean }>;
   installWhisperQuality?(quality: "base" | "small" | "turbo"): Promise<void>;
   enableWhisper?(enabled: boolean): Promise<void>;
-  transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt"): Promise<string>;
+  transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt",
+    options?: { quality?: "base" | "small" | "turbo"; vad?: boolean; prompt?: string }): Promise<string>;
   cancelWhisper?(): Promise<void>;
   uninstallWhisper?(): Promise<void>;
   /** F-46 call transcripts: Markdown files in a folder of the owner's choice. */
@@ -173,7 +174,7 @@ export interface Platform {
   extensionCatalogSnapshot?(): Promise<{ revision: number; expiresAt: number; catalog: Record<string, unknown> }>;
   onExtensionCatalogUpdated?(listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void): () => void;
   whisperServerStatus?(): Promise<{ running: boolean; modelLoadCount: number; activeModel: string }>;
-  whisperServerStart?(opts: { language?: string; threads?: number; useGpu?: boolean }): Promise<{ running: boolean; modelLoadCount: number }>;
+  whisperServerStart?(opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean }): Promise<{ running: boolean; modelLoadCount: number; quality?: "base" | "small" | "turbo"; modelName?: string; backend?: "gpu" | "cpu" }>;
   whisperServerInfer?(wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }): Promise<{ text?: string; segments?: Array<{ start: number; end: number; text: string; avg_logprob?: number; words?: Array<{ word: string; start: number; end: number }> }> }>;
   whisperServerStop?(): Promise<{ running: boolean }>;
   cancelExtensionInstall?(id: "whisper" | "ocr" | "mini-llm"): Promise<void>;

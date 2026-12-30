@@ -1,3 +1,4 @@
+import { conditionSpeechPcm } from "./call-transcript-audio";
 import { onLocaleChange, t } from "./i18n";
 import { modelsByCategory } from "./model-catalog";
 import type { Platform } from "./platform";
@@ -7,7 +8,15 @@ export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
   const decoder = new OfflineAudioContext(1, 1, 16_000);
   const audio = await decoder.decodeAudioData(new Uint8Array(bytes).buffer);
   if (!audio.length || audio.duration > 600) throw new Error(t("extensions.invalidAudio"));
-  const buffer = new ArrayBuffer(44 + audio.length * 2);
+  const mono = new Float32Array(audio.length);
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  for (let i = 0; i < audio.length; i++) {
+    let value = 0;
+    for (const channel of channels) value += channel[i];
+    mono[i] = value / channels.length;
+  }
+  const conditioned = conditionSpeechPcm(mono, 16_000);
+  const buffer = new ArrayBuffer(44 + conditioned.length * 2);
   const view = new DataView(buffer);
   for (const [offset, label] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]] as const) {
     new Uint8Array(buffer).set(new TextEncoder().encode(label), offset);
@@ -20,22 +29,24 @@ export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
   view.setUint32(28, 32_000, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
-  view.setUint32(40, audio.length * 2, true);
-  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  view.setUint32(40, conditioned.length * 2, true);
   const chunkSize = 65_536;
-  for (let start = 0; start < audio.length; start += chunkSize) {
-    const end = Math.min(audio.length, start + chunkSize);
+  for (let start = 0; start < conditioned.length; start += chunkSize) {
+    const end = Math.min(conditioned.length, start + chunkSize);
     for (let i = start; i < end; i++) {
-      let value = 0;
-      for (const channel of channels) value += channel[i];
-      view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value / channels.length)) * 32767, true);
+      view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, conditioned[i])) * 32767, true);
     }
-    if (end < audio.length) await new Promise((resolve) => setTimeout(resolve, 0));
+    if (end < conditioned.length) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   return new Uint8Array(buffer);
 }
 
-export function bindWhisperTools(platform: Platform, changed: (enabled: boolean) => void, signal?: AbortSignal) {
+export function bindWhisperTools(
+  platform: Platform,
+  changed: (enabled: boolean) => void,
+  signal?: AbortSignal,
+  getOptions?: () => { quality: "base" | "small" | "turbo"; vad: boolean; prompt?: string },
+) {
   if (!platform.whisperStatus) return;
   const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const install = el<HTMLButtonElement>("whisper-install");
@@ -167,7 +178,8 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
       if (audio.size > 25 * 1024 * 1024) throw new Error(t("extensions.invalidAudio"));
       const wav = await toSpeechWav(new Uint8Array(await audio.arrayBuffer()));
       if (job !== request) return;
-      const srt = await platform.transcribeWhisper!(wav, selectedLanguage, "srt");
+      const extra = getOptions?.();
+      const srt = await platform.transcribeWhisper!(wav, selectedLanguage, "srt", extra);
       if (job !== request) return;
       subtitles = srt;
       output.value = srt.trim().split("\n\n").map((cue) => cue.split("\n").slice(2).join("\n")).join("\n");

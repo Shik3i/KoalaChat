@@ -110,17 +110,17 @@ export function topicLabel(texts: readonly string[]): string {
   return Array.from(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 2).map(([term]) => term).join(" · ");
 }
 
-const suggestCollapsedKey = "koalachat.smartSuggestCollapsed.v1";
+const aiStripOpenKey = "koalachat.composerAiOpen.v1";
 
-function loadSuggestCollapsed(): boolean {
-  try { return localStorage.getItem(suggestCollapsedKey) === "1"; }
+function loadAiStripOpen(): boolean {
+  try { return localStorage.getItem(aiStripOpenKey) === "1"; }
   catch { return false; }
 }
 
-function saveSuggestCollapsed(collapsed: boolean): void {
+function saveAiStripOpen(open: boolean): void {
   try {
-    if (collapsed) localStorage.setItem(suggestCollapsedKey, "1");
-    else localStorage.removeItem(suggestCollapsedKey);
+    if (open) localStorage.setItem(aiStripOpenKey, "1");
+    else localStorage.removeItem(aiStripOpenKey);
   } catch {}
 }
 
@@ -143,8 +143,13 @@ export function createSmartCompose(deps: SmartComposeDeps) {
   let ghostTimer: ReturnType<typeof setTimeout> | undefined;
   let answeredFor = "";
   let focused = false;
-  let suggestCollapsed = loadSuggestCollapsed();
+  let aiStripOpen = loadAiStripOpen();
   let generation = 0;
+
+  const syncToggleButton = () => {
+    const btn = document.getElementById("composer-ai-toggle");
+    if (btn) btn.setAttribute("aria-expanded", String(aiStripOpen));
+  };
   let rewriteResult: { text: string; mode: RewriteMode } | undefined;
   let rewriteBusy = false;
   let ghostSuffix = "";
@@ -211,7 +216,8 @@ export function createSmartCompose(deps: SmartComposeDeps) {
     const host = strip();
     const draft = deps.draftText().trim();
     const rows: HTMLElement[] = [];
-    if (room && focused && !draft) {
+    syncToggleButton();
+    if (room && aiStripOpen && !draft) {
       const own = deps.ownAccount(room.accountId);
       const incoming = latestIncoming(room.messages, own, Date.now(), {
         unencryptedRoom: room.unencrypted,
@@ -227,77 +233,58 @@ export function createSmartCompose(deps: SmartComposeDeps) {
         if (replies.length || similar.length || emojis.length || intents.length) {
           const bar = document.createElement("div");
           bar.className = "smart-row-bar";
-          if (suggestCollapsed) {
-            bar.dataset.collapsed = "true";
-            const expand = document.createElement("button");
-            expand.type = "button";
-            expand.className = "smart-toggle smart-toggle-expand";
-            expand.setAttribute("aria-expanded", "false");
-            expand.setAttribute("aria-label", t("smart.suggestToggleExpand"));
-            expand.title = t("smart.suggestToggleExpand");
-            expand.textContent = `▸ ${t("smart.suggestCollapsed")}`;
-            expand.onmousedown = (event) => event.preventDefault();
-            expand.onclick = () => {
-              suggestCollapsed = false;
-              saveSuggestCollapsed(false);
-              render();
-            };
-            bar.append(expand);
-            rows.push(bar);
-          } else {
-            const row = document.createElement("div");
-            row.className = "smart-row";
-            row.addEventListener("wheel", (event) => {
-              if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && row.scrollWidth > row.clientWidth) {
-                event.preventDefault();
-                row.scrollLeft += event.deltaY;
-              }
-            }, { passive: false });
-            const label = document.createElement("span");
-            label.className = "smart-label";
-            const hasVisibleEmojis = Boolean(deps.react && emojis.length);
-            const hasVisibleIntents = Boolean(deps.runIntent && intents.length);
-            label.textContent = similar.length && !replies.length && !hasVisibleEmojis && !hasVisibleIntents
-              ? t("smart.similarLabel")
-              : t("smart.suggestLabel");
-            row.append(label);
-            if (deps.react) {
-              for (const emoji of emojis) {
-                row.append(chip(emoji, emoji, "emoji", () => { void deps.react!(room, incoming.id, emoji); }));
-              }
+          const row = document.createElement("div");
+          row.className = "smart-row";
+          row.addEventListener("wheel", (event) => {
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && row.scrollWidth > row.clientWidth) {
+              event.preventDefault();
+              row.scrollLeft += event.deltaY;
             }
-            for (const text of replies) row.append(chip(short(text, 64), text, "yes"));
-            for (const text of similar) row.append(chip(short(text, 60), text, "similar"));
-            if (deps.runIntent) {
-              for (const intent of intents) {
-                const title = intent.kind === "appointment" && intent.when ? `📅 ${intent.when.label}`
-                  : intent.kind === "todo" ? t("smart.intentTodo")
-                  : intent.kind === "poll" ? t("smart.intentPoll")
-                  : intent.kind === "party" ? t("smart.intentParty")
-                  : intent.kind === "sync" ? t("smart.intentSync") : intent.kind;
-                row.append(chip(title, incoming.body.slice(0, 120), "intent", () => deps.runIntent!(room, intent, incoming)));
-              }
+          }, { passive: false });
+          const label = document.createElement("span");
+          label.className = "smart-label";
+          const hasVisibleEmojis = Boolean(deps.react && emojis.length);
+          const hasVisibleIntents = Boolean(deps.runIntent && intents.length);
+          label.textContent = similar.length && !replies.length && !hasVisibleEmojis && !hasVisibleIntents
+            ? t("smart.similarLabel")
+            : t("smart.suggestLabel");
+          row.append(label);
+          if (deps.react) {
+            for (const emoji of emojis) {
+              row.append(chip(emoji, emoji, "emoji", () => { void deps.react!(room, incoming.id, emoji); }));
             }
-            const collapse = document.createElement("button");
-            collapse.type = "button";
-            collapse.className = "smart-toggle";
-            collapse.setAttribute("aria-expanded", "true");
-            collapse.setAttribute("aria-label", t("smart.suggestToggleCollapse"));
-            collapse.title = t("smart.suggestToggleCollapse");
-            collapse.textContent = "×";
-            collapse.onmousedown = (event) => event.preventDefault();
-            collapse.onclick = () => {
-              suggestCollapsed = true;
-              saveSuggestCollapsed(true);
-              render();
-            };
-            bar.append(row, collapse);
-            rows.push(bar);
           }
+          for (const text of replies) row.append(chip(short(text, 64), text, "yes"));
+          for (const text of similar) row.append(chip(short(text, 60), text, "similar"));
+          if (deps.runIntent) {
+            for (const intent of intents) {
+              const title = intent.kind === "appointment" && intent.when ? `📅 ${intent.when.label}`
+                : intent.kind === "todo" ? t("smart.intentTodo")
+                : intent.kind === "poll" ? t("smart.intentPoll")
+                : intent.kind === "party" ? t("smart.intentParty")
+                : intent.kind === "sync" ? t("smart.intentSync") : intent.kind;
+              row.append(chip(title, incoming.body.slice(0, 120), "intent", () => deps.runIntent!(room, intent, incoming)));
+            }
+          }
+          const collapse = document.createElement("button");
+          collapse.type = "button";
+          collapse.className = "smart-toggle";
+          collapse.setAttribute("aria-expanded", "true");
+          collapse.setAttribute("aria-label", t("smart.suggestToggleCollapse"));
+          collapse.title = t("smart.suggestToggleCollapse");
+          collapse.textContent = "×";
+          collapse.onmousedown = (event) => event.preventDefault();
+          collapse.onclick = () => {
+            aiStripOpen = false;
+            saveAiStripOpen(false);
+            render();
+          };
+          bar.append(row, collapse);
+          rows.push(bar);
         }
       }
     }
-    if (room && focused && ghostSuffix && draft && draft === ghostFor) {
+    if (room && aiStripOpen && ghostSuffix && draft && draft === ghostFor) {
       const row = document.createElement("div");
       row.className = "smart-row smart-ghost";
       const label = document.createElement("span");
@@ -316,9 +303,17 @@ export function createSmartCompose(deps: SmartComposeDeps) {
       row.append(label, apply);
       rows.push(row);
     }
-    if (room && focused && (canQuickRewrite() || rewriteBusy || rewriteResult)) {
+    if (room && aiStripOpen && (canQuickRewrite() || rewriteBusy || rewriteResult)) {
+      const bar = document.createElement("div");
+      bar.className = "smart-row-bar smart-rewrite";
       const row = document.createElement("div");
-      row.className = "smart-row smart-rewrite";
+      row.className = "smart-row";
+      row.addEventListener("wheel", (event) => {
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && row.scrollWidth > row.clientWidth) {
+          event.preventDefault();
+          row.scrollLeft += event.deltaY;
+        }
+      }, { passive: false });
       if (rewriteResult) {
         const text = document.createElement("span");
         text.className = "smart-label";
@@ -352,7 +347,21 @@ export function createSmartCompose(deps: SmartComposeDeps) {
           chip(t("smart.rewriteFormal"), t("smart.rewriteFormalTitle"), "similar", () => runRewrite("formal")),
         );
       }
-      rows.push(row);
+      const closeRewrite = document.createElement("button");
+      closeRewrite.type = "button";
+      closeRewrite.className = "smart-toggle";
+      closeRewrite.setAttribute("aria-expanded", "true");
+      closeRewrite.setAttribute("aria-label", t("smart.suggestToggleCollapse"));
+      closeRewrite.title = t("smart.suggestToggleCollapse");
+      closeRewrite.textContent = "×";
+      closeRewrite.onmousedown = (event) => event.preventDefault();
+      closeRewrite.onclick = () => {
+        aiStripOpen = false;
+        saveAiStripOpen(false);
+        render();
+      };
+      bar.append(row, closeRewrite);
+      rows.push(bar);
     }
     if (room && answered && draft) {
       const row = document.createElement("div");
@@ -602,6 +611,17 @@ export function createSmartCompose(deps: SmartComposeDeps) {
       checkGhost();
       render();
     },
+    toggleStrip(open?: boolean): boolean {
+      aiStripOpen = open ?? !aiStripOpen;
+      saveAiStripOpen(aiStripOpen);
+      if (aiStripOpen) {
+        focused = true;
+        schedulePrepare(0);
+      }
+      render();
+      return aiStripOpen;
+    },
+    isStripOpen: () => aiStripOpen,
     /** Handles Tab key to accept an active ghost-text completion. Returns true when handled. */
     acceptGhost(): boolean {
       if (!ghostSuffix || !focused || deps.draftText().trim() !== ghostFor) return false;

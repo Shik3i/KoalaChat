@@ -18,8 +18,8 @@ export const emojiCategories: EmojiCategory[] = [
     id: "smileys",
     emojis: [
       e("😀", "grinsen lachen freude grin happy smile"),
-      e("😃", "lachen fröhlich happy smile joy"),
-      e("😄", "lachen freude grin smile happy"),
+      e("😃", "lachen fröhlich glücklich gut drauf freude happy smile joy cheerful glad"),
+      e("😄", "lachen freude fröhlich glücklich strahlen grin smile happy joyful"),
       e("😁", "grinsen zähne grin beam smile"),
       e("😆", "lachen haha xd laugh grin"),
       e("😅", "schweiß lachen nervös sweat grin"),
@@ -63,9 +63,9 @@ export const emojiCategories: EmojiCategory[] = [
       e("🤠", "cowboy hut hat"),
       e("😕", "verwirrt confused"),
       e("😟", "besorgt worried"),
-      e("😮", "überrascht mund offen surprised wow"),
-      e("😯", "erstaunt hushed surprised"),
-      e("😲", "schockiert erstaunt astonished"),
+      e("😮", "überrascht erstaunt baff staunen oh wow mund offen surprised amazed shocked"),
+      e("😯", "erstaunt überrascht verblüfft sprachlos hushed surprised stunned"),
+      e("😲", "schockiert erstaunt überrascht krass fassungslos astonished shocked"),
       e("😳", "errötet peinlich flushed embarrassed"),
       e("🥺", "betteln bitte hundeaugen pleading puppy"),
       e("😦", "erschrocken frowning"),
@@ -248,13 +248,109 @@ const RECENT_KEY = "koala.recentEmojis";
 const MAX_RECENT = 16;
 const allEntries = emojiCategories.flatMap((cat) => cat.emojis);
 
+const categoryAliases: Record<EmojiCategoryId, string> = {
+  smileys: "smiley gesicht gefühl gefühle emotion emotionen stimmung laune face mood feeling",
+  gestures: "geste gesten hand hände daumen finger gesture hands",
+  hearts: "herz herzen liebe romantik mögen heart love romance",
+  nature: "natur tier tiere wetter pflanze pflanzen blume nature animal weather plant",
+  food: "essen trinken nahrung hunger durst kaffee snack food drink eat hungry",
+  objects: "objekt objekte gegenstand technik arbeit büro tool work tech object",
+};
+
+const entryCategoryByChar = new Map<string, EmojiCategoryId>();
+for (const cat of emojiCategories) {
+  for (const item of cat.emojis) {
+    if (!entryCategoryByChar.has(item.char)) entryCategoryByChar.set(item.char, cat.id);
+  }
+}
+
+export function emojiSemanticText(entry: EmojiEntry): string {
+  const cat = entryCategoryByChar.get(entry.char);
+  const alias = cat ? categoryAliases[cat] : "";
+  return `${entry.char} ${cat ?? ""} ${alias} ${entry.keywords}`.trim();
+}
+
+export function allEmojiEntries(): readonly EmojiEntry[] {
+  return allEntries;
+}
+
+/** Lightweight bounded Levenshtein distance for typo-tolerant emoji search (e.g. "fröhglich" → "fröhlich"). */
+function editDistance(a: string, b: string, maxDist: number): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const prev = new Uint16Array(b.length + 1);
+  const curr = new Uint16Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    prev.set(curr);
+  }
+  return prev[b.length];
+}
+
+function scoreTerm(term: string, entry: EmojiEntry, tokens: readonly string[], categoryText: string): number {
+  if (entry.char === term) return 10;
+  if (tokens.includes(term)) return 6;
+  if (tokens.some((tok) => tok.startsWith(term))) return 4.5;
+  if (entry.keywords.includes(term)) return 3.5;
+  if (categoryText.includes(term)) return 1.5;
+  const maxDist = term.length >= 7 ? 2 : term.length >= 4 ? 1 : 0;
+  if (maxDist > 0) {
+    for (const tok of tokens) {
+      if (tok.length < 3) continue;
+      const dist = editDistance(term, tok, maxDist);
+      if (dist <= maxDist) return maxDist === 2 && dist === 2 ? 2.2 : 3.0;
+    }
+  }
+  return 0;
+}
+
+const entryTokensCache = new Map<string, string[]>();
+function tokensFor(entry: EmojiEntry): string[] {
+  let list = entryTokensCache.get(entry.char);
+  if (!list) {
+    list = entry.keywords.toLowerCase().split(/\s+/u).filter(Boolean);
+    entryTokensCache.set(entry.char, list);
+  }
+  return list;
+}
+
+const germanStopWords = new Set(["ich", "bin", "mir", "ist", "das", "ein", "eine", "der", "die", "sehr", "total", "mal", "bitte", "mit", "für", "und", "oder", "auf", "am", "im", "i", "am", "im", "very", "the", "a", "an", "to", "for"]);
+
 export function searchEmojis(query: string): EmojiEntry[] {
-  const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
-  if (!terms.length) return allEntries;
-  return allEntries.filter((entry) => {
-    const hay = `${entry.char} ${entry.keywords}`;
-    return terms.every((term) => hay.includes(term));
-  });
+  const rawTerms = query.trim().toLowerCase().replace(/[^\p{L}\p{N}\s\p{Extended_Pictographic}]+/gu, " ").split(/\s+/u).filter(Boolean);
+  if (!rawTerms.length) return allEntries;
+  const filtered = rawTerms.filter((tok) => !germanStopWords.has(tok));
+  const terms = filtered.length ? filtered : rawTerms;
+  const scored: Array<{ entry: EmojiEntry; score: number }> = [];
+  for (const entry of allEntries) {
+    const cat = entryCategoryByChar.get(entry.char);
+    const catText = cat ? `${cat} ${categoryAliases[cat]}` : "";
+    const tokens = tokensFor(entry);
+    let total = 0;
+    let matched = 0;
+    for (const term of terms) {
+      const s = scoreTerm(term, entry, tokens, catText);
+      if (s > 0) {
+        total += s;
+        matched++;
+      }
+    }
+    if (matched === terms.length) {
+      scored.push({ entry, score: total });
+    } else if (terms.length > 1 && matched > 0 && total >= 3) {
+      scored.push({ entry, score: total * (matched / terms.length) * 0.6 });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((item) => item.entry);
 }
 
 export function getRecentEmojis(): string[] {

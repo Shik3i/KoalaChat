@@ -262,10 +262,10 @@ internal static class WhisperSandbox
             var limits = new JobLimits();
             limits.Basic.Flags = KillOnJobClose | 0x8 | 0x100;
             limits.Basic.ActiveProcesses = 1;
-            limits.ProcessMemory = new UIntPtr(1500000000U);
+            limits.ProcessMemory = new UIntPtr(2500000000U);
             Check(SetInformationJobObject(job, JobExtendedLimits, ref limits, (uint)Marshal.SizeOf(typeof(JobLimits))),
                 "Limit Whisper job");
-            var cpuRate = new CpuRateLimits { ControlFlags = CpuRateEnable | CpuRateHardCap, CpuRate = 7000 };
+            var cpuRate = new CpuRateLimits { ControlFlags = CpuRateEnable | CpuRateHardCap, CpuRate = 9000 };
             SetInformationJobObject(job, JobCpuRateControl, ref cpuRate, (uint)Marshal.SizeOf(typeof(CpuRateLimits)));
             handles[0] = DuplicateStandardHandle(-10);
             handles[1] = DuplicateStandardHandle(-11);
@@ -293,9 +293,9 @@ internal static class WhisperSandbox
                     Input = handles[0], Output = handles[1], Error = handles[2]
                 }
             };
-            int threads = Math.Max(1, Environment.ProcessorCount / 2);
+            int threads = Math.Max(1, Math.Min(12, (Environment.ProcessorCount * 3) / 4));
             var command = new StringBuilder("\"" + executable + "\" -m \"" + model +
-                "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng" +
+                "\" -f - -of unused -l " + language + " -t " + threads + " -np -ng -sns" +
                 " -mc 64 --no-speech-thold 0.6 --entropy-thold 2.4 --logprob-thold -1.0" + (timestamps ? "" : " -nt"));
             if (vad) command.Append(" --vad -vm \"" + Path.Combine(directory, "ggml-silero-v6.2.0.bin") + "\" -vt 0.35 -vspd 120 -vsd 600 -vp 360");
             if (!string.IsNullOrEmpty(prompt)) command.Append(" --prompt \"" + prompt + "\"");
