@@ -3669,23 +3669,6 @@ article.keyword-match {
 #open-settings { position: relative; }
 #open-settings[data-update]::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--panel); }
 #update-pill[hidden] { display: none; }
-/* A found release stays in view until it is installed or put away: the pill alone was too quiet. */
-.update-banner {
-  flex: none; display: flex; align-items: center; gap: var(--space-3);
-  margin: var(--space-2) auto var(--space-1); width: min(46rem, calc(100% - 2 * var(--space-3)));
-  padding: .45rem .6rem .45rem .8rem; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  border-radius: var(--radius-md); background: color-mix(in srgb, var(--accent) 14%, var(--panel));
-  color: var(--ink); font-size: .84rem; line-height: 1.35;
-}
-.update-banner[hidden] { display: none; }
-.update-banner-dot { flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-.update-banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#update-banner-action { flex: none; padding: .3rem .7rem; font-size: .78rem; font-weight: 600; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); border-radius: var(--radius-pill); }
-#update-banner-action:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
-#update-banner-action[hidden] { display: none; }
-.update-banner-close { flex: none; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
-.update-banner-close svg { width: .85rem; height: .85rem; }
-.update-banner-close:hover { color: var(--ink); }
 /* Short-lived readout for Ctrl + wheel; it sits in the middle so the eyes stay on the text. */
 .zoom-hud {
   position: fixed; z-index: 70; left: 50%; top: 50%; translate: -50% -50%;
@@ -5130,8 +5113,7 @@ article.keyword-match {
 .smart-chip:nth-child(3) { animation-delay: 40ms; }
 .smart-chip:nth-child(4) { animation-delay: 60ms; }
 
-.topic-digest:not([hidden]),
-#update-banner:not([hidden]) { animation: kc-slide-down 160ms var(--ease-out); }
+.topic-digest:not([hidden]) { animation: kc-slide-down 160ms var(--ease-out); }
 .side-panel:not([hidden]) { animation: kc-slide-side 160ms var(--ease-out); }
 #jump-bottom:not([hidden]),
 .bot-command-chips:not([hidden]) { animation: kc-pop-in 130ms var(--ease-out); }
@@ -5213,12 +5195,12 @@ article.keyword-match {
 }
 #rooms { transition: opacity 120ms var(--ease-out); }
 
-:root[data-reduce-motion="true"] :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, #update-banner, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
+:root[data-reduce-motion="true"] :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
   animation: none !important;
   transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, #update-banner, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
+  :is(.call-stats, .call-stats-detail, .call-stats-meter-fill, .call-stats-kpi, .ocr-crop-overlay, .ocr-crop-dialog, .ocr-result-preview, .slash-menu, .composer-relation, #outbox-bar, #attachment-queue, #preview, #voice-recorder-bar, .smart-chip, .topic-digest, .side-panel, #jump-bottom, .bot-command-chips, #settings-extensions .ext-detail, #rooms) {
     animation: none !important;
     transition: none !important;
   }

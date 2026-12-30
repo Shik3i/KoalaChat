@@ -56,7 +56,7 @@ import { bindTranscriptList } from "./call-transcript-settings";
 import { createTranscriptIndexer, transcriptFileOf } from "./call-transcript-index";
 import { splitLongMessage } from "./message-split";
 import { stepZoom, normalizeZoom, wheelZoom, zoomDefault } from "./zoom";
-import type { Platform, UpdateState } from "./platform";
+import type { Platform } from "./platform";
 import { applyPreferences, defaultPreferences, desktopPetSettings, parseKeywordTerms, parsePreferences, type Preferences } from "./preferences";
 import { ProviderRegistry } from "./provider-registry";
 import { checkImageDimensions } from "./qr-image-size";
@@ -103,7 +103,7 @@ import { warmUpWebRtc } from "./webrtc-warmup";
 import { audioDevices, diagnosticsFileName, installDiagnostics, recentProblems, recordProblem, syncRequestMs } from "./diagnostics";
 import { registerWebApp } from "./pwa";
 import type { PdfView } from "./pdf-view";
-import { installUpdateNow, onUpdateFound, startUpdates, watchUpdates } from "./updates";
+import { onUpdateFound, startUpdates } from "./updates";
 import { openRegistration } from "./registration";
 import { botCommands, BotRuns, botSilence, chatBot, defaultBot, effectiveBotSettings, matchesBotFilter, parseBots, previewKeywordMatches, roomThreads, type Bots, type BotSettings, type FinishedRun } from "./bots";
 import { botMarksType, mergeBotMarks, parseBotStamps, type BotStamps } from "./bot-sync";
@@ -435,63 +435,6 @@ function bindZoomGesture() {
     if (event.key === "+" || event.key === "=") { event.preventDefault(); apply(stepZoom(current(), 1)); return; }
     if (event.key === "-" || event.key === "_") { event.preventDefault(); apply(stepZoom(current(), -1)); }
   }, true);
-}
-
-let updateBannerRefs: { banner: HTMLElement; text: HTMLElement; action: HTMLButtonElement; dismiss: HTMLButtonElement; version: string } | undefined;
-let lastUpdateState: UpdateState | undefined;
-let updateWatcherInstalled = false;
-
-/** A found release gets a bar that stays until it is installed or put away; it also names the version. */
-function renderUpdateBanner(current: UpdateState) {
-  lastUpdateState = current;
-  const refs = updateBannerRefs;
-  if (!refs) return;
-  const { banner, text, action, dismiss } = refs;
-  const version = current.version ?? "";
-  refs.version = version;
-  const available = current.phase === "available" && Boolean(version) &&
-    (state.preferences?.dismissedUpdate ?? "") !== version;
-  const visible = available || ((current.phase === "downloading" || current.phase === "ready") && Boolean(version));
-  banner.hidden = !visible;
-  if (!visible) return;
-  if (current.phase === "downloading") {
-    text.textContent = t("update.downloading", { percent: current.percent ?? 0 });
-    action.hidden = true;
-  } else if (current.phase === "ready") {
-    text.textContent = t("update.bannerReady", { version });
-    action.hidden = false;
-    action.textContent = t("update.restart", { version });
-    action.disabled = false;
-  } else {
-    text.textContent = t("update.bannerAvailable", { version });
-    action.hidden = false;
-    action.textContent = current.canInstall ? t("update.install", { version }) : t("update.view", { version });
-    action.disabled = false;
-  }
-  dismiss.hidden = current.phase !== "available";
-}
-
-function bindUpdateBanner() {
-  const banner = document.getElementById("update-banner");
-  const text = document.getElementById("update-banner-text");
-  const action = document.querySelector<HTMLButtonElement>("#update-banner-action");
-  const dismiss = document.querySelector<HTMLButtonElement>("#update-banner-dismiss");
-  if (!banner || !text || !action || !dismiss) return;
-  updateBannerRefs = { banner, text, action, dismiss, version: "" };
-  action.onclick = () => void installUpdateNow();
-  dismiss.onclick = () => {
-    const version = updateBannerRefs?.version;
-    if (!version) return;
-    // Hide right away: the update state itself does not change when a version is put away.
-    banner.hidden = true;
-    updatePreferences({ dismissedUpdate: version });
-  };
-  // A rebuilt workspace brings new elements; only the watcher itself has to be registered once.
-  if (!updateWatcherInstalled) {
-    updateWatcherInstalled = true;
-    watchUpdates(renderUpdateBanner);
-  }
-  if (lastUpdateState) renderUpdateBanner(lastUpdateState);
 }
 
 /** Set once a session is open; builds the full report for copying and file export. */
@@ -991,7 +934,6 @@ async function open(session: Session) {
   app.classList.add("has-sidebar");
   app.innerHTML = renderWorkspaceTemplate() + renderSettingsTemplate() + renderVerificationTemplate() + renderStatisticsTemplate();
   bindZoomGesture();
-  bindUpdateBanner();
   onUpdateFound(({ version, canInstall }) => {
     status(t("update.foundToast", { version }), "info");
     koalaActivity?.react("happy");
