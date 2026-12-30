@@ -262,7 +262,8 @@ export class HannSincDownsampler {
         while (phase >= this.step) {
           phase -= this.step;
           const frac = Math.max(0, Math.min(1, 1 - phase));
-          out[outLen++] = prev + (curr - prev) * frac;
+          const val = prev + (curr - prev) * frac;
+          out[outLen++] = val > 1 ? 1 : val < -1 ? -1 : val;
         }
       }
     }
