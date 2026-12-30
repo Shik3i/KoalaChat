@@ -5,6 +5,7 @@ process.env.KOALA_TEST_BACKGROUND = process.env.KOALA_TEST_VISIBLE === "1" ? "0"
 
 // Electron/Synapse specs that touch the OS clipboard stay strictly serialized (1 worker).
 const LAB_SERIAL_SPECS = [
+  "accessibility-keyboard.spec.ts",
   "bot-rendering.spec.ts",
   "desktop.spec.ts",
   "desktop-complete-features.spec.ts",
@@ -15,7 +16,6 @@ const LAB_SERIAL_SPECS = [
 
 // Electron/Synapse specs with isolated temp profiles and no OS clipboard usage can run safely at workers=2.
 const LAB_PARALLEL_SPECS = [
-  "accessibility-keyboard.spec.ts",
   "audio-output.spec.ts",
   "audit-0.13.4.spec.ts",
   "autostart.spec.ts",
