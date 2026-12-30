@@ -153,8 +153,9 @@ test("DATA-03: TranscriptSession.updateLine matches millisecond timestamps again
   }, () => ({
     summary: true, topics: true, decisions: true, todos: true, questions: true, quotes: true, cleaned: false,
   }), () => {});
-  disk = renderTranscript({ meta: session.meta, entries: [{ at: atMs, speaker: "Me", text: "old word" }] });
-  const updated = await session.updateLine(atMs, "Me", "old word", "new word");
+  const sessionAtMs = session.meta.start + 12_345;
+  disk = renderTranscript({ meta: session.meta, entries: [{ at: sessionAtMs, speaker: "Me", text: "old word" }] });
+  const updated = await session.updateLine(sessionAtMs, "Me", "old word", "new word");
   expect(updated).toBe(true);
   expect(disk).toContain("new word");
   session.close();
