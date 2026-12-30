@@ -422,6 +422,7 @@ function renderAudioCard(metrics: PeerMetrics): HTMLElement {
     kvRow(t("callStats.packetsInOut"), `↓ ${formatValue(audioIn.packets)} / ↑ ${formatValue(audioOut.packets)}`),
     kvRow(t("callStats.lossInOut"), `↓ ${formatValue(audioIn.lossPct, "%", 1)} / ↑ ${formatValue(audioOut.remoteLossPct, "%", 1)}`),
     kvRow(t("callStats.jitter"), formatValue(audioIn.jitterMs, "ms")),
+    kvRow(t("callStats.codec"), codec ? codec.toUpperCase() : "–"),
   );
   card.append(grid);
   return card;
@@ -449,6 +450,7 @@ function renderVideoCard(metrics: PeerMetrics): HTMLElement {
     kvRow(t("callStats.bitrateInOut"), `↓ ${formatValue(videoIn.kbps, "kbit/s")} / ↑ ${formatValue(videoOut.kbps, "kbit/s")}`),
     kvRow(t("callStats.lossInOut"), `↓ ${formatValue(videoIn.lossPct, "%", 1)} / ↑ ${formatValue(videoOut.remoteLossPct, "%", 1)}`),
     kvRow(t("callStats.keyframesNackPli"), `${formatValue(videoIn.keyframes ?? videoOut.keyframes)} · ${formatValue(videoIn.nacks ?? videoOut.nacks)} · ${formatValue(videoIn.plis ?? videoOut.plis)}`),
+    kvRow(t("callStats.codec"), codec ? codec.toUpperCase() : "–"),
   );
   card.append(grid);
   return card;
