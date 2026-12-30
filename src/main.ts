@@ -2044,6 +2044,19 @@ async function open(session: Session) {
   });
   if (unsubCatalog) sessionSignal.addEventListener("abort", unsubCatalog, { once: true });
   platform.onExtensionDownloadProgress?.((id, received, total, bytesPerSec) => {
+    if (id === "whisper-cuda") {
+      const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+      const etaSec = bytesPerSec && bytesPerSec > 0 && total > received ? Math.ceil((total - received) / bytesPerSec) : undefined;
+      for (const prog of document.querySelectorAll<HTMLProgressElement>("progress[data-cuda-progress]")) {
+        prog.max = total;
+        prog.value = received;
+      }
+      for (const rate of document.querySelectorAll<HTMLElement>("[data-cuda-rate]")) {
+        rate.hidden = !(bytesPerSec && bytesPerSec > 0);
+        rate.textContent = bytesPerSec && bytesPerSec > 0 ? `${pct}% · ${formatDownloadMeta(bytesPerSec, etaSec)}` : "";
+      }
+      return;
+    }
     const targets: Array<{ progId: string; rateId: string }> = id === "mini-llm-embedding"
       ? [{ progId: "mini-llm-download-progress", rateId: "mini-llm-download-rate" }]
       : id === "whisper"

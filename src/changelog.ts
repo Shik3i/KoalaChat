@@ -10,6 +10,24 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.8",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "CUDA 12.4 sofort sichtbar & synchron an beiden Stellen: neue wiederverwendbare **NVIDIA CUDA 12.4 GPU-Karte** (`src/whisper-cuda-ui.ts`) direkt unter **Erweiterungen & KI → Whisper** **und** unter **Sprache & Video → Mitschriften** — inkl. grünem `GPU aktiv`-Badge, Live-Fortschritt/Abbruch und Sofort-Synchronisation.",
+        "Echtes **Hands-Free-Live-Diktat**: Erkennt `„senden“`, `„abschicken“`, `„absenden“` und `„abbrechen“` im Live-Stream nach ~1,2 s Sprechpause automatisch **ohne Klick auf ✓**, zeigt dabei einen animierten Countdown-Balken und bricht ihn sofort ab, sobald du weitersprichst.",
+        "Ehrliches Modell-/Backend-Badge & GPU-Animationen: grünes **`Large v3 Turbo · GPU`**-Badge mit CUDA 12.4 (gemessen **146 ms** statt **15,6 s** auf CPU!), warnendes **`Turbo · CPU · CUDA?`**-Badge mit 1-Klick-Sprung zu CUDA, Live-Mikrofonring (`--mic-level`), und **9-s-Countdown-Balken** im Bestätigungsdialog während auf `„Ja“`/`„Nein“` gehört wird.",
+        "Auch die Whisper-Modellkarten unter *Erweiterungen & KI* nutzen jetzt die sauberen, ungerahmten, rechtsbündigen `Hugging Face ↗`-Links (0 Overflows, screenshot-geprüft).",
+      ],
+      en: [
+        "CUDA 12.4 front and center in both places: new shared **NVIDIA CUDA 12.4 GPU card** (`src/whisper-cuda-ui.ts`) inside both **Extensions → Whisper** and **Settings → Voice & Video → Transcripts**, synced live with a `GPU active` badge, progress bar, and cancel button.",
+        "Hands-free voice commands during live dictation: automatically opens the confirmation dialog after ~1.2 s of silence following `send`/`cancel` (no click needed), with an animated countdown bar that cancels instantly if you keep speaking.",
+        "Honest GPU/CPU badges & smooth animations: green **`Large v3 Turbo · GPU`** badge with CUDA 12.4 (measured **146 ms** warm vs. **15.6 s** on CPU!), clickable **`Turbo · CPU · CUDA?`** hint when running Turbo on CPU, audio-reactive mic button ring (`--mic-level`), and a **9 s listening countdown bar** inside the confirmation dialog.",
+        "Whisper catalog cards under *Extensions* now use the clean frameless right-aligned `Hugging Face ↗` links (0 overflows, screenshot-audited).",
+      ],
+    },
+  },
+  {
     version: "0.17.7",
     date: "2026-12-30",
     items: {

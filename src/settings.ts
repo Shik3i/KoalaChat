@@ -795,6 +795,7 @@ export function renderSettingsTemplate(): string {
               <progress id="whisper-download-progress" data-i18n-aria-label="extensions.downloadProgress" aria-label="${t("extensions.downloadProgress")}" hidden></progress>
               <button type="button" id="whisper-toggle" hidden></button>
               <button type="button" id="whisper-uninstall" data-i18n="extensions.uninstall" hidden>${t("extensions.uninstall")}</button>
+              <div id="whisper-cuda-ext-box" hidden></div>
               <div id="whisper-model-catalog" class="model-catalog-grid"></div>
               <div id="whisper-workbench" class="dialog-form" hidden>
                 <label><span data-i18n="extensions.audioFile">${t("extensions.audioFile")}</span>

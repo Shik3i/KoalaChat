@@ -13,6 +13,7 @@ import { isLocalEndpoint } from "./llm";
 import { confirmAction } from "./confirm-dialog";
 import { whisperModels, withTranscriptFile } from "./call-transcription";
 import { openTranscriptAudioModal, openTranscriptMarkdownModal } from "./call-transcript-modals";
+import { bindWhisperCudaCard } from "./whisper-cuda-ui";
 
 export function renderTranscriptSettings(): string {
   const retention = retentionChoices.map((days) =>
@@ -55,23 +56,7 @@ export function renderTranscriptSettings(): string {
             <label class="setting-checkbox">
               <input id="pref-transcript-vad" type="checkbox" disabled> <span>${t("transcripts.whisperVad")}</span>
             </label>
-            <div id="transcript-cuda-box" class="setting-field" hidden>
-              <span>${t("transcripts.whisperCudaTitle")}</span>
-              <span class="setting-hint">${t("transcripts.whisperCudaHint")}</span>
-              <div class="setting-actions" id="transcript-cuda-actions">
-                <button type="button" id="transcript-cuda-install" class="primary">${t("transcripts.whisperCudaInstall")}</button>
-                <label class="setting-checkbox" id="transcript-cuda-enable-row" hidden>
-                  <input id="transcript-cuda-enable" type="checkbox"> <span>${t("transcripts.whisperCudaEnable")}</span>
-                </label>
-                <button type="button" id="transcript-cuda-uninstall" class="danger" hidden>${t("transcripts.whisperCudaUninstall")}</button>
-              </div>
-              <div class="setting-actions" id="transcript-cuda-progress-row" hidden>
-                <progress id="whisper-cuda-download-progress" max="100" value="0"></progress>
-                <span class="setting-hint" id="whisper-cuda-download-rate"></span>
-                <button type="button" id="transcript-cuda-cancel">${t("transcripts.whisperCudaCancel")}</button>
-              </div>
-              <p class="setting-hint" id="transcript-cuda-status" role="status"></p>
-            </div>
+            <div id="transcript-cuda-box" hidden></div>
             <label class="setting-checkbox">
               <input id="pref-dictation-commands" type="checkbox"> <span>${t("optionA.dictationCommandsSetting")}</span>
               <span class="setting-hint">${t("optionA.dictationCommandsHint")}</span>
@@ -223,86 +208,9 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
   };
 
   let installingQuality = false;
-  let installingCuda = false;
-  async function refreshCuda() {
-    const box = document.getElementById("transcript-cuda-box");
-    if (!box || !platform.whisperCudaStatus || installingCuda) return;
-    const whisperExt = await platform.whisperStatus?.().catch(() => undefined);
-    if (signal.aborted) return;
-    const state = await platform.whisperCudaStatus().catch(() => undefined);
-    if (signal.aborted || !state || !state.available || !state.supported || !whisperExt?.installed) {
-      box.hidden = true;
-      return;
-    }
-    box.hidden = false;
-    const installBtn = el<HTMLButtonElement>("transcript-cuda-install");
-    const enableRow = el("transcript-cuda-enable-row");
-    const enableBox = el<HTMLInputElement>("transcript-cuda-enable");
-    const uninstallBtn = el<HTMLButtonElement>("transcript-cuda-uninstall");
-    const statusEl = el("transcript-cuda-status");
-    const progRow = el("transcript-cuda-progress-row");
-    progRow.hidden = true;
-    installBtn.hidden = state.installed;
-    enableRow.hidden = !state.installed;
-    enableBox.checked = state.enabled;
-    uninstallBtn.hidden = !state.installed;
-    statusEl.textContent = !state.installed ? ""
-      : t(state.enabled ? "transcripts.whisperCudaEnabled" : "transcripts.whisperCudaDisabled");
-
-    installBtn.onclick = async () => {
-      if (installingCuda || !platform.installWhisperCuda) return;
-      installingCuda = true;
-      installBtn.disabled = true;
-      progRow.hidden = false;
-      const prog = el<HTMLProgressElement>("whisper-cuda-download-progress");
-      prog.removeAttribute("value");
-      prog.hidden = false;
-      statusEl.textContent = t("transcripts.whisperCudaInstalling");
-      try {
-        await platform.installWhisperCuda();
-        statusEl.textContent = t("transcripts.whisperCudaReady");
-      } catch (err) {
-        statusEl.textContent = err instanceof Error ? err.message : String(err);
-      } finally {
-        installingCuda = false;
-        installBtn.disabled = false;
-        progRow.hidden = true;
-        prog.hidden = true;
-        await refreshCuda().catch(() => {});
-      }
-    };
-    el<HTMLButtonElement>("transcript-cuda-cancel").onclick = () => {
-      void platform.cancelExtensionInstall?.("whisper-cuda").catch(() => {});
-    };
-    enableBox.onchange = async () => {
-      if (!platform.enableWhisperCuda) return;
-      enableBox.disabled = true;
-      try {
-        const updated = await platform.enableWhisperCuda(enableBox.checked);
-        statusEl.textContent = t(updated.enabled ? "transcripts.whisperCudaEnabled" : "transcripts.whisperCudaDisabled");
-      } catch (err) {
-        enableBox.checked = !enableBox.checked;
-        statusEl.textContent = err instanceof Error ? err.message : String(err);
-      } finally {
-        enableBox.disabled = false;
-      }
-    };
-    uninstallBtn.onclick = async () => {
-      if (!platform.uninstallWhisperCuda) return;
-      uninstallBtn.disabled = true;
-      try {
-        await platform.uninstallWhisperCuda();
-        statusEl.textContent = "";
-      } catch (err) {
-        statusEl.textContent = err instanceof Error ? err.message : String(err);
-      } finally {
-        uninstallBtn.disabled = false;
-        await refreshCuda().catch(() => {});
-      }
-    };
-  }
+  const cudaCard = bindWhisperCudaCard(document.getElementById("transcript-cuda-box"), platform, signal);
   async function refreshQuality() {
-    void refreshCuda().catch(() => {});
+    void cudaCard.refresh().catch(() => {});
     if (!platform.whisperQualityStatus || !platform.installWhisperQuality || installingQuality) return;
     const actions = el("transcript-quality-actions");
     const progRow = el("transcript-quality-progress-row");

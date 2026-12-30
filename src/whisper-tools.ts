@@ -2,6 +2,7 @@ import { conditionSpeechPcm } from "./call-transcript-audio";
 import { onLocaleChange, t } from "./i18n";
 import { modelsByCategory } from "./model-catalog";
 import type { Platform } from "./platform";
+import { bindWhisperCudaCard } from "./whisper-cuda-ui";
 
 export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
   if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error(t("extensions.invalidAudio"));
@@ -65,6 +66,8 @@ export function bindWhisperTools(
   const exportText = el<HTMLButtonElement>("whisper-export");
   const exportSrt = el<HTMLButtonElement>("whisper-export-srt");
   const catalogHost = document.getElementById("whisper-model-catalog");
+  const cudaFallback = new AbortController();
+  bindWhisperCudaCard(document.getElementById("whisper-cuda-ext-box"), platform, signal ?? cudaFallback.signal);
   function renderWhisperCatalog() {
     if (!catalogHost) return;
     catalogHost.replaceChildren(...modelsByCategory("whisper").map((entry) => {
@@ -87,10 +90,15 @@ export function bindWhisperTools(
       meta.textContent = `${entry.sizeLabel} · ${entry.ramLabel}`;
       const link = document.createElement("button");
       link.type = "button";
-      link.className = "link-button";
-      link.textContent = entry.sourceLabel;
+      link.className = "model-source-link";
+      const srcPrefix = entry.sourceLabel.split("·")[0].trim();
+      link.textContent = `${srcPrefix} ↗`;
+      link.title = entry.sourceLabel;
       link.onclick = () => void platform.openLink(entry.sourceUrl).catch(() => {});
-      card.append(head, desc, meta, link);
+      const actions = document.createElement("div");
+      actions.className = "model-card-actions";
+      actions.append(link);
+      card.append(head, desc, meta, actions);
       return card;
     }));
   }

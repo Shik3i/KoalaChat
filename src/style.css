@@ -5372,21 +5372,48 @@ details.transcript-trash:not([open])::details-content {
   height: 0;
   opacity: 0;
 }
-#transcript-cuda-box {
+#transcript-cuda-box,
+.whisper-cuda-card {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
   border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
   border-radius: var(--radius-md);
-  padding: 10px 12px;
+  padding: 12px 14px;
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
 }
+.whisper-cuda-card[data-enabled="true"] {
+  border-color: color-mix(in srgb, var(--ok) 58%, var(--line));
+  background: color-mix(in srgb, var(--ok) 7%, var(--surface));
+}
+.whisper-cuda-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.whisper-cuda-head strong { font-size: .9rem; color: var(--ink); }
+.whisper-cuda-badge[data-kind="muted"] {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  color: var(--muted);
+}
+.whisper-cuda-card .setting-hint { margin: 0; font-size: .78rem; line-height: 1.4; }
+.whisper-cuda-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.whisper-cuda-status:empty { display: none; }
 #transcript-quality-progress-row,
-#transcript-cuda-progress-row {
+#transcript-cuda-progress-row,
+.whisper-cuda-progress-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 #transcript-quality-progress-row progress,
-#transcript-cuda-progress-row progress {
+#transcript-cuda-progress-row progress,
+.whisper-cuda-progress-row progress {
   flex: 1 1 160px;
   min-width: 120px;
   height: 6px;
@@ -5584,6 +5611,7 @@ details.transcript-trash:not([open])::details-content {
 .model-extra-row strong { font-size: .84rem; overflow-wrap: anywhere; }
 #transcripts-disclosure > .setting-hint { margin: 8px 0 12px; line-height: 1.45; }
 #transcript-base-de-hint { margin: 6px 0 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent); }
+#whisper-model-catalog { margin-top: 14px; }
 #transcript-quality-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 10px; }
 #settings #pref-transcript-glossary { width: min(100%, 340px); min-width: min(100%, 260px); max-width: 100%; }
 #pref-transcript-glossary { min-width: min(100%, 280px); flex: 1 1 260px; }
@@ -5732,6 +5760,41 @@ details.transcript-trash:not([open])::details-content {
   border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
   background: color-mix(in srgb, var(--warn) 10%, var(--surface));
 }
+.dictation-model-badge[data-gpu="true"] {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  background: color-mix(in srgb, var(--ok) 12%, var(--surface));
+}
+@keyframes kc-dictate-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+.dictation-countdown-bar {
+  height: 2px;
+  width: 100%;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: kc-dictate-countdown var(--countdown-ms, 1250ms) linear forwards;
+}
+.dictation-countdown-bar.confirm {
+  background: var(--warn);
+  opacity: 0.78;
+}
+.dictation-confirm-listening {
+  margin-left: auto;
+  font-size: .72rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dictation-dock[data-auto-cmd="true"]:not([hidden]) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.dictate-trigger[data-state="listening"] {
+  transform: scale(calc(1 + var(--mic-level, 0) * 0.08));
+}
 .dictation-actions { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 .dictation-btn {
   width: 24px;
@@ -5778,12 +5841,12 @@ details.transcript-trash:not([open])::details-content {
 .dictation-confirm-btn.danger { background: var(--danger); color: #fff; border-color: transparent; }
 .dictation-confirm-btn.subtle { background: transparent; border-color: transparent; color: var(--muted); }
 .dictation-confirm-btn.subtle:hover { color: var(--ink); background: var(--hover); }
-:root[data-reduce-motion="true"] :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn) {
+:root[data-reduce-motion="true"] :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn, .dictation-countdown-bar, .whisper-cuda-card) {
   animation: none !important;
   transition: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn) {
+  :is(.dictate-trigger, .dictate-trigger::after, .dictation-dock, .dictation-spinner, .dictation-wave-bar, .dictation-btn, .dictation-model-badge, .dictation-confirm-btn, .dictation-countdown-bar, .whisper-cuda-card) {
     animation: none !important;
     transition: none !important;
   }
@@ -5801,7 +5864,6 @@ details.transcript-trash:not([open])::details-content {
   padding: 4px 8px;
   margin-bottom: 4px;
   font-size: 0.82rem;
-  animation: kc-slide-up 140ms var(--ease-out);
 }
 .followup-radar-chip {
   display: inline-flex;

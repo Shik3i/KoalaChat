@@ -1,14 +1,15 @@
 /**
- * Live dictation dock & voice-command confirmation dialog controller.
+ * Live dictation dock & hands-free voice-command confirmation dialog controller.
  *
  * Mounts cleanly into `#dictation-dock` (strictly ABOVE `.composer-row`, never below `#draft`).
- * Shows:
- *   - Animated 5-bar audio level waveform driven by live microphone RMS
- *   - Active model badge (`Large v3 Turbo` / `Small` / `Base` · `GPU`)
- *   - Word counter & crisp Cancel (`×`) / Stop & Insert (`✓`) controls
- *   - Embedded confirmation dialog (`role="alertdialog"`) whenever a trailing voice command
- *     (`"senden"`, `"abschicken"`, `"abbrechen"`, …) is detected — accepts click, keyboard
- *     (`Enter` = confirm, `Escape` = keep text), AND spoken `"Ja"` / `"Nein"`!
+ * Features:
+ *   - Animated 5-bar audio level waveform + pulsing mic ring driven by live RMS (`--mic-level`)
+ *   - Honest model/backend badge (`Large v3 Turbo · GPU` green / `Turbo · CPU · CUDA?` warn)
+ *   - Hands-free trailing command detection (`"senden"`, `"abschicken"`, `"abbrechen"`, …):
+ *     after ~1.2 s of silence it shows a crisp countdown bar and automatically opens the
+ *     confirmation dialog — speaking again cancels the countdown instantly!
+ *   - Confirmation dialog (`role="alertdialog"`) with a 9 s voice-listen countdown bar;
+ *     accepts click, keyboard (`Enter` = confirm, `Escape` = keep text), AND spoken `"Ja"` / `"Nein"`.
  */
 import { whisperModels } from "./call-transcription";
 import { detectDictationCommand, parseConfirmationAnswer, type DetectedDictationCommand } from "./dictation-commands";
@@ -37,6 +38,9 @@ export type DictationUiDeps = {
   signal: AbortSignal;
 };
 
+const autoCommandSilenceMs = 1_250;
+const confirmListenMs = 9_000;
+
 function formatModel(quality?: WhisperQuality, backend?: "gpu" | "cpu"): string {
   const name = whisperModels[quality ?? "base"] ?? quality ?? "base";
   const short = name.replace(/^whisper\s+/iu, "").replace(/-q5_[01]$/iu, "");
@@ -62,6 +66,9 @@ export function createDictationUi(deps: DictationUiDeps) {
   let levelSmooth = 0;
   let confirmKeyHandler: ((e: KeyboardEvent) => void) | undefined;
   let confirmStopTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoCmdTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoCmdTrigger = "";
+  let autoCmdKey = "";
   let hideGen = 0;
 
   const setDraftText = (spoken: string) => {
@@ -75,6 +82,17 @@ export function createDictationUi(deps: DictationUiDeps) {
     const draft = deps.draft();
     draft.value = baseDraft;
     draft.dispatchEvent(new Event("input"));
+  };
+
+  const clearAutoCmd = (rerender = false) => {
+    const had = Boolean(autoCmdTimer || autoCmdTrigger);
+    if (autoCmdTimer) {
+      clearTimeout(autoCmdTimer);
+      autoCmdTimer = undefined;
+    }
+    autoCmdTrigger = "";
+    autoCmdKey = "";
+    if (rerender && had && (phase === "warming" || phase === "listening")) renderActiveDock();
   };
 
   const removeConfirmKeys = () => {
@@ -93,16 +111,23 @@ export function createDictationUi(deps: DictationUiDeps) {
     const active = phase === "warming" || phase === "listening";
     btn.setAttribute("aria-pressed", String(active));
     btn.dataset.state = phase;
-    btn.title = t(active ? "optionA.dictateStop" : "optionA.dictateDraft");
+    if (!active) btn.style.setProperty("--mic-level", "0");
+    const modelText = formatModel(activeQuality, activeBackend);
+    btn.title = active ? `${t("optionA.dictateStop")} (${modelText})` : t("optionA.dictateDraft");
   };
 
   const updateWave = (rms: number) => {
     levelSmooth = levelSmooth * 0.45 + rms * 0.55;
+    deps.button().style.setProperty("--mic-level", levelSmooth.toFixed(3));
     const weights = [0.55, 0.85, 1.0, 0.82, 0.5];
     for (let i = 0; i < waveBars.length; i++) {
       const jitter = 0.88 + 0.24 * Math.sin(Date.now() * 0.012 + i * 1.4);
       const scale = Math.max(0.22, Math.min(1, 0.2 + levelSmooth * weights[i] * jitter));
       waveBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
+    }
+    // Reset hands-free command countdown if the user keeps speaking.
+    if (phase === "listening" && autoCmdTimer && rms > 0.09) {
+      clearAutoCmd(true);
     }
   };
 
@@ -111,6 +136,7 @@ export function createDictationUi(deps: DictationUiDeps) {
     if (dock.hidden) return;
     dock.hidden = true;
     dock.dataset.state = "idle";
+    delete dock.dataset.autoCmd;
     waveBars = [];
     const token = ++hideGen;
     const clear = () => {
@@ -139,6 +165,8 @@ export function createDictationUi(deps: DictationUiDeps) {
     hideGen++;
     dock.hidden = false;
     dock.dataset.state = phase;
+    dock.dataset.autoCmd = autoCmdTrigger ? "true" : "false";
+
     const row = document.createElement("div");
     row.className = "dictation-dock-row";
 
@@ -156,9 +184,11 @@ export function createDictationUi(deps: DictationUiDeps) {
     const modelText = formatModel(activeQuality, activeBackend);
     label.textContent = phase === "finalizing"
       ? t("optionA.dictateWorking")
-      : phase === "warming"
-        ? t("optionA.dictateWarming", { model: modelText })
-        : t(isLive ? "optionA.dictateLive" : "optionA.dictateFallback", { model: modelText });
+      : autoCmdTrigger
+        ? t("optionA.dictateAutoCmdCountdown", { trigger: autoCmdTrigger })
+        : phase === "warming"
+          ? t("optionA.dictateWarming", { model: modelText })
+          : t(isLive ? "optionA.dictateLive" : "optionA.dictateFallback", { model: modelText });
 
     const words = countWords(latestSpoken);
     const meta = document.createElement("span");
@@ -170,14 +200,21 @@ export function createDictationUi(deps: DictationUiDeps) {
     badge.className = "dictation-model-badge";
     const prefs = deps.getPrefs();
     const warnBase = prefs.language === "de" && activeQuality === "base";
-    if (warnBase) {
+    const warnTurboCpu = activeQuality === "turbo" && activeBackend === "cpu";
+    if (activeBackend === "gpu") {
+      badge.dataset.gpu = "true";
+      badge.textContent = modelText;
+    } else if (warnTurboCpu) {
+      badge.dataset.warn = "true";
+      badge.textContent = t("optionA.dictateTurboCpuHint");
+    } else if (warnBase) {
       badge.dataset.warn = "true";
       badge.textContent = t("optionA.dictateUpgradeHint", { model: "Small / Turbo" });
     } else {
       badge.textContent = modelText;
     }
     badge.title = t("transcripts.whisperQuality");
-    badge.setAttribute("aria-label", `${modelText} — ${t("transcripts.whisperQuality")}`);
+    badge.setAttribute("aria-label", `${badge.textContent} — ${t("transcripts.whisperQuality")}`);
     badge.onmousedown = (e) => e.preventDefault();
     badge.onclick = () => {
       cancel();
@@ -213,7 +250,38 @@ export function createDictationUi(deps: DictationUiDeps) {
     }
 
     row.append(indicator, label, meta, badge, actions);
-    dock.replaceChildren(row);
+    if (autoCmdTrigger) {
+      const bar = document.createElement("div");
+      bar.className = "dictation-countdown-bar";
+      bar.style.setProperty("--countdown-ms", `${autoCommandSilenceMs}ms`);
+      dock.replaceChildren(row, bar);
+    } else {
+      dock.replaceChildren(row);
+    }
+  };
+
+  const maybeScheduleAutoCommand = (text: string) => {
+    const prefs = deps.getPrefs();
+    if (!prefs.voiceCommands || !isLive || phase !== "listening") {
+      clearAutoCmd();
+      return;
+    }
+    const detected = detectDictationCommand(text);
+    if (!detected) {
+      clearAutoCmd();
+      return;
+    }
+    const key = `${detected.kind}:${detected.cleanedText}:${detected.trigger}`;
+    if (key === autoCmdKey && autoCmdTimer) return;
+    clearAutoCmd();
+    autoCmdKey = key;
+    autoCmdTrigger = detected.trigger;
+    autoCmdTimer = setTimeout(() => {
+      autoCmdTimer = undefined;
+      autoCmdTrigger = "";
+      autoCmdKey = "";
+      if (phase === "listening") void finish();
+    }, autoCommandSilenceMs);
   };
 
   const resolveConfirmation = async (decision: "yes" | "no" | "keep-word") => {
@@ -252,12 +320,12 @@ export function createDictationUi(deps: DictationUiDeps) {
       draft.focus();
       return;
     }
-    // "no": keep cleaned message text without executing the command.
     setDraftText(cmd.cleanedText);
     draft.focus();
   };
 
   const openConfirmation = (cmd: DetectedDictationCommand) => {
+    clearAutoCmd();
     pendingCommand = cmd;
     phase = "confirming";
     syncButton();
@@ -266,6 +334,7 @@ export function createDictationUi(deps: DictationUiDeps) {
     hideGen++;
     dock.hidden = false;
     dock.dataset.state = "confirming";
+    dock.dataset.autoCmd = "false";
 
     const dialog = document.createElement("div");
     dialog.className = "dictation-confirm-dialog";
@@ -280,7 +349,10 @@ export function createDictationUi(deps: DictationUiDeps) {
     const title = document.createElement("strong");
     title.id = titleId;
     title.textContent = t(cmd.kind === "send" ? "optionA.dictateCmdSendTitle" : "optionA.dictateCmdCancelTitle");
-    head.append(wave, title);
+    const listenTag = document.createElement("span");
+    listenTag.className = "dictation-confirm-listening";
+    listenTag.textContent = t("optionA.dictateConfirmListening");
+    head.append(wave, title, listenTag);
 
     const hint = document.createElement("p");
     hint.className = "dictation-confirm-hint";
@@ -313,7 +385,12 @@ export function createDictationUi(deps: DictationUiDeps) {
     keepWordBtn.onclick = () => void resolveConfirmation("keep-word");
 
     btnRow.append(yesBtn, noBtn, keepWordBtn);
-    dialog.append(head, hint, preview, btnRow);
+
+    const countdown = document.createElement("div");
+    countdown.className = "dictation-countdown-bar confirm";
+    countdown.style.setProperty("--countdown-ms", `${confirmListenMs}ms`);
+
+    dialog.append(head, hint, preview, btnRow, countdown);
     dock.replaceChildren(dialog);
     yesBtn.focus();
 
@@ -332,7 +409,6 @@ export function createDictationUi(deps: DictationUiDeps) {
     };
     window.addEventListener("keydown", confirmKeyHandler, true);
 
-    // Briefly listen for spoken "Ja" / "Nein" (auto-stops after 9 s so the mic never stays open indefinitely).
     const prefs = deps.getPrefs();
     const confirmGlossary = prefs.language === "en"
       ? "Yes, No, cancel, send, keep"
@@ -355,11 +431,14 @@ export function createDictationUi(deps: DictationUiDeps) {
     confirmStopTimer = setTimeout(() => {
       confirmStopTimer = undefined;
       confirmListener.cancel();
-    }, 9_000);
+      listenTag.hidden = true;
+      countdown.hidden = true;
+    }, confirmListenMs);
   };
 
   const finish = async () => {
     if (phase !== "warming" && phase !== "listening") return;
+    clearAutoCmd();
     phase = "finalizing";
     syncButton();
     renderActiveDock();
@@ -401,6 +480,7 @@ export function createDictationUi(deps: DictationUiDeps) {
 
   const start = async () => {
     if (!deps.canDictate()) return;
+    clearAutoCmd();
     removeConfirmKeys();
     confirmListener.cancel();
     pendingCommand = undefined;
@@ -432,7 +512,10 @@ export function createDictationUi(deps: DictationUiDeps) {
           activeBackend = backend ?? activeBackend;
           if (live || serverFailed) phase = "listening";
           latestSpoken = joinDictationText(committed, tentative);
-          if (latestSpoken) setDraftText(latestSpoken);
+          if (latestSpoken) {
+            setDraftText(latestSpoken);
+            maybeScheduleAutoCommand(latestSpoken);
+          }
           syncButton();
           renderActiveDock();
         },
@@ -447,6 +530,7 @@ export function createDictationUi(deps: DictationUiDeps) {
   };
 
   const cancel = () => {
+    clearAutoCmd();
     removeConfirmKeys();
     controller.cancel();
     confirmListener.cancel();
