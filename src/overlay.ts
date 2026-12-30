@@ -20,6 +20,8 @@ type OverlayParticipant = {
   deafened: boolean;
   self: boolean;
   koala?: boolean;
+  mutedSpeaking?: boolean;
+  away?: { reason: string; since: number };
 };
 
 type OverlayPayload = {
@@ -77,6 +79,8 @@ function render(payload: OverlayPayload) {
     pill.className = "overlay-pill";
     if (person.speaking) pill.classList.add("speaking");
     if (person.muted || person.deafened) pill.classList.add("muted");
+    if (person.mutedSpeaking) pill.classList.add("muted-speaking");
+    if (person.away) pill.classList.add("away");
 
     if (config.showAvatars) {
       const av = document.createElement("div");
@@ -103,7 +107,19 @@ function render(payload: OverlayPayload) {
     name.textContent = person.name;
     pill.append(name);
 
-    if (person.deafened) {
+    if (person.mutedSpeaking) {
+      const warn = document.createElement("span");
+      warn.className = "overlay-badge overlay-warn";
+      warn.textContent = "🎙!";
+      warn.title = "Muted & speaking";
+      pill.append(warn);
+    } else if (person.away) {
+      const zzz = document.createElement("span");
+      zzz.className = "overlay-badge overlay-away";
+      const mins = Math.max(0, Math.floor((Date.now() - person.away.since) / 60_000));
+      zzz.textContent = `💤 ${mins}m · ${person.away.reason}`;
+      pill.append(zzz);
+    } else if (person.deafened) {
       const badge = document.createElement("span");
       badge.className = "overlay-badge";
       badge.textContent = "🔇";

@@ -58,6 +58,10 @@ export type CallTranscriptUiDeps = {
   suggestWord?(input: { word: string; lineText: string; contextLines: readonly string[]; glossary: string; signal: AbortSignal }): Promise<string[] | undefined>;
   /** Adds a corrected term to the user's Whisper glossary preference. */
   addGlossaryTerm?(term: string): void;
+  /** Live committed transcript lines for transient call helpers (e.g. Call-Away #100). */
+  onLines?(lines: LiveLine[], call: { roomId: string; callId: string }): void;
+  /** Optional room-scoped glossary extracted from participant names & recent messages (#99). */
+  roomGlossary?(roomId: string): string;
 };
 
 export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
@@ -142,11 +146,14 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       finishing.delete(queued.session);
       return queued;
     }
+    const userGlossary = deps.preferences().transcriptGlossary ?? "";
+    const autoGlossary = deps.roomGlossary?.(call.roomId) ?? "";
+    const mergedGlossary = [userGlossary.trim(), autoGlossary.trim()].filter(Boolean).join(", ").slice(0, 200);
     const input = {
       room: deps.roomName(call.roomId), roomId: call.roomId, language, participants: [t("transcripts.me")], profile, folder: destination || undefined,
       quality: deps.preferences().transcriptQuality,
       vad: deps.preferences().transcriptVad,
-      glossary: deps.preferences().transcriptGlossary,
+      glossary: mergedGlossary,
     };
     return file
       ? TranscriptSession.continueFile(platform, file, input, sections, changed)
@@ -208,6 +215,30 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       callFolders.set(call.callId, destination);
       session.keepAudio = keepAudio;
       const transcriber = new CallTranscriber(session, t("transcripts.me"), (error) => fail(session, error), render);
+      if (deps.platform.whisperServerStart && deps.platform.whisperServerInfer && deps.platform.whisperServerStop) {
+        const lang = session.language === "auto" ? "de" : session.language;
+        void deps.platform.whisperServerStart({ language: lang }).then(() => {
+          if (running?.session !== session || !deps.platform.whisperServerInfer) {
+            void deps.platform.whisperServerStop?.().catch(() => {});
+            return;
+          }
+          transcriber.setLiveBridge({
+            infer: (wavBytes, opts) => deps.platform.whisperServerInfer!(wavBytes, opts),
+            onTentative: (speaker, text) => {
+              if (visibleSession === session) liveView?.setTentative(speaker, text);
+            },
+            onCommitted: (speaker) => {
+              if (visibleSession === session) liveView?.clearTentative(speaker);
+            },
+            stop: () => {
+              liveView?.clearTentative();
+              void deps.platform.whisperServerStop?.().catch(() => {});
+            },
+          });
+        }).catch(() => {
+          // Graceful fallback: persistent whisper-server unavailable, legacy whisper-cli spool handles everything.
+        });
+      }
       running = { callId: call.callId, roomId: call.roomId, session, transcriber, owner, admitted };
       starting = undefined;
       if (liveView) {
@@ -305,6 +336,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
     session.onLines = (lines) => {
       if (running?.session !== session) return;
       const live = lines.map((line) => ({ ...line, own: line.speaker === t("transcripts.me") }));
+      deps.onLines?.(live, { roomId: call.roomId, callId: call.callId });
       chipWindow = [...chipWindow, ...live].filter((line) => line.at >= live[live.length - 1].at - 120_000);
       void engine.push(live, chipAbort?.signal).then((found) => {
         if (!found.length || running?.session !== session) return;
@@ -659,6 +691,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       liveSession = undefined;
       visibleSession = undefined;
       liveView?.clear();
+      void deps.platform.whisperServerStop?.().catch(() => {});
       failures.clear();
       profile = "";
       lastCall = undefined;

@@ -72,8 +72,8 @@ export type LlmController = {
   fastProfile(): PublicLlmProfile | undefined;
   setFastProfile(profileId: string): Promise<void>;
   /** Updates the synthetic embedded mini-LLM entry when extension status changes. */
-  setEmbeddedMiniLlm?(state: { installed: boolean; modelName: string; running: boolean }): void;
-  embeddedMiniLlm?(): { installed: boolean; modelName: string; running: boolean } | undefined;
+  setEmbeddedMiniLlm?(state: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean }): void;
+  embeddedMiniLlm?(): { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean } | undefined;
   stopEmbeddedMiniLlm?(): Promise<void>;
   ghostTextEnabled(): boolean;
   setGhostTextEnabled(value: boolean): Promise<void>;
@@ -927,7 +927,7 @@ export function createLlmController(opts: {
     };
   };
 
-    let embeddedMiniLlm: { installed: boolean; modelName: string; running: boolean } | undefined;
+    let embeddedMiniLlm: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean } | undefined;
     const embeddedProfile = (): PublicLlmProfile | undefined => {
       if (!embeddedMiniLlm?.installed) return undefined;
       return {
@@ -941,7 +941,7 @@ export function createLlmController(opts: {
         maxTokens: 256,
         alias: "",
         kind: "model",
-        embeddingModel: "",
+        embeddingModel: embeddedMiniLlm.embeddingInstalled ? "Qwen3-Embedding-0.6B-Q8_0.gguf" : "",
         hasApiKey: false,
       };
     };
@@ -1088,7 +1088,8 @@ export function createLlmController(opts: {
     },
     aliases: () => profiles.filter((p) => p.alias && p.model).map((p) => p.alias),
     profileForAlias: (alias: string) => profiles.find((p) => p.alias === alias && p.model),
-    embeddingProfile: () => profiles.find((p) => p.embeddingModel && isLocalEndpoint(p.baseUrl)),
+    embeddingProfile: () => profiles.find((p) => p.embeddingModel && isLocalEndpoint(p.baseUrl))
+      ?? (embeddedMiniLlm?.installed && embeddedMiniLlm.embeddingInstalled ? embeddedProfile() : undefined),
     discoverLocal,
     isDiscoveredConfigured,
     setupDiscovered,

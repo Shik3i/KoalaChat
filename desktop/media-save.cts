@@ -2,7 +2,8 @@
 // from the homeserver through AES-256-CTR into a temporary file next to the target, its SHA-256 is
 // checked against the event, and only then the file gets its name. Nothing passes the renderer.
 import { createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { open, rename, unlink } from "node:fs/promises";
+import { open, unlink } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 
 export type EncryptedFileInfo = { key: string; iv: string; sha256: string };
 
@@ -65,19 +66,12 @@ export async function saveDecrypted(body: ReadableStream<Uint8Array>, file: Encr
     await handle.close();
     if (!complete) await unlink(partial).catch(() => {});
   }
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rename(partial, target);
-      return received;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if ((code === "EPERM" || code === "EBUSY") && attempt < 4) {
-        await new Promise((r) => setTimeout(r, 25 * (1 << attempt)));
-        continue;
-      }
-      await unlink(partial).catch(() => {});
-      throw error;
-    }
+  try {
+    await atomicRenameWithRetry(partial, target);
+    return received;
+  } catch (error) {
+    await unlink(partial).catch(() => {});
+    throw error;
   }
 }
 

@@ -1,3 +1,4 @@
+import { recommendAiTier, runOneClickAiSetup } from "./ai-setup";
 import { onLocaleChange, t } from "./i18n";
 import { modelCatalog, type ModelCatalogEntry } from "./model-catalog";
 import type { Platform } from "./platform";
@@ -11,6 +12,11 @@ export type MiniLlmUiState = {
   version: string;
   size: number;
   modelName?: string;
+  backend?: "gpu" | "cpu";
+  tier?: "eco" | "balanced" | "quality";
+  hasEmbeddingModel?: boolean;
+  embeddingInstalled?: boolean;
+  embeddingSize?: number;
 };
 
 function renderModelCards(
@@ -122,7 +128,31 @@ export function bindMiniLlmTools(
     } else if (state.lowMemory) {
       info.textContent = t("extensions.miniLlmLowMemory");
     } else {
-      info.textContent = t(state.running ? "extensions.miniLlmRunning" : "extensions.miniLlmReady");
+      const base = t(state.running ? "extensions.miniLlmRunning" : "extensions.miniLlmReady");
+      const meta = [state.backend ? state.backend.toUpperCase() : "", state.tier ? state.tier : ""].filter(Boolean).join(" · ");
+      info.textContent = meta ? `${base} (${meta})` : base;
+    }
+    let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
+    if (state.installed && state.hasEmbeddingModel && !state.embeddingInstalled && platform.miniLlmInstallEmbedding) {
+      if (!embBtn) {
+        embBtn = document.createElement("button");
+        embBtn.id = "mini-llm-install-embedding";
+        embBtn.type = "button";
+        embBtn.onclick = () => void action(async () => {
+          info.textContent = "Installiere lokales Embedding-Modell (Semantische Suche) …";
+          cancelInstall.hidden = !platform.cancelExtensionInstall;
+          progress.removeAttribute("value");
+          progress.hidden = !platform.onExtensionDownloadProgress;
+          try { await platform.miniLlmInstallEmbedding!(); }
+          finally { cancelInstall.hidden = progress.hidden = true; }
+        });
+        testBtn.insertAdjacentElement("afterend", embBtn);
+      }
+      const mb = Math.round((state.embeddingSize ?? 0) / 1_000_000);
+      embBtn.hidden = false;
+      embBtn.textContent = mb > 0 ? `Semantische Suche aktivieren (${mb} MB)` : "Semantische Suche aktivieren";
+    } else if (embBtn) {
+      embBtn.hidden = true;
     }
   }
 
@@ -142,6 +172,53 @@ export function bindMiniLlmTools(
   }
 
   root.hidden = false;
+  if (!document.getElementById("mini-llm-one-click")) {
+    const oneClickBtn = document.createElement("button");
+    oneClickBtn.id = "mini-llm-one-click";
+    oneClickBtn.type = "button";
+    oneClickBtn.className = "primary";
+    oneClickBtn.textContent = "1-Klick einrichten";
+    const tier = recommendAiTier({
+      totalRamGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8,
+      hasGpu: false,
+    });
+    oneClickBtn.title = tier.reason;
+    oneClickBtn.onclick = () => void action(async () => {
+      oneClickBtn.disabled = true;
+      const stepLabels: Record<string, string> = {
+        checking: "Prüfe lokalen Assistenten …",
+        installing: "Installiere Modell & Laufzeit …",
+        starting: "Starte lokalen Server …",
+        probing: "Prüfe Verbindung …",
+        ready: "Bereit! Lokaler Assistent ist aktiv.",
+      };
+      const result = await runOneClickAiSetup({
+        isInstalled: async () => Boolean((await platform.miniLlmStatus!()).installed),
+        install: async () => {
+          cancelInstall.hidden = !platform.cancelExtensionInstall;
+          progress.removeAttribute("value");
+          progress.hidden = !platform.onExtensionDownloadProgress;
+          try { await platform.miniLlmInstall!(); }
+          finally { cancelInstall.hidden = progress.hidden = true; }
+        },
+        isRunning: async () => Boolean((await platform.miniLlmStatus!()).running),
+        start: async () => { await platform.miniLlmStart?.(); },
+        probe: async () => {
+          if (!platform.llmProbe) return true;
+          try {
+            const res = await platform.llmProbe({ profileId: "__embedded_mini_llm__" });
+            return Boolean(res?.ok);
+          } catch { return false; }
+        },
+        onStep: (step) => { testStatus.textContent = stepLabels[step] ?? step; },
+      });
+      if (!result.ok) {
+        testStatus.textContent = `Fehler (${result.failedAt}): ${result.error}`;
+      }
+      oneClickBtn.disabled = false;
+    });
+    install.insertAdjacentElement("beforebegin", oneClickBtn);
+  }
   install.onclick = () => void action(async () => {
     info.textContent = t("extensions.installing");
     cancelInstall.hidden = !platform.cancelExtensionInstall;

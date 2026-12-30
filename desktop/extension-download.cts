@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { open, rename, stat, statfs, unlink, type FileHandle } from "node:fs/promises";
+import { open, stat, statfs, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
+import { getMainProxyConfig, httpFetch } from "./http-client.cjs";
 import { mt } from "./i18n.cjs";
 import type { ExtensionAsset } from "./extension-catalog.cjs";
 
@@ -56,7 +58,12 @@ async function officialAsset(
       headers.Range = `bytes=${rangeStart}-`;
       if (etag) headers["If-Range"] = etag;
     }
-    const response = await fetch(target, { redirect: "manual", signal, headers });
+    const response = getMainProxyConfig()
+      ? await httpFetch(target, { signal, headers }).catch(async (err) => {
+        if (err instanceof TypeError && err.message === "Redirect refused") throw err;
+        throw err;
+      })
+      : await fetch(target, { redirect: "manual", signal, headers });
     if (response.status < 300 || response.status >= 400) return response;
     await response.body?.cancel();
     const location = response.headers.get("location");
@@ -230,7 +237,7 @@ export async function downloadAsset(
         }
         throw new Error(mt("extensions.integrityFailed"));
       }
-      await rename(partPath, finalPath);
+      await atomicRenameWithRetry(partPath, finalPath);
       const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
       progress?.(total, { bytesPerSec: Math.round((total - startBytes) / elapsedSec) });
       return;

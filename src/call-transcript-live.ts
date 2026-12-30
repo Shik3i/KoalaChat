@@ -33,6 +33,7 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
 
   const rows: { at: number; speaker?: string; text?: string; node: HTMLLIElement }[] = [];
   const known = new Set<string>();
+  const tentativeRows = new Map<string, HTMLLIElement>();
   let popover: HTMLElement | undefined;
   let suggestAbort: AbortController | undefined;
 
@@ -197,8 +198,19 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
     if (popover && !popover.contains(event.target as Node)) closePopover();
   }, { signal });
 
+  const clearTentative = (speaker?: string) => {
+    if (speaker !== undefined) {
+      tentativeRows.get(speaker)?.remove();
+      tentativeRows.delete(speaker);
+      return;
+    }
+    for (const node of tentativeRows.values()) node.remove();
+    tentativeRows.clear();
+  };
+
   const clear = () => {
     closePopover();
+    clearTentative();
     rows.length = 0;
     known.clear();
     list.replaceChildren();
@@ -273,5 +285,30 @@ export function bindLiveTranscript(signal: AbortSignal, handlers: LiveTranscript
       if (following) follow();
       else syncJump();
     },
+    setTentative(speaker: string, text: string) {
+      const clean = text.trim();
+      if (!clean) {
+        clearTentative(speaker);
+        return;
+      }
+      const following = nearEnd();
+      let row = tentativeRows.get(speaker);
+      if (!row) {
+        row = document.createElement("li");
+        row.className = "call-transcript-tentative";
+        row.setAttribute("aria-live", "off");
+        tentativeRows.set(speaker, row);
+      }
+      const time = document.createElement("time");
+      time.textContent = "…";
+      const speech = document.createElement("span");
+      const name = document.createElement("strong");
+      name.textContent = speaker;
+      speech.append(name, document.createTextNode(` ${clean}`));
+      row.replaceChildren(time, speech);
+      list.append(row);
+      if (following) follow();
+    },
+    clearTentative,
   };
 }

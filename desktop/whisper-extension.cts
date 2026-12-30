@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createReadStream, existsSync } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, rmdir, unlink } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -10,6 +11,11 @@ import { HF_REDIRECT_ORIGINS, bundledCatalog, whisperManifest, type ExtensionAss
 import { downloadAsset, type DownloadProgressHandler } from "./extension-download.cjs";
 
 const modelName = "ggml-base-q5_1.bin";
+const winWhisperServerAsset: Asset = {
+  name: "whisper-server.exe",
+  size: 726016,
+  sha256: "a97456e747f28e7bb09c1dac35f40d94404c5ecffa74aaaaa7a3753ea6543121",
+};
 const extractArchive = promisify(execFile);
 const windowsEnvironment = Object.fromEntries(
   ["SystemRoot", "SystemDrive", "windir", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"].map((key) => [key, process.env[key]]),
@@ -78,7 +84,7 @@ export class WhisperExtension {
         if (await verifyFile(this.path, asset)) continue;
         await downloadAsset(asset, asset.url, HF_REDIRECT_ORIGINS, staging, signal);
         signal.throwIfAborted();
-        await rename(join(staging, asset.name), join(this.path, asset.name));
+        await atomicRenameWithRetry(join(staging, asset.name), join(this.path, asset.name));
         this.verifiedStamps.delete(join(this.path, asset.name));
       }
     } finally {
@@ -110,12 +116,15 @@ export class WhisperExtension {
         for (const { name } of this.runtimeFiles) await chmod(join(staging, name), 0o755);
       } else {
         await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
-          ["-xf", archive, "-C", staging, "--strip-components", "1", ...this.runtimeFiles.map(({ name }) => "Release/" + name)],
+          ["-xf", archive, "-C", staging, "--strip-components", "1", ...this.runtimeFiles.map(({ name }) => "Release/" + name), "Release/" + winWhisperServerAsset.name],
           { windowsHide: true, signal });
       }
       await unlink(archive);
       if (!(await Promise.all(this.runtimeFiles.map((file) => verifyFile(staging!, file)))).every(Boolean)) {
         throw new Error(mt("extensions.integrityFailed"));
+      }
+      if (this.manifest.platform === "win32-x64" && existsSync(join(staging!, winWhisperServerAsset.name)) && !await verifyFile(staging!, winWhisperServerAsset)) {
+        await unlink(join(staging!, winWhisperServerAsset.name)).catch(() => {});
       }
       const previousPath = previousVersion ? join(this.parent, "whisper-" + previousVersion) : this.path;
       if (await verifyFile(previousPath, this.model)) {
@@ -128,7 +137,7 @@ export class WhisperExtension {
       progress?.(this.status().size);
       signal.throwIfAborted();
       if (existsSync(this.path)) await this.removePackage(this.path);
-      await rename(staging, this.path);
+      await atomicRenameWithRetry(staging, this.path);
       staging = undefined;
     } finally {
       this.installing = false;
@@ -138,7 +147,7 @@ export class WhisperExtension {
 
   private async removePackage(path: string) {
     if ((await lstat(path)).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
-    for (const file of [...this.manifest.files, this.manifest.runtime, ...Object.values(this.manifest.models ?? {})]) {
+    for (const file of [...this.manifest.files, this.manifest.runtime, winWhisperServerAsset, ...Object.values(this.manifest.models ?? {})]) {
       await unlink(join(path, file.name)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
       });
@@ -160,13 +169,56 @@ export class WhisperExtension {
     }
   }
 
+  /** Returns the verified local whisper-server binary path if present in the installed extension. */
+  async serverBinary(): Promise<string | undefined> {
+    if (!this.status().installed) return undefined;
+    if (this.manifest.platform === "win32-x64") {
+      if (await verifyFile(this.path, winWhisperServerAsset, this.verifiedStamps)) {
+        return join(this.path, winWhisperServerAsset.name);
+      }
+      return undefined;
+    }
+    const macPath = join(this.path, "whisper-server");
+    return existsSync(macPath) ? macPath : undefined;
+  }
+
+  /** Ensures the verified whisper-server binary is extracted for an already-installed Whisper extension. */
+  async ensureServerBinary(signal: AbortSignal): Promise<string | undefined> {
+    const existing = await this.serverBinary();
+    if (existing) return existing;
+    if (this.manifest.platform !== "win32-x64" || this.installing || !this.status().installed) return undefined;
+    this.installing = true;
+    let staging: string | undefined;
+    try {
+      await mkdir(this.parent, { recursive: true, mode: 0o700 });
+      staging = await mkdtemp(join(this.parent, ".whisper-srv-"));
+      const archive = join(staging, this.manifest.runtime.name);
+      await downloadAsset(this.manifest.runtime, this.manifest.runtime.url,
+        "https://release-assets.githubusercontent.com", staging, signal);
+      await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+        ["-xf", archive, "-C", staging, "--strip-components", "1", "Release/" + winWhisperServerAsset.name],
+        { windowsHide: true, signal });
+      await unlink(archive).catch(() => {});
+      if (!await verifyFile(staging, winWhisperServerAsset)) return undefined;
+      const target = join(this.path, winWhisperServerAsset.name);
+      await atomicRenameWithRetry(join(staging, winWhisperServerAsset.name), target);
+      this.verifiedStamps.delete(target);
+      return target;
+    } catch {
+      return undefined;
+    } finally {
+      this.installing = false;
+      if (staging) await this.removePackage(staging).catch(() => {});
+    }
+  }
+
   async verified(forceRuntimeHash = false): Promise<boolean> {
     if (!this.status().installed) return false;
     try {
       const root = await lstat(this.path);
       if (!root.isDirectory() || root.isSymbolicLink()) return false;
       const entries = await readdir(this.path);
-      const allowed = new Set([...this.manifest.files, ...Object.values(this.manifest.models ?? {})].map(({ name }) => name));
+      const allowed = new Set([...this.manifest.files, winWhisperServerAsset, ...Object.values(this.manifest.models ?? {})].map(({ name }) => name));
       if (entries.some((name) => !allowed.has(name))) return false;
       const runtimeChecks = this.runtimeFiles.map((file) =>
         verifyFile(this.path, file, forceRuntimeHash ? undefined : this.verifiedStamps));

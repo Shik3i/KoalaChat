@@ -492,12 +492,42 @@ export function renderWorkspaceTemplate(): string {
     <div id="pending-send" class="pending-send" role="status" hidden></div>
     <div id="typing-indicator" class="typing-indicator" role="status" hidden></div>
     <form id="composer" hidden>
+      <!-- All suggestions, previews, menus, queues and toolbars sit ABOVE the textbox (mobile-keyboard style). -->
       <div id="composer-relation" class="composer-relation" hidden>
         <div><strong id="composer-relation-title"></strong><span id="composer-relation-text"></span></div>
         <button type="button" id="cancel-relation" class="icon-button" data-i18n-aria-label="composer.removeReplyRef" aria-label="${t("composer.removeReplyRef")}">${icon("close")}</button>
       </div>
       <div id="slash-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.slashMenuAria" aria-label="${t("composer.slashMenuAria")}" hidden></div>
       <div id="mention-menu" class="slash-menu" role="listbox" data-i18n-aria-label="composer.mentionMenuAria" aria-label="${t("composer.mentionMenuAria")}" hidden></div>
+      <div id="outbox-bar" class="pinned-bar" hidden></div>
+      <div id="preview" class="message-body" hidden></div>
+      <label id="file-caption-label" hidden><span data-i18n="composer.captionLabel">${t("composer.captionLabel")}</span>
+        <input id="file-caption" type="text" maxlength="640">
+      </label>
+      <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
+      <p id="attachment-queue-status" role="status"></p>
+      <div id="voice-recorder-bar" class="voice-bar" data-state="recording" role="group" data-i18n-aria-label="voice.barAria" aria-label="${t("voice.barAria")}" hidden>
+        <button type="button" id="voice-cancel" class="icon-button voice-discard" data-i18n-aria-label="voice.discard" data-i18n-title="voice.discard" aria-label="${t("voice.discard")}" title="${t("voice.discard")}" data-icon="trash"></button>
+        <div class="voice-live">
+          <span class="voice-rec-dot" aria-hidden="true"></span>
+          <span id="voice-timer" class="voice-timer" role="timer" aria-live="off">0:00</span>
+          <div id="voice-live-wave" class="voice-wave live" aria-hidden="true"></div>
+        </div>
+        <div id="voice-review" class="voice-review" hidden></div>
+        <audio id="voice-preview" hidden></audio>
+        <button type="button" id="voice-pause" class="icon-button" data-i18n-aria-label="voice.pause" aria-label="${t("voice.pause")}" title="${t("voice.pause")}"></button>
+        <button type="button" id="voice-stop" class="icon-button" data-i18n-aria-label="voice.preview" data-i18n-title="voice.preview" aria-label="${t("voice.preview")}" title="${t("voice.preview")}"></button>
+        <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
+      </div>
+      <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
+      <div class="actions">
+        <button id="composer-timer-state" type="button" class="composer-state" data-i18n-aria-label="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" hidden></button>
+        <button type="button" id="send-attachments" data-i18n="composer.sendPendingFiles" hidden>${t("composer.sendPendingFiles")}</button>
+        <button type="button" id="send-split" data-i18n="composer.splitSend" hidden>${t("composer.splitSend")}</button>
+        <button type="button" id="send-file" class="primary" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
+        <button type="button" id="retry" data-i18n="common.retry" hidden>${t("common.retry")}</button>
+        <span id="draft-length" class="draft-length" hidden></span>
+      </div>
       <div id="composer-extra" class="composer-extra">
       <div id="format-bar" class="format-bar" role="toolbar" data-i18n-aria-label="composer.format.toolbar" aria-label="${t("composer.format.toolbar")}">
         <button type="button" class="format-button" data-format="bold" tabindex="0" aria-keyshortcuts="Control+b" data-i18n-aria-label="composer.format.bold" data-i18n-title="composer.format.bold" aria-label="${t("composer.format.bold")}" title="${t("composer.format.bold")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zm0 7h7a3.5 3.5 0 0 1 0 7H7z"/></svg></button>
@@ -541,8 +571,11 @@ export function renderWorkspaceTemplate(): string {
           </div>
         </details>
       </div>
-      <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
+      <div id="followup-radar-bar" class="followup-radar-bar" aria-live="polite" hidden></div>
+      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
       <div id="bot-command-chips" class="bot-command-chips" hidden></div>
+      <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
+      <label class="sr-only" for="draft" data-i18n="composer.messageLabel">${t("composer.messageLabel")}</label>
       <div class="composer-row">
         <button type="button" id="add-attachments" class="icon-button" data-i18n-aria-label="composer.pickAttachments" data-i18n-title="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}" title="${t("composer.pickAttachments")}">${icon("paperclip")}</button>
         <textarea id="draft" data-i18n-placeholder="composer.placeholder" placeholder="${t("composer.placeholder")}" rows="1" maxlength="1000000"></textarea>
@@ -550,37 +583,6 @@ export function renderWorkspaceTemplate(): string {
         <button type="button" id="composer-expand" class="icon-button" aria-expanded="false" aria-controls="composer-extra" data-i18n-aria-label="composer.expand" data-i18n-title="composer.expand" aria-label="${t("composer.expand")}" title="${t("composer.expand")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 18 5-12 5 12M4.8 14h6.4"/><path d="M21 12.5v5.5m0-2.7c0-1.6-1.2-2.8-2.8-2.8s-2.7 1.2-2.7 2.8 1.1 2.7 2.7 2.7 2.8-1.1 2.8-2.7Z"/></svg></button>
         <button type="button" id="bot-stop" class="bot-stop" data-i18n="bots.stop" data-i18n-title="bots.stopHint" title="${t("bots.stopHint")}" hidden>${t("bots.stop")}</button>
         <button id="send" class="send-outline" aria-keyshortcuts="Control+Enter Meta+Enter"><span id="send-label">${t("composer.send")}</span> ${icon("send")}</button>
-      </div>
-      <div id="preview" class="message-body" hidden></div>
-      <label id="file-caption-label" hidden><span data-i18n="composer.captionLabel">${t("composer.captionLabel")}</span>
-        <input id="file-caption" type="text" maxlength="640">
-      </label>
-      <input id="attachment-picker" type="file" multiple hidden data-i18n-aria-label="composer.pickAttachments" aria-label="${t("composer.pickAttachments")}">
-      <ul id="attachment-queue" data-i18n-aria-label="composer.fileQueueAria" aria-label="${t("composer.fileQueueAria")}" hidden></ul>
-      <p id="attachment-queue-status" role="status"></p>
-      <div id="voice-recorder-bar" class="voice-bar" data-state="recording" role="group" data-i18n-aria-label="voice.barAria" aria-label="${t("voice.barAria")}" hidden>
-        <button type="button" id="voice-cancel" class="icon-button voice-discard" data-i18n-aria-label="voice.discard" data-i18n-title="voice.discard" aria-label="${t("voice.discard")}" title="${t("voice.discard")}" data-icon="trash"></button>
-        <div class="voice-live">
-          <span class="voice-rec-dot" aria-hidden="true"></span>
-          <span id="voice-timer" class="voice-timer" role="timer" aria-live="off">0:00</span>
-          <div id="voice-live-wave" class="voice-wave live" aria-hidden="true"></div>
-        </div>
-        <div id="voice-review" class="voice-review" hidden></div>
-        <audio id="voice-preview" hidden></audio>
-        <button type="button" id="voice-pause" class="icon-button" data-i18n-aria-label="voice.pause" aria-label="${t("voice.pause")}" title="${t("voice.pause")}"></button>
-        <button type="button" id="voice-stop" class="icon-button" data-i18n-aria-label="voice.preview" data-i18n-title="voice.preview" aria-label="${t("voice.preview")}" title="${t("voice.preview")}"></button>
-        <button type="button" id="voice-send" class="icon-button primary voice-send" data-i18n-aria-label="voice.send" data-i18n-title="voice.send" aria-label="${t("voice.send")}" title="${t("voice.send")}">${icon("send")}</button>
-      </div>
-      <div id="outbox-bar" class="pinned-bar" hidden></div>
-      <div id="smart-strip" class="smart-strip" aria-live="polite" hidden></div>
-      <input id="schedule-at" type="datetime-local" data-i18n-aria-label="composer.scheduleInputLabel" aria-label="${t("composer.scheduleInputLabel")}" hidden>
-      <div class="actions">
-        <button id="composer-timer-state" type="button" class="composer-state" data-i18n-aria-label="composer.ephemeralLabel" aria-label="${t("composer.ephemeralLabel")}" hidden></button>
-        <button type="button" id="send-attachments" data-i18n="composer.sendPendingFiles" hidden>${t("composer.sendPendingFiles")}</button>
-        <button type="button" id="send-split" data-i18n="composer.splitSend" hidden>${t("composer.splitSend")}</button>
-        <button type="button" id="send-file" class="primary" data-i18n="composer.sendAsFile" hidden>${t("composer.sendAsFile")}</button>
-        <button type="button" id="retry" data-i18n="common.retry" hidden>${t("common.retry")}</button>
-        <span id="draft-length" class="draft-length" hidden></span>
       </div>
     </form>
     <div id="send-status" role="status"></div>

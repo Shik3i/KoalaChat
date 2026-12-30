@@ -72,7 +72,7 @@ export function setupPetWindow({ owner, origin, preload, positionFile, restoreWi
       next.act = undefined;
     }
     const key = JSON.stringify(next);
-    if (key === previousView) return;
+    if (key === previousView || !win || win.isDestroyed()) return;
     previousView = key;
     win.webContents.send("pet:view", next);
   }

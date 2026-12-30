@@ -1,6 +1,25 @@
 import { BlockList, isIP } from "node:net";
+import { httpFetch } from "./http-client.cjs";
 import { mt } from "./i18n.cjs";
 import { isDisallowedHost } from "./net-guard.cjs";
+
+async function llmFetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<Response> {
+  if (isLocalLlmEndpoint(url)) {
+    return fetch(url, { ...init, redirect: "error" });
+  }
+  if (init.body instanceof FormData) {
+    const encoded = new Response(init.body);
+    const body = new Uint8Array(await encoded.arrayBuffer());
+    const contentType = encoded.headers.get("content-type");
+    return httpFetch(url, {
+      method: init.method,
+      headers: { ...(init.headers ?? {}), ...(contentType ? { "content-type": contentType } : {}) },
+      body,
+      signal: init.signal,
+    });
+  }
+  return httpFetch(url, { ...init, body: init.body });
+}
 export type StoredLlmProfile = {
   id: string;
   name: string;
@@ -224,9 +243,8 @@ export async function fetchLlmModels(rawBaseUrl: unknown, apiKey: string): Promi
   const baseUrl = secureLlmBaseUrl(rawBaseUrl);
   const headers: Record<string, string> = {};
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  const response = await fetch(`${baseUrl}/models`, {
+  const response = await llmFetch(`${baseUrl}/models`, {
     method: "GET",
-    redirect: "error",
     headers,
     signal: AbortSignal.timeout(10_000),
   });
@@ -263,9 +281,8 @@ export async function streamLlmCompletion(opts: {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
   const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(180_000)]);
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await llmFetch(`${baseUrl}/chat/completions`, {
     method: "POST",
-    redirect: "error",
     headers,
     signal,
     body: JSON.stringify({
@@ -388,9 +405,8 @@ export async function transcribeLlmAudio(opts: {
   form.set("model", opts.model || "whisper-1");
   const headers: Record<string, string> = {};
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
-  const response = await fetch(`${baseUrl}/audio/transcriptions`, {
+  const response = await llmFetch(`${baseUrl}/audio/transcriptions`, {
     method: "POST",
-    redirect: "error",
     headers,
     body: form,
     signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(opts.signal ? [opts.signal] : [])]),
@@ -449,9 +465,8 @@ export async function completeLlmQuick(opts: {
     body.chat_template_kwargs = { enable_thinking: false };
     body.think = false;
   }
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await llmFetch(`${baseUrl}/chat/completions`, {
     method: "POST",
-    redirect: "error",
     headers,
     signal: AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]),
     body: JSON.stringify(body),

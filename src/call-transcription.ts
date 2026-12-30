@@ -7,6 +7,7 @@
  * so a crash at any step neither loses a section nor writes its lines twice.
  */
 import { Downsampler, encodeWav, liveTranscriptAudioOptions, sileroAssistedTranscriptAudioOptions, speechRate, SpeechSegmenter } from "./call-transcript-audio";
+import { WhisperLiveSession, type WhisperInferFn } from "./whisper-live-session";
 import { parseSrt, cleanTranscriptLine, trimRepeatedContext } from "./call-transcript-text";
 import {
   defaultHeadSections, parseTranscript, renderTranscript, segmentApplied, transcriptId,
@@ -516,11 +517,18 @@ export class TranscriptSession {
 type TapMessage = { frame: number; samples: Float32Array } | { gap: true } | { flushed: number };
 
 /** One continuous stretch of a track, between start, pauses and stop. Its sections count from its first sample. */
-type Run = { down: Downsampler; segmenter: SpeechSegmenter; origin: number; nextFrame: number };
+type Run = { down: Downsampler; segmenter: SpeechSegmenter; origin: number; nextFrame: number; live?: WhisperLiveSession; liveDown?: Downsampler; liveTimer?: ReturnType<typeof setInterval> };
 
 type Tap = { track: MediaStreamTrack; speaker: string; node?: AudioWorkletNode; source?: MediaStreamAudioSourceNode; run?: Run };
 
 export type CallAudioSources = { own?: MediaStreamTrack; remote: { track: MediaStreamTrack; speaker: string }[] };
+
+export type LiveStreamBridge = {
+  infer: WhisperInferFn;
+  onTentative(speaker: string, text: string): void;
+  onCommitted?(speaker: string): void;
+  stop?(): void;
+};
 
 /** Web Audio side: one tap per track, each with its own segmenter, so speakers come from tracks, not from guessing. */
 export class CallTranscriber {
@@ -535,7 +543,11 @@ export class CallTranscriber {
   paused = false;
 
   constructor(readonly session: TranscriptSession, private readonly ownName: string, private readonly failed: (message: string) => void,
-    private readonly captureChanged: () => void = () => {}) {}
+    private readonly captureChanged: () => void = () => {}, private liveBridge?: LiveStreamBridge) {}
+
+  setLiveBridge(bridge: LiveStreamBridge | undefined) {
+    this.liveBridge = bridge;
+  }
 
   get captureSuspended() { return this.context?.state === "suspended"; }
 
@@ -586,6 +598,11 @@ export class CallTranscriber {
   private endRun(tap: Tap) {
     const run = tap.run;
     tap.run = undefined;
+    if (run?.liveTimer) clearInterval(run.liveTimer);
+    if (run?.live) {
+      void run.live.finalize().catch(() => {});
+      this.liveBridge?.onTentative(tap.speaker, "");
+    }
     run?.segmenter.flush();
   }
 
@@ -610,15 +627,30 @@ export class CallTranscriber {
       if (!tap.run || data.frame !== tap.run.nextFrame) {
         this.endRun(tap);
         const origin = this.wallAt(data.frame);
+        const liveBridge = this.liveBridge;
+        const live = liveBridge ? new WhisperLiveSession({
+          language: this.session.language === "auto" ? "de" : this.session.language,
+          glossary: this.session.glossary,
+          infer: liveBridge.infer,
+          onCommitted: () => { liveBridge.onCommitted?.(tap.speaker); },
+          onTentative: (words) => { liveBridge.onTentative(tap.speaker, words.map((w) => w.word).join(" ")); },
+        }) : undefined;
+        const liveTimer = live ? setInterval(() => {
+          if (!this.stopped && !this.paused) void live.step(false).catch(() => {});
+        }, 900) : undefined;
         tap.run = {
           origin, nextFrame: data.frame, down: new Downsampler(context.sampleRate),
           segmenter: new SpeechSegmenter((section) => this.emit(tap, origin + section.startMs, section.samples, section.overlapMs),
             this.session.usesVad ? sileroAssistedTranscriptAudioOptions : liveTranscriptAudioOptions),
+          live,
+          liveTimer,
         };
       }
       const run = tap.run;
       run.nextFrame = data.frame + data.samples.length;
-      run.segmenter.push(run.down.push(data.samples));
+      const downsampled = run.down.push(data.samples);
+      run.segmenter.push(downsampled);
+      if (run.live && !this.paused && downsampled.length > 0) run.live.pushAudio(downsampled);
     };
     if (this.paused) tap.node.port.postMessage({ paused: true });
     tap.source.connect(tap.node);
@@ -673,6 +705,7 @@ export class CallTranscriber {
     for (const [id, tap] of this.taps) {
       try { this.detach(id, tap); } catch { /* a closed track cannot stop the hang-up */ }
     }
+    this.liveBridge?.stop?.();
     if (this.context) {
       this.context.onstatechange = null;
       void this.context.close().catch(() => {});

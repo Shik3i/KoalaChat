@@ -287,7 +287,7 @@ export async function openProxyTunnel(proxy: ProxyConfig, targetHost: string, ta
  */
 export async function httpFetch(
   input: string | URL,
-  init: GuardedInit & { proxy?: ProxyConfig | null } = {},
+  init: Omit<GuardedInit, "body"> & { body?: string | Uint8Array; proxy?: ProxyConfig | null } = {},
   resolve?: Resolver,
 ): Promise<Response> {
   const url = new URL(input);
@@ -295,12 +295,18 @@ export async function httpFetch(
 
   // Local lab URLs always bypass proxies (matching Chromium's proxyBypassRules).
   if (isLabUrl(url)) {
-    return guardedFetch(url, init, resolve);
+    if (!init.allowLab) throw new Error("Blocked unsafe external URL");
+    const labBody = init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body;
+    return fetch(url, { method: init.method, headers: init.headers, body: labBody, signal: init.signal, redirect: "error" });
   }
 
   const proxy = init.proxy === undefined ? configuredProxy : (init.proxy ?? undefined);
   if (!proxy) {
-    return guardedFetch(url, init, resolve);
+    if (init.body instanceof Uint8Array) {
+      if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) throw new Error("Blocked unsafe external URL");
+      return fetch(url, { method: init.method, headers: init.headers, body: Buffer.from(init.body), signal: init.signal, redirect: "error" });
+    }
+    return guardedFetch(url, { ...init, body: init.body }, resolve);
   }
 
   if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) {

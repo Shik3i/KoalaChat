@@ -25,11 +25,18 @@ import { buildTranslateMessages, formatContextTime, isLocalEndpoint, parseAssist
 import { createAssistantPanel, type AssistantPanel } from "./assistant-panel";
 import { hybridRrf, SemanticIndex, cosineInt8, quantizeVector, embeddingInput, type SemanticHit } from "./semantic-index";
 import { parseNaturalSearch } from "./nl-search-parser";
-import { registerSettingsSemanticScorer } from "./settings-search";
+import { wireSettingsSemanticSearch } from "./settings-search-semantic";
+import { findOpenFollowups } from "./followup-radar";
 import { crossFadeChat, dissolveMessage, prefersReducedMotion, replay, restoreMessage } from "./motion";
 import { bindKoalaPet, callKoalaState, disposeKoala, hasLiveVideo, mountLoginKoala, resetKoala, setKoalaState, upgradeKoala, type KoalaPet } from "./koala";
 import { releaseUnusedSheets } from "./koala/atlas";
 import { KoalaActivityController } from "./koala/activity";
+import { CallAwayTracker, parseAwayModelJson } from "./call-away";
+import { buildRoomWhisperGlossary } from "./whisper-glossary";
+import { updateExtensionCardCatalog } from "./extension-cards";
+import { formatDownloadMeta } from "./download-rate";
+import { MutedSpeakingController } from "./muted-speaking-ui";
+import { RawMicCapture } from "./raw-mic-capture";
 import { PendingSendStore, type PersistedQueuedSend } from "./pending-send-store";
 import { KoalaCallActivity } from "./koala/call-activity";
 import { bindCallVoiceView, type CallVoiceParticipant } from "./call-voice-view";
@@ -544,6 +551,9 @@ let koalaActivity: KoalaActivityController | undefined;
 let koalaCall: KoalaCallActivity | undefined;
 let callVoiceView: ReturnType<typeof bindCallVoiceView> | undefined;
 let activeSpeakers = new Set<string>();
+const sharedRawMic = new RawMicCapture();
+const callAwayTracker = new CallAwayTracker();
+let mutedSpeaking: MutedSpeakingController | undefined;
 let lastOverlayState: { active: boolean; roomName: string; muted: boolean; deafened: boolean; participants: Array<{ id: string; name: string; initials: string; speaking: boolean; muted: boolean; deafened: boolean; self: boolean; koala: boolean; voiceId: string }> } | undefined;
 let lastCallPhase: string | undefined;
 let hangupTimer: number | undefined;
@@ -1064,6 +1074,56 @@ async function open(session: Session) {
       }
     }
   });
+  mutedSpeaking?.dispose();
+  mutedSpeaking = new MutedSpeakingController({
+    rawMic: sharedRawMic,
+    getState: () => {
+      const c = registry.activeCallConnector()?.activeCall();
+      const p = state.preferences ?? defaultPreferences;
+      return {
+        inCall: Boolean(c && c.phase === "connected" && !appLocked),
+        muted: Boolean(c?.mutedAudio),
+        deafened: callDeafened,
+        ptt: p.callInputMode === "ptt",
+        notifyEnabled: p.callMutedSpeakingNotify,
+        soundEnabled: p.callMutedSpeakingSound,
+        deviceId: p.callAudioInput || undefined,
+      };
+    },
+    onUnmute: () => {
+      const c = registry.activeCallConnector();
+      if (c?.activeCall()?.mutedAudio) {
+        void c.toggleCallAudio?.().then(() => status("Mikrofon ist an", "success")).catch(() => {});
+      }
+    },
+    onPlayTone: () => { playCallEventTone("callMutedSpeaking"); },
+    onDisableForever: () => {
+      if (state.preferences) {
+        state.preferences = { ...state.preferences, callMutedSpeakingNotify: false };
+        void persist().catch(() => {});
+      }
+    },
+    onToggleSound: (enabled) => {
+      if (state.preferences) {
+        state.preferences = { ...state.preferences, callMutedSpeakingSound: enabled };
+        void persist().catch(() => {});
+      }
+    },
+    onNotifyHidden: () => {
+      const c = registry.activeCallConnector()?.activeCall();
+      void platform.notify?.("KoalaChat", "Du bist stumm — dein Mikro nimmt dich auf.", c?.roomId ?? "")?.catch?.(() => {});
+    },
+    onChange: () => {
+      renderCallPanel(false);
+    },
+    isWindowHidden: () => document.hidden,
+  });
+  sessionSignal.addEventListener("abort", () => {
+    mutedSpeaking?.dispose();
+    mutedSpeaking = undefined;
+    sharedRawMic.dispose();
+    callAwayTracker.clear();
+  }, { once: true });
   koalaCall = callActivity;
   activity.set({ locked: appLocked });
   activity.nudge();
@@ -1796,6 +1856,44 @@ async function open(session: Session) {
       const next = appendGlossaryTerm(current, term);
       if (next !== current) updatePreferences({ transcriptGlossary: next });
     },
+    roomGlossary: (roomId) => {
+      const room = roomList.find((r) => r.id === roomId);
+      if (!room) return "";
+      const names = (room.members ?? []).map((m) => m.displayName || m.userId);
+      const bodies = (selected?.id === roomId ? selected.messages : []).slice(-80).map((m) => m.body || "");
+      return buildRoomWhisperGlossary(names, bodies, 160);
+    },
+    onLines: (lines, call) => {
+      const room = roomList.find((r) => r.id === call.roomId);
+      for (const line of lines) {
+        const matched = room?.members?.find((m) => callMemberName(m.userId, m.displayName) === line.speaker);
+        const speakerId = matched?.userId ?? line.speaker;
+        void callAwayTracker.ingestLine(
+          { speakerId, speakerName: line.speaker, text: line.text, own: line.own, at: line.at },
+          async (text) => {
+            const fast = llmUi.fastProfile();
+            if (!fast || !isLocalEndpoint(fast.baseUrl) || !platform.llmQuick) return undefined;
+            const res = await platform.llmQuick({
+              profileId: fast.id,
+              channel: "live-chips",
+              messages: [
+                { role: "system", content: "Classify if the speaker says they are stepping away right now or returning. Output JSON matching the schema." },
+                { role: "user", content: text.slice(0, 300) },
+              ],
+              maxTokens: 32,
+              temperature: 0,
+              timeoutMs: 2_500,
+              grammar: "awayState",
+              disableThinking: true,
+              requireLocal: true,
+            }).catch(() => undefined);
+            return res?.text ? parseAwayModelJson(res.text) : undefined;
+          },
+        ).then(({ changed }) => {
+          if (changed) renderCallPanel(false);
+        });
+      }
+    },
   });
   transcriptUi.bind(sessionSignal);
   const recordingUi = callRecordings = createCallRecordingUi({
@@ -1920,7 +2018,9 @@ async function open(session: Session) {
         installed: state.installed,
         modelName: state.modelName ?? "",
         running: state.running,
+        embeddingInstalled: state.embeddingInstalled,
       });
+      syncSemanticIndex();
       assistantPanel?.render();
     }));
   }
@@ -1946,14 +2046,21 @@ async function open(session: Session) {
       }),
     }));
   }
+  void platform.extensionCatalogSnapshot?.().then((snap) => {
+    if (snap?.catalog) updateExtensionCardCatalog(snap.catalog);
+  }).catch(() => {});
+  const unsubCatalog = platform.onExtensionCatalogUpdated?.((snap) => {
+    if (snap?.catalog) updateExtensionCardCatalog(snap.catalog);
+  });
+  if (unsubCatalog) sessionSignal.addEventListener("abort", unsubCatalog, { once: true });
   platform.onExtensionDownloadProgress?.((id, received, total, bytesPerSec) => {
     const progress = document.getElementById(id + "-download-progress") as HTMLProgressElement | null;
     if (progress && !progress.hidden) {
       progress.max = total;
       progress.value = received;
       if (bytesPerSec && bytesPerSec > 0) {
-        const mbps = (bytesPerSec / (1024 * 1024)).toFixed(1);
         const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+        const etaSec = total > received ? Math.ceil((total - received) / bytesPerSec) : undefined;
         let rate = document.getElementById(id + "-download-rate");
         if (!rate) {
           rate = document.createElement("span");
@@ -1962,7 +2069,7 @@ async function open(session: Session) {
           rate.style.marginLeft = "8px";
           progress.insertAdjacentElement("afterend", rate);
         }
-        rate.textContent = `${pct}% · ${mbps} MiB/s`;
+        rate.textContent = `${pct}% · ${formatDownloadMeta(bytesPerSec, etaSec)}`;
       } else {
         const rate = document.getElementById(id + "-download-rate");
         if (rate) rate.textContent = "";
@@ -3863,7 +3970,62 @@ async function assistantRelated(room: Conversation, question: string): Promise<R
 }
 
 let settingsEmbedEngine = "";
-const settingsEmbedCache = new Map<string, { scale: number; vector: Int8Array }>();
+const dismissedFollowups = new Set<string>();
+
+function renderFollowupRadar() {
+  const bar = document.getElementById("followup-radar-bar");
+  if (!bar) return;
+  if (!selected || selected.invited || view === "ai") {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  const ownId = registry.connectorForRoom(selected.id, selected.accountId).account;
+  const items = findOpenFollowups(
+    [{
+      roomId: selected.id,
+      messages: selected.messages
+        .filter((m) => Boolean(m.body?.trim()))
+        .map((m) => ({ roomId: selected!.id, eventId: m.id, sender: m.sender, body: m.body, timestamp: m.timestamp })),
+    }],
+    ownId,
+    { limit: 2 },
+  ).filter((item) => !dismissedFollowups.has(item.eventId));
+  const sig = items.map((i) => i.eventId).join(",");
+  if (bar.dataset.sig === sig) return;
+  bar.dataset.sig = sig;
+  if (!items.length) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  bar.hidden = false;
+  bar.replaceChildren(...items.map((item) => {
+    const chip = document.createElement("div");
+    chip.className = "followup-radar-chip";
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "link-button";
+    const label = item.kind === "unanswered-question" ? "Offene Frage:" : "Offenes Versprechen:";
+    jump.textContent = label;
+    jump.onclick = () => void jumpToMessage(item.eventId);
+    const excerpt = document.createElement("span");
+    excerpt.className = "radar-excerpt";
+    excerpt.textContent = item.excerpt;
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "followup-radar-dismiss";
+    dismiss.setAttribute("aria-label", t("common.close"));
+    dismiss.textContent = "×";
+    dismiss.onclick = () => {
+      dismissedFollowups.add(item.eventId);
+      bar.dataset.sig = "";
+      renderFollowupRadar();
+    };
+    chip.append(jump, excerpt, dismiss);
+    return chip;
+  }));
+}
 
 function syncSemanticIndex() {
   if (!semanticIndex || !llmProfilesLoaded) return;
@@ -3872,40 +4034,30 @@ function syncSemanticIndex() {
   const engineKey = profile ? `${profile.id}:${profile.embeddingModel}` : "";
   if (engineKey !== settingsEmbedEngine) {
     settingsEmbedEngine = engineKey;
-    settingsEmbedCache.clear();
-  }
-  if (profile && platform.llmEmbed) {
-    registerSettingsSemanticScorer(async (query, entries) => {
-      const qVecs = await platform.llmEmbed!({
-        profileId: profile.id,
-        inputs: [embeddingInput(profile.embeddingModel, "query", query.slice(0, 200))],
-        priority: "high",
-      });
-      if (!qVecs[0]) return undefined;
-      const q = quantizeVector(qVecs[0]);
-      const missing = entries.filter((e) => !settingsEmbedCache.has(`${e.id}:${e.label}`));
-      if (missing.length) {
-        for (let i = 0; i < missing.length; i += 32) {
-          const batch = missing.slice(i, i + 32);
+    if (profile && platform.llmEmbed) {
+      wireSettingsSemanticSearch(async (texts) => {
+        const out: number[][] = [];
+        for (let i = 0; i < texts.length; i += 32) {
+          const batch = texts.slice(i, i + 32);
           const vecs = await platform.llmEmbed!({
             profileId: profile.id,
-            inputs: batch.map((e) => embeddingInput(profile.embeddingModel, "document", `${e.label} ${e.description ?? ""}`.slice(0, 300))),
-            priority: "background",
+            inputs: batch.map((text) => embeddingInput(profile.embeddingModel, texts.length === 1 ? "query" : "document", text.slice(0, 300))),
+            priority: texts.length === 1 ? "high" : "background",
           });
-          batch.forEach((entry, idx) => {
-            if (vecs[idx]) settingsEmbedCache.set(`${entry.id}:${entry.label}`, quantizeVector(vecs[idx]));
-          });
+          out.push(...vecs);
         }
-      }
-      const scores = new Map<string, number>();
-      for (const entry of entries) {
-        const vec = settingsEmbedCache.get(`${entry.id}:${entry.label}`);
-        if (vec) scores.set(entry.id, cosineInt8(q, vec));
-      }
-      return scores;
-    });
-  } else {
-    registerSettingsSemanticScorer(undefined);
+        return out;
+      }, getLocale);
+    } else {
+      wireSettingsSemanticSearch(undefined, getLocale);
+    }
+  }
+  const modeHint = document.getElementById("settings-search-mode");
+  if (modeHint) {
+    modeHint.hidden = false;
+    modeHint.textContent = profile && platform.llmEmbed
+      ? `Semantische Suche aktiv (${profile.embeddingModel})`
+      : "Wort- & Synonym-Suche aktiv (lokal)";
   }
   semanticIndex.ingest(roomList);
 }
@@ -5679,6 +5831,7 @@ function render() {
   }
   personPage?.refresh();
   unreadOverview?.refresh();
+  renderFollowupRadar();
   renderBotHeader();
   renderThreadOverview();
   const placeholder = selected ? t("composer.placeholderRoom", { room: selected.name }) : t("composer.placeholder");
@@ -5839,7 +5992,7 @@ function announceRemoteScreen(call: { callId: string; roomId: string }, sharer: 
   }
 }
 
-type CallToneEvent = "callAccept" | "callBusy" | "callEnd" | "callMute" | "callUnmute" | "callJoin" | "callLeave";
+type CallToneEvent = "callAccept" | "callBusy" | "callEnd" | "callMute" | "callUnmute" | "callMutedSpeaking" | "callJoin" | "callLeave";
 
 function playCallEventTone(event: CallToneEvent) {
   if (appLocked) return;
@@ -6421,6 +6574,42 @@ function renderCallPanel(fresh: boolean) {
   element("call-remote-name").textContent = call.group ? roomName : call.peerName || roomName;
   element("call-videos").hidden = !showMainTile;
   callVoiceView?.sync(!appLocked && inCall ? voicePeople : [], callPreferences.callVoiceKoalaUsers);
+  mutedSpeaking?.sync();
+  const selfMutedSpeaking = Boolean(mutedSpeaking?.isActive);
+  callKoala.dataset.mutedSpeaking = String(selfMutedSpeaking);
+  const awayByUser = new Map(callAwayTracker.list().map((entry) => [entry.speakerId, { reason: entry.reason, since: entry.since }]));
+  for (const person of voicePeople) {
+    if (person.id === "self") {
+      person.tile.dataset.mutedSpeaking = String(selfMutedSpeaking);
+      let selfBadge = person.tile.querySelector<HTMLElement>(".call-muted-speaking-tile-badge");
+      if (selfMutedSpeaking) {
+        if (!selfBadge) {
+          selfBadge = document.createElement("span");
+          selfBadge.className = "call-muted-speaking-tile-badge";
+          selfBadge.textContent = "Stumm, aber du sprichst";
+          person.tile.append(selfBadge);
+        }
+      } else {
+        selfBadge?.remove();
+      }
+      continue;
+    }
+    const away = awayByUser.get(person.userId);
+    person.tile.dataset.away = away ? "true" : "false";
+    let awayBadge = person.tile.querySelector<HTMLElement>(".call-away-pill");
+    if (away) {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - away.since) / 1000));
+      const label = `💤 weg seit ${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, "0")} · ${away.reason}`;
+      if (!awayBadge) {
+        awayBadge = document.createElement("span");
+        awayBadge.className = "call-away-pill";
+        person.tile.append(awayBadge);
+      }
+      awayBadge.textContent = label;
+    } else {
+      awayBadge?.remove();
+    }
+  }
   if (callPreferences.overlayEnabled && platform.updateOverlayState) {
     const overlayParticipants = voicePeople.map((person) => ({
       id: person.userId,
@@ -6432,6 +6621,8 @@ function renderCallPanel(fresh: boolean) {
       deafened: person.id === "self" ? callDeafened : false,
       self: person.id === "self",
       koala: callPreferences.callVoiceKoalaUsers.includes(person.userId),
+      mutedSpeaking: person.id === "self" && callPreferences.callMutedSpeakingOverlay && Boolean(mutedSpeaking?.isActive),
+      away: person.id !== "self" ? awayByUser.get(person.userId) : undefined,
     }));
     // Include self in 1:1 calls so the overlay shows your own mute/deafen/speaking state too.
     if (!overlayParticipants.some((p) => p.self) && inCall) {
@@ -6445,6 +6636,8 @@ function renderCallPanel(fresh: boolean) {
         deafened: callDeafened,
         self: true,
         koala: callPreferences.callVoiceKoalaUsers.includes(callOwner.account),
+        mutedSpeaking: callPreferences.callMutedSpeakingOverlay && Boolean(mutedSpeaking?.isActive),
+        away: undefined,
       });
     }
     lastOverlayState = {

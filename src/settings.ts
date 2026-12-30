@@ -205,6 +205,7 @@ export function renderSettingsTemplate(): string {
         <input id="settings-search" type="search" data-i18n-aria-label="settings.searchSettings"
           aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
           placeholder="${t("common.search")}" autocomplete="off">
+        <p id="settings-search-mode" class="settings-search-mode" aria-live="polite" hidden></p>
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
         <span class="nav-group" data-i18n="extras.nav.app">${t("extras.nav.app")}</span>
         <button type="button" data-settings-page="appearance" data-i18n="settings.groups.appearance" aria-current="true">${t("settings.groups.appearance")}</button>
@@ -668,6 +669,9 @@ export function renderSettingsTemplate(): string {
               <span class="range-field"><input id="pref-call-gate-threshold" type="range" min="-70" max="-20" step="1"><output id="pref-call-gate-threshold-label" for="pref-call-gate-threshold" class="range-value"></output></span>
             </label>
             <p class="setting-hint" data-i18n="settings.callNoiseGateHint">${t("settings.callNoiseGateHint")}</p>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-notify" type="checkbox"> <span>Erinnern, wenn stumm und ich spreche</span></label>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-sound" type="checkbox"> <span>Warn-Ton abspielen, wenn stumm und ich spreche</span></label>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-overlay" type="checkbox"> <span>Im In-Game-Overlay anzeigen</span></label>
             <label class="setting-field"><span data-i18n="settings.callSpeaker">${t("settings.callSpeaker")}</span>
               <span class="setting-control-row"><select id="pref-call-speaker"></select><button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button></span>
             </label>
@@ -1191,6 +1195,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   callInputGain.addEventListener("input", () => { $("#pref-call-input-gain-label").textContent = callInputGain.value + " %"; });
   const callGate = $<HTMLInputElement>("#pref-call-gate");
   const callGateThreshold = $<HTMLInputElement>("#pref-call-gate-threshold");
+  const callMutedSpeakingNotify = $<HTMLInputElement>("#pref-call-muted-speaking-notify");
+  const callMutedSpeakingSound = $<HTMLInputElement>("#pref-call-muted-speaking-sound");
+  const callMutedSpeakingOverlay = $<HTMLInputElement>("#pref-call-muted-speaking-overlay");
   const syncCallGate = () => {
     callGateThreshold.disabled = !callGate.checked;
     $("#pref-call-gate-threshold-label").textContent = callGateThreshold.value + " dB";
@@ -1711,6 +1718,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     forceTurn.checked = prefs.forceTurnRelay;
     callGate.checked = prefs.callNoiseGate;
     callGateThreshold.value = String(prefs.callNoiseGateThreshold);
+    callMutedSpeakingNotify.checked = prefs.callMutedSpeakingNotify;
+    callMutedSpeakingSound.checked = prefs.callMutedSpeakingSound;
+    callMutedSpeakingOverlay.checked = prefs.callMutedSpeakingOverlay;
     syncCallGate();
     syncAdvancedCustomization(prefs);
     transcriptAuto.checked = prefs.transcriptAuto;
@@ -1851,6 +1861,9 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       forceTurnRelay: forceTurn.checked,
       callNoiseGate: callGate.checked,
       callNoiseGateThreshold: Number(callGateThreshold.value),
+      callMutedSpeakingNotify: callMutedSpeakingNotify.checked,
+      callMutedSpeakingSound: callMutedSpeakingSound.checked,
+      callMutedSpeakingOverlay: callMutedSpeakingOverlay.checked,
       transcriptAuto: transcriptAuto.checked,
       transcriptChips: transcriptChips.checked,
       transcriptLanguage: transcriptLanguage.value,

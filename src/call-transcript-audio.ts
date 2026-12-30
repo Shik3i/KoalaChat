@@ -8,36 +8,23 @@ export const speechRate = 16_000;
 const frameSamples = speechRate / 50; // 20 ms
 
 /** Turns blocks of float samples at any capture rate into 16 kHz, carrying the remainder between blocks. */
-export class Downsampler {
-  private readonly ratio: number;
-  private position = 0;
-  private sum = 0;
-  private count = 0;
+import { HannSincDownsampler } from "./whisper-stream";
 
-  constructor(inputRate: number) {
+/**
+ * Downsamples arbitrary microphone/WebRTC capture rates to 16 kHz mono using a 15-tap
+ * Hann-windowed sinc FIR lowpass filter (-3 dB at ~7.5 kHz, #99) instead of the legacy
+ * triangular box filter.
+ */
+export class Downsampler {
+  private readonly fir: HannSincDownsampler;
+
+  constructor(private readonly inputRate: number) {
     if (!Number.isFinite(inputRate) || inputRate < speechRate) throw new RangeError("inputRate");
-    this.ratio = inputRate / speechRate;
+    this.fir = new HannSincDownsampler(inputRate, speechRate, 15);
   }
 
   push(input: Float32Array): Float32Array {
-    const output = new Float32Array(Math.ceil((input.length + this.ratio) / this.ratio));
-    let written = 0;
-    const half = this.ratio * 0.5;
-    for (let i = 0; i < input.length; i++) {
-      // Triangular-weighted window across each output interval attenuates high-frequency aliasing better than a flat box filter.
-      const weight = 1 - Math.abs(this.position + 0.5 - half) / (half + 0.5);
-      const w = weight > 0.05 ? weight : 0.05;
-      this.sum += input[i] * w;
-      this.count += w;
-      this.position++;
-      if (this.position >= this.ratio) {
-        output[written++] = this.sum / (this.count || 1);
-        this.position -= this.ratio;
-        this.sum = 0;
-        this.count = 0;
-      }
-    }
-    return output.subarray(0, written);
+    return this.fir.process(input);
   }
 }
 

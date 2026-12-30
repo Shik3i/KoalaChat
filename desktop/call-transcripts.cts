@@ -6,7 +6,8 @@
  * profile only lists, writes, trashes, restores and deletes its own files. Files without a tag (written before the
  * tag existed) belong to nobody until a profile claims them on an explicit request or with proof from its spool.
  */
-import { lstat, mkdir, open, readdir, rename, unlink, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, unlink, utimes, writeFile } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -145,7 +146,7 @@ export class CallTranscriptStore {
     const temp = join(directory, `.${name}.${randomUUID()}.tmp`);
     try {
       await writeFile(temp, claimed, { mode: 0o600, flag: "wx", flush: true });
-      await rename(temp, path);
+      await atomicRenameWithRetry(temp, path);
       // In the trash the time stamp counts the grace period; claiming must not restart it.
       await utimes(path, info.atime, info.mtime);
     } finally {
@@ -182,7 +183,7 @@ export class CallTranscriptStore {
     try {
       await writeFile(temp, text, { mode: 0o600, flag: "wx", flush: true });
       if (create && await lstat(join(root, target)).then(() => true, () => false)) throw new Error("Transcript exists");
-      await rename(temp, join(root, target));
+      await atomicRenameWithRetry(temp, join(root, target));
     } finally {
       await unlink(temp).catch(() => {});
     }
@@ -200,7 +201,7 @@ export class CallTranscriptStore {
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid transcript folder");
     let target = name;
     for (let index = 2; await lstat(join(trashDir, target)).then(() => true, () => false); index++) target = `${name.slice(0, -3)}-${index}.md`;
-    await rename(join(root, name), join(trashDir, target));
+    await atomicRenameWithRetry(join(root, name), join(trashDir, target));
     const now = new Date();
     await utimes(join(trashDir, target), now, now);
   }
@@ -212,7 +213,7 @@ export class CallTranscriptStore {
     if (!from || !await this.ownFile(from)) throw new Error("Transcript not found");
     let target = name;
     for (let index = 2; await lstat(join(root, target)).then(() => true, () => false); index++) target = `${name.slice(0, -3)}-${index}.md`;
-    await rename(from, join(root, target));
+    await atomicRenameWithRetry(from, join(root, target));
     return target;
   }
 

@@ -185,6 +185,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
         extension.messageActions?.length ? t("extensions.hooks.messageMenu") : "",
         extension.pasteHandlers?.length ? t("extensions.hooks.paste") : "",
         extension.commands?.length ? t("extensions.hooks.palette") : "",
+        extension.composerActions?.length ? `Composer (${extension.composerActions.length})` : "",
       ].filter(Boolean);
       return {
         id: extension.id, kind: "bundled", icon: icons[extension.id] ?? icons.extension,
@@ -461,6 +462,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
     list.hidden = tab === "own";
     own.hidden = tab !== "own";
     get("ext-empty").hidden = tab === "own" || shown.length > 0;
+    if (tab === "own") renderOwnTab();
     for (const card of all) {
       const { detail, info } = detailFor(card.id);
       detail.hidden = card.id !== selected;
@@ -469,6 +471,104 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
     for (const detail of details.querySelectorAll<HTMLElement>("[data-ext-detail]")) {
       if (!all.some((card) => card.id === detail.dataset.extDetail)) detail.hidden = true;
     }
+  }
+
+  let ownBound = false;
+  let ownStatus = "";
+  function renderOwnTab() {
+    let host = own.querySelector<HTMLElement>(".own-pack-manager");
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "own-pack-manager";
+      own.append(host);
+    }
+    if (!ownBound) {
+      ownBound = true;
+      const bar = document.createElement("div");
+      bar.className = "own-pack-bar";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = ".json,application/json";
+      fileInput.hidden = true;
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "primary";
+      importBtn.textContent = "Asset-Pack (.json) importieren";
+      importBtn.onclick = () => fileInput.click();
+      fileInput.onchange = async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (!file) return;
+        const text = await file.text().catch(() => "");
+        const check = validateAssetPack(text);
+        if (!check.ok) {
+          ownStatus = `Fehler: ${check.error}`;
+          renderOwnTab();
+          return;
+        }
+        const packs = loadOwnPacks().filter((p) => p.id !== check.pack.id);
+        packs.push(check.pack);
+        saveOwnPacks(packs);
+        const ids = loadActivePackIds();
+        ids.add(check.pack.id);
+        saveActivePackIds(ids);
+        applyActiveAssetPackTokens();
+        ownStatus = `Importiert & aktiviert: ${check.pack.name} (${check.pack.version})`;
+        renderOwnTab();
+      };
+      bar.append(importBtn, fileInput);
+      host.before(bar);
+    }
+    const packs = loadOwnPacks();
+    const activeIds = loadActivePackIds();
+    const nodes: Node[] = [];
+    if (ownStatus) {
+      const msg = document.createElement("p");
+      msg.className = "setting-hint";
+      msg.textContent = ownStatus;
+      nodes.push(msg);
+    }
+    for (const pack of packs) {
+      const card = document.createElement("article");
+      card.className = "own-pack-card";
+      const head = document.createElement("div");
+      head.className = "own-pack-head";
+      const title = document.createElement("strong");
+      title.textContent = `${pack.name} v${pack.version}`;
+      const meta = document.createElement("span");
+      meta.className = "setting-hint";
+      meta.textContent = `${pack.kind} · ${pack.license}`;
+      head.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "own-pack-actions";
+      const isOn = activeIds.has(pack.id);
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.textContent = isOn ? "Deaktivieren" : "Aktivieren";
+      toggleBtn.onclick = () => {
+        const next = loadActivePackIds();
+        if (next.has(pack.id)) next.delete(pack.id);
+        else next.add(pack.id);
+        saveActivePackIds(next);
+        applyActiveAssetPackTokens();
+        renderOwnTab();
+      };
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.textContent = "Entfernen";
+      removeBtn.onclick = () => {
+        saveOwnPacks(loadOwnPacks().filter((p) => p.id !== pack.id));
+        const next = loadActivePackIds();
+        next.delete(pack.id);
+        saveActivePackIds(next);
+        applyActiveAssetPackTokens();
+        renderOwnTab();
+      };
+      actions.append(toggleBtn, removeBtn);
+      card.append(head, actions);
+      nodes.push(card);
+    }
+    host.replaceChildren(...nodes);
   }
 
   for (const button of tabs) {

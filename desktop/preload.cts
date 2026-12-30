@@ -129,6 +129,10 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   checkExtensionUpdates: () => ipcRenderer.invoke("extensions:check"),
   applyExtensionUpdates: () => ipcRenderer.invoke("extensions:apply"),
   extensionCatalogSnapshot: () => ipcRenderer.invoke("extensions:catalog-snapshot"),
+  whisperServerStatus: () => ipcRenderer.invoke("whisper-server:status"),
+  whisperServerStart: (opts: { language?: string; threads?: number; useGpu?: boolean }) => ipcRenderer.invoke("whisper-server:start", opts),
+  whisperServerInfer: (wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }) => ipcRenderer.invoke("whisper-server:infer", wavBytes, opts),
+  whisperServerStop: () => ipcRenderer.invoke("whisper-server:stop"),
   onExtensionCatalogUpdated: (listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => listener(snapshot);
     ipcRenderer.on("extensions:catalog-updated", handler);
@@ -220,6 +224,7 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   llmEmbed: (opts: unknown) => ipcRenderer.invoke("llm:embed", opts),
   miniLlmStatus: () => ipcRenderer.invoke("extensions:mini-llm-status"),
   miniLlmInstall: () => ipcRenderer.invoke("extensions:mini-llm-install"),
+  miniLlmInstallEmbedding: () => ipcRenderer.invoke("extensions:mini-llm-install-embedding"),
   miniLlmUninstall: () => ipcRenderer.invoke("extensions:mini-llm-uninstall"),
   miniLlmStart: () => ipcRenderer.invoke("extensions:mini-llm-start"),
   miniLlmStop: () => ipcRenderer.invoke("extensions:mini-llm-stop"),

@@ -61,6 +61,10 @@ export type Preferences = {
   callNoiseGate: boolean;
   /** Level in dBFS from which the gate opens. */
   callNoiseGateThreshold: number;
+  /** TeamSpeak-style "speaking while muted" warnings (#101). */
+  callMutedSpeakingNotify: boolean;
+  callMutedSpeakingSound: boolean;
+  callMutedSpeakingOverlay: boolean;
   callFloatX: number;
   callFloatY: number;
   shortcuts: Shortcuts;
@@ -283,6 +287,9 @@ export const defaultPreferences: Preferences = {
   callAutomaticGain: true,
   callNoiseGate: true,
   callNoiseGateThreshold: -50,
+  callMutedSpeakingNotify: true,
+  callMutedSpeakingSound: true,
+  callMutedSpeakingOverlay: true,
   callFloatX: -1,
   callFloatY: -1,
   shortcuts: defaultShortcuts,
@@ -536,6 +543,9 @@ export function parsePreferences(value: unknown): Preferences {
     callNoiseGate: input.callNoiseGate !== false,
     callNoiseGateThreshold: typeof input.callNoiseGateThreshold === "number" && Number.isFinite(input.callNoiseGateThreshold)
       ? Math.min(noiseGateRange.max, Math.max(noiseGateRange.min, Math.round(input.callNoiseGateThreshold))) : defaultPreferences.callNoiseGateThreshold,
+    callMutedSpeakingNotify: input.callMutedSpeakingNotify !== false,
+    callMutedSpeakingSound: input.callMutedSpeakingSound !== false,
+    callMutedSpeakingOverlay: input.callMutedSpeakingOverlay !== false,
     callFloatX: typeof input.callFloatX === "number" && Number.isFinite(input.callFloatX) && input.callFloatX >= -1 && input.callFloatX <= 10_000
       ? Math.round(input.callFloatX) : -1,
     callFloatY: typeof input.callFloatY === "number" && Number.isFinite(input.callFloatY) && input.callFloatY >= -1 && input.callFloatY <= 10_000

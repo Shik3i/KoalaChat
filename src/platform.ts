@@ -151,6 +151,10 @@ export interface Platform {
   applyExtensionUpdates?(): Promise<boolean>;
   extensionCatalogSnapshot?(): Promise<{ revision: number; expiresAt: number; catalog: Record<string, unknown> }>;
   onExtensionCatalogUpdated?(listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void): () => void;
+  whisperServerStatus?(): Promise<{ running: boolean; modelLoadCount: number; activeModel: string }>;
+  whisperServerStart?(opts: { language?: string; threads?: number; useGpu?: boolean }): Promise<{ running: boolean; modelLoadCount: number }>;
+  whisperServerInfer?(wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }): Promise<{ text?: string; segments?: Array<{ start: number; end: number; text: string; avg_logprob?: number; words?: Array<{ word: string; start: number; end: number }> }> }>;
+  whisperServerStop?(): Promise<{ running: boolean }>;
   cancelExtensionInstall?(id: "whisper" | "ocr" | "mini-llm"): Promise<void>;
   onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr" | "mini-llm", received: number, total: number, bytesPerSec?: number) => void): void;
   profileProtectionStatus?(): Promise<{ enabled: boolean; locked: boolean }>;
@@ -285,7 +289,7 @@ export interface Platform {
     timeoutMs?: number;
     jsonObject?: boolean;
     /** Optional allowlisted grammar ID enforced when running on the embedded llama.cpp server. */
-    grammar?: "yesNo" | "smartReplies" | "wordSuggestions";
+    grammar?: "yesNo" | "smartReplies" | "wordSuggestions" | "awayState" | "actionItems" | "topicSummary" | "contactNote";
     disableThinking?: boolean;
     requireLocal?: boolean;
   }): Promise<{ text: string; durationMs: number }>;
@@ -295,11 +299,12 @@ export interface Platform {
   /** Embeddings from a local endpoint only; the main process refuses remote endpoints. */
   llmEmbed?(opts: { profileId: string; inputs: string[]; priority?: "high" | "background" }): Promise<number[][]>;
   /** Status of the optional embedded mini-LLM extension package. */
-  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
-  miniLlmInstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
-  miniLlmUninstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
-  miniLlmStart?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
-  miniLlmStop?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string }>;
+  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmInstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmInstallEmbedding?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmUninstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmStart?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmStop?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
   /** True when the desktop device is currently running on battery power. */
   isOnBattery?(): Promise<boolean>;
   llmTranscribe?(opts: { profileId: string; audioBytes: Uint8Array; mimeType: string; fileName: string }): Promise<{ text: string }>;

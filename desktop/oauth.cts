@@ -53,6 +53,32 @@ function oauthFetch(endpoint: string, init: { method: string; headers: Record<st
   });
 }
 
+const OAUTH_MAX_BYTES = 128 * 1024;
+
+async function readBoundedJson(response: Response): Promise<unknown> {
+  if (!response.body) throw new Error("Empty OAuth response");
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > OAUTH_MAX_BYTES) {
+    await response.body.cancel().catch(() => {});
+    throw new Error("OAuth response exceeds size limit");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > OAUTH_MAX_BYTES) throw new Error("OAuth response exceeds size limit");
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return JSON.parse(Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8"));
+}
+
 export function parseMetadata(data: unknown, allowLab = false): OAuthMetadata {
   const raw = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   const check = (value: unknown) => oauthUrl(value, allowLab);
@@ -85,7 +111,7 @@ export async function discoverOAuth(baseUrl: string): Promise<OAuthMetadata | un
     }
     if (response.status === 404 || response.status === 400 || response.status === 405) continue;
     if (!response.ok) return undefined;
-    try { return parseMetadata(await response.json(), isLabHomeserver(baseUrl)); }
+    try { return parseMetadata(await readBoundedJson(response), isLabHomeserver(baseUrl)); }
     catch { return undefined; }
   }
   return undefined;
@@ -131,7 +157,7 @@ export async function registerClient(metadata: OAuthMetadata, redirectUri: strin
     }),
   });
   if (!response.ok) throw new Error("OAUTH_REGISTRATION_FAILED:" + response.status);
-  const data = await response.json() as { client_id?: unknown };
+  const data = await readBoundedJson(response) as { client_id?: unknown };
   if (typeof data.client_id !== "string" || !data.client_id || data.client_id.length > 512) {
     throw new Error("OAUTH_REGISTRATION_FAILED");
   }
@@ -186,7 +212,7 @@ export async function exchangeCode(info: OAuthSessionInfo, code: string, redirec
     grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: info.clientId, code_verifier: verifier,
   });
   if (!response.ok) throw new Error("OAUTH_TOKEN_FAILED:" + response.status);
-  return parseTokens(await response.json());
+  return parseTokens(await readBoundedJson(response));
 }
 
 /** Throws OAUTH_REFRESH_REVOKED when the server rejected the grant, which means signed out. */
@@ -195,13 +221,13 @@ export async function refreshTokens(info: OAuthSessionInfo, refreshToken: string
     grant_type: "refresh_token", refresh_token: refreshToken, client_id: info.clientId,
   });
   if (response.status === 400 || response.status === 401) {
-    const data = await response.json().catch(() => ({})) as { error?: unknown };
+    const data = await readBoundedJson(response).catch(() => ({})) as { error?: unknown };
     if (data.error === "invalid_grant" || data.error === "invalid_client" || response.status === 401) {
       throw new Error("OAUTH_REFRESH_REVOKED");
     }
   }
   if (!response.ok) throw new Error("OAUTH_REFRESH_FAILED:" + response.status);
-  return parseTokens(await response.json(), refreshToken);
+  return parseTokens(await readBoundedJson(response), refreshToken);
 }
 
 export async function revokeTokens(info: OAuthSessionInfo, tokens: { accessToken: string; refreshToken?: string }): Promise<void> {

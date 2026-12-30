@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { dirname, join } from "node:path";
 import { downloadAsset } from "./extension-download.cjs";
 import { bundledCatalog, type OcrManifest } from "./extension-catalog.cjs";
@@ -71,7 +72,7 @@ export class OcrExtension {
             signal, (received) => progress?.(completed + received));
         }
         signal.throwIfAborted();
-        await rename(join(staging, asset.name), join(this.root, asset.name));
+        await atomicRenameWithRetry(join(staging, asset.name), join(this.root, asset.name));
         completed += asset.size;
         progress?.(completed);
       }

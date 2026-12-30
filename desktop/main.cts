@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, Tray, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, open as openFile, readdir, rename, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, open as openFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { createServer } from "node:http";
 import * as nodeModule from "node:module";
 import { extname, isAbsolute, join, resolve, sep } from "node:path";
@@ -15,6 +16,7 @@ import { screenAccessDenied, setupMacShell } from "./mac.cjs";
 import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
+import { PersistentWhisperServer } from "./whisper-server.cjs";
 import { WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { isValidArchivedWav, mixTranscriptAudioToFile, parseArchivedAudioName, type ExportAudioSection, type TranscriptAudioSegmentInfo } from "./transcript-audio-export.cjs";
@@ -238,8 +240,8 @@ async function open() {
   })();
   const saveStartupConfig = () => {
     const partial = startupConfigFile + ".part";
-    void writeFile(partial, JSON.stringify(startupConfig), { mode: 0o600 })
-      .then(() => rename(partial, startupConfigFile))
+    void writeFile(partial, JSON.stringify(startupConfig), { mode: 0o600, flush: true })
+      .then(() => atomicRenameWithRetry(partial, startupConfigFile))
       .catch(() => {});
   };
   const autostart = new Autostart(app, process.platform, process.argv);
@@ -388,7 +390,10 @@ async function open() {
         if (window.isDestroyed()) return;
         const maximized = window.isMaximized();
         const rect = maximized ? window.getNormalBounds() : window.getBounds();
-        void writeFile(windowStateFile, JSON.stringify({ ...rect, maximized }), { mode: 0o600 }).catch(() => {});
+        const tmp = `${windowStateFile}.${randomUUID()}.tmp`;
+        void writeFile(tmp, JSON.stringify({ ...rect, maximized }), { mode: 0o600, flag: "wx", flush: true })
+          .then(() => atomicRenameWithRetry(tmp, windowStateFile))
+          .catch(() => unlinkIfPresent(tmp));
       }, 400);
     };
     window.on("resize", scheduleBoundsSave);
@@ -581,6 +586,21 @@ async function open() {
       miniLlm.stop();
       await nextMiniLlm.install(signal);
     }
+    // Schema v2 generic packages[] update path (#98): verifies matching platform entries & records package manifest.
+    if (Array.isArray(next.catalog.packages) && next.catalog.packages.length > 0) {
+      const hostPlatform = `${process.platform}-${process.arch}`;
+      const applicable = next.catalog.packages.filter((pkg) => !pkg.platform || pkg.platform === "any" || pkg.platform === hostPlatform);
+      if (applicable.length > 0) {
+        const pkgDir = join(userData, "extensions", "packages");
+        mkdirSync(pkgDir, { recursive: true, mode: 0o700 });
+        const metaPath = join(pkgDir, "catalog-packages.json");
+        const tmpMeta = `${metaPath}.${randomUUID()}.tmp`;
+        try {
+          writeFileSync(tmpMeta, JSON.stringify({ revision: next.revision, packages: applicable }, null, 2), { flag: "wx", mode: 0o600, flush: true });
+          renameSync(tmpMeta, metaPath);
+        } finally { unlinkIfPresent(tmpMeta); }
+      }
+    }
     signal.throwIfAborted();
     const temporary = catalogCache + "." + randomUUID() + ".tmp";
     try {
@@ -602,6 +622,51 @@ async function open() {
     }
     return true;
   }
+  ipcMain.handle("whisper-server:status", (event) => {
+    validateSender(event);
+    return {
+      running: persistentWhisperServer.isRunning,
+      modelLoadCount: persistentWhisperServer.modelLoadCount,
+      activeModel: persistentWhisperServer.activeModel,
+    };
+  });
+  ipcMain.handle("whisper-server:start", async (event, rawOpts: unknown) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (!rawOpts || typeof rawOpts !== "object") throw new Error("Invalid whisper-server options");
+    const opts = rawOpts as { language?: unknown; threads?: unknown; useGpu?: unknown };
+    const status = whisper.status();
+    if (!status.installed) throw new Error(mt("extensions.notInstalled"));
+    const baseDir = join(userData, "extensions", `whisper-${status.version}`);
+    const binaryPath = await whisper.ensureServerBinary(profileAbort.signal);
+    if (!binaryPath) throw new Error("whisper-server binary unavailable");
+    const modelPath = join(baseDir, "ggml-base-q5_1.bin");
+    await persistentWhisperServer.start({
+      binaryPath,
+      modelPath,
+      language: typeof opts.language === "string" && /^[a-z]{2,3}$/iu.test(opts.language) ? opts.language : "de",
+      threads: typeof opts.threads === "number" ? opts.threads : 4,
+      useGpu: opts.useGpu === true,
+    });
+    return { running: persistentWhisperServer.isRunning, modelLoadCount: persistentWhisperServer.modelLoadCount };
+  });
+  ipcMain.handle("whisper-server:infer", async (event, rawWav: unknown, rawOpts: unknown) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (!(rawWav instanceof Uint8Array) || rawWav.byteLength === 0 || rawWav.byteLength > 20 * 1024 * 1024) {
+      throw new Error("Invalid WAV audio payload");
+    }
+    const opts = rawOpts && typeof rawOpts === "object" ? rawOpts as { language?: unknown; prompt?: unknown } : {};
+    return await persistentWhisperServer.infer(rawWav, {
+      language: typeof opts.language === "string" && /^[a-z]{2,3}$/iu.test(opts.language) ? opts.language : "de",
+      prompt: typeof opts.prompt === "string" ? opts.prompt.slice(-200) : undefined,
+    });
+  });
+  ipcMain.handle("whisper-server:stop", async (event) => {
+    validateSender(event);
+    await persistentWhisperServer.stop();
+    return { running: false };
+  });
   ipcMain.handle("extensions:catalog-snapshot", (event) => {
     validateSender(event);
     return {
@@ -754,7 +819,9 @@ async function open() {
   let whisperJob: AbortController | undefined;
   let transcriptJob: AbortController | undefined;
   let transcriptRefineJob: AbortController | undefined;
+  const persistentWhisperServer = new PersistentWhisperServer();
   app.on("will-quit", () => {
+    void persistentWhisperServer.stop();
     miniLlm.stop();
     whisperJob?.abort();
     transcriptJob?.abort();
@@ -963,7 +1030,7 @@ async function open() {
       signal.throwIfAborted();
       await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
       signal.throwIfAborted();
-      await rename(temp, path);
+      await atomicRenameWithRetry(temp, path);
     } finally {
       reservedSpoolBytes -= bytes.byteLength;
       unlinkIfPresent(temp);
@@ -1074,7 +1141,7 @@ async function open() {
         const temp = target + "." + randomUUID() + ".tmp";
         try {
           await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true });
-          await rename(temp, target);
+          await atomicRenameWithRetry(temp, target);
           if (info) await protectedVault.writeAsync(target + ".info", info, { flush: true });
         } finally { unlinkIfPresent(temp); }
       } finally { bytes.fill(0); }
@@ -1559,7 +1626,12 @@ async function open() {
         const timeout = setTimeout(() => { cancelled = true; rejectParams(new Error("Browser login timed out")); }, 300_000);
         const page = (ok: boolean) => `<!doctype html><html lang="${getMainLocale()}"><meta charset="utf-8"><h1>${
           mt(ok ? "desktop.ssoSuccessTitle" : "desktop.ssoCancelledTitle")}</h1>${ok ? `<p>${mt("desktop.ssoSuccessBody")}</p>` : ""}</html>`;
+        let settled = false;
         callbackServer = createServer((req, res) => {
+          if (settled) {
+            res.writeHead(409).end();
+            return;
+          }
           const url = new URL(req.url || "/", "http://127.0.0.1");
           const expectedPath = metadata ? "/callback" : `/callback/${state}`;
           if (url.pathname !== expectedPath) {
@@ -1574,6 +1646,7 @@ async function open() {
             res.writeHead(400, { "content-type": "text/html; charset=utf-8" }).end(page(false));
             return;
           }
+          settled = true;
           res.writeHead(valid ? 200 : 400, { "content-type": "text/html; charset=utf-8" }).end(page(valid));
           clearTimeout(timeout);
           if (valid) resolveParams(url.searchParams);
@@ -1879,7 +1952,7 @@ async function open() {
       if (stored.length >= 64 || usage > vaultLimit) throw new Error("Attachment vault limit exceeded");
       await writeFile(temp, data, { mode: 0o600, flag: "wx", flush: true, signal });
       signal.throwIfAborted();
-      await rename(temp, path);
+      await atomicRenameWithRetry(temp, path);
     } finally {
       attachmentWritePath = undefined;
       unlinkIfPresent(temp);
@@ -1979,7 +2052,7 @@ async function open() {
       try {
         await writeFile(temp, encrypted, { mode: 0o600, flag: "wx", flush: true, signal });
         signal.throwIfAborted();
-        await rename(temp, path);
+        await atomicRenameWithRetry(temp, path);
       } finally {
         unlinkIfPresent(temp);
       }
@@ -2349,8 +2422,8 @@ async function open() {
         toastPopup?.setConfig(next);
         // Atomic rename: a reader (or a crash) never sees a half-written file.
         const partial = toastConfigFile + ".part";
-        void writeFile(partial, JSON.stringify(next), { mode: 0o600 })
-          .then(() => rename(partial, toastConfigFile))
+        void writeFile(partial, JSON.stringify(next), { mode: 0o600, flush: true })
+          .then(() => atomicRenameWithRetry(partial, toastConfigFile))
           .catch(() => {});
       }
     }
@@ -2901,6 +2974,13 @@ async function open() {
       reportDownload(event, "mini-llm", miniLlm.status().size)));
     return miniLlm.status();
   });
+  ipcMain.handle("extensions:mini-llm-install-embedding", async (event) => {
+    validateSender(event);
+    if (!active) throw new Error(mt("vault.locked"));
+    await installExtension("mini-llm", 900_000, (signal) => miniLlm.installEmbeddingModel(signal,
+      reportDownload(event, "mini-llm", miniLlm.status().embeddingSize ?? 0)));
+    return miniLlm.status();
+  });
   ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
@@ -2932,8 +3012,9 @@ async function open() {
       throw new Error(mt("ai.invalidEmbeddingRequest"));
     }
     const opts = rawOpts as { profileId?: unknown; inputs?: unknown; priority?: unknown };
-    const profile = typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined;
-    if (!profile || !Array.isArray(opts.inputs) || !opts.inputs.every((input) => typeof input === "string")) {
+    const embeddedEmbed = opts.profileId === "__embedded_mini_llm__";
+    const profile = embeddedEmbed ? undefined : (typeof opts.profileId === "string" ? llmProfiles.find((p) => p.id === opts.profileId) : undefined);
+    if ((!embeddedEmbed && !profile) || !Array.isArray(opts.inputs) || !opts.inputs.every((input) => typeof input === "string")) {
       throw new Error(mt("ai.invalidEmbeddingRequest"));
     }
     const high = opts.priority === "high";
@@ -2958,10 +3039,21 @@ async function open() {
     activeLlmEmbeds.add(slot);
     if (high) activeHighEmbeds.add(slot);
     try {
+      if (embeddedEmbed) {
+        const ep = await miniLlm.startEmbedding();
+        signal.throwIfAborted();
+        return await embedLlmTexts({
+          baseUrl: ep.baseUrl,
+          apiKey: ep.apiKey,
+          model: ep.model,
+          inputs: opts.inputs as string[],
+          signal,
+        });
+      }
       return await embedLlmTexts({
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        model: profile.embeddingModel,
+        baseUrl: profile!.baseUrl,
+        apiKey: profile!.apiKey,
+        model: profile!.embeddingModel,
         inputs: opts.inputs as string[],
         signal,
       });
