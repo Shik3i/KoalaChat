@@ -136,9 +136,23 @@ export class WhisperExtension {
       }
       progress?.(this.status().size);
       signal.throwIfAborted();
-      if (existsSync(this.path)) await this.removePackage(this.path);
-      await atomicRenameWithRetry(staging, this.path);
-      staging = undefined;
+      const backup = existsSync(this.path) ? `${this.path}.bak-${process.pid}` : undefined;
+      if (backup) {
+        await this.removePackage(backup).catch(() => {});
+        await atomicRenameWithRetry(this.path, backup);
+      }
+      try {
+        await atomicRenameWithRetry(staging, this.path);
+        staging = undefined;
+        this.verifiedStamps.clear();
+      } catch (err) {
+        if (backup && existsSync(backup) && !existsSync(this.path)) {
+          await atomicRenameWithRetry(backup, this.path).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (backup && existsSync(backup)) await this.removePackage(backup).catch(() => {});
+      }
     } finally {
       this.installing = false;
       if (staging) await this.removePackage(staging).catch(() => {});
@@ -160,12 +174,17 @@ export class WhisperExtension {
 
   async uninstall() {
     if (this.installing || this.running) throw new Error(mt("extensions.busy"));
-    this.verifiedStamps.clear();
-    if (!existsSync(this.parent)) return;
-    for (const entry of await readdir(this.parent, { withFileTypes: true })) {
-      if (entry.isDirectory() && /^whisper-\d+\.\d+\.\d+$/u.test(entry.name)) {
-        await this.removePackage(join(this.parent, entry.name));
+    this.installing = true;
+    try {
+      this.verifiedStamps.clear();
+      if (!existsSync(this.parent)) return;
+      for (const entry of await readdir(this.parent, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^whisper-\d+\.\d+\.\d+$/u.test(entry.name)) {
+          await this.removePackage(join(this.parent, entry.name));
+        }
       }
+    } finally {
+      this.installing = false;
     }
   }
 
@@ -223,7 +242,7 @@ export class WhisperExtension {
         this.serverBinaryFailedAt = 0;
         return target;
       } catch (error) {
-        this.serverBinaryFailedAt = Date.now();
+        if (!signal.aborted) this.serverBinaryFailedAt = Date.now();
         console.warn("[whisper] ensureServerBinary failed:", error instanceof Error ? error.message : String(error));
         return undefined;
       } finally {

@@ -49,7 +49,7 @@ export function oauthUrl(value: unknown, allowLab = false): string {
 function oauthFetch(endpoint: string, init: { method: string; headers: Record<string, string>; body: string; timeout: number }) {
   return httpFetch(endpoint, {
     method: init.method, headers: init.headers, body: init.body,
-    signal: AbortSignal.timeout(init.timeout), allowLab: isLabUrl(new URL(endpoint)),
+    signal: AbortSignal.timeout(init.timeout), allowLab: isLabUrl(new URL(endpoint)), redirect: "manual",
   });
 }
 
@@ -88,8 +88,8 @@ export function parseMetadata(data: unknown, allowLab = false): OAuthMetadata {
     token_endpoint: check(raw.token_endpoint),
     registration_endpoint: check(raw.registration_endpoint),
   };
-  if (raw.revocation_endpoint !== undefined) metadata.revocation_endpoint = check(raw.revocation_endpoint);
-  if (raw.account_management_uri !== undefined) metadata.account_management_uri = check(raw.account_management_uri);
+  if (raw.revocation_endpoint != null) metadata.revocation_endpoint = check(raw.revocation_endpoint);
+  if (raw.account_management_uri != null) metadata.account_management_uri = check(raw.account_management_uri);
   const list = (key: string) => Array.isArray(raw[key]) ? (raw[key] as unknown[]).map(String) : undefined;
   if (list("prompt_values_supported")?.includes("create")) metadata.create = true;
   if (!list("response_types_supported")?.includes("code")) throw new Error("OAuth server lacks the code flow");
@@ -105,12 +105,18 @@ export async function discoverOAuth(baseUrl: string): Promise<OAuthMetadata | un
   for (const path of ["/_matrix/client/v1/auth_metadata", "/_matrix/client/unstable/org.matrix.msc2965/auth_metadata"]) {
     let response: Response;
     try {
-      response = await httpFetch(baseUrl + path, { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000) });
+      response = await httpFetch(baseUrl + path, { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000), redirect: "manual" });
     } catch {
       return undefined;
     }
-    if (response.status === 404 || response.status === 400 || response.status === 405) continue;
-    if (!response.ok) return undefined;
+    if (response.status === 404 || response.status === 400 || response.status === 405) {
+      await response.body?.cancel().catch(() => {});
+      continue;
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return undefined;
+    }
     try { return parseMetadata(await readBoundedJson(response), isLabHomeserver(baseUrl)); }
     catch { return undefined; }
   }

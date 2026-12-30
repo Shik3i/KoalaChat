@@ -50,13 +50,13 @@ export class OcrExtension {
 
   get downloadSize() { return this.manifest.files.reduce((sum, { size }) => sum + size, 0); }
 
-  async install(signal: AbortSignal, previous?: OcrExtension, progress?: (received: number) => void) {
-    if (this.installing) return;
+  async install(signal: AbortSignal, previous?: OcrExtension, progress?: (received: number, metrics?: { bytesPerSec: number }) => void) {
+    if (this.installing) throw new Error("OCR installation already in progress");
     this.installing = true;
     let staging: string | undefined;
     try {
       await mkdir(this.root, { recursive: true, mode: 0o700 });
-      staging = await mkdtemp(join(this.root, ".download-"));
+      staging = await mkdtemp(join(dirname(this.root), ".ocr-dl-"));
       let completed = 0;
       for (const asset of this.manifest.files) {
         if (await this.model(asset.name)) {
@@ -69,7 +69,7 @@ export class OcrExtension {
           await writeFile(join(staging, asset.name), existing, { flag: "wx", flush: true });
         } else {
           await downloadAsset(asset, this.manifest.repository + asset.name, "https://raw.githubusercontent.com", staging,
-            signal, (received) => progress?.(completed + received));
+            signal, (received, metrics) => progress?.(completed + received, metrics));
         }
         signal.throwIfAborted();
         await atomicRenameWithRetry(join(staging, asset.name), join(this.root, asset.name));
@@ -84,22 +84,24 @@ export class OcrExtension {
 
   async uninstall() {
     if (this.installing) throw new Error("OCR installation in progress");
-    this.verifiedStamps.clear();
-    const parent = dirname(this.root);
-    const entries = await readdir(parent, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return [];
-    });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !/^ocr-\d+\.\d+\.\d+$/u.test(entry.name)) continue;
-      const directory = join(parent, entry.name);
-      if (!(await lstat(directory)).isDirectory()) throw new Error("Invalid OCR directory");
-      for (const { name } of this.manifest.files) {
-        await unlink(join(directory, name)).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        });
+    this.installing = true;
+    try {
+      this.verifiedStamps.clear();
+      const parent = dirname(this.root);
+      const entries = await readdir(parent, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return [];
+      });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !/^ocr-\d+\.\d+\.\d+$/u.test(entry.name)) continue;
+        const directory = join(parent, entry.name);
+        if ((await lstat(directory)).isSymbolicLink() || !(await lstat(directory)).isDirectory()) {
+          throw new Error("Invalid OCR directory");
+        }
+        await rm(directory, { recursive: true, force: true });
       }
-      await rmdir(directory);
+    } finally {
+      this.installing = false;
     }
   }
 }

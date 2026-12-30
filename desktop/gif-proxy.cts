@@ -104,29 +104,59 @@ function detectImageMime(bytes: Uint8Array): string | undefined {
   return undefined;
 }
 
+async function fetchWithRedirects(url: string, headers: Record<string, string>, allowLab: boolean, signal: AbortSignal): Promise<Response> {
+  let target = new URL(url);
+  for (let hop = 0; hop < 4; hop++) {
+    const safe = safeHttpsOrLab(target.href, allowLab);
+    if (!safe) throw new Error("Blocked unsafe GIF redirect");
+    const response = await httpFetch(safe, { allowLab, signal, headers, redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      const location = response.headers.get("location");
+      if (!location || hop === 3) throw new Error(`GIF redirect failed (${response.status})`);
+      target = new URL(location, safe);
+      continue;
+    }
+    return response;
+  }
+  throw new Error("GIF redirect failed");
+}
+
 export async function proxyGifSearch(
   config: GifProxyConfig,
   query: string,
   options: { allowLab?: boolean; signal?: AbortSignal } = {},
 ): Promise<GifProxyResult[]> {
   const allowLab = Boolean(options.allowLab);
-  const base = safeHttpsOrLab(config.endpoint, allowLab).replace(/\/+$/u, "");
+  const safeBase = safeHttpsOrLab(config.endpoint, allowLab);
   const key = config.apiKey.trim();
   const term = query.trim();
-  if (!config.enabled || !base || !key || term.length < 2) return [];
+  if (!config.enabled || !safeBase || !key || term.length < 2) return [];
 
-  const target = new URL(base);
-  target.searchParams.set("q", term);
-  target.searchParams.set("key", key);
-  target.searchParams.set("limit", "16");
-  target.searchParams.set("contentfilter", "high");
-  target.searchParams.set("media_filter", "tinygif,gif");
+  const target = new URL(safeBase);
+  target.pathname = target.pathname.replace(/\/+$/u, "") || "/";
+  const isGiphy = /(?:^|\.)giphy\.com$/iu.test(target.hostname) || /^\/v1\/(?:gifs|stickers)(?:\/|$)/iu.test(target.pathname);
+  if (isGiphy) {
+    target.searchParams.set("q", term);
+    target.searchParams.set("api_key", key);
+    target.searchParams.set("limit", "16");
+    target.searchParams.set("rating", "g");
+  } else {
+    target.searchParams.set("q", term);
+    target.searchParams.set("key", key);
+    target.searchParams.set("limit", "16");
+    target.searchParams.set("contentfilter", "high");
+    target.searchParams.set("media_filter", "tinygif,gif");
+  }
 
   const signal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
     : AbortSignal.timeout(15_000);
-  const response = await httpFetch(target, { allowLab, signal, headers: { accept: "application/json" } });
-  if (!response.ok) throw new Error(`GIF search failed (${response.status})`);
+  const response = await fetchWithRedirects(target.href, { accept: "application/json" }, allowLab, signal);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`GIF search failed (${response.status})`);
+  }
 
   const rawBytes = await readBoundedBytes(response, SEARCH_MAX_BYTES);
   const payload = JSON.parse(Buffer.from(rawBytes).toString("utf8")) as { results?: unknown; data?: unknown };
@@ -173,8 +203,11 @@ export async function proxyGifFetch(
   const signal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)])
     : AbortSignal.timeout(20_000);
-  const response = await httpFetch(safe, { allowLab, signal });
-  if (!response.ok) throw new Error(`GIF download failed (${response.status})`);
+  const response = await fetchWithRedirects(safe, {}, allowLab, signal);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`GIF download failed (${response.status})`);
+  }
   const bytes = await readBoundedBytes(response, maxBytes);
   const mime = detectImageMime(bytes);
   if (!mime) throw new Error("GIF response is not a valid image");

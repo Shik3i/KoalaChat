@@ -1966,7 +1966,7 @@ async function open(session: Session) {
     timeline.invalidate();
     render();
     if (enabled) void transcriptUi.resumeLeftovers().catch(() => {});
-  });
+  }, sessionSignal);
   if (platform.miniLlmStatus) {
     void import("./mini-llm-tools").then(({ bindMiniLlmTools }) => bindMiniLlmTools(platform, sessionSignal, (state) => {
       llmUi.setEmbeddedMiniLlm?.({
@@ -2024,10 +2024,11 @@ async function open(session: Session) {
           rate.style.marginLeft = "8px";
           progress.insertAdjacentElement("afterend", rate);
         }
+        rate.hidden = false;
         rate.textContent = `${pct}% · ${formatDownloadMeta(bytesPerSec, etaSec)}`;
       } else {
         const rate = document.getElementById(id + "-download-rate");
-        if (rate) rate.textContent = "";
+        if (rate) { rate.textContent = ""; rate.hidden = true; }
       }
     }
   });
@@ -2087,8 +2088,10 @@ async function open(session: Session) {
         } else {
           feedback.textContent = t(await platform.updateExtensions!() ? "extensions.updated" : "extensions.upToDate");
         }
-      } catch {
-        feedback.textContent = t("extensions.updateFailed");
+      } catch (error) {
+        const detail = error instanceof Error && error.message ? error.message.trim() : "";
+        const base = t("extensions.updateFailed");
+        feedback.textContent = detail && detail !== base ? `${base} (${detail})` : base;
       } finally { update.disabled = false; }
     };
   }

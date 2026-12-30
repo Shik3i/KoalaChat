@@ -35,6 +35,8 @@ ipcRenderer.on("extensions:download-progress", (_event, id, received, total, byt
 
 let updateStateHandler: ((state: unknown) => void) | undefined;
 ipcRenderer.on("update:state", (_event, state: unknown) => updateStateHandler?.(state));
+let miniLlmStatusHandler: ((status: unknown) => void) | undefined;
+ipcRenderer.on("extensions:mini-llm-status-changed", (_event, status: unknown) => miniLlmStatusHandler?.(status));
 
 let globalCommandHandler: ((name: string) => void) | undefined;
 let deepLinkHandler: ((link: string) => void) | undefined;
@@ -223,11 +225,16 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   llmTranscribe: (opts: unknown) => ipcRenderer.invoke("llm:transcribe", opts),
   llmEmbed: (opts: unknown) => ipcRenderer.invoke("llm:embed", opts),
   miniLlmStatus: () => ipcRenderer.invoke("extensions:mini-llm-status"),
+  miniLlmEnable: (enabled: boolean) => ipcRenderer.invoke("extensions:mini-llm-enable", enabled),
   miniLlmInstall: () => ipcRenderer.invoke("extensions:mini-llm-install"),
   miniLlmInstallEmbedding: () => ipcRenderer.invoke("extensions:mini-llm-install-embedding"),
   miniLlmUninstall: () => ipcRenderer.invoke("extensions:mini-llm-uninstall"),
   miniLlmStart: () => ipcRenderer.invoke("extensions:mini-llm-start"),
   miniLlmStop: () => ipcRenderer.invoke("extensions:mini-llm-stop"),
+  onMiniLlmStatusChanged: (handler: (status: unknown) => void) => {
+    miniLlmStatusHandler = handler;
+    return () => { if (miniLlmStatusHandler === handler) miniLlmStatusHandler = undefined; };
+  },
   isOnBattery: () => ipcRenderer.invoke("platform:is-on-battery"),
   onLlmStreamEvent: (handler: (event: unknown) => void) => { llmStreamHandler = handler; },
   storeAttachment: (scope: string, id: string, bytes: Uint8Array) => ipcRenderer.invoke("attachment:store", scope, id, bytes),

@@ -196,14 +196,46 @@ async function open() {
   const assets = resolve(__dirname, "../dist");
   const userData = app.getPath("userData");
   const catalogCache = join(userData, "extension-catalog.json");
+  function isMiniLlmEnabled(): boolean {
+    return !!active && protectedVault.read(miniLlmPreference()) === "true";
+  }
+  function miniLlmStatusWithPref() {
+    return { ...miniLlm.status(), enabled: isMiniLlmEnabled() };
+  }
+  function attachMiniLlmListener() {
+    miniLlm.setStatusListener(() => {
+      if (!window.isDestroyed()) {
+        window.webContents.send("extensions:mini-llm-status-changed", miniLlmStatusWithPref());
+      }
+    });
+  }
+  const canonicalJson = (value: unknown): string => {
+    if (value === null || typeof value !== "object") return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  };
   let release = { revision: 0, catalog: bundledCatalog };
   if (catalogPublicKey) {
     try {
       const cached = verifyCatalog(readFileSync(catalogCache, "utf8"), catalogPublicKey, Date.now());
+      const bundledMini = bundledCatalog.miniLlm;
+      const cachedMini = cached.catalog.miniLlm;
+      const bundledMacMini = bundledCatalog.macMiniLlm;
+      const cachedMacMini = cached.catalog.macMiniLlm;
+      const miniOk = !bundledMini || (Boolean(cachedMini) &&
+        compareSemver(cachedMini!.version, bundledMini.version) >= 0 &&
+        (!bundledMini.embeddingModel || Boolean(cachedMini!.embeddingModel)));
+      const macMiniOk = !bundledMacMini || (Boolean(cachedMacMini) &&
+        compareSemver(cachedMacMini!.version, bundledMacMini.version) >= 0 &&
+        (!bundledMacMini.embeddingModel || Boolean(cachedMacMini!.embeddingModel)));
       if (cached.catalog.extensions.every(({ version }, index) =>
         compareSemver(version, bundledCatalog.extensions[index].version) >= 0) &&
         (!bundledCatalog.macWhisper || !cached.catalog.macWhisper ||
-          compareSemver(cached.catalog.macWhisper.version, bundledCatalog.macWhisper.version) >= 0)) release = cached;
+          compareSemver(cached.catalog.macWhisper.version, bundledCatalog.macWhisper.version) >= 0) &&
+        miniOk && macMiniOk) release = cached;
     } catch { /* The bundled catalog is the offline fallback. */ }
   }
   let whisper = new WhisperExtension(userData, whisperManifest(release.catalog));
@@ -523,13 +555,13 @@ async function open() {
   function validateCatalogUpgrade(next: ReturnType<typeof verifyCatalog>) {
     if (next.revision < release.revision) throw new Error(mt("extensions.integrityFailed"));
     if (next.revision === release.revision) {
-      if (JSON.stringify(next.catalog) !== JSON.stringify(release.catalog)) throw new Error(mt("extensions.integrityFailed"));
+      if (canonicalJson(next.catalog) !== canonicalJson(release.catalog)) throw new Error(mt("extensions.integrityFailed"));
       return false;
     }
     for (const [index, entry] of next.catalog.extensions.entries()) {
       const previous = release.catalog.extensions[index];
       const comparison = compareSemver(entry.version, previous.version);
-      if (comparison < 0 || (comparison === 0 && JSON.stringify(entry) !== JSON.stringify(previous))) {
+      if (comparison < 0 || (comparison === 0 && canonicalJson(entry) !== canonicalJson(previous))) {
         throw new Error(mt("extensions.integrityFailed"));
       }
     }
@@ -538,7 +570,7 @@ async function open() {
     }
     if (next.catalog.macWhisper && release.catalog.macWhisper) {
       const cmp = compareSemver(next.catalog.macWhisper.version, release.catalog.macWhisper.version);
-      if (cmp < 0 || (cmp === 0 && JSON.stringify(next.catalog.macWhisper) !== JSON.stringify(release.catalog.macWhisper))) {
+      if (cmp < 0 || (cmp === 0 && canonicalJson(next.catalog.macWhisper) !== canonicalJson(release.catalog.macWhisper))) {
         throw new Error(mt("extensions.integrityFailed"));
       }
     }
@@ -546,7 +578,7 @@ async function open() {
     const nextMini = miniLlmManifest(next.catalog);
     if (prevMini && nextMini) {
       const cmp = compareSemver(nextMini.version, prevMini.version);
-      if (cmp < 0 || (cmp === 0 && JSON.stringify(nextMini) !== JSON.stringify(prevMini))) {
+      if (cmp < 0 || (cmp === 0 && canonicalJson(nextMini) !== canonicalJson(prevMini))) {
         throw new Error(mt("extensions.integrityFailed"));
       }
     }
@@ -580,12 +612,15 @@ async function open() {
     const nextWhisper = new WhisperExtension(userData, whisperManifest(next.catalog));
     const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
     const nextMiniLlm = new MiniLlmExtension(userData, miniLlmManifest(next.catalog));
-    if (whisper.status().installed) await nextWhisper.install(signal, whisper.status().version);
+    if (whisper.status().installed) {
+      await persistentWhisperServer.stop();
+      await nextWhisper.install(signal, whisper.status().version);
+    }
     if ((await ocr.status()).installed) await nextOcr.install(signal, ocr);
     const prevMini = miniLlmManifest(release.catalog);
     const targetMini = miniLlmManifest(next.catalog);
     if (miniLlm.status().installed && targetMini && (!prevMini || compareSemver(targetMini.version, prevMini.version) > 0)) {
-      miniLlm.stop();
+      await miniLlm.stopAndWait();
       await nextMiniLlm.install(signal);
     }
     // Schema v2 generic packages[] update path (#98): verifies matching platform entries & records package manifest.
@@ -599,7 +634,7 @@ async function open() {
         const tmpMeta = `${metaPath}.${randomUUID()}.tmp`;
         try {
           writeFileSync(tmpMeta, JSON.stringify({ revision: next.revision, packages: applicable }, null, 2), { flag: "wx", mode: 0o600, flush: true });
-          renameSync(tmpMeta, metaPath);
+          await atomicRenameWithRetry(tmpMeta, metaPath);
         } finally { unlinkIfPresent(tmpMeta); }
       }
     }
@@ -607,12 +642,13 @@ async function open() {
     const temporary = catalogCache + "." + randomUUID() + ".tmp";
     try {
       writeFileSync(temporary, envelope, { flag: "wx", mode: 0o600, flush: true });
-      renameSync(temporary, catalogCache);
+      await atomicRenameWithRetry(temporary, catalogCache);
     } finally { unlinkIfPresent(temporary); }
     release = next;
     whisper = nextWhisper;
     ocr = nextOcr;
     miniLlm = nextMiniLlm;
+    attachMiniLlmListener();
     ocrVersions.set(next.catalog.extensions[1].version, ocr);
     pendingCatalogEnvelope = undefined;
     if (!window.isDestroyed()) {
@@ -635,11 +671,13 @@ async function open() {
   ipcMain.handle("whisper-server:start", async (event, rawOpts: unknown) => {
     validateSender(event);
     assertUnlockedProfile();
+    if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     if (protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.notInstalled"));
     if (!rawOpts || typeof rawOpts !== "object") throw new Error("Invalid whisper-server options");
     const opts = rawOpts as { language?: unknown; threads?: unknown; useGpu?: unknown };
     const status = whisper.status();
     if (!status.installed) throw new Error(mt("extensions.notInstalled"));
+    if (!await whisper.verified()) throw new Error(mt("extensions.integrityFailed"));
     const baseDir = join(userData, "extensions", `whisper-${status.version}`);
     const binaryPath = await whisper.ensureServerBinary(profileAbort.signal);
     if (!binaryPath) throw new Error("whisper-server binary unavailable");
@@ -784,6 +822,7 @@ async function open() {
   const llmStreams = new Map<string, AbortController>();
   const llmQuickAborts = new Map<string, AbortController>();
   let miniLlm = new MiniLlmExtension(userData, miniLlmManifest(release.catalog));
+  attachMiniLlmListener();
   const visibleNotifications = new Set<Notification>();
   let profileAbort = new AbortController();
   let sessionReadError: unknown;
@@ -792,6 +831,10 @@ async function open() {
   function whisperPreference() {
     if (!active) throw new Error(mt("vault.locked"));
     return join(vault, active.keys.state + "-whisper");
+  }
+  function miniLlmPreference() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return join(vault, active.keys.state + "-mini-llm");
   }
   ipcMain.handle("extensions:status", (event) => {
     validateSender(event);
@@ -845,6 +888,7 @@ async function open() {
   }
   ipcMain.handle("extensions:transcribe", async (event, bytes: unknown, language: unknown = "auto", format: unknown = "text") => {
     validateSender(event);
+    if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     if (protectedVault.read(whisperPreference()) !== "true" || !types.isUint8Array(bytes) ||
         (language !== "auto" && language !== "de" && language !== "en") || (format !== "text" && format !== "srt")) {
       throw new Error(mt("extensions.invalidAudio"));
@@ -1411,6 +1455,7 @@ async function open() {
     clearAllowedGifUrls();
     approvedCallHosts.clear();
     pendingDeepLinks.length = 0;
+    pendingCatalogEnvelope = undefined;
     void recordings.closeAll().catch(() => {});
     clearMapTileCache();
     profileAbort.abort();
@@ -2515,10 +2560,18 @@ async function open() {
     }
     if (typeof obj.proxyRules === "string") {
       const trimmed = obj.proxyRules.trim().slice(0, 256);
-      const validProxy = trimmed === "" || /^(?:https?|socks5h?):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
-      if (!validProxy) throw new Error("Unsupported proxy URL (allowed: http://, https://, socks5://, socks5h://)");
+      const validProxy = trimmed === "" || /^(?:https?|socks(?:4a?|5h?)):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(trimmed);
+      if (!validProxy) throw new Error("Unsupported proxy URL (allowed: http://, https://, socks4://, socks4a://, socks5://, socks5h://)");
       setMainProxyRules(trimmed);
-      const chromiumRules = trimmed.replace(/^socks5h:\/\//iu, "socks5://");
+      let chromiumRules = trimmed.replace(/^socks5h:\/\//iu, "socks5://").replace(/^socks4a:\/\//iu, "socks4://");
+      if (chromiumRules) {
+        try {
+          const parsed = new URL(chromiumRules);
+          parsed.username = "";
+          parsed.password = "";
+          chromiumRules = `${parsed.protocol}//${parsed.host}`;
+        } catch { chromiumRules = ""; }
+      }
       void session.defaultSession.setProxy(
         chromiumRules ? { proxyRules: chromiumRules, proxyBypassRules: "127.0.0.1,localhost,::1" } : { mode: "system" },
       ).catch((err) => {
@@ -3014,39 +3067,60 @@ async function open() {
   });
   ipcMain.handle("extensions:mini-llm-status", (event) => {
     validateSender(event);
-    return miniLlm.status();
+    return miniLlmStatusWithPref();
+  });
+  ipcMain.handle("extensions:mini-llm-enable", async (event, enabled: unknown) => {
+    validateSender(event);
+    assertUnlockedProfile();
+    if (vaultMigrating) throw new Error(mt("vault.setupFailed"));
+    const path = miniLlmPreference();
+    const next = enabled === true;
+    if (next && !await miniLlm.verified()) throw new Error(mt("extensions.integrityFailed"));
+    validateSender(event);
+    if (path !== miniLlmPreference()) throw new Error(mt("vault.locked"));
+    protectedVault.write(path, String(next));
+    if (next) {
+      await miniLlm.start(true);
+    } else {
+      miniLlm.stop();
+    }
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-install", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
     await installExtension("mini-llm", 900_000, (signal) => miniLlm.install(signal,
       reportDownload(event, "mini-llm", miniLlm.status().size)));
-    return miniLlm.status();
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-install-embedding", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
     await installExtension("mini-llm", 900_000, (signal) => miniLlm.installEmbeddingModel(signal,
       reportDownload(event, "mini-llm", miniLlm.status().embeddingSize ?? 0)));
-    return miniLlm.status();
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
     if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
+    protectedVault.write(miniLlmPreference(), "false");
     await miniLlm.uninstall();
-    return miniLlm.status();
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-start", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
-    await miniLlm.start();
-    return miniLlm.status();
+    const path = miniLlmPreference();
+    protectedVault.write(path, "true");
+    await miniLlm.start(true);
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-stop", (event) => {
     validateSender(event);
+    if (active) protectedVault.write(miniLlmPreference(), "false");
     miniLlm.stop();
-    return miniLlm.status();
+    return miniLlmStatusWithPref();
   });
   ipcMain.handle("platform:is-on-battery", (event) => {
     validateSender(event);
@@ -3175,6 +3249,7 @@ async function open() {
       throw new Error("Cannot remove profile right now");
     }
     unlinkIfPresent(whisperPreference());
+    unlinkIfPresent(miniLlmPreference());
     unlinkIfPresent(ocrPreference());
     for (const key of Object.values(keys)) {
       unlinkIfPresent(join(vault, key));

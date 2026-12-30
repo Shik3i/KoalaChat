@@ -1632,6 +1632,7 @@ export function bindSettings(platform: Platform, current: () => Appearance,
     if (page === "extensions") {
       refreshDynamicText();
       renderSnippets();
+      window.dispatchEvent(new Event("koala:extensions-opened"));
     }
     if (page === "account") {
       renderExtraAccounts();

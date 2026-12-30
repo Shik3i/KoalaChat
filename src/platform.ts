@@ -1,6 +1,27 @@
 import type { Session } from "./matrix";
 import type { DesktopPetSettings, KoalaActivity } from "../desktop/pet-contract.cjs";
 
+export type MiniLlmStatusPayload = {
+  id: "mini-llm";
+  available: boolean;
+  supported: boolean;
+  installed: boolean;
+  version: string;
+  size: number;
+  running: boolean;
+  embeddingRunning?: boolean;
+  enabled?: boolean;
+  lowMemory: boolean;
+  crashLimited?: boolean;
+  lastError?: string;
+  modelName?: string;
+  backend?: "gpu" | "cpu";
+  tier?: "eco" | "balanced" | "quality";
+  hasEmbeddingModel?: boolean;
+  embeddingInstalled?: boolean;
+  embeddingSize?: number;
+};
+
 export type PublicLlmProfile = {
   id: string;
   name: string;
@@ -299,12 +320,14 @@ export interface Platform {
   /** Embeddings from a local endpoint only; the main process refuses remote endpoints. */
   llmEmbed?(opts: { profileId: string; inputs: string[]; priority?: "high" | "background" }): Promise<number[][]>;
   /** Status of the optional embedded mini-LLM extension package. */
-  miniLlmStatus?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
-  miniLlmInstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
-  miniLlmInstallEmbedding?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
-  miniLlmUninstall?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
-  miniLlmStart?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
-  miniLlmStop?(): Promise<{ id: "mini-llm"; available: boolean; supported: boolean; installed: boolean; version: string; size: number; running: boolean; lowMemory: boolean; modelName?: string; backend?: "gpu" | "cpu"; tier?: "eco" | "balanced" | "quality"; hasEmbeddingModel?: boolean; embeddingInstalled?: boolean; embeddingSize?: number }>;
+  miniLlmStatus?(): Promise<MiniLlmStatusPayload>;
+  miniLlmEnable?(enabled: boolean): Promise<MiniLlmStatusPayload>;
+  miniLlmInstall?(): Promise<MiniLlmStatusPayload>;
+  miniLlmInstallEmbedding?(): Promise<MiniLlmStatusPayload>;
+  miniLlmUninstall?(): Promise<MiniLlmStatusPayload>;
+  miniLlmStart?(): Promise<MiniLlmStatusPayload>;
+  miniLlmStop?(): Promise<MiniLlmStatusPayload>;
+  onMiniLlmStatusChanged?(handler: (status: MiniLlmStatusPayload) => void): () => void;
   /** True when the desktop device is currently running on battery power. */
   isOnBattery?(): Promise<boolean>;
   llmTranscribe?(opts: { profileId: string; audioBytes: Uint8Array; mimeType: string; fileName: string }): Promise<{ text: string }>;

@@ -756,7 +756,7 @@ export function parsePreferences(value: unknown): Preferences {
     mediaCacheLimitMb: typeof input.mediaCacheLimitMb === "number" && Number.isFinite(input.mediaCacheLimitMb)
       ? Math.max(64, Math.min(1024, Math.round(input.mediaCacheLimitMb))) : 256,
     onboardingDismissed: input.onboardingDismissed === true,
-    proxyRules: typeof input.proxyRules === "string" && (input.proxyRules.trim() === "" || /^(?:https?|socks[45]):\/\/[a-z0-9._\-\[\]:]+$/iu.test(input.proxyRules.trim()))
+    proxyRules: typeof input.proxyRules === "string" && (input.proxyRules.trim() === "" || /^(?:https?|socks(?:4a?|5h?)):\/\/(?:[^\s/@]+@)?[a-z0-9._\-\[\]:]+$/iu.test(input.proxyRules.trim()))
       ? input.proxyRules.trim().slice(0, 256) : "",
     quickReactions: Array.isArray(input.quickReactions)
       ? input.quickReactions.filter((r): r is string => typeof r === "string" && r.trim().length > 0 && r.length <= 16).slice(0, 5)

@@ -8,7 +8,11 @@ export type MiniLlmUiState = {
   supported: boolean;
   installed: boolean;
   running: boolean;
+  embeddingRunning?: boolean;
+  enabled?: boolean;
   lowMemory: boolean;
+  crashLimited?: boolean;
+  lastError?: string;
   version: string;
   size: number;
   modelName?: string;
@@ -107,11 +111,13 @@ export function bindMiniLlmTools(
     renderModelCards(catalogHost, curated, platform, () => install.click(), Boolean(state?.installed), Boolean(state?.running), testStatus);
   }
 
-  async function refresh() {
-    const state = await platform.miniLlmStatus!();
+  function applyState(state: MiniLlmUiState, preserveError = false) {
     lastState = state;
     onStatusChange?.(state);
     root.hidden = !state.available;
+    root.dataset.enabled = String(Boolean(state.enabled));
+    root.dataset.running = String(Boolean(state.running));
+    root.dataset.lowMemory = String(Boolean(state.lowMemory));
     if (!state.available) return;
     renderCatalog(state);
     install.hidden = state.installed || !state.supported;
@@ -121,16 +127,20 @@ export function bindMiniLlmTools(
     stopBtn.hidden = !state.installed || !state.running || !platform.miniLlmStop;
     testBtn.hidden = !state.installed || !platform.llmProbe;
     uninstall.hidden = !state.installed;
-    if (!state.supported) {
-      info.textContent = t("extensions.miniLlmUnsupported");
-    } else if (!state.installed) {
-      info.textContent = t("extensions.notInstalled");
-    } else if (state.lowMemory) {
-      info.textContent = t("extensions.miniLlmLowMemory");
-    } else {
-      const base = t(state.running ? "extensions.miniLlmRunning" : "extensions.miniLlmReady");
-      const meta = [state.backend ? state.backend.toUpperCase() : "", state.tier ? state.tier : ""].filter(Boolean).join(" · ");
-      info.textContent = meta ? `${base} (${meta})` : base;
+    if (!preserveError) {
+      if (!state.supported) {
+        info.textContent = t("extensions.miniLlmUnsupported");
+      } else if (!state.installed) {
+        info.textContent = t("extensions.notInstalled");
+      } else if (state.lowMemory) {
+        info.textContent = t("extensions.miniLlmLowMemory");
+      } else if (state.lastError && !state.running) {
+        info.textContent = state.lastError;
+      } else {
+        const base = t(state.running ? "extensions.miniLlmRunning" : state.enabled ? "extensions.active" : "extensions.miniLlmReady");
+        const meta = [state.backend ? state.backend.toUpperCase() : "", state.tier ? state.tier : ""].filter(Boolean).join(" · ");
+        info.textContent = meta ? `${base} (${meta})` : base;
+      }
     }
     embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
     if (state.installed && state.hasEmbeddingModel && !state.embeddingInstalled && platform.miniLlmInstallEmbedding) {
@@ -154,6 +164,12 @@ export function bindMiniLlmTools(
     } else if (embBtn) {
       embBtn.hidden = true;
     }
+    window.dispatchEvent(new Event("koala:ext-cards-refresh"));
+  }
+
+  async function refresh() {
+    const state = await platform.miniLlmStatus!();
+    applyState(state);
   }
 
   let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
@@ -232,9 +248,11 @@ export function bindMiniLlmTools(
           onStep: (step) => { testStatus.textContent = stepLabels[step] ?? step; },
         });
         if (!result.ok) {
-          testStatus.textContent = result.cancelled
+          const msg = result.cancelled
             ? t("auditUi.oneClickCancelled")
             : t("auditUi.oneClickError", { step: result.failedAt, error: result.error });
+          testStatus.textContent = msg;
+          if (!result.cancelled) throw new Error(msg);
         }
       } finally {
         if (oneClickAbort === ctrl) oneClickAbort = undefined;
@@ -278,11 +296,30 @@ export function bindMiniLlmTools(
     testStatus.textContent = "";
     await platform.miniLlmUninstall!();
   });
+  const onToggleEvent = (event: Event) => {
+    const next = Boolean((event as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
+    void action(async () => {
+      if (platform.miniLlmEnable) {
+        await platform.miniLlmEnable(next);
+      } else if (next) {
+        await platform.miniLlmStart?.();
+      } else {
+        await platform.miniLlmStop?.();
+      }
+    });
+  };
+  const onExtensionsOpened = () => { if (!busy) void refresh().catch(() => {}); };
+  window.addEventListener("koala:mini-llm-toggle", onToggleEvent, { signal });
+  window.addEventListener("koala:extensions-opened", onExtensionsOpened, { signal });
+  const unsubStatus = platform.onMiniLlmStatusChanged?.((state) => {
+    applyState(state, busy);
+  });
+  if (unsubStatus) signal?.addEventListener("abort", unsubStatus, { once: true });
   onLocaleChange(() => {
     if (!busy) void refresh().catch(() => {});
   }, signal);
-  void refresh().catch(() => {
-    root.hidden = true;
+  void refresh().catch((error) => {
+    info.textContent = error instanceof Error && error.message ? error.message : t("extensions.downloadFailed");
   });
   return { refresh };
 }

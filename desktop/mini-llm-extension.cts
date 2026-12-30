@@ -55,7 +55,10 @@ export type MiniLlmStatus = {
   size: number;
   running: boolean;
   embeddingRunning?: boolean;
+  enabled?: boolean;
   lowMemory: boolean;
+  crashLimited?: boolean;
+  lastError?: string;
   modelName: string;
   backend?: "gpu" | "cpu";
   tier?: "eco" | "balanced" | "quality";
@@ -158,7 +161,7 @@ export function buildMiniLlmServerArgs(opts: {
 }): string[] {
   const threads = Math.max(1, Math.min(8, Math.round(opts.threads ?? Math.max(1, Math.floor(cpus().length / 2)))));
   const ctx = Math.max(512, Math.min(8192, Math.round(opts.contextSize ?? defaultContextSize)));
-  return [
+  const args = [
     "-m", opts.modelPath,
     "--host", "127.0.0.1",
     "--port", String(opts.port),
@@ -166,13 +169,12 @@ export function buildMiniLlmServerArgs(opts: {
     "-t", String(threads),
     "--parallel", "1",
     "--no-webui",
-    "--cache-reuse", "256",
-    "--jinja",
+    ...(opts.embedding ? ["--embedding"] : ["--cache-reuse", "256", "--jinja"]),
     ...(opts.gpuOffload ? ["-ngl", "auto"] : []),
     ...(opts.flashAttention ? ["-fa", "on"] : []),
-    ...(opts.kvCacheQuant ? ["-ctk", "q8_0", "-ctv", "q8_0"] : []),
-    ...(opts.embedding ? ["--embedding"] : []),
+    ...(opts.kvCacheQuant && opts.flashAttention ? ["-ctk", "q8_0", "-ctv", "q8_0"] : []),
   ];
+  return args;
 }
 
 /**
@@ -227,9 +229,20 @@ export class MiniLlmExtension {
   private idleTimer?: NodeJS.Timeout;
   private lastUsedAt = 0;
   private crashes = 0;
+  private lastError = "";
+  private lastStderr = "";
   private onUnload?: () => void;
+  private onStatusChanged?: (status: MiniLlmStatus) => void;
   private active = false;
   private startGeneration = 0;
+
+  setStatusListener(listener: ((status: MiniLlmStatus) => void) | undefined) {
+    this.onStatusChanged = listener;
+  }
+
+  private emitStatus() {
+    this.onStatusChanged?.(this.status());
+  }
 
   constructor(
     userData: string,
@@ -264,6 +277,8 @@ export class MiniLlmExtension {
       running: this.active,
       embeddingRunning: Boolean(this.embedEndpoint && this.embedChild && this.embedChild.exitCode === null && this.embedChild.signalCode === null),
       lowMemory: this.freeBytes < minFree,
+      crashLimited: this.crashes > maxRestarts,
+      ...(this.lastError ? { lastError: this.lastError } : {}),
       modelName: manifest?.model.name ?? "",
       backend: this.activeBackend,
       tier,
@@ -346,12 +361,26 @@ export class MiniLlmExtension {
       await downloadAsset(manifest.model, manifest.modelUrl, HF_REDIRECT_ORIGINS, staging, signal,
         (received, metrics) => progress?.(manifest.runtime.size + received, metrics));
       signal.throwIfAborted();
-      if (existsSync(this.path)) await this.removeDir(this.path);
-      await atomicRenameWithRetry(staging, this.path);
-      keepStaging = false;
-      this.verifiedStamps.clear();
-      this.verifiedOnce = false;
-      this.crashes = 0;
+      const backup = existsSync(this.path) ? `${this.path}.bak-${process.pid}` : undefined;
+      if (backup) {
+        await this.removeDir(backup).catch(() => {});
+        await atomicRenameWithRetry(this.path, backup);
+      }
+      try {
+        await atomicRenameWithRetry(staging, this.path);
+        keepStaging = false;
+        this.verifiedStamps.clear();
+        this.verifiedOnce = false;
+        this.crashes = 0;
+        this.lastError = "";
+      } catch (err) {
+        if (backup && existsSync(backup) && !existsSync(this.path)) {
+          await atomicRenameWithRetry(backup, this.path).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (backup && existsSync(backup)) await this.removeDir(backup).catch(() => {});
+      }
     } finally {
       this.installing = false;
       if (!keepStaging) await this.removeDir(staging).catch(() => {});
@@ -367,10 +396,12 @@ export class MiniLlmExtension {
       const assets: ExtensionAsset[] = [
         ...this.manifest.files,
         this.manifest.model,
+        ...(this.manifest.models ?? []).map((opt) => opt.model),
         ...(this.manifest.embeddingModel ? [this.manifest.embeddingModel] : []),
       ];
+      const benignOsFiles = new Set(["desktop.ini", "Thumbs.db", ".DS_Store"]);
       const allowed = new Set(assets.map((asset) => asset.name));
-      if (entries.some((name) => !allowed.has(name))) return false;
+      if (entries.some((name) => !allowed.has(name) && !benignOsFiles.has(name))) return false;
       const cache = forceFullHash || !this.verifiedOnce ? undefined : this.verifiedStamps;
       const required = [...this.manifest.files, this.manifest.model];
       const results = await Promise.all(required.map((asset) => verifyAsset(this.path, asset, cache)));
@@ -382,16 +413,40 @@ export class MiniLlmExtension {
     }
   }
 
-  async start(): Promise<MiniLlmEndpoint> {
+  async start(explicitUserStart = false): Promise<MiniLlmEndpoint> {
     if (this.active && this.currentEndpoint) {
       this.touch();
       return this.currentEndpoint;
     }
     if (this.starting) return this.starting;
-    if (!this.manifest || !this.canStart()) throw new Error("Embedded mini-LLM cannot start");
+    if (explicitUserStart) {
+      this.crashes = 0;
+      this.lastError = "";
+    }
+    if (!this.manifest || !this.status().installed) {
+      throw new Error("Embedded mini-LLM is not installed");
+    }
+    if (this.status().lowMemory) {
+      const freeMb = Math.round(this.freeBytes / (1024 * 1024));
+      const needMb = Math.round((this.lifecycle.minFreeBytes ?? defaultMinFreeBytes) / (1024 * 1024));
+      const msg = `Not enough free RAM to start Mini-LLM (${freeMb} MiB free, ${needMb} MiB required)`;
+      this.lastError = msg;
+      this.emitStatus();
+      throw new Error(msg);
+    }
+    if (this.crashes > maxRestarts) {
+      const msg = "Embedded mini-LLM paused after repeated startup errors; click Start to retry";
+      this.lastError = msg;
+      this.emitStatus();
+      throw new Error(msg);
+    }
     const generation = this.startGeneration;
     this.starting = (async () => {
-      if (!await this.verified()) throw new Error("Mini-LLM integrity check failed");
+      if (!await this.verified()) {
+        this.lastError = "Mini-LLM integrity check failed";
+        this.emitStatus();
+        throw new Error(this.lastError);
+      }
       if (this.startGeneration !== generation) throw new Error("Embedded mini-LLM startup cancelled");
       const totalGb = totalmem() / (1024 ** 3);
       const hasGpu = await detectLocalGpu(this.manifest!);
@@ -408,19 +463,25 @@ export class MiniLlmExtension {
           contextSize: ctxSize,
           gpuOffload: useGpu,
           flashAttention: useGpu,
-          kvCacheQuant: true,
+          kvCacheQuant: useGpu,
         });
         const windowsEnv: Record<string, string> = { LLAMA_API_KEY: apiKey };
         for (const key of ["SystemRoot", "SystemDrive", "windir", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP", "PATH"]) {
           const value = process.env[key];
           if (value !== undefined) windowsEnv[key] = value;
         }
+        this.lastStderr = "";
         const child = this.manifest!.platform === "darwin-arm64"
           ? spawn("/usr/bin/nice", ["-n", "10", "/usr/bin/sandbox-exec", "-p", miniLlmMacProfile(this.path, true),
             join(this.path, "llama-server"), ...serverArgs],
-          { cwd: this.path, stdio: "ignore", env: { PATH: "/usr/bin:/bin", LLAMA_API_KEY: apiKey } })
+          { cwd: this.path, stdio: ["ignore", "ignore", "pipe"], env: { PATH: "/usr/bin:/bin", LLAMA_API_KEY: apiKey } })
           : spawn(join(this.path, "llama-server.exe"), serverArgs,
-          { cwd: this.path, windowsHide: true, stdio: "ignore", env: windowsEnv });
+          { cwd: this.path, windowsHide: true, stdio: ["ignore", "ignore", "pipe"], env: windowsEnv });
+        child.stderr?.on("data", (chunk: Buffer) => {
+          const next = this.lastStderr + chunk.toString("utf8");
+          this.lastStderr = next.length > 4096 ? next.slice(-4096) : next;
+        });
+        child.stderr?.on("error", () => {});
         if (this.manifest!.platform !== "darwin-arm64" && child.pid) {
           try { setPriority(child.pid, 10); } catch { /* best-effort below-normal priority */ }
         }
@@ -433,6 +494,7 @@ export class MiniLlmExtension {
             this.child = undefined;
             this.currentEndpoint = undefined;
             this.markStopped();
+            this.emitStatus();
           }
         });
         child.once("exit", () => {
@@ -441,6 +503,7 @@ export class MiniLlmExtension {
             this.child = undefined;
             this.currentEndpoint = undefined;
             this.markStopped();
+            this.emitStatus();
           }
         });
         const baseUrl = `http://127.0.0.1:${port}/v1`;
@@ -473,17 +536,30 @@ export class MiniLlmExtension {
       try {
         endpoint = await attemptStart(hasGpu);
       } catch (err) {
-        if (!hasGpu || this.startGeneration !== generation) {
+        if (this.startGeneration !== generation) throw err;
+        if (!hasGpu) {
           this.crashes++;
-          throw err;
+          this.lastError = (err instanceof Error ? err.message : String(err)) + (this.lastStderr ? ` (${this.lastStderr.slice(-240).trim()})` : "");
+          this.emitStatus();
+          throw new Error(this.lastError);
         }
         // CPU-only builds or drivers rejecting -ngl/-fa fall back cleanly to safe CPU mode.
         cachedHasGpu = false;
-        endpoint = await attemptStart(false);
+        try {
+          endpoint = await attemptStart(false);
+        } catch (cpuErr) {
+          if (this.startGeneration !== generation) throw cpuErr;
+          this.crashes++;
+          this.lastError = (cpuErr instanceof Error ? cpuErr.message : String(cpuErr)) + (this.lastStderr ? ` (${this.lastStderr.slice(-240).trim()})` : "");
+          this.emitStatus();
+          throw new Error(this.lastError);
+        }
       }
       this.currentEndpoint = endpoint;
       this.crashes = 0;
-      this.touch(() => { this.stop(); });
+      this.lastError = "";
+      this.touch(() => { this.stopChat(); });
+      this.emitStatus();
       return endpoint;
     })().finally(() => {
       this.starting = undefined;
@@ -560,12 +636,14 @@ export class MiniLlmExtension {
         if (this.embedChild === child) {
           this.embedChild = undefined;
           this.embedEndpoint = undefined;
+          this.emitStatus();
         }
       });
       child.once("exit", () => {
         if (this.embedChild === child) {
           this.embedChild = undefined;
           this.embedEndpoint = undefined;
+          this.emitStatus();
         }
       });
       const deadline = Date.now() + 30_000;
@@ -596,16 +674,38 @@ export class MiniLlmExtension {
     return this.embedStarting;
   }
 
-  stop() {
+  /** Stops only the chat model server, keeping an active embedding server alive. */
+  stopChat() {
     this.startGeneration++;
     const child = this.child;
     this.child = undefined;
     this.currentEndpoint = undefined;
-    this.stopEmbedding();
     this.markStopped();
     if (child && child.exitCode === null && child.signalCode === null) {
       try { child.kill(); } catch { /* already exited */ }
     }
+    this.emitStatus();
+  }
+
+  stop() {
+    this.stopChat();
+    this.stopEmbedding();
+    this.emitStatus();
+  }
+
+  /** Stops both servers and waits briefly for child processes to exit (for safe upgrades). */
+  async stopAndWait(timeoutMs = 3_000): Promise<void> {
+    const runningChild = this.child;
+    const runningEmbed = this.embedChild;
+    this.stop();
+    const waitExit = (proc?: ChildProcess) => {
+      if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        proc.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+    };
+    await Promise.all([waitExit(runningChild), waitExit(runningEmbed)]);
   }
 
   /** Marks the resident engine as used and arms/resets the idle-unload timer. */

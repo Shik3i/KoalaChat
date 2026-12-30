@@ -149,8 +149,10 @@ export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "w
   }
   if (manifest.models !== undefined) {
     if (!Array.isArray(manifest.models) || manifest.models.length > 8) return false;
+    const seenIds = new Set<string>();
     for (const opt of manifest.models) {
       if (!opt || typeof opt.id !== "string" || !/^[a-z0-9._-]{2,48}$/iu.test(opt.id) ||
+          seenIds.has(opt.id) ||
           typeof opt.label !== "string" || !opt.label.trim() || opt.label.length > 80 ||
           !opt.model || !safeAssetName(opt.model.name) || !opt.model.name.endsWith(".gguf") ||
           !allowedMiniLlmModel.test(opt.modelUrl) ||
@@ -158,6 +160,7 @@ export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "w
           !sha256.test(opt.model.sha256)) {
         return false;
       }
+      seenIds.add(opt.id);
     }
   }
   if (manifest.embeddingModel !== undefined) {
@@ -299,8 +302,27 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
 }
 
 export async function fetchSignedCatalog(signal: AbortSignal) {
-  const response = await httpFetch(releaseUrl, { signal });
-  if (!response.ok || !response.body) throw new Error("Official extension catalog unavailable");
+  let target = new URL(releaseUrl);
+  let response: Response | undefined;
+  for (let hop = 0; hop < 4; hop++) {
+    if (target.protocol !== "https:" || target.username || target.password) {
+      throw new Error("Official extension catalog unavailable");
+    }
+    const next = await httpFetch(target, { signal, redirect: "manual" });
+    if (next.status >= 300 && next.status < 400) {
+      const location = next.headers.get("location");
+      await next.body?.cancel().catch(() => {});
+      if (!location || hop === 3) throw new Error(`Official extension catalog redirect failed (${next.status})`);
+      target = new URL(location, target);
+      if (target.origin !== "https://raw.githubusercontent.com" && target.origin !== "https://objects.githubusercontent.com") {
+        throw new Error("Official extension catalog redirect blocked");
+      }
+      continue;
+    }
+    response = next;
+    break;
+  }
+  if (!response?.ok || !response.body) throw new Error(`Official extension catalog unavailable (HTTP ${response?.status ?? 0})`);
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let size = 0;

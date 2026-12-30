@@ -3,8 +3,18 @@ import { httpFetch } from "./http-client.cjs";
 import { mt } from "./i18n.cjs";
 import { isDisallowedHost } from "./net-guard.cjs";
 
+function isLanOrLocalLlmEndpoint(url: string): boolean {
+  if (isLocalLlmEndpoint(url)) return true;
+  try {
+    const parsed = new URL(url);
+    return isDisallowedHost(parsed.hostname) && !isUnsafeHttpLlmHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function llmFetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<Response> {
-  if (isLocalLlmEndpoint(url)) {
+  if (isLanOrLocalLlmEndpoint(url)) {
     return fetch(url, { ...init, redirect: "error" });
   }
   if (init.body instanceof FormData) {
@@ -16,9 +26,10 @@ async function llmFetch(url: string, init: { method?: string; headers?: Record<s
       headers: { ...(init.headers ?? {}), ...(contentType ? { "content-type": contentType } : {}) },
       body,
       signal: init.signal,
+      redirect: "error",
     });
   }
-  return httpFetch(url, { ...init, body: init.body });
+  return httpFetch(url, { ...init, body: init.body, redirect: "error" });
 }
 export type StoredLlmProfile = {
   id: string;
@@ -469,12 +480,29 @@ export async function completeLlmQuick(opts: {
     body.chat_template_kwargs = { enable_thinking: false };
     body.think = false;
   }
-  const response = await llmFetch(`${baseUrl}/chat/completions`, {
+  let response = await llmFetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers,
     signal: AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]),
     body: JSON.stringify(body),
   });
+  if (response.status === 400 && !local && opts.disableThinking !== false) {
+    const errDetail = await readBoundedText(response, 4096).catch(() => "");
+    if (/reasoning_effort|chat_template_kwargs|unknown.*(?:field|param)|extra.*forbidden|\bthink\b/iu.test(errDetail)) {
+      const retryBody = { ...body };
+      delete retryBody.reasoning_effort;
+      delete retryBody.chat_template_kwargs;
+      delete retryBody.think;
+      response = await llmFetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        signal: AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)]),
+        body: JSON.stringify(retryBody),
+      });
+    } else {
+      throw new Error(mt("ai.httpError", { status: 400, detail: errDetail ? ": " + errDetail.slice(0, 180) : "" }));
+    }
+  }
   if (!response.ok) {
     const errText = await readBoundedText(response, 4096).catch(() => "");
     throw new Error(mt("ai.httpError", { status: response.status, detail: errText ? ": " + errText.slice(0, 180) : "" }));

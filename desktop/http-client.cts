@@ -3,7 +3,7 @@
 // proxy (SOCKS5 ATYP=DOMAINNAME / HTTP CONNECT) to avoid local DNS leaks, and unreachable proxies
 // fail closed instead of silently falling back to a direct connection.
 import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
-import { connect as netConnect, type Socket } from "node:net";
+import { connect as netConnect, isIP, type Socket } from "node:net";
 import { Readable } from "node:stream";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { guardedFetch, isDisallowedHost, isLabUrl, type GuardedInit, type Resolver } from "./net-guard.cjs";
@@ -35,7 +35,7 @@ export function parseProxyUrl(raw: string): ProxyConfig | undefined {
     protocol: parsed.protocol as ProxyConfig["protocol"],
     host,
     port,
-    ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
+    ...(parsed.username || parsed.password ? { username: decodeURIComponent(parsed.username) } : {}),
     ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
     raw: trimmed,
   };
@@ -70,7 +70,7 @@ function connectRawSocket(proxy: ProxyConfig, signal?: AbortSignal): Promise<Soc
       socket.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Proxy connection aborted"));
     };
     const socket = proxy.protocol === "https:"
-      ? tlsConnect({ host: proxy.host, port: proxy.port, servername: proxy.host })
+      ? tlsConnect({ host: proxy.host, port: proxy.port, ...(isIP(proxy.host) ? {} : { servername: proxy.host }) })
       : netConnect({ host: proxy.host, port: proxy.port });
     const cleanup = () => {
       signal?.removeEventListener("abort", onAbort);
@@ -148,6 +148,7 @@ class SocketByteReader {
     if (this.buf.length) {
       const leftover = this.buf;
       this.buf = Buffer.alloc(0);
+      this.socket.pause();
       this.socket.unshift(leftover);
     }
   }
@@ -182,7 +183,10 @@ async function openHttpConnectTunnel(proxy: ProxyConfig, targetHost: string, tar
           const head = buf.slice(0, end);
           const rest = buf.slice(end + 4);
           cleanup();
-          if (rest.length) socket.unshift(Buffer.from(rest, "latin1"));
+          if (rest.length) {
+            socket.pause();
+            socket.unshift(Buffer.from(rest, "latin1"));
+          }
           resolve(head);
         } else if (buf.length > 16_384) {
           cleanup();
@@ -206,6 +210,33 @@ async function openHttpConnectTunnel(proxy: ProxyConfig, targetHost: string, tar
   }
 }
 
+function ipv6ToBytes(raw: string): Buffer {
+  const clean = raw.replace(/^\[|\]$/gu, "").split("%")[0].toLowerCase();
+  const [headPart, tailPart] = clean.split("::");
+  const parseGroups = (part: string | undefined): number[] => {
+    if (!part) return [];
+    const tokens = part.split(":");
+    const out: number[] = [];
+    for (const token of tokens) {
+      if (token.includes(".")) {
+        const octets = token.split(".").map((n) => Number(n));
+        out.push(((octets[0] & 0xff) << 8) | (octets[1] & 0xff));
+        out.push(((octets[2] & 0xff) << 8) | (octets[3] & 0xff));
+      } else {
+        out.push(Number.parseInt(token, 16) & 0xffff);
+      }
+    }
+    return out;
+  };
+  const head = parseGroups(headPart);
+  const tail = tailPart !== undefined ? parseGroups(tailPart) : [];
+  const zeros = tailPart !== undefined ? Math.max(0, 8 - head.length - tail.length) : 0;
+  const groups = [...head, ...new Array<number>(zeros).fill(0), ...tail];
+  const buf = Buffer.allocUnsafe(16);
+  for (let i = 0; i < 8; i++) buf.writeUInt16BE(groups[i] ?? 0, i * 2);
+  return buf;
+}
+
 async function openSocks5Tunnel(proxy: ProxyConfig, targetHost: string, targetPort: number, signal?: AbortSignal): Promise<Socket | TLSSocket> {
   const socket = await connectRawSocket(proxy, signal);
   const reader = new SocketByteReader(socket);
@@ -226,12 +257,23 @@ async function openSocks5Tunnel(proxy: ProxyConfig, targetHost: string, targetPo
       throw new Error("SOCKS5 auth method rejected");
     }
 
-    // ATYP 0x03 (DOMAINNAME) delegates DNS resolution to the proxy — zero local DNS leak.
-    const hostBuf = Buffer.from(targetHost, "utf8");
-    if (hostBuf.length > 255) throw new Error("Target host too long for SOCKS5");
+    // For IP literals emit ATYP 0x01/0x04; for hostnames emit ATYP 0x03 (DOMAINNAME) so DNS runs at the proxy.
     const portBuf = Buffer.allocUnsafe(2);
     portBuf.writeUInt16BE(targetPort, 0);
-    socket.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), hostBuf, portBuf]));
+    const ipKind = isIP(targetHost);
+    let addrHeader: Buffer;
+    if (ipKind === 4) {
+      const octets = targetHost.split(".").map((n) => Number(n));
+      addrHeader = Buffer.from([0x05, 0x01, 0x00, 0x01, ...octets]);
+    } else if (ipKind === 6) {
+      const rawBytes = ipv6ToBytes(targetHost);
+      addrHeader = Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x04]), rawBytes]);
+    } else {
+      const hostBuf = Buffer.from(targetHost, "utf8");
+      if (hostBuf.length > 255) throw new Error("Target host too long for SOCKS5");
+      addrHeader = Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), hostBuf]);
+    }
+    socket.write(Buffer.concat([addrHeader, portBuf]));
 
     const replyHead = await reader.readExact(4, signal);
     if (replyHead[0] !== 0x05 || replyHead[1] !== 0x00) {
@@ -312,7 +354,20 @@ export async function httpFetch(
   const targetHost = url.hostname.replace(/^\[|\]$/gu, "");
   const targetPort = url.port ? Number(url.port) : 443;
   const tunnel = await openProxyTunnel(proxy, targetHost, targetPort, init.signal);
-  const tlsSocket = tlsConnect({ socket: tunnel, servername: targetHost });
+  const tlsSocket = tlsConnect({ socket: tunnel, ...(isIP(targetHost) ? {} : { servername: targetHost }) });
+
+  const requestHeaders: Record<string, string> = {
+    Host: url.host,
+    Connection: "close",
+  };
+  let hasAcceptEncoding = false;
+  for (const [key, value] of Object.entries(init.headers ?? {})) {
+    const lower = key.toLowerCase();
+    if (lower === "host" || lower === "connection") continue;
+    if (lower === "accept-encoding") hasAcceptEncoding = true;
+    requestHeaders[key] = value;
+  }
+  if (!hasAcceptEncoding) requestHeaders["accept-encoding"] = "identity";
 
   return new Promise<Response>((resolveResponse, reject) => {
     let settled = false;
@@ -332,12 +387,7 @@ export async function httpFetch(
         port: targetPort,
         path,
         method: init.method ?? "GET",
-        headers: {
-          Host: url.host,
-          "accept-encoding": "identity",
-          Connection: "close",
-          ...(init.headers ?? {}),
-        },
+        headers: requestHeaders,
         signal: init.signal,
       }, (incoming) => {
         const status = incoming.statusCode ?? 502;

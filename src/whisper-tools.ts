@@ -35,7 +35,7 @@ export async function toSpeechWav(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(buffer);
 }
 
-export function bindWhisperTools(platform: Platform, changed: (enabled: boolean) => void) {
+export function bindWhisperTools(platform: Platform, changed: (enabled: boolean) => void, signal?: AbortSignal) {
   if (!platform.whisperStatus) return;
   const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const install = el<HTMLButtonElement>("whisper-install");
@@ -108,18 +108,18 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
       state.installed ? "extensions.inactive" : "extensions.notInstalled");
     renderWhisperCatalog();
   }
-  async function action(button: HTMLButtonElement, run: () => Promise<void>) {
-    button.disabled = true;
+  async function action(_button: HTMLButtonElement, run: () => Promise<void>) {
+    install.disabled = toggle.disabled = uninstall.disabled = true;
     try { await run(); await refresh(); }
     catch (error) { info.textContent = error instanceof Error ? error.message : t("extensions.downloadFailed"); }
-    finally { button.disabled = false; }
+    finally { install.disabled = toggle.disabled = uninstall.disabled = false; }
   }
   el("whisper-extension").hidden = false;
   onLocaleChange(() => {
     if (!install.disabled && !toggle.disabled && !uninstall.disabled) {
       void refresh().catch(() => { info.textContent = t("extensions.downloadFailed"); });
     }
-  });
+  }, signal);
   install.onclick = () => void action(install, async () => {
     info.textContent = t("extensions.installing");
     cancelInstall.hidden = !platform.cancelExtensionInstall;
@@ -173,7 +173,9 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
       output.value = srt.trim().split("\n\n").map((cue) => cue.split("\n").slice(2).join("\n")).join("\n");
       updateOutputControls();
       result.textContent = output.value ? "" : t("timeline.noSpeechDetected");
-    } catch { if (job === request) result.textContent = t("extensions.transcribeFailed"); }
+    } catch (error) {
+      if (job === request) result.textContent = error instanceof Error && error.message ? error.message : t("extensions.transcribeFailed");
+    }
     finally {
       running = start.disabled = false;
       cancel.hidden = true;
@@ -184,7 +186,9 @@ export function bindWhisperTools(platform: Platform, changed: (enabled: boolean)
     try {
       await platform.copy(output.value);
       if (job === request) result.textContent = t("extensions.transcriptCopied");
-    } catch { if (job === request) result.textContent = t("extensions.transcribeFailed"); }
+    } catch (error) {
+      if (job === request) result.textContent = error instanceof Error && error.message ? error.message : t("extensions.transcribeFailed");
+    }
   };
   function saveTranscript(name: string, text: string) {
     if (!text.trim()) return;

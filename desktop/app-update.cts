@@ -10,7 +10,7 @@ import { compareSemver, verifySignedUpdateManifest, type TrustedUpdateKeys } fro
  * trusted before the Ed25519 signature of its manifest and the SHA-512 of the archive check out.
  */
 
-export const releaseFeed = "https://api.github.com/repos/Shik3i/KoalaChat/releases?per_page=10";
+export const releaseFeed = "https://api.github.com/repos/Shik3i/KoalaChat/releases?per_page=30";
 export const releaseDownloads = "https://github.com/Shik3i/KoalaChat/releases/download/";
 export const releasePage = (version: string) => `https://github.com/Shik3i/KoalaChat/releases/tag/v${version}`;
 
@@ -126,7 +126,10 @@ export function createAppUpdater(options: Options) {
       } finally { await reader.cancel().catch(() => {}); }
       json = Buffer.concat(chunks).toString("utf8");
     }
-    const manifest = verifySignedUpdateManifest(json, options.keys, options.current);
+    const manifest = verifySignedUpdateManifest(json, options.keys, options.current, Date.now(), {
+      platform: process.platform,
+      arch: process.arch,
+    });
     if (manifest.version !== newest.version || !manifest.url.startsWith(releaseDownloads)) {
       throw new Error("Update manifest does not belong to this release");
     }

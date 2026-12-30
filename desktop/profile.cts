@@ -1,12 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
-import { get as httpsGet } from "node:https";
-import type { IncomingMessage } from "node:http";
-import { Readable } from "node:stream";
 import { discoverOAuth, oauthUrl as checkOAuthUrl, type OAuthSessionInfo } from "./oauth.cjs";
 import { httpFetch } from "./http-client.cjs";
-import { isDisallowedHost, isLabHomeserver, isPrivateIp } from "./net-guard.cjs";
+import { isDisallowedHost, isLabHomeserver } from "./net-guard.cjs";
 
 export type Session = {
   baseUrl: string;
@@ -98,19 +93,35 @@ async function resolveHomeserver(entered: URL): Promise<string> {
     let url = new URL("/.well-known/matrix/client", entered);
     let text: string | undefined;
     for (let hop = 0; hop < 4; hop++) {
-      const response = await getPublicHttps(url, signal);
-      if (response.statusCode && [301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
-        response.destroy();
-        url = new URL(response.headers.location, url);
+      if (url.protocol !== "https:" || url.username || url.password || isDisallowedDiscoveryHost(url.hostname)) {
+        return fallback;
+      }
+      const response = await httpFetch(url, { signal, redirect: "manual", allowLab: false });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        const location = response.headers.get("location");
+        if (!location || hop === 3) return fallback;
+        url = new URL(location, url);
         continue;
       }
-      if (response.statusCode !== 200) { response.destroy(); return fallback; }
-      const chunks: Buffer[] = [];
+      if (response.status !== 200) {
+        await response.body?.cancel().catch(() => {});
+        return fallback;
+      }
+      if (!response.body) return fallback;
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
       let total = 0;
-      for await (const chunk of response as AsyncIterable<Buffer>) {
-        total += chunk.byteLength;
-        if (total > 65_536) return fallback;
-        chunks.push(chunk);
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > 65_536) return fallback;
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
       }
       text = Buffer.concat(chunks).toString("utf8");
       break;
@@ -119,40 +130,28 @@ async function resolveHomeserver(entered: URL): Promise<string> {
     const parsed = JSON.parse(text) as { "m.homeserver"?: { base_url?: unknown } };
     const candidate = homeserver(parsed?.["m.homeserver"]?.base_url);
     const resolved = candidate.href.replace(/\/$/, "");
-    const versions = await getPublicHttps(new URL(resolved + "/_matrix/client/versions"), signal);
-    versions.destroy();
-    return versions.statusCode === 200 ? resolved : fallback;
+    const versions = await httpFetch(new URL(resolved + "/_matrix/client/versions"), { signal, redirect: "manual", allowLab: false });
+    await versions.body?.cancel().catch(() => {});
+    return versions.status === 200 ? resolved : fallback;
   } catch {
     return fallback;
   }
 }
 
-async function getPublicHttps(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
-  if (url.protocol !== "https:" || url.username || url.password || isDisallowedDiscoveryHost(url.hostname)) {
-    throw new Error("Blocked unsafe external URL");
-  }
-  const host = url.hostname.replace(/^\[|\]$/gu, "");
-  const family = isIP(host);
-  const records = family ? [{ address: host, family }] : await lookup(host, { all: true });
-  if (!records.length || records.some(({ address }) => isPrivateIp(address))) {
-    throw new Error("Blocked private network resolution");
-  }
-  const selected = records[0];
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    httpsGet(url, {
-      signal, agent: false, family: selected.family,
-      headers: { "accept-encoding": "identity" },
-      lookup: ((_host: string, options: { all?: boolean } | undefined, callback: (...args: unknown[]) => void) => {
-        if (options?.all) callback(null, [{ address: selected.address, family: selected.family }]);
-        else callback(null, selected.address, selected.family);
-      }) as never,
-    }, resolve).once("error", reject);
-  });
-}
-
 export async function fetchPublicMedia(url: URL, signal: AbortSignal): Promise<Response> {
-  return httpFetch(url, { signal, redirect: "error" });
+  let target = url;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await httpFetch(target, { signal, redirect: "manual" });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      const location = response.headers.get("location");
+      if (!location || hop === 3) throw new Error("Media redirect limit exceeded");
+      target = new URL(location, target);
+      continue;
+    }
+    return response;
+  }
+  throw new Error("Media redirect limit exceeded");
 }
 
 export async function login(server: unknown, user: unknown, password: unknown): Promise<Session> {
@@ -162,7 +161,7 @@ export async function login(server: unknown, user: unknown, password: unknown): 
   let response: Response;
   try {
     response = await httpFetch(baseUrl + "/_matrix/client/v3/login", {
-      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000),
+      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000), redirect: "manual",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         type: "m.login.password",
@@ -202,7 +201,7 @@ export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
   const baseUrl = await resolveHomeserver(homeserver(server));
   const [oauth, response] = await Promise.all([
     discoverOAuth(baseUrl),
-    httpFetch(baseUrl + "/_matrix/client/v3/login", { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000) })
+    httpFetch(baseUrl + "/_matrix/client/v3/login", { allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000), redirect: "manual" })
       .catch(() => undefined),
   ]);
   let types = new Set<string>();
@@ -222,7 +221,7 @@ export async function discoverLoginFlows(server: unknown): Promise<LoginFlows> {
 async function registrationOpen(baseUrl: string): Promise<boolean> {
   try {
     const response = await httpFetch(baseUrl + "/_matrix/client/v3/register", {
-      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000),
+      method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(10_000), redirect: "manual",
       headers: { "content-type": "application/json" }, body: "{}",
     });
     if (response.status !== 401) return false;
@@ -262,7 +261,7 @@ export async function registration(server: unknown, step: unknown): Promise<Regi
     };
   } else throw new Error("Invalid registration details");
   const response = await httpFetch(`${baseUrl}/_matrix/client/v3/${path}`, {
-    method: body ? "POST" : "GET", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(30_000),
+    method: body ? "POST" : "GET", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(30_000), redirect: "manual",
     ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -277,7 +276,7 @@ export async function registration(server: unknown, step: unknown): Promise<Regi
 export async function loginWithToken(baseUrl: string, loginToken: string): Promise<Session> {
   if (!loginToken || loginToken.length > 2048) throw new Error("Invalid SSO login token");
   const response = await httpFetch(baseUrl + "/_matrix/client/v3/login", {
-    method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000),
+    method: "POST", allowLab: isLabHomeserver(baseUrl), signal: AbortSignal.timeout(20_000), redirect: "manual",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       type: "m.login.token",

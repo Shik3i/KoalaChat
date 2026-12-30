@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, stat, statfs, unlink, type FileHandle } from "node:fs/promises";
+import { lstat, open, stat, statfs, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicRenameWithRetry } from "./atomic-write.cjs";
 import { getMainProxyConfig, httpFetch } from "./http-client.cjs";
@@ -146,9 +146,15 @@ export async function downloadAsset(
     signal.throwIfAborted();
     let offset = 0;
     try {
-      const info = await stat(partPath);
-      if (info.isFile() && info.size > 0 && info.size < asset.size) offset = info.size;
-      else if (info.size >= asset.size) await unlink(partPath).catch(() => {});
+      const info = await lstat(partPath);
+      if (info.isSymbolicLink()) {
+        await unlink(partPath).catch(() => {});
+        offset = 0;
+      } else if (info.isFile() && info.size > 0 && info.size < asset.size) {
+        offset = info.size;
+      } else if (info.size >= asset.size) {
+        await unlink(partPath).catch(() => {});
+      }
     } catch {
       offset = 0;
     }
@@ -165,11 +171,17 @@ export async function downloadAsset(
 
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => {});
+      // Stale/corrupted .part beyond EOF: remove it and retry cleanly from byte 0.
+      if (offset > 0 && response.status === 416 && attempt + 1 < MAX_RETRIES) {
+        await unlink(partPath).catch(() => {});
+        etag = undefined;
+        continue;
+      }
       if (isRetryableStatus(response.status) && attempt + 1 < MAX_RETRIES) {
         await sleep(RETRY_DELAYS_MS[attempt] ?? 3000, signal);
         continue;
       }
-      throw new Error(mt("extensions.packageUnavailable"));
+      throw new Error(`${mt("extensions.packageUnavailable")} (HTTP ${response.status})`);
     }
 
     const nextEtag = response.headers.get("etag") ?? undefined;
@@ -203,6 +215,8 @@ export async function downloadAsset(
         if (done) break;
         total += value.byteLength;
         if (total > asset.size) {
+          await file.close().catch(() => {});
+          file = undefined;
           await unlink(partPath).catch(() => {});
           throw new Error(mt("extensions.integrityFailed"));
         }
@@ -222,9 +236,18 @@ export async function downloadAsset(
       file = undefined;
 
       const digest = hash ? hash.digest("hex") : (await hashExistingFile(partPath, asset.size)).sha256;
+      if (total < asset.size) {
+        // Premature EOF on a drop/proxy reset: keep retrying cleanly up to MAX_RETRIES.
+        await unlink(partPath).catch(() => {});
+        if (attempt + 1 < MAX_RETRIES) {
+          failedTransient = true;
+          etag = undefined;
+          continue;
+        }
+        throw new Error(mt("extensions.downloadFailed"));
+      }
       if (total !== asset.size || digest !== asset.sha256) {
         await unlink(partPath).catch(() => {});
-        // If a resumed partial file failed integrity, retry cleanly once from byte 0.
         if (resumed && attempt + 1 < MAX_RETRIES) {
           failedTransient = true;
           etag = undefined;
@@ -232,6 +255,7 @@ export async function downloadAsset(
         }
         throw new Error(mt("extensions.integrityFailed"));
       }
+      signal.throwIfAborted();
       await atomicRenameWithRetry(partPath, finalPath);
       const elapsedSec = Math.max(0.05, (Date.now() - startedAt) / 1000);
       progress?.(total, { bytesPerSec: Math.round((total - startBytes) / elapsedSec) });

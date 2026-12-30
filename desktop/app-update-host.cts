@@ -1,4 +1,4 @@
-import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
@@ -60,6 +60,7 @@ export function setupAppUpdate({ window, validateSender }: {
       console.error("Update archive checksum verification failed before helper start");
       try { rmSync(pending.archive, { force: true }); } catch {}
       pending = undefined;
+      try { dialog.showErrorBox("KoalaChat Update", "Die Prüsumme des heruntergeladenen Updates ist ungültig."); } catch {}
       return;
     }
     try {
@@ -68,12 +69,13 @@ export function setupAppUpdate({ window, validateSender }: {
         return;
       }
       // The helper replaces the program folder, so it has to run from outside of it.
-      const helper = join(directory, "KoalaChat-Update.exe");
+      const helper = join(directory, `KoalaChat-Update-${pending.version}-${Date.now()}.exe`);
       copyFileSync(join(installation, helperName), helper);
       spawn(helper, ["/update", `/payload=${pending.archive}`, `/dir=${installation}`, `/version=${pending.version}`],
         { cwd: directory, detached: true, stdio: "ignore" }).unref();
     } catch (error) {
       console.error("Update helper could not be started", error);
+      try { dialog.showErrorBox("KoalaChat Update", `Das Update konnte nicht gestartet werden: ${error instanceof Error ? error.message : String(error)}`); } catch {}
     }
   });
 

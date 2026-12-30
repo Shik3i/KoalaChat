@@ -43,25 +43,25 @@ static class Setup
     {
         bool silent = false, shortcuts = true, uninstall = false, relocated = false, update = false;
         string target = null, payload = null, version = null;
-        foreach (string arg in args)
-        {
-            if (arg.Equals("/silent", StringComparison.OrdinalIgnoreCase)) silent = true;
-            else if (arg.Equals("/noshortcuts", StringComparison.OrdinalIgnoreCase)) shortcuts = false;
-            else if (arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)) uninstall = true;
-            else if (arg.Equals("/relocated", StringComparison.OrdinalIgnoreCase)) relocated = true;
-            else if (arg.Equals("/update", StringComparison.OrdinalIgnoreCase)) update = true;
-            else if (arg.StartsWith("/payload=", StringComparison.OrdinalIgnoreCase)) payload = Path.GetFullPath(arg.Substring(9).Trim('"'));
-            else if (arg.StartsWith("/version=", StringComparison.OrdinalIgnoreCase)) version = arg.Substring(9).Trim('"');
-            else if (arg.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase))
-            {
-                string full = Path.GetFullPath(arg.Substring(5).Trim('"'));
-                string root = Path.GetPathRoot(full);
-                target = string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ? full : full.TrimEnd('\\', '/');
-            }
-        }
         Application.EnableVisualStyles();
         try
         {
+            foreach (string arg in args)
+            {
+                if (arg.Equals("/silent", StringComparison.OrdinalIgnoreCase)) silent = true;
+                else if (arg.Equals("/noshortcuts", StringComparison.OrdinalIgnoreCase)) shortcuts = false;
+                else if (arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)) uninstall = true;
+                else if (arg.Equals("/relocated", StringComparison.OrdinalIgnoreCase)) relocated = true;
+                else if (arg.Equals("/update", StringComparison.OrdinalIgnoreCase)) update = true;
+                else if (arg.StartsWith("/payload=", StringComparison.OrdinalIgnoreCase)) payload = Path.GetFullPath(arg.Substring(9).Trim('"'));
+                else if (arg.StartsWith("/version=", StringComparison.OrdinalIgnoreCase)) version = arg.Substring(9).Trim('"');
+                else if (arg.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string full = Path.GetFullPath(arg.Substring(5).Trim('"'));
+                    string root = Path.GetPathRoot(full);
+                    target = string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ? full : full.TrimEnd('\\', '/');
+                }
+            }
             if (update) return Update(target, payload, version, silent, shortcuts);
             bool hasPayload = Assembly.GetExecutingAssembly().GetManifestResourceInfo("payload.zip") != null;
             if (uninstall || !hasPayload)
@@ -334,17 +334,37 @@ static class Setup
             }
         }
         DeleteDirectory(previous);
-        if (Directory.Exists(target)) Directory.Move(target, previous);
-        try { Directory.Move(staging, target); }
+        if (Directory.Exists(target)) MoveDirectoryWithRetry(target, previous);
+        try { MoveDirectoryWithRetry(staging, target); }
         catch (Exception)
         {
-            if (Directory.Exists(previous)) Directory.Move(previous, target);
+            if (Directory.Exists(previous) && !Directory.Exists(target)) MoveDirectoryWithRetry(previous, target);
             throw;
         }
         DeleteDirectory(previous);
         if (shortcuts) Register(target, size);
         if (progress != null) progress(100);
         return size;
+    }
+
+    static void MoveDirectoryWithRetry(string source, string destination)
+    {
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (IOException) when (attempt < 7)
+            {
+                System.Threading.Thread.Sleep(150 * (attempt + 1));
+            }
+            catch (UnauthorizedAccessException) when (attempt < 7)
+            {
+                System.Threading.Thread.Sleep(150 * (attempt + 1));
+            }
+        }
     }
 
     static string[] ShortcutPaths()

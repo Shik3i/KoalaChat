@@ -58,10 +58,18 @@ export function setupMapTiles(validateSender: (event: IpcMainInvokeEvent) => voi
     if (existing) return existing;
     const job = (async () => {
       const response = await httpFetch(`https://tile.openstreetmap.org/${path}.png`, {
-        headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000),
+        headers: { "user-agent": `KoalaChat/${app.getVersion()}` }, signal: AbortSignal.timeout(15_000), redirect: "manual",
       });
-      if (!response.ok || Number(response.headers.get("content-length") ?? 0) > tileLimit) throw new Error("Map tile unavailable");
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!response.ok || (contentType && !/^image\/png\b/iu.test(contentType)) || Number(response.headers.get("content-length") ?? 0) > tileLimit) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error("Map tile unavailable");
+      }
       const bytes = await readBoundedBytes(response, tileLimit);
+      const isPng = bytes.byteLength >= 8 &&
+        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+      if (!isPng) throw new Error("Map tile unavailable");
       cache.set(path, bytes);
       cacheBytes += bytes.byteLength;
       while ((cache.size > cacheEntries || cacheBytes > cacheByteLimit) && cache.size > 0) {

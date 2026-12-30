@@ -1,7 +1,7 @@
 // MatrixRTC media transport (MSC4143/MSC4195): exchanges a Matrix identity for a LiveKit SFU
 // token. Runs in the main process so the renderer only ever reaches the SFU that the token
 // exchange returned (see the request filter in main.cts).
-import { httpFetch } from "./http-client.cjs";
+import { getMainProxyConfig, httpFetch } from "./http-client.cjs";
 import { isLabHomeserver, isLabUrl, isPublicHttpsName, resolvePublic, type GuardedInit } from "./net-guard.cjs";
 
 export const rtcSlotId = "m.call#room";
@@ -45,7 +45,7 @@ export function sfuUrl(value: unknown, allowLab = false): string {
 /** Refuses an SFU whose public name resolves to a private address before the renderer may reach it. */
 export async function checkSfuResolves(value: string): Promise<void> {
   const url = new URL(value);
-  if (isLabUrl(url)) return;
+  if (isLabUrl(url) || getMainProxyConfig()) return;
   await resolvePublic(url.hostname);
 }
 
@@ -70,10 +70,11 @@ export function sfuOrigins(value: string): string[] {
 }
 
 async function postJson(url: string, body: unknown, headers: Record<string, string> = {},
+  allowLab = false,
   send: (url: string, init: GuardedInit) => Promise<Response> = (target, init) =>
-    fetch(target, { ...init, body: init.body instanceof Uint8Array ? Buffer.from(init.body) : init.body, redirect: "error" })): Promise<Record<string, unknown>> {
+    httpFetch(target, { ...init, allowLab, redirect: "error" })): Promise<Record<string, unknown>> {
   const response = await send(url, {
-    method: "POST", signal: AbortSignal.timeout(15_000),
+    method: "POST", signal: AbortSignal.timeout(15_000), allowLab,
     headers: { "content-type": "application/json", accept: "application/json", ...headers },
     body: JSON.stringify(body),
   });
@@ -110,17 +111,16 @@ export async function fetchSfuToken(session: MatrixSession, request: RtcTokenReq
     const body: Record<string, string> = { url: transport.url, room_id: request.roomId, slot_id: rtcSlotId, member_id: request.memberId };
     if (typeof transport.server_name === "string" && transport.server_name.length <= 255) body.server_name = transport.server_name;
     const data = await postJson(session.baseUrl + "/_matrix/client/v1/rtc/livekit/get_token", body,
-      { authorization: "Bearer " + session.accessToken });
+      { authorization: "Bearer " + session.accessToken }, allowLab);
     return { url, jwt: jwt(data.jwt) };
   }
   // Earlier MSC4195 deployments (lk-jwt-service up to 0.4): an OpenID token goes to the service directly.
   const service = rtcServiceUrl(transport.livekit_service_url, allowLab);
   const openid = await postJson(
     `${session.baseUrl}/_matrix/client/v3/user/${encodeURIComponent(session.userId)}/openid/request_token`, {},
-    { authorization: "Bearer " + session.accessToken });
+    { authorization: "Bearer " + session.accessToken }, allowLab);
   // The service is not the homeserver: resolved, private addresses refused, address pinned.
-  const data = await postJson(service + "/sfu/get", { room: request.roomId, openid_token: openid, device_id: session.deviceId }, {},
-    (target, init) => httpFetch(target, { ...init, allowLab }));
+  const data = await postJson(service + "/sfu/get", { room: request.roomId, openid_token: openid, device_id: session.deviceId }, {}, allowLab);
   const url = sfuUrl(data.url, allowLab);
   await checkSfuResolves(url);
   return { url, jwt: jwt(data.jwt), service };
@@ -134,10 +134,16 @@ export async function checkRtcService(value: unknown, allowLab = false,
   catch { return "invalid"; }
   const read = (url: string) => send(url, { signal: AbortSignal.timeout(8_000), allowLab });
   try {
-    if ((await read(service + "/healthz")).ok) return "ok";
+    const health = await read(service + "/healthz");
+    await health.body?.cancel().catch(() => {});
+    if (health.ok) return "ok";
     // A LiveKit server on its own greets with "OK" and knows no health check of the token service.
     const root = await read(service + "/");
-    return root.ok && (await root.text()).trim() === "OK" ? "sfu-only" : "other";
+    if (!root.ok) {
+      await root.body?.cancel().catch(() => {});
+      return "other";
+    }
+    return (await root.text()).trim() === "OK" ? "sfu-only" : "other";
   } catch {
     return "unreachable";
   }

@@ -10,6 +10,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.4",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Erweiterungsupdate dauerhaft behoben: Signiertes `extensions/extension-catalog.json` als Revision 4 neu signiert (enthält jetzt `miniLlm.embeddingModel` passend zu `extensions/catalog.json`), kanonischer JSON-Vergleich in `validateCatalogUpgrade()` sowie konsistente Cache-Validierung beim Start.",
+        "Eingebettetes Mini-LLM schaltet sich nicht mehr von selbst aus: Persistenter `enabled`-Schalter im Tresor (`extensions:mini-llm-enable`), Live-Statusereignisse (`extensions:mini-llm-status-changed`), `stopChat()` hält den Embedding-Server am Leben, CPU-Argumente ohne `-ctk`/`-ctv`, sauberes Embedding-Startverhalten, `desktop.ini`-Toleranz und klare Fehlertexte.",
+        "Erweiterungs- & Download-Härtung: Atomarer Verzeichnistausch mit Backup-Rollback, HTTP-416-/EOF-Recovery, Symlink-Prüfung, sauberes `uninstall()` mit Busy-Guards, `whisper.verified()` vor `whisper-server:start` sowie echte Fehlertexte bei Updates und Transkription.",
+        "Netzwerk, Proxy & Updater gehärtet: `socks4a://`, `socks5h://`, `user:pass@` und `:token@`-Proxies erhalten, SOCKS5-IP-Literale (`ATYP 0x01/0x04`), `socket.pause()` vor `unshift()`, Happy-Eyeballs-DNS-Fallback (`resolvePublicAll`), LAN-LLM-Endpoints, Proxy-Routing in RTC/`.well-known`, manuelle Redirect-Validierung in GIF-Proxy/OAuth/Profile/Map-Tiles, Giphy-Parameter und `KoalaChat-Update-<version>-<ts>.exe` mit Fehlerdialog.",
+        "Erweiterungs-UI & Native-Setup: `applyActiveAssetPackTokens()` räumt alle gesetzten `--koala-*`-Variablen sauber ab, `macWhisper`/`macMiniLlm`-Katalogupdates, korrekter Plattformtext, echter Tab-Zähler für eigene Pakete und Retry-Backoff bei `Directory.Move` im Windows-Setup.",
+      ],
+      en: [
+        "Permanently fixed extension catalog updates: re-signed `extensions/extension-catalog.json` as revision 4 (now matching `extensions/catalog.json` including `miniLlm.embeddingModel`), canonical JSON comparison in `validateCatalogUpgrade()`, and startup cache consistency checks.",
+        "Embedded Mini-LLM no longer flips back to OFF automatically: persistent vault-backed `enabled` preference (`extensions:mini-llm-enable`), live status events (`extensions:mini-llm-status-changed`), `stopChat()` preserves the embedding server, safe CPU flags without `-ctk`/`-ctv`, clean embedding args, `desktop.ini` tolerance, and visible startup errors.",
+        "Hardened extension installs & downloads: atomic backup-and-swap installs, HTTP 416 / premature EOF recovery, symlink guards, busy-guarded `uninstall()`, `whisper.verified()` before `whisper-server:start`, and real error details for updates and transcription.",
+        "Hardened networking, proxies & updater: preserves `socks4a://`, `socks5h://`, `user:pass@`, and `:token@` proxies, SOCKS5 IP literal address types (`0x01`/`0x04`), `socket.pause()` before `unshift()`, Happy Eyeballs DNS fallback (`resolvePublicAll`), LAN LLM endpoints, proxy-routed RTC/`.well-known`, manual redirect validation across GIF proxy/OAuth/profile/map tiles, Giphy query parameters, and unique Windows updater helper filename with error dialog.",
+        "Extension UI & native setup polish: tracked `--koala-*` token cleanup in `applyActiveAssetPackTokens()`, `macWhisper`/`macMiniLlm` live catalog updates, accurate platform labels, real Own-tab pack count, and retry backoff for `Directory.Move` in the Windows setup helper.",
+      ],
+    },
+  },
+  {
     version: "0.17.3",
     date: "2026-12-30",
     items: {

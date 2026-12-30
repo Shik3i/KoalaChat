@@ -28,6 +28,7 @@ type Card = {
   progress?: number;
   /** Absent when the card has no switch (always available). */
   enabled?: boolean;
+  switchDisabled?: boolean;
   toggle?(): void;
   install?(): void;
   docsUrl?: string;
@@ -69,11 +70,21 @@ const entry = (id: string) => liveEntries.find((item) => item.id === id);
 
 /** Updates the rendered card catalog dynamically after a signed catalog update without reloading. */
 export function updateExtensionCardCatalog(nextCatalog: Record<string, unknown>): void {
+  const isMac = /mac/iu.test(navigator.platform || navigator.userAgent);
   if (Array.isArray(nextCatalog.extensions)) {
-    liveEntries = nextCatalog.extensions as CatalogEntry[];
+    const base = nextCatalog.extensions as CatalogEntry[];
+    if (isMac && nextCatalog.macWhisper && typeof nextCatalog.macWhisper === "object") {
+      const macW = nextCatalog.macWhisper as CatalogEntry;
+      liveEntries = base.map((item) => item.id === "whisper" ? macW : item);
+    } else {
+      liveEntries = base;
+    }
   }
-  if (nextCatalog.miniLlm && typeof nextCatalog.miniLlm === "object") {
-    miniLlmCatalogEntry = nextCatalog.miniLlm as typeof miniLlmCatalogEntry;
+  const nextMini = isMac && nextCatalog.macMiniLlm && typeof nextCatalog.macMiniLlm === "object"
+    ? nextCatalog.macMiniLlm
+    : nextCatalog.miniLlm;
+  if (nextMini && typeof nextMini === "object") {
+    miniLlmCatalogEntry = nextMini as typeof miniLlmCatalogEntry;
   }
 }
 
@@ -108,18 +119,27 @@ function saveActivePackIds(ids: Set<string>): void {
   try { localStorage.setItem(activePackIdsKey, JSON.stringify([...ids])); } catch {}
 }
 
+const appliedPackVars = new Set<string>();
+
 /** Applies CSS token overrides from enabled declarative asset packs safely (allowlisted `--koala-*` only). */
 export function applyActiveAssetPackTokens(): void {
   const packs = loadOwnPacks();
   const activeIds = loadActivePackIds();
   const root = document.documentElement;
+  for (const attr of appliedPackVars) {
+    root.style.removeProperty(attr);
+  }
+  appliedPackVars.clear();
   for (const attr of [...root.style]) {
     if (attr.startsWith("--koala-pack-")) root.style.removeProperty(attr);
   }
   for (const pack of packs) {
     if (!activeIds.has(pack.id) || !pack.variables) continue;
     for (const [k, v] of Object.entries(pack.variables)) {
-      if (k.startsWith("--koala-")) root.style.setProperty(k, v);
+      if (k.startsWith("--koala-")) {
+        root.style.setProperty(k, v);
+        appliedPackVars.add(k);
+      }
     }
   }
 }
@@ -203,6 +223,8 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
         docsUrl: extension.docsUrl,
       };
     });
+    const isMac = /mac/iu.test(navigator.platform || navigator.userAgent);
+    const platformLabel = isMac ? "macOS" : t("extensions.platformWindows");
     const whisper = packageState("whisper");
     const whisperEntry = entry("whisper");
     if (whisper && whisperEntry) {
@@ -211,7 +233,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       result.push({
         id: "whisper", kind: "official", icon: icons.whisper, name: "Whisper",
         short: t("extensions.cards.whisper.short"), description: t("extensions.cards.whisper.description"),
-        meta: [t("extensions.kindOfficial"), t("extensions.version", { version: whisperEntry.version }), whisper.supported ? t("extensions.platformWindows") : t("extensions.unsupported")].join(" · "),
+        meta: [t("extensions.kindOfficial"), t("extensions.version", { version: whisperEntry.version }), whisper.supported ? platformLabel : t("extensions.unsupported")].join(" · "),
         rights: [t("extensions.rights.local"), t("extensions.rights.no-network-after-install"), t("extensions.rights.no-send")],
         facts: [
           ...(runtime ? [{ label: t("extensions.facts.runtime"), value: `whisper.cpp ${/download\/([^/]+)\//u.exec(runtime.url)?.[1] ?? ""} (${repositoryOf(runtime.url)})`.trim() }] : []),
@@ -219,7 +241,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
           { label: t("extensions.facts.check"), value: t("extensions.facts.checkBeforeInstall") },
           ...(runtime ? [hash(runtime)] : []),
           ...(model ? [hash(model)] : []),
-          { label: t("extensions.facts.platform"), value: t("extensions.platformWindows") },
+          { label: t("extensions.facts.platform"), value: platformLabel },
         ],
         ...whisper,
       });
@@ -250,7 +272,9 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       const miniProgress = get<HTMLProgressElement>("mini-llm-download-progress");
       const miniCancel = get<HTMLButtonElement>("mini-llm-cancel-install");
       const miniInstalled = !miniUninstall.hidden;
-      const miniRunning = !miniStop.hidden;
+      const miniRunning = miniRoot.dataset.running === "true" || !miniStop.hidden;
+      const miniEnabled = miniRoot.dataset.enabled !== undefined ? miniRoot.dataset.enabled === "true" : miniRunning;
+      const miniLowMemory = miniRoot.dataset.lowMemory === "true" || (!miniRunning && miniStart.disabled && !miniStart.hidden);
       result.push({
         id: "mini-llm",
         kind: "official",
@@ -261,7 +285,8 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
         meta: [
           t("extensions.kindOfficial"),
           t("extensions.version", { version: miniLlmCatalogEntry.version }),
-          t("extensions.platformWindows"),
+          platformLabel,
+          ...(miniInstalled && miniEnabled ? [t(miniRunning ? "extensions.miniLlmRunning" : "extensions.active")] : []),
         ].join(" · "),
         rights: [
           t("extensions.rights.local"),
@@ -275,13 +300,16 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
           { label: t("extensions.facts.check"), value: t("extensions.facts.checkBeforeInstall") },
           hash(miniLlmCatalogEntry.runtime),
           hash(miniLlmCatalogEntry.model),
-          { label: t("extensions.facts.platform"), value: t("extensions.platformWindows") },
+          { label: t("extensions.facts.platform"), value: platformLabel },
         ],
         installed: miniInstalled,
         installing: !miniCancel.hidden || !miniProgress.hidden,
         progress: miniProgress.hasAttribute("value") && miniProgress.max ? miniProgress.value / miniProgress.max : undefined,
-        enabled: miniInstalled ? miniRunning : undefined,
-        toggle: miniInstalled ? () => (miniRunning ? miniStop.click() : miniStart.click()) : undefined,
+        enabled: miniInstalled ? miniEnabled : undefined,
+        switchDisabled: miniLowMemory && !miniEnabled,
+        toggle: miniInstalled ? () => {
+          window.dispatchEvent(new CustomEvent("koala:mini-llm-toggle", { detail: { enabled: !miniEnabled } }));
+        } : undefined,
         install: miniInstall.hidden ? undefined : () => miniInstall.click(),
       });
     }
@@ -319,7 +347,8 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
     button.setAttribute("aria-checked", String(Boolean(card.enabled)));
     button.setAttribute("aria-label", label);
     button.dataset.extSwitch = card.id;
-    button.onclick = (event) => { event.stopPropagation(); card.toggle?.(); };
+    button.disabled = Boolean(card.switchDisabled);
+    button.onclick = (event) => { event.stopPropagation(); if (!button.disabled) card.toggle?.(); };
     return button;
   }
 
@@ -454,7 +483,7 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       const name = button.dataset.extTab as Tab;
       button.setAttribute("aria-selected", String(name === tab));
       button.tabIndex = name === tab ? 0 : -1;
-      const count = name === "installed" ? all.filter((card) => card.installed).length : name === "official" ? all.filter((card) => card.kind === "official").length : 0;
+      const count = name === "installed" ? all.filter((card) => card.installed).length : name === "official" ? all.filter((card) => card.kind === "official").length : loadOwnPacks().length;
       button.querySelector(".ext-tab-count")!.textContent = String(count);
     }
     if (!shown.some((card) => card.id === selected)) selected = shown[0]?.id ?? "";
@@ -593,8 +622,11 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
   });
   for (const id of ["whisper-extension", "ocr-extension", "mini-llm-extension"]) {
     const el = document.getElementById(id);
-    if (el) observer.observe(el, { attributes: true, attributeFilter: ["hidden", "value", "max", "disabled"], subtree: true, childList: true, characterData: true });
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ["hidden", "value", "max", "disabled", "data-enabled", "data-running", "data-low-memory"], subtree: true, childList: true, characterData: true });
   }
+  const onCardsRefresh = () => { if (list.isConnected) render(); };
+  window.addEventListener("koala:ext-cards-refresh", onCardsRefresh, { signal: options.signal });
+  applyActiveAssetPackTokens();
   unsubLocale = onLocaleChange(() => {
     if (!list.isConnected) { observer.disconnect(); unsubLocale?.(); return; }
     render();

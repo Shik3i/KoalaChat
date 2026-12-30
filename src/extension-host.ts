@@ -213,9 +213,21 @@ export class ExtensionHost {
   notifyToggle(id: string, enabled: boolean): void {
     const extension = this.extensions.find((entry) => entry.id === id);
     if (!extension) return;
-    if (!enabled) this.runDisposers(id);
-    const hook = enabled ? extension.onEnable : extension.onDisable;
-    if (hook) void this.guard(() => hook(this.scopedContext(id)));
+    if (!enabled) {
+      this.runDisposers(id);
+      if (extension.onDisable) {
+        const aborted = new AbortController();
+        aborted.abort();
+        const ctx: ExtensionContext = {
+          ...this.context(),
+          signal: aborted.signal,
+          onDispose: () => {},
+        };
+        void this.guard(() => extension.onDisable!(ctx));
+      }
+      return;
+    }
+    if (extension.onEnable) void this.guard(() => extension.onEnable!(this.scopedContext(id)));
   }
 
   /** Offers pasted files to enabled extensions; returns the files the app should still attach. */
@@ -225,7 +237,10 @@ export class ExtensionHost {
       let consumed = false;
       for (const extension of this.active()) {
         for (const handler of extension.pasteHandlers ?? []) {
-          if (consumed || !handler.accepts(file)) continue;
+          if (consumed) continue;
+          let accepts = false;
+          try { accepts = handler.accepts(file); } catch { continue; }
+          if (!accepts) continue;
           try {
             consumed = await handler.handle(file, this.scopedContext(extension.id)) === "consumed";
           } catch (error) {

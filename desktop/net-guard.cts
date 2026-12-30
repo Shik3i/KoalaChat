@@ -61,14 +61,18 @@ export type Resolver = (host: string) => Promise<Array<{ address: string; family
 const systemResolver: Resolver = (host) => lookup(host, { all: true });
 
 /** Resolves a public name and refuses it when any answer is not a public address. */
-export async function resolvePublic(host: string, resolve: Resolver = systemResolver): Promise<{ address: string; family: number }> {
+export async function resolvePublicAll(host: string, resolve: Resolver = systemResolver): Promise<Array<{ address: string; family: number }>> {
   const clean = bareHost(host);
   const family = isIP(clean);
   const records = family ? [{ address: clean, family }] : await resolve(clean);
   if (!records.length || records.some(({ address }) => isPrivateIp(address))) {
     throw new Error("Blocked private network resolution");
   }
-  return records[0];
+  return records;
+}
+
+export async function resolvePublic(host: string, resolve: Resolver = systemResolver): Promise<{ address: string; family: number }> {
+  return (await resolvePublicAll(host, resolve))[0];
 }
 
 export type GuardedInit = {
@@ -105,7 +109,8 @@ export async function guardedFetch(input: string | URL, init: GuardedInit = {}, 
     return fetch(url, { method: rest.method, headers: rest.headers, body: labBody, signal: rest.signal, redirect: rest.redirect === "manual" ? "manual" : "error" });
   }
   if (url.protocol !== "https:" || isDisallowedHost(url.hostname)) throw new Error("Blocked unsafe external URL");
-  const target = await resolvePublic(url.hostname, resolve);
+  const targets = await resolvePublicAll(url.hostname, resolve);
+  const target = targets[0];
   init.signal?.throwIfAborted();
   return new Promise<Response>((resolveResponse, reject) => {
     const request = httpsRequest(url, {
@@ -113,9 +118,8 @@ export async function guardedFetch(input: string | URL, init: GuardedInit = {}, 
       headers: { "accept-encoding": "identity", ...(rest.headers ?? {}) },
       signal: rest.signal,
       agent: false,
-      family: target.family,
       lookup: ((_host: string, options: { all?: boolean } | undefined, callback: (...args: unknown[]) => void) => {
-        if (options?.all) callback(null, [{ address: target.address, family: target.family }]);
+        if (options?.all) callback(null, targets);
         else callback(null, target.address, target.family);
       }) as never,
     }, (incoming) => {

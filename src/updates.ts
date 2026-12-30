@@ -63,7 +63,7 @@ async function install() {
   try {
     // A failed download is retried from a fresh look at the releases: the manifest may have changed.
     if (state.phase === "error") {
-      const next = await platform?.checkForUpdate?.();
+      const next = await platform?.checkForUpdate?.().catch(() => undefined);
       if (next?.phase !== "available") return;
     }
     await platform?.installUpdate?.().catch(() => {});
@@ -83,24 +83,32 @@ function renderAction(button: HTMLButtonElement, current: UpdateState) {
   button.onclick = () => void install();
 }
 
+let listenerBound = false;
+let timersStarted = false;
 export function startUpdates(target: Platform, pill: () => HTMLButtonElement | null, enabled: () => boolean) {
   if (!target.updateStatus || !target.checkForUpdate) return;
   // A rebuilt workspace has a new button; it takes over the current state.
   if (started) return void (state && publish(state));
   started = true;
   platform = target;
-  target.onUpdateState?.(publish);
-  watch((current) => {
-    const button = pill();
-    if (button) renderAction(button, current);
-  });
+  if (!listenerBound) {
+    listenerBound = true;
+    target.onUpdateState?.(publish);
+    watch((current) => {
+      const button = pill();
+      if (button) renderAction(button, current);
+    });
+  }
   void target.updateStatus().then((current) => {
     publish(current);
-    if (current.phase === "unsupported") return;
+    if (current.phase === "unsupported" || timersStarted) return;
+    timersStarted = true;
     const check = () => { if (enabled()) void target.checkForUpdate!().catch(() => {}); };
     setTimeout(check, firstCheck);
     setInterval(check, interval);
-  }).catch(() => {});
+  }).catch(() => {
+    started = false;
+  });
 }
 
 export function bindUpdateSettings(
