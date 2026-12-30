@@ -55,6 +55,7 @@ export function createAppUpdater(options: Options) {
     headers: init?.headers as Record<string, string> | undefined,
     body: typeof init?.body === "string" ? init.body : undefined,
     signal: init?.signal ?? undefined,
+    redirect: init?.redirect === "manual" ? "manual" : "error",
   }));
   const base = { current: options.current, canInstall: options.canInstall };
   let state: UpdateState = { ...base, phase: "idle" };

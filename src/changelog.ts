@@ -10,6 +10,20 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.2",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Kritischer Auto-Updater-Fix: In `desktop/app-update.cts` wurde `init?.redirect` nicht an `httpFetch` weitergereicht, sodass GitHubs `302`-Redirect beim Abruf von `latest-manifest.json` und ZIP-Archiv mit `Redirect refused` abbrach (betroffen waren `0.17.0` und `0.17.1`).",
+        "Dauerhafte Regressionstests in `test/updater-redirect.spec.ts` prüfen `httpFetch` mit `redirect: \"manual\"` gegen einen echten lokalen HTTP-Server, den Weiterreichungs-Vertrag in `app-update.cts` sowie den vollständigen `302`-Ablauf für Manifest-Prüfung und Archiv-Download inkl. Ed25519- & SHA-512-Prüfung.",
+      ],
+      en: [
+        "Critical auto-updater fix: `desktop/app-update.cts` dropped `init?.redirect` when calling `httpFetch`, causing GitHub's `302` redirects for `latest-manifest.json` and the release archive to fail with `Redirect refused` (affecting `0.17.0` and `0.17.1`).",
+        "Added permanent regression tests in `test/updater-redirect.spec.ts` covering `httpFetch` with `redirect: \"manual\"` against a real local HTTP server, the forwarding contract in `app-update.cts`, and full `302` manifest check + archive download with Ed25519 & SHA-512 verification.",
+      ],
+    },
+  },
+  {
     version: "0.17.1",
     date: "2026-12-30",
     items: {
