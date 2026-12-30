@@ -1944,6 +1944,9 @@
   },
   "smart": {
     "suggestLabel": "Vorschläge:",
+    "suggestToggleCollapse": "Vorschläge einklappen",
+    "suggestToggleExpand": "Vorschläge anzeigen",
+    "suggestCollapsed": "Vorschläge",
     "similarLabel": "Früher geantwortet:",
     "answeredWith": "Ähnliche Frage am {time}. Antwort von {who}: „{answer}“",
     "askedBefore": "Ähnliche Frage schon am {time} von {who}.",

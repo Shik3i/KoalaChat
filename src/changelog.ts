@@ -10,6 +10,20 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.5",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Vorschlagsleiste (`smart-strip`) über dem Eingabefeld auf eine einzige kompakte Zeile (`flex-wrap: nowrap`) mit seitlichem Scrollen (inkl. Mausrad-Unterstützung) umgestellt.",
+        "Vorschlagsleiste lässt sich jetzt über den fixierten `×`-Button rechts auf einen kleinen `▸ Vorschläge`-Toggle einklappen; der Zustand wird in `localStorage` dauerhaft gespeichert.",
+      ],
+      en: [
+        "Changed the suggestion strip (`smart-strip`) above the composer to a single compact horizontal-scrolling row (`flex-wrap: nowrap`) with mouse-wheel horizontal scrolling.",
+        "Added a pinned `×` button to collapse suggestions into a compact `▸ Suggestions` toggle; collapsed state persists across rooms and restarts in `localStorage`.",
+      ],
+    },
+  },
+  {
     version: "0.17.4",
     date: "2026-12-30",
     items: {
