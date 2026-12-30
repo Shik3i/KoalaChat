@@ -1,7 +1,7 @@
 import { recommendAiTier, runOneClickAiSetup } from "./ai-setup";
 import { onLocaleChange, t } from "./i18n";
 import { modelCatalog, type ModelCatalogEntry } from "./model-catalog";
-import type { Platform } from "./platform";
+import type { DiscoveredLlmEndpoint, Platform, PublicLlmProfile } from "./platform";
 
 export type MiniLlmUiState = {
   available: boolean;
@@ -23,70 +23,44 @@ export type MiniLlmUiState = {
   embeddingSize?: number;
 };
 
-function renderModelCards(
-  host: HTMLElement,
-  entries: readonly ModelCatalogEntry[],
-  platform: Platform,
-  onEmbeddedInstall: () => void,
-  installed: boolean,
-  running: boolean,
-  statusEl: HTMLElement,
-) {
-  host.replaceChildren(...entries.map((entry) => {
-    const card = document.createElement("article");
-    card.className = "model-card";
-    if (entry.badgeKey === "recommended") card.dataset.recommended = "true";
-    const head = document.createElement("div");
-    head.className = "model-card-head";
-    const title = document.createElement("strong");
-    title.textContent = entry.name;
-    const badge = document.createElement("span");
-    badge.className = "model-badge";
-    badge.dataset.kind = entry.badgeKey;
-    badge.textContent = t(`modelCatalog.badge.${entry.badgeKey}`);
-    head.append(title, badge);
-    const desc = document.createElement("p");
-    desc.className = "setting-hint";
-    desc.textContent = t(entry.summaryKey);
-    const meta = document.createElement("p");
-    meta.className = "model-meta";
-    meta.textContent = `${entry.sizeLabel} · ${entry.ramLabel}`;
-    const actions = document.createElement("div");
-    actions.className = "model-card-actions";
-    if (entry.embeddedDefault) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = t(installed ? (running ? "extensions.miniLlmRunning" : "modelCatalog.installed") : "modelCatalog.oneClickInstall");
-      btn.disabled = installed;
-      btn.onclick = onEmbeddedInstall;
-      actions.append(btn);
-    } else if (entry.ollamaTag) {
-      const pullBtn = document.createElement("button");
-      pullBtn.type = "button";
-      pullBtn.textContent = t("modelCatalog.copyOllamaCmd");
-      pullBtn.onclick = () => {
-        const cmd = `ollama pull ${entry.ollamaTag}`;
-        void platform.copy(cmd).then(() => {
-          statusEl.textContent = t("modelCatalog.copiedCmd", { cmd });
-        }).catch(() => {});
-      };
-      actions.append(pullBtn);
-    }
-    const sourceLink = document.createElement("button");
-    sourceLink.type = "button";
-    sourceLink.className = "link-button";
-    sourceLink.textContent = entry.sourceLabel;
-    sourceLink.onclick = () => void platform.openLink(entry.sourceUrl).catch(() => {});
-    actions.append(sourceLink);
-    card.append(head, desc, meta, actions);
-    return card;
-  }));
+export type MiniLlmModelHost = {
+  localProfiles: () => PublicLlmProfile[];
+  fastProfile: () => PublicLlmProfile | undefined;
+  fastProfileId: () => string;
+  setFastProfile: (id: string) => Promise<void>;
+  embeddingProfile: () => PublicLlmProfile | undefined;
+  discoverLocal: () => Promise<DiscoveredLlmEndpoint[]>;
+  activateOllamaModel: (baseUrl: string, model: string, kind: "chat" | "embedding") => Promise<PublicLlmProfile | undefined>;
+};
+
+function matchesOllamaTag(installedModels: readonly string[], tag: string): string | undefined {
+  const lower = tag.toLowerCase();
+  const exact = installedModels.find((m) => m.toLowerCase() === lower);
+  if (exact) return exact;
+  if (!lower.includes(":")) {
+    return installedModels.find((m) => m.toLowerCase() === `${lower}:latest` || m.toLowerCase().startsWith(`${lower}:`));
+  }
+  return undefined;
+}
+
+function shortSourceLabel(sourceLabel: string): string {
+  const parts = sourceLabel.split("·").map((s) => s.trim());
+  return parts.length >= 2 ? `${parts[0]} ↗` : `${sourceLabel} ↗`;
+}
+
+function makeBadge(label: string, kind: string): HTMLSpanElement {
+  const badge = document.createElement("span");
+  badge.className = "model-badge";
+  badge.dataset.kind = kind;
+  badge.textContent = label;
+  return badge;
 }
 
 export function bindMiniLlmTools(
   platform: Platform,
   signal?: AbortSignal,
   onStatusChange?: (state: MiniLlmUiState) => void,
+  modelHost?: MiniLlmModelHost,
 ) {
   if (!platform.miniLlmStatus || !platform.miniLlmInstall || !platform.miniLlmUninstall) return;
   const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -101,14 +75,336 @@ export function bindMiniLlmTools(
   const testBtn = get<HTMLButtonElement>("mini-llm-test");
   const uninstall = get<HTMLButtonElement>("mini-llm-uninstall");
   const testStatus = get("mini-llm-test-status");
+  const activeBox = document.getElementById("mini-llm-active-box");
   const catalogHost = document.getElementById("mini-llm-catalog");
   let busy = false;
   let lastState: MiniLlmUiState | undefined;
+  let ollamaEndpoint: DiscoveredLlmEndpoint | undefined;
+  let ollamaScanning = false;
+  let awaitingOllamaPullFocus = false;
+  let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
+  let oneClickAbort: AbortController | undefined;
+
+  const isEmbeddingActive = (modelTag: string, embedded = false): boolean => {
+    const active = modelHost?.embeddingProfile();
+    if (!active) return false;
+    if (embedded) return active.id === "__embedded_mini_llm__";
+    if (active.id === "__embedded_mini_llm__") return false;
+    return matchesOllamaTag([active.embeddingModel], modelTag) !== undefined;
+  };
+
+  const isChatActive = (modelTag: string, embedded = false): boolean => {
+    const active = modelHost?.fastProfile();
+    if (!active) return false;
+    if (embedded) return active.id === "__embedded_mini_llm__";
+    if (active.id === "__embedded_mini_llm__") return false;
+    return matchesOllamaTag([active.model], modelTag) !== undefined;
+  };
+
+  function installEmbeddingAction() {
+    if (!platform.miniLlmInstallEmbedding) return;
+    void action(async () => {
+      info.textContent = t("auditUi.embeddingInstalling");
+      cancelInstall.dataset.target = "mini-llm-embedding";
+      cancelInstall.hidden = !platform.cancelExtensionInstall;
+      progress.removeAttribute("value");
+      progress.hidden = !platform.onExtensionDownloadProgress;
+      try { await platform.miniLlmInstallEmbedding!(); }
+      finally { cancelInstall.dataset.target = ""; cancelInstall.hidden = progress.hidden = true; }
+    });
+  }
+
+  function renderActiveBox(state: MiniLlmUiState) {
+    if (!activeBox) return;
+    if (!modelHost && !state.installed) {
+      activeBox.hidden = true;
+      return;
+    }
+    activeBox.hidden = false;
+    const chatField = document.createElement("label");
+    chatField.className = "model-active-field";
+    const chatLabel = document.createElement("span");
+    chatLabel.textContent = t("modelCatalog.activeChatLabel");
+    const select = document.createElement("select");
+    select.id = "mini-llm-active-chat-select";
+    const configured = modelHost?.fastProfileId() ?? "";
+    const options: HTMLOptionElement[] = [
+      new Option(t("smart.fastModelAuto"), ""),
+      new Option(t("smart.fastModelOff"), "none"),
+    ];
+    if (state.installed) {
+      options.push(new Option(t("extensions.miniLlmEmbeddedOption", { model: state.modelName || "Qwen3-1.7B" }), "__embedded_mini_llm__"));
+    }
+    for (const p of modelHost?.localProfiles() ?? []) {
+      if (p.model && p.kind !== "agent") {
+        options.push(new Option(`${p.name} · ${p.model}`, p.id));
+      }
+    }
+    select.replaceChildren(...options);
+    select.value = configured === "none" ? "none" : (options.some((o) => o.value === configured) ? configured : "");
+    select.disabled = busy || !modelHost;
+    select.onchange = () => {
+      if (!modelHost) return;
+      void modelHost.setFastProfile(select.value).then(() => renderCatalog(lastState));
+    };
+    chatField.append(chatLabel, select);
+
+    const embField = document.createElement("div");
+    embField.className = "model-active-field";
+    const embLabel = document.createElement("span");
+    embLabel.textContent = t("modelCatalog.activeEmbeddingLabel");
+    const embVal = document.createElement("span");
+    embVal.className = "model-active-value";
+    const activeEmb = modelHost?.embeddingProfile();
+    if (activeEmb) {
+      const runningTag = activeEmb.id === "__embedded_mini_llm__" && state.embeddingRunning ? ` · ${t("extensions.miniLlmRunning")}` : "";
+      embVal.textContent = `${activeEmb.name} · ${activeEmb.embeddingModel}${runningTag}`;
+    } else if (state.installed && state.embeddingInstalled) {
+      embVal.textContent = `Qwen3-Embedding 0.6B${state.embeddingRunning ? ` · ${t("extensions.miniLlmRunning")}` : ""}`;
+    } else {
+      embVal.textContent = t("modelCatalog.activeNone");
+    }
+    embField.append(embLabel, embVal);
+
+    activeBox.replaceChildren(chatField, embField);
+  }
+
+  function buildCard(entry: ModelCatalogEntry, state?: MiniLlmUiState): HTMLElement {
+    const card = document.createElement("article");
+    card.className = "model-card";
+    const head = document.createElement("div");
+    head.className = "model-card-head";
+    const title = document.createElement("strong");
+    title.textContent = entry.name;
+
+    const installedModels = ollamaEndpoint?.models ?? [];
+    const ollamaMatch = entry.ollamaTag ? matchesOllamaTag(installedModels, entry.ollamaTag) : undefined;
+    const isEmb = entry.category === "embedding";
+    const isActive = entry.embeddedDefault
+      ? isChatActive("", true)
+      : entry.embeddedEmbedding
+        ? isEmbeddingActive("", true)
+        : Boolean(ollamaMatch && (isEmb ? isEmbeddingActive(ollamaMatch) : isChatActive(ollamaMatch)));
+
+    if (isActive) card.dataset.active = "true";
+    else if (ollamaMatch) card.dataset.ready = "true";
+    else if (entry.badgeKey === "recommended") card.dataset.recommended = "true";
+
+    const badge = isActive
+      ? makeBadge(`✓ ${t("modelCatalog.ollamaActiveBadge")}`, "active")
+      : ollamaMatch
+        ? makeBadge(t("modelCatalog.ollamaInstalledBadge"), "ready")
+        : makeBadge(t(`modelCatalog.badge.${entry.badgeKey}`), entry.badgeKey);
+
+    head.append(title, badge);
+    const desc = document.createElement("p");
+    desc.className = "setting-hint";
+    desc.textContent = t(entry.summaryKey);
+    const meta = document.createElement("p");
+    meta.className = "model-meta";
+    meta.textContent = `${entry.sizeLabel} · ${entry.ramLabel}`;
+    const actions = document.createElement("div");
+    actions.className = "model-card-actions";
+
+    if (entry.embeddedDefault) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      if (!state?.installed) {
+        btn.className = "primary";
+        btn.textContent = t("modelCatalog.oneClickInstall");
+        btn.disabled = busy || !state?.supported;
+        btn.onclick = () => install.click();
+      } else if (isActive) {
+        btn.textContent = t(state.running ? "extensions.miniLlmRunning" : "modelCatalog.ollamaActiveBadge");
+        btn.disabled = true;
+      } else {
+        btn.className = "primary";
+        btn.textContent = t("modelCatalog.ollamaActivate");
+        btn.disabled = busy || !modelHost;
+        btn.onclick = () => {
+          if (!modelHost) return;
+          void modelHost.setFastProfile("__embedded_mini_llm__").then(() => {
+            testStatus.textContent = t("modelCatalog.ollamaActivated", { model: entry.name });
+            renderActiveBox(state);
+            renderCatalog(state);
+          });
+        };
+      }
+      actions.append(btn);
+    } else if (entry.embeddedEmbedding) {
+      const mb = Math.round((state?.embeddingSize ?? 639_150_592) / 1_000_000);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      if (!state?.installed) {
+        btn.textContent = t("modelCatalog.oneClickInstall");
+        btn.disabled = true;
+      } else if (state.embeddingInstalled) {
+        btn.textContent = t(state.embeddingRunning ? "extensions.miniLlmRunning" : "modelCatalog.embedInstalled");
+        btn.disabled = true;
+      } else {
+        btn.className = "primary";
+        btn.textContent = t("modelCatalog.embedInstallBtn", { mb });
+        btn.disabled = busy || !platform.miniLlmInstallEmbedding;
+        btn.onclick = installEmbeddingAction;
+      }
+      actions.append(btn);
+    } else if (entry.ollamaTag && ollamaMatch && ollamaEndpoint && modelHost) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      if (isActive) {
+        btn.textContent = `✓ ${t("modelCatalog.ollamaActiveBadge")}`;
+        btn.disabled = true;
+      } else {
+        btn.className = "primary";
+        btn.textContent = t("modelCatalog.ollamaActivate");
+        btn.disabled = busy;
+        const ep = ollamaEndpoint;
+        btn.onclick = () => void action(async () => {
+          await modelHost.activateOllamaModel(ep.baseUrl, ollamaMatch, isEmb ? "embedding" : "chat");
+          testStatus.textContent = t("modelCatalog.ollamaActivated", { model: ollamaMatch });
+        });
+      }
+      actions.append(btn);
+    } else if (entry.ollamaTag) {
+      const pullBtn = document.createElement("button");
+      pullBtn.type = "button";
+      pullBtn.textContent = t("modelCatalog.copyOllamaCmd");
+      pullBtn.onclick = () => {
+        const cmd = `ollama pull ${entry.ollamaTag}`;
+        awaitingOllamaPullFocus = true;
+        void platform.copy(cmd).then(() => {
+          testStatus.textContent = t("modelCatalog.ollamaCopiedHint", { cmd });
+        }).catch(() => {});
+      };
+      actions.append(pullBtn);
+    }
+
+    const sourceLink = document.createElement("button");
+    sourceLink.type = "button";
+    sourceLink.className = "model-source-link";
+    sourceLink.textContent = shortSourceLabel(entry.sourceLabel);
+    sourceLink.title = entry.sourceLabel;
+    sourceLink.onclick = () => void platform.openLink(entry.sourceUrl).catch(() => {});
+    actions.append(sourceLink);
+    card.append(head, desc, meta, actions);
+    return card;
+  }
 
   function renderCatalog(state?: MiniLlmUiState) {
     if (!catalogHost) return;
-    const curated = modelCatalog.filter((m) => m.category === "embedded" || m.category === "ollama" || m.category === "embedding");
-    renderModelCards(catalogHost, curated, platform, () => install.click(), Boolean(state?.installed), Boolean(state?.running), testStatus);
+    const embeddedEntries = modelCatalog.filter((m) => m.embeddedDefault || m.embeddedEmbedding);
+    const ollamaEntries = modelCatalog.filter((m) => Boolean(m.ollamaTag));
+
+    // Group 1: Built-in (no Ollama needed)
+    const embeddedGroup = document.createElement("div");
+    embeddedGroup.className = "model-group";
+    const embHead = document.createElement("div");
+    embHead.className = "model-group-head";
+    const embText = document.createElement("div");
+    const embTitle = document.createElement("h4");
+    embTitle.className = "model-catalog-title";
+    embTitle.textContent = t("modelCatalog.embeddedGroupTitle");
+    const embHint = document.createElement("p");
+    embHint.className = "setting-hint";
+    embHint.textContent = t("modelCatalog.embeddedGroupHint");
+    embText.append(embTitle, embHint);
+    embHead.append(embText);
+    const embGrid = document.createElement("div");
+    embGrid.className = "model-catalog-grid";
+    embGrid.append(...embeddedEntries.map((entry) => buildCard(entry, state)));
+    embeddedGroup.append(embHead, embGrid);
+
+    // Group 2: Ollama (live-detected with 1-click activate/switch)
+    const ollamaGroup = document.createElement("div");
+    ollamaGroup.className = "model-group";
+    const olHead = document.createElement("div");
+    olHead.className = "model-group-head";
+    const olText = document.createElement("div");
+    const olTitle = document.createElement("h4");
+    olTitle.className = "model-catalog-title";
+    olTitle.textContent = t("modelCatalog.ollamaGroupTitle");
+    const olHint = document.createElement("p");
+    olHint.className = "setting-hint";
+    olHint.textContent = t("modelCatalog.ollamaGroupHint");
+    olText.append(olTitle, olHint);
+    const rescanBtn = document.createElement("button");
+    rescanBtn.type = "button";
+    rescanBtn.textContent = t("modelCatalog.ollamaRefresh");
+    rescanBtn.disabled = ollamaScanning;
+    rescanBtn.onclick = () => void scanOllama();
+    olHead.append(olText, rescanBtn);
+
+    const olStatus = document.createElement("p");
+    olStatus.className = "model-ollama-status";
+    if (ollamaScanning) {
+      olStatus.textContent = t("modelCatalog.ollamaScanning");
+    } else if (ollamaEndpoint) {
+      olStatus.dataset.found = "true";
+      olStatus.textContent = t("modelCatalog.ollamaFound", {
+        url: ollamaEndpoint.baseUrl,
+        count: ollamaEndpoint.models.length,
+      });
+    } else {
+      olStatus.textContent = t("modelCatalog.ollamaMissing");
+    }
+
+    const olGrid = document.createElement("div");
+    olGrid.className = "model-catalog-grid";
+    olGrid.append(...ollamaEntries.map((entry) => buildCard(entry, state)));
+    ollamaGroup.append(olHead, olStatus, olGrid);
+
+    // Show any extra models already installed in Ollama that aren't in the curated catalog
+    if (ollamaEndpoint && ollamaEndpoint.models.length && modelHost) {
+      const curatedTags = ollamaEntries.map((e) => e.ollamaTag!).filter(Boolean);
+      const extras = ollamaEndpoint.models.filter((m) => !curatedTags.some((tag) => matchesOllamaTag([m], tag)));
+      if (extras.length) {
+        const extraTitle = document.createElement("h5");
+        extraTitle.className = "model-catalog-title";
+        extraTitle.textContent = t("modelCatalog.ollamaExtraTitle");
+        const extraList = document.createElement("div");
+        extraList.className = "model-extra-list";
+        const ep = ollamaEndpoint;
+        for (const modelName of extras) {
+          const row = document.createElement("div");
+          row.className = "model-extra-row";
+          const name = document.createElement("strong");
+          name.textContent = modelName;
+          const isEmbModel = /(?:embed|bge|e5|nomic|minilm|gte-|mxbai)/iu.test(modelName);
+          const active = isEmbModel ? isEmbeddingActive(modelName) : isChatActive(modelName);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          if (active) {
+            btn.textContent = `✓ ${t("modelCatalog.ollamaActiveBadge")}`;
+            btn.disabled = true;
+          } else {
+            btn.className = "primary";
+            btn.textContent = t("modelCatalog.ollamaActivate");
+            btn.onclick = () => void action(async () => {
+              await modelHost.activateOllamaModel(ep.baseUrl, modelName, isEmbModel ? "embedding" : "chat");
+              testStatus.textContent = t("modelCatalog.ollamaActivated", { model: modelName });
+            });
+          }
+          row.append(name, btn);
+          extraList.append(row);
+        }
+        ollamaGroup.append(extraTitle, extraList);
+      }
+    }
+
+    catalogHost.replaceChildren(embeddedGroup, ollamaGroup);
+  }
+
+  async function scanOllama() {
+    if (ollamaScanning || !modelHost) return;
+    ollamaScanning = true;
+    renderCatalog(lastState);
+    try {
+      const found = await modelHost.discoverLocal().catch(() => []);
+      ollamaEndpoint = found.find((item) => item.id === "ollama");
+    } finally {
+      ollamaScanning = false;
+      renderCatalog(lastState);
+    }
   }
 
   function applyState(state: MiniLlmUiState, preserveError = false) {
@@ -119,6 +415,7 @@ export function bindMiniLlmTools(
     root.dataset.running = String(Boolean(state.running));
     root.dataset.lowMemory = String(Boolean(state.lowMemory));
     if (!state.available) return;
+    renderActiveBox(state);
     renderCatalog(state);
     install.hidden = state.installed || !state.supported;
     install.textContent = t("extensions.installSize", { size: Math.round(state.size / 1_000_000) });
@@ -148,15 +445,7 @@ export function bindMiniLlmTools(
         embBtn = document.createElement("button");
         embBtn.id = "mini-llm-install-embedding";
         embBtn.type = "button";
-        embBtn.onclick = () => void action(async () => {
-          info.textContent = t("auditUi.embeddingInstalling");
-          cancelInstall.dataset.target = "mini-llm-embedding";
-          cancelInstall.hidden = !platform.cancelExtensionInstall;
-          progress.removeAttribute("value");
-          progress.hidden = !platform.onExtensionDownloadProgress;
-          try { await platform.miniLlmInstallEmbedding!(); }
-          finally { cancelInstall.dataset.target = ""; cancelInstall.hidden = progress.hidden = true; }
-        });
+        embBtn.onclick = installEmbeddingAction;
         testBtn.insertAdjacentElement("afterend", embBtn);
       }
       const mb = Math.round((state.embeddingSize ?? 0) / 1_000_000);
@@ -185,9 +474,6 @@ export function bindMiniLlmTools(
     const state = await platform.miniLlmStatus!();
     applyState(state);
   }
-
-  let embBtn = document.getElementById("mini-llm-install-embedding") as HTMLButtonElement | null;
-  let oneClickAbort: AbortController | undefined;
 
   function setBusy(state: boolean) {
     busy = state;
@@ -323,9 +609,19 @@ export function bindMiniLlmTools(
       }
     });
   };
-  const onExtensionsOpened = () => { if (!busy) void refresh().catch(() => {}); };
+  const onExtensionsOpened = () => {
+    if (!busy) void refresh().catch(() => {});
+    void scanOllama();
+  };
+  const onWindowFocus = () => {
+    if (awaitingOllamaPullFocus) {
+      awaitingOllamaPullFocus = false;
+      void scanOllama();
+    }
+  };
   window.addEventListener("koala:mini-llm-toggle", onToggleEvent, { signal });
   window.addEventListener("koala:extensions-opened", onExtensionsOpened, { signal });
+  window.addEventListener("focus", onWindowFocus, { signal });
   const unsubStatus = platform.onMiniLlmStatusChanged?.((state) => {
     applyState(state, busy);
   });
@@ -336,5 +632,6 @@ export function bindMiniLlmTools(
   void refresh().catch((error) => {
     info.textContent = error instanceof Error && error.message ? error.message : t("extensions.downloadFailed");
   });
-  return { refresh };
+  void scanOllama();
+  return { refresh, scanOllama };
 }

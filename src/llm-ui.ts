@@ -72,6 +72,8 @@ export type LlmController = {
   setupDiscovered(item: DiscoveredLlmEndpoint, apiKey?: string): Promise<PublicLlmProfile | undefined>;
   /** Configures all unconfigured auth-free local model endpoints (never agents). */
   setupAllDiscovered(items: readonly DiscoveredLlmEndpoint[]): Promise<number>;
+  /** Connects and immediately activates a detected Ollama chat or embedding model. */
+  activateOllamaModel?(baseUrl: string, model: string, kind: "chat" | "embedding"): Promise<PublicLlmProfile | undefined>;
   /** Dedicated local non-agent fast/mini model for smart replies, live chips, rewrites, digest and triage. */
   fastProfile(): PublicLlmProfile | undefined;
   setFastProfile(profileId: string): Promise<void>;
@@ -1123,6 +1125,53 @@ export function createLlmController(opts: {
     isDiscoveredConfigured,
     setupDiscovered,
     setupAllDiscovered,
+    async activateOllamaModel(baseUrl: string, model: string, kind: "chat" | "embedding"): Promise<PublicLlmProfile | undefined> {
+      if (!opts.platform.llmSaveProfile) return undefined;
+      const trimmedModel = model.trim();
+      if (!trimmedModel) return undefined;
+      const existing = profiles.find((p) => sameEndpoint(p.baseUrl, baseUrl) && (kind === "embedding" || p.model === trimmedModel))
+        ?? (kind === "embedding" ? profiles.find((p) => sameEndpoint(p.baseUrl, baseUrl)) : undefined);
+      const beforeIds = new Set(profiles.map((p) => p.id));
+      const payload = kind === "embedding"
+        ? {
+          id: existing?.id,
+          name: existing?.name || "Ollama",
+          baseUrl,
+          model: existing?.model || "",
+          transcriptionModel: existing?.transcriptionModel || "",
+          systemPrompt: existing?.systemPrompt || "",
+          temperature: existing?.temperature ?? 0.7,
+          maxTokens: existing?.maxTokens ?? 2048,
+          alias: existing?.alias || "",
+          kind: "model" as const,
+          embeddingModel: trimmedModel,
+        }
+        : {
+          id: existing?.id,
+          name: existing?.name || `Ollama · ${trimmedModel}`,
+          baseUrl,
+          model: trimmedModel,
+          transcriptionModel: existing?.transcriptionModel || "",
+          systemPrompt: existing?.systemPrompt || "",
+          temperature: existing?.temperature ?? 0.7,
+          maxTokens: existing?.maxTokens ?? 2048,
+          alias: existing?.alias || "",
+          kind: "model" as const,
+          embeddingModel: existing?.embeddingModel || "",
+        };
+      profiles = await opts.platform.llmSaveProfile(payload);
+      const saved = existing
+        ? profiles.find((p) => p.id === existing.id)
+        : (profiles.find((p) => !beforeIds.has(p.id)) ?? profiles.find((p) => sameEndpoint(p.baseUrl, baseUrl) && (kind === "embedding" ? p.embeddingModel === trimmedModel : p.model === trimmedModel)));
+      if (saved && kind === "chat") {
+        vaultData.activeProfileId = saved.id;
+        vaultData.fastProfileId = saved.id;
+        await persistVault();
+      }
+      renderWorkspace();
+      opts.onProfilesChanged?.();
+      return saved;
+    },
     fastProfile: () => resolveFastProfile(),
     async setFastProfile(profileId: string) {
       vaultData.fastProfileId = profileId || undefined;

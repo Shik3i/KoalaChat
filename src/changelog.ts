@@ -10,6 +10,24 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.17.7",
+    date: "2026-12-30",
+    items: {
+      de: [
+        "Mini-LLM-Erweiterungsmenü komplett neu aufgebaut und visuell per Screenshot geprüft: klare Trennung zwischen **Eingebettet (1-Klick, ohne Ollama)** und **Ollama (dein lokaler Server)**, plus neue **Aktive lokale Modelle**-Leiste oben mit direktem Modell-Dropdown und Embedding-Anzeige.",
+        "Echte Ollama-Live-Erkennung & 1-Klick-Aktivierung: Nach `ollama pull ...` erkennt KoalaChat das Modell automatisch beim Zurückwechseln (oder per **„Ollama neu scannen“**), markiert es grün als **„In Ollama erkannt“** und lässt dich mit einem Klick darauf umschalten — inklusive sonstiger in Ollama installierter Modelle.",
+        "`Qwen3-Embedding 0.6B (Q8_0)` hat jetzt eine eigene Beschreibung und einen direkten **1-Klick-Download-Button** in der Katalog-Karte.",
+        "Karten- & Formatierungs-Fixes im gesamten Einstellungs-Dialog: kein Überlaufen von Badges/Texten/Buttons mehr, elegante ungerahmte Quellen-Links (`Hugging Face ↗` / `Ollama Library ↗`) rechtsbündig, sticky Erweiterungsliste links, sauberer Abstand und hervorgehobene Tipp-Box sowie breiteres Glossar-Eingabefeld unter Transkripte.",
+      ],
+      en: [
+        "Redesigned and visually screenshot-audited the Mini-LLM Extensions screen: clear split between **Built-in (1-click, no Ollama)** and **Ollama (your local server)**, plus an **Active local models** bar with an instant model switcher dropdown and active embedding readout.",
+        "Live Ollama detection & 1-click switching: after running `ollama pull ...`, KoalaChat detects models automatically on window focus (or via **Rescan Ollama**), highlights them as **Detected in Ollama**, and switches in one click — including extra models installed in Ollama.",
+        "`Qwen3-Embedding 0.6B (Q8_0)` now has its own description and a working **1-click download** button right on its catalog card.",
+        "Fixed card & layout formatting across Settings: eliminated badge/text/button overflow, turned source links into crisp frameless right-aligned links (`Hugging Face ↗` / `Ollama Library ↗`), made the left extensions column sticky, and polished spacing/widths in Transcript settings.",
+      ],
+    },
+  },
+  {
     version: "0.17.6",
     date: "2026-12-30",
     items: {

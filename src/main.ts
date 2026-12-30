@@ -1983,18 +1983,36 @@ async function open(session: Session) {
     };
   });
   if (platform.miniLlmStatus) {
-    void import("./mini-llm-tools").then(({ bindMiniLlmTools }) => bindMiniLlmTools(platform, sessionSignal, (state) => {
-      llmUi.setEmbeddedMiniLlm?.({
-        installed: state.installed,
-        modelName: state.modelName ?? "",
-        running: state.running,
-        embeddingInstalled: state.embeddingInstalled,
-        hasEmbeddingModel: state.hasEmbeddingModel,
-        embeddingSize: state.embeddingSize,
-      });
-      syncSemanticIndex();
-      assistantPanel?.render();
-    }));
+    void import("./mini-llm-tools").then(({ bindMiniLlmTools }) => bindMiniLlmTools(
+      platform,
+      sessionSignal,
+      (state) => {
+        llmUi.setEmbeddedMiniLlm?.({
+          installed: state.installed,
+          modelName: state.modelName ?? "",
+          running: state.running,
+          embeddingInstalled: state.embeddingInstalled,
+          hasEmbeddingModel: state.hasEmbeddingModel,
+          embeddingSize: state.embeddingSize,
+        });
+        syncSemanticIndex();
+        assistantPanel?.render();
+      },
+      {
+        localProfiles: () => llmUi.profiles().filter((p) => isLocalEndpoint(p.baseUrl)),
+        fastProfile: () => llmUi.fastProfile(),
+        fastProfileId: () => llmUi.fastProfileId?.() ?? "",
+        setFastProfile: (id) => llmUi.setFastProfile(id).then(() => {
+          syncSemanticIndex();
+          assistantPanel?.render();
+        }),
+        embeddingProfile: () => llmUi.embeddingProfile(),
+        discoverLocal: () => llmUi.discoverLocal(),
+        activateOllamaModel: (baseUrl, model, kind) => llmUi.activateOllamaModel
+          ? llmUi.activateOllamaModel(baseUrl, model, kind)
+          : Promise.resolve(undefined),
+      },
+    ));
   }
   if (platform.ocrStatus) {
     void import("./ocr-tools").then(({ bindOcrTools }) => bindOcrTools(platform, sessionSignal, {

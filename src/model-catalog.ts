@@ -23,6 +23,8 @@ export type ModelCatalogEntry = {
   whisperQuality?: "base" | "small" | "turbo";
   /** True when the entry maps directly to the SHA-256-verified embedded mini-LLM installer. */
   embeddedDefault?: boolean;
+  /** True when the entry maps directly to the SHA-256-verified embedded embedding model installer. */
+  embeddedEmbedding?: boolean;
 };
 
 export const modelCatalog: readonly ModelCatalogEntry[] = [
@@ -131,11 +133,12 @@ export const modelCatalog: readonly ModelCatalogEntry[] = [
     category: "embedding",
     name: "Qwen3-Embedding 0.6B (Q8_0)",
     badgeKey: "recommended",
-    summaryKey: "modelCatalog.embedBgeM3",
+    summaryKey: "modelCatalog.qwenEmbedding",
     sizeLabel: "639 MB",
     ramLabel: "≥ 1,5 GB RAM",
     sourceLabel: "Hugging Face · Qwen/Qwen3-Embedding-0.6B-GGUF",
     sourceUrl: "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF",
+    embeddedEmbedding: true,
   },
   {
     id: "embed-nomic",
