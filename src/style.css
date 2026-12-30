@@ -5357,8 +5357,14 @@ article.keyword-match {
 :is(#settings-transcripts, #transcript-trash-box, #transcript-unassigned-box) > details::details-content,
 details.settings-disclosure::details-content,
 details.transcript-trash::details-content {
-  transition: height 200ms var(--ease-out), opacity 180ms var(--ease-out), content-visibility 200ms allow-discrete;
+  transition: height 180ms var(--ease-out), opacity 160ms var(--ease-out);
   overflow: hidden;
+}
+:is(#settings-transcripts, #transcript-trash-box, #transcript-unassigned-box) > details[open]::details-content,
+details.settings-disclosure[open]::details-content,
+details.transcript-trash[open]::details-content {
+  height: auto;
+  opacity: 1;
 }
 :is(#settings-transcripts, #transcript-trash-box, #transcript-unassigned-box) > details:not([open])::details-content,
 details.settings-disclosure:not([open])::details-content,
