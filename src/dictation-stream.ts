@@ -23,7 +23,8 @@ export type DictationOptions = {
   quality: WhisperQuality;
   vad: boolean;
   glossary?: string;
-  onUpdate: (state: { committed: string; tentative: string; live: boolean; quality?: WhisperQuality; backend?: "gpu" | "cpu" }) => void;
+  deviceId?: string;
+  onUpdate: (state: { committed: string; tentative: string; live: boolean; quality?: WhisperQuality; backend?: "gpu" | "cpu"; serverFailed?: boolean }) => void;
   onLevel?: (rms: number) => void;
   onStatus?: (message: string) => void;
 };
@@ -93,6 +94,7 @@ export class LiveDictationController {
       live: this.serverReady && !this.serverFailed,
       quality: this.activeQuality,
       backend: this.activeBackend,
+      serverFailed: this.serverFailed,
     });
   }
 
@@ -141,6 +143,7 @@ export class LiveDictationController {
       // Disable aggressive WebRTC suppression/cancellation so Whisper gets crisp consonants.
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          ...(opts.deviceId ? { deviceId: { ideal: opts.deviceId } } : {}),
           channelCount: 1,
           echoCancellation: false,
           noiseSuppression: false,
@@ -197,6 +200,8 @@ export class LiveDictationController {
         language: opts.language,
         quality: opts.quality,
         greedy: true,
+        vad: opts.vad,
+        owner: "dictation",
       }).then((started) => {
         if (gen !== this.generation || this.stopping) return;
         this.serverReady = true;
@@ -234,12 +239,18 @@ export class LiveDictationController {
         this.live = live;
         this.emit();
         void live.step(false).catch(() => {
-          if (gen === this.generation && !this.stopping) this.serverFailed = true;
+          if (gen === this.generation && !this.stopping) {
+            this.serverFailed = true;
+            this.emit();
+          }
         });
         this.liveTimer = setInterval(() => {
           if (gen !== this.generation || this.stopping || this.serverFailed) return;
           void live.step(false).catch(() => {
-            if (gen === this.generation && !this.stopping) this.serverFailed = true;
+            if (gen === this.generation && !this.stopping) {
+              this.serverFailed = true;
+              this.emit();
+            }
           });
         }, 900);
       }).catch(() => {

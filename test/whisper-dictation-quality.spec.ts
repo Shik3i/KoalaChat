@@ -90,7 +90,22 @@ test("detectDictationCommand and parseConfirmationAnswer handle DE/EN commands s
   expect(parseConfirmationAnswer("Okay, senden")).toBe("yes");
   expect(parseConfirmationAnswer("Nein")).toBe("no");
   expect(parseConfirmationAnswer("Nein, nicht senden")).toBe("no");
+  expect(parseConfirmationAnswer("abbrechen", "send")).toBe("no");
+  expect(parseConfirmationAnswer("abbrechen", "cancel")).toBe("yes");
+  expect(parseConfirmationAnswer("nein, behalten", "cancel")).toBe("no");
   expect(parseConfirmationAnswer("blabla")).toBe("unknown");
+});
+
+test("pre-release 0.17.6 regressions: embedding-only discovery, task prompts, and signed CUDA catalog", () => {
+  const { pickRecommendedModels } = require("../dist-main/llm-discover.cjs") as typeof import("../desktop/llm-discover.cts");
+  const { bundledCatalog, validWhisperCuda } = require("../dist-main/extension-catalog.cjs") as typeof import("../desktop/extension-catalog.cts");
+  const { embeddingInput } = require("../src/semantic-index");
+  expect(pickRecommendedModels(["nomic-embed-text"])).toEqual({ chat: "", embedding: "nomic-embed-text" });
+  expect(pickRecommendedModels(["nomic-embed-text", "qwen3:4b"])).toEqual({ chat: "qwen3:4b", embedding: "nomic-embed-text" });
+  expect(embeddingInput("Qwen3-Embedding-0.6B-Q8_0.gguf", "query", "überrascht", "emoji")).toContain("emoji");
+  expect(embeddingInput("Qwen3-Embedding-0.6B-Q8_0.gguf", "query", "mikrofon", "settings")).toContain("app settings");
+  expect(bundledCatalog.whisperCuda).toBeDefined();
+  expect(validWhisperCuda(bundledCatalog.whisperCuda)).toBe(true);
 });
 
 test("conditionSpeechPcm boosts quiet speech without clipping peaks", () => {

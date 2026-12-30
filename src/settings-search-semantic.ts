@@ -6,7 +6,7 @@
 import { cosine } from "./intent-chips";
 import { registerSettingsSemanticScorer, type SemanticScorer, type SettingsSearchEntry } from "./settings-search";
 
-export type SettingsEmbedder = (texts: readonly string[]) => Promise<number[][]>;
+export type SettingsEmbedder = (texts: readonly string[], isQuery?: boolean) => Promise<number[][]>;
 
 type CacheEntry = {
   key: string;
@@ -58,7 +58,7 @@ export function createSettingsSemanticScorer(
       if (!inflight || inflightKey !== key) {
         inflightKey = key;
         const texts = entries.map(buildEntryText);
-        const promise = embed(texts)
+        const promise = embed(texts, false)
           .then((result) => {
             const map = new Map<string, number[]>();
             if (result.length === entries.length) {
@@ -88,7 +88,7 @@ export function createSettingsSemanticScorer(
     if (!vectors || !vectors.size) return undefined;
     let queryVec: number[] | undefined;
     try {
-      const [vec] = await embed([trimmed]);
+      const [vec] = await embed([trimmed], true);
       if (Array.isArray(vec) && vec.length > 0) queryVec = vec;
     } catch {
       return undefined;

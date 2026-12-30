@@ -125,7 +125,18 @@ export const modelCatalog: readonly ModelCatalogEntry[] = [
     sourceUrl: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF",
     ollamaTag: "qwen2.5:7b",
   },
-  // Local embedding models for semantic chat & settings search
+  // Local embedding models for semantic chat, emoji & settings search
+  {
+    id: "embedded-qwen3-embedding-0.6b",
+    category: "embedding",
+    name: "Qwen3-Embedding 0.6B (Q8_0)",
+    badgeKey: "recommended",
+    summaryKey: "modelCatalog.embedBgeM3",
+    sizeLabel: "639 MB",
+    ramLabel: "≥ 1,5 GB RAM",
+    sourceLabel: "Hugging Face · Qwen/Qwen3-Embedding-0.6B-GGUF",
+    sourceUrl: "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF",
+  },
   {
     id: "embed-nomic",
     category: "embedding",

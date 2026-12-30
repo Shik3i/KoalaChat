@@ -487,7 +487,26 @@ export function bindExtensionCards(options: ExtensionCardOptions) {
       button.querySelector(".ext-tab-count")!.textContent = String(count);
     }
     if (!shown.some((card) => card.id === selected)) selected = shown[0]?.id ?? "";
-    list.replaceChildren(...shown.map(renderCard));
+    // Patch cards in place when order/ids match so .ext-switch thumb transitions & keyboard focus survive toggles.
+    const existingCards = Array.from(list.children) as HTMLElement[];
+    const canPatch = existingCards.length === shown.length &&
+      existingCards.every((el, idx) => el.dataset.extCard === shown[idx].id);
+    if (canPatch) {
+      for (let i = 0; i < shown.length; i++) {
+        const card = shown[i];
+        const el = existingCards[i];
+        el.setAttribute("aria-current", String(card.id === selected));
+        const sw = el.querySelector<HTMLButtonElement>(".ext-switch");
+        if (sw) {
+          sw.setAttribute("aria-checked", String(Boolean(card.enabled)));
+          sw.disabled = Boolean(card.switchDisabled);
+        }
+        const shortEl = el.querySelector<HTMLElement>(".ext-card-short");
+        if (shortEl) shortEl.textContent = card.short;
+      }
+    } else {
+      list.replaceChildren(...shown.map(renderCard));
+    }
     list.hidden = tab === "own";
     own.hidden = tab !== "own";
     get("ext-empty").hidden = tab === "own" || shown.length > 0;

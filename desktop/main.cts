@@ -18,13 +18,13 @@ import { setupTestBackground, testBackground } from "./test-background.cjs";
 import { getMainLocale, mt, mtp, setMainLocale } from "./i18n.cjs";
 import { ProfileVault } from "./profile-vault.cjs";
 import { PersistentWhisperServer } from "./whisper-server.cjs";
-import { optimalWhisperThreads, WhisperExtension } from "./whisper-extension.cjs";
+import { optimalWhisperThreads, WhisperCudaExtension, WhisperExtension } from "./whisper-extension.cjs";
 import { transcriptAudioWindows } from "./transcript-audio-pass.cjs";
 import { isValidArchivedWav, mixTranscriptAudioToFile, parseArchivedAudioName, type ExportAudioSection, type TranscriptAudioSegmentInfo } from "./transcript-audio-export.cjs";
 import { CallTranscriptStore, spoolEntries, transcriptProfileTag, validSpoolSeq, validSpoolSession, validTranscriptName } from "./call-transcripts.cjs";
 import { CallRecordingStore } from "./call-recordings.cjs";
 import { OcrExtension } from "./ocr-extension.cjs";
-import { bundledCatalog, catalogPublicKey, compareCatalogChanges, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperManifest } from "./extension-catalog.cjs";
+import { bundledCatalog, catalogPublicKey, compareCatalogChanges, fetchSignedCatalog, miniLlmManifest, verifyCatalog, whisperCudaManifest, whisperManifest } from "./extension-catalog.cjs";
 import { gbnfGrammars, MiniLlmExtension, type GbnfGrammarId } from "./mini-llm-extension.cjs";
 import { discoverLocalLlmEndpoints } from "./llm-discover.cjs";
 import {
@@ -239,6 +239,7 @@ async function open() {
     } catch { /* The bundled catalog is the offline fallback. */ }
   }
   let whisper = new WhisperExtension(userData, whisperManifest(release.catalog));
+  let whisperCuda = new WhisperCudaExtension(userData, whisperCudaManifest(release.catalog));
   let ocr = new OcrExtension(userData, release.catalog.extensions[1]);
   const ocrVersions = new Map([[release.catalog.extensions[1].version, ocr]]);
   const windowStateFile = join(app.getPath("userData"), "window-state.json");
@@ -519,7 +520,7 @@ async function open() {
   let checkingExtensionUpdates = false;
   let installingExtensions = 0;
   const extensionDownloads = new Map<string, AbortController>();
-  async function installExtension(id: "whisper" | "ocr" | "mini-llm", timeout: number, install: (signal: AbortSignal) => Promise<void>) {
+  async function installExtension(id: "whisper" | "whisper-cuda" | "ocr" | "mini-llm" | "mini-llm-embedding", timeout: number, install: (signal: AbortSignal) => Promise<void>) {
     if (checkingExtensionUpdates || extensionDownloads.has(id)) throw new Error(mt("extensions.busy"));
     const download = new AbortController();
     extensionDownloads.set(id, download);
@@ -533,7 +534,7 @@ async function open() {
       installingExtensions--;
     }
   }
-  function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "ocr" | "mini-llm", total: number) {
+  function reportDownload(event: IpcMainInvokeEvent, id: "whisper" | "whisper-cuda" | "ocr" | "mini-llm" | "mini-llm-embedding", total: number) {
     const profileSignal = profileAbort.signal;
     return (received: number, metrics?: { bytesPerSec: number }) => {
       if (!event.sender.isDestroyed() && !profileSignal.aborted) {
@@ -543,7 +544,9 @@ async function open() {
   }
   ipcMain.handle("extensions:cancel-install", (event, id: unknown) => {
     validateSender(event);
-    if (id === "whisper" || id === "ocr" || id === "mini-llm") extensionDownloads.get(id)?.abort();
+    if (id === "whisper" || id === "whisper-cuda" || id === "ocr" || id === "mini-llm" || id === "mini-llm-embedding") {
+      extensionDownloads.get(id)?.abort();
+    }
   });
   ipcMain.handle("extensions:update-available", (event) => {
     validateSender(event);
@@ -610,6 +613,7 @@ async function open() {
     const next = cached?.parsed ?? verifyCatalog(envelope, catalogPublicKey!);
     if (!validateCatalogUpgrade(next)) return false;
     const nextWhisper = new WhisperExtension(userData, whisperManifest(next.catalog));
+    const nextWhisperCuda = new WhisperCudaExtension(userData, whisperCudaManifest(next.catalog));
     const nextOcr = new OcrExtension(userData, next.catalog.extensions[1]);
     const nextMiniLlm = new MiniLlmExtension(userData, miniLlmManifest(next.catalog));
     if (whisper.status().installed) {
@@ -646,6 +650,7 @@ async function open() {
     } finally { unlinkIfPresent(temporary); }
     release = next;
     whisper = nextWhisper;
+    whisperCuda = nextWhisperCuda;
     ocr = nextOcr;
     miniLlm = nextMiniLlm;
     attachMiniLlmListener();
@@ -674,31 +679,39 @@ async function open() {
     if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
     if (protectedVault.read(whisperPreference()) !== "true") throw new Error(mt("extensions.notInstalled"));
     if (!rawOpts || typeof rawOpts !== "object") throw new Error("Invalid whisper-server options");
-    const opts = rawOpts as { language?: unknown; quality?: unknown; greedy?: unknown; threads?: unknown; useGpu?: unknown };
+    const opts = rawOpts as { language?: unknown; quality?: unknown; greedy?: unknown; threads?: unknown; useGpu?: unknown; vad?: unknown; owner?: unknown };
     const status = whisper.status();
     if (!status.installed) throw new Error(mt("extensions.notInstalled"));
     if (!await whisper.verified()) throw new Error(mt("extensions.integrityFailed"));
-    const binaryPath = await whisper.ensureServerBinary(profileAbort.signal);
+    const cpuBinaryPath = await whisper.ensureServerBinary(profileAbort.signal);
+    const cudaEnabled = active && protectedVault.read(whisperCudaPreference()) === "true";
+    const cudaBinaryPath = cudaEnabled ? await whisperCuda.serverBinary() : undefined;
+    const binaryPath = cudaBinaryPath ?? cpuBinaryPath;
     if (!binaryPath) throw new Error("whisper-server binary unavailable");
     const requestedQuality = opts.quality === "turbo" || opts.quality === "small" || opts.quality === "base" ? opts.quality : "base";
     const resolved = await whisper.resolveModel(requestedQuality);
+    const vadModelPath = opts.vad === true ? await whisper.vadModelPath() : undefined;
     const safeLang = typeof opts.language === "string" && ["de", "en", "auto"].includes(opts.language.toLowerCase()) ? opts.language.toLowerCase() : "de";
     const defaultThreads = optimalWhisperThreads();
-    const useGpu = opts.useGpu === true || whisper.hasGpuBackend();
+    const useGpu = Boolean(cudaBinaryPath) || opts.useGpu === true || whisper.hasGpuBackend();
+    const owner = opts.owner === "call" || opts.owner === "dictation" ? opts.owner : undefined;
     await persistentWhisperServer.start({
       binaryPath,
+      cpuBinaryPath,
       modelPath: resolved.path,
       language: safeLang,
       threads: typeof opts.threads === "number" && Number.isFinite(opts.threads) ? opts.threads : defaultThreads,
       useGpu,
       greedy: opts.greedy === true,
+      vadModelPath,
+      owner,
     }, profileAbort.signal);
     return {
       running: persistentWhisperServer.isRunning,
       modelLoadCount: persistentWhisperServer.modelLoadCount,
       quality: resolved.quality,
       modelName: resolved.name,
-      backend: useGpu ? "gpu" : "cpu",
+      backend: persistentWhisperServer.activeBackend,
     };
   });
   ipcMain.handle("whisper-server:infer", async (event, rawWav: unknown, rawOpts: unknown) => {
@@ -716,10 +729,11 @@ async function open() {
       signal: profileAbort.signal,
     });
   });
-  ipcMain.handle("whisper-server:stop", async (event) => {
+  ipcMain.handle("whisper-server:stop", async (event, owner?: unknown) => {
     validateSender(event);
-    await persistentWhisperServer.stop();
-    return { running: false };
+    const safeOwner = owner === "call" || owner === "dictation" ? owner : undefined;
+    await persistentWhisperServer.releaseLease(safeOwner);
+    return { running: persistentWhisperServer.isRunning };
   });
   ipcMain.handle("extensions:catalog-snapshot", (event) => {
     validateSender(event);
@@ -840,6 +854,58 @@ async function open() {
     if (!active) throw new Error(mt("vault.locked"));
     return join(vault, active.keys.state + "-whisper");
   }
+  function whisperCudaPreference() {
+    if (!active) throw new Error(mt("vault.locked"));
+    return join(vault, active.keys.state + "-whisper-cuda");
+  }
+  function whisperCudaStatusWithPref() {
+    const status = whisperCuda.status();
+    return {
+      ...status,
+      enabled: Boolean(active && status.installed && protectedVault.read(whisperCudaPreference()) === "true"),
+    };
+  }
+  ipcMain.handle("extensions:whisper-cuda-status", (event) => {
+    validateSender(event);
+    whisperPreference();
+    return whisperCudaStatusWithPref();
+  });
+  ipcMain.handle("extensions:whisper-cuda-install", async (event) => {
+    validateSender(event);
+    whisperPreference();
+    const total = whisperCuda.status().size;
+    await installExtension("whisper-cuda", 1_800_000, (signal) => whisperCuda.install(signal,
+      reportDownload(event, "whisper-cuda", total)));
+    if (active && await whisperCuda.verified(false)) {
+      protectedVault.write(whisperCudaPreference(), "true");
+    }
+    await persistentWhisperServer.stop();
+    return whisperCudaStatusWithPref();
+  });
+  ipcMain.handle("extensions:whisper-cuda-enable", async (event, enabled: unknown) => {
+    validateSender(event);
+    if (vaultMigrating) throw new Error(mt("vault.setupFailed"));
+    const path = whisperCudaPreference();
+    const next = enabled === true;
+    if (next && !await whisperCuda.verified(false)) throw new Error(mt("extensions.integrityFailed"));
+    validateSender(event);
+    if (path !== whisperCudaPreference()) throw new Error(mt("vault.locked"));
+    protectedVault.write(path, String(next));
+    await persistentWhisperServer.stop();
+    return whisperCudaStatusWithPref();
+  });
+  ipcMain.handle("extensions:whisper-cuda-uninstall", async (event) => {
+    validateSender(event);
+    if (vaultMigrating) throw new Error(mt("vault.setupFailed"));
+    if (checkingExtensionUpdates || installingExtensions) throw new Error(mt("extensions.busy"));
+    protectedVault.write(whisperCudaPreference(), "false");
+    installingExtensions++;
+    try {
+      await persistentWhisperServer.stop();
+      await whisperCuda.uninstall();
+    } finally { installingExtensions--; }
+    return whisperCudaStatusWithPref();
+  });
   function miniLlmPreference() {
     if (!active) throw new Error(mt("vault.locked"));
     return join(vault, active.keys.state + "-mini-llm");
@@ -863,9 +929,10 @@ async function open() {
     validateSender(event);
     whisperPreference();
     if (quality !== "base" && quality !== "small" && quality !== "turbo") throw new Error(mt("extensions.downloadFailed"));
-    if (whisperJob || transcriptJob || transcriptRefineJob) throw new Error(mt("extensions.busy"));
-    await persistentWhisperServer.stop();
-    await installExtension("whisper", 900_000, (signal) => whisper.installQuality(quality, signal));
+    const models = whisperManifest(release.catalog).models;
+    const total = quality === "base" ? (models?.vad.size ?? 0) : (models?.vad.size ?? 0) + (models?.[quality]?.size ?? 0);
+    await installExtension("whisper", 900_000, (signal) => whisper.installQuality(quality, signal,
+      reportDownload(event, "whisper", total)));
   });
   ipcMain.handle("extensions:enable", async (event, enabled: unknown) => {
     validateSender(event);
@@ -1160,13 +1227,14 @@ async function open() {
     transcriptJob = job;
     try {
       const signal = AbortSignal.any([job.signal, profileAbort.signal]);
+      const resolved = await whisper.resolveModel(quality);
       return await withWhisper(async () => {
         signal.throwIfAborted();
         const bytes = await protectedVault.readAttachment(path);
         if (!bytes.byteLength) throw new Error(mt("extensions.invalidAudio"));
         try {
           return await whisper.transcribe(bytes, language, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), "srt",
-            { quality, vad: vad === true, prompt: typeof prompt === "string" ? prompt : undefined });
+            { quality: resolved.quality, vad: vad === true, prompt: typeof prompt === "string" ? prompt : undefined });
         } finally { bytes.fill(0); }
       });
     } finally { transcriptJob = undefined; }
@@ -1370,6 +1438,7 @@ async function open() {
         if (sections.length > 2_000) throw new Error(mt("transcripts.spoolFull"));
       }
       if (!sections.length) throw new Error(mt("transcripts.whisperNoAudio"));
+      const resolved = await whisper.resolveModel(quality);
       const results: { at: number; speaker: string; srt: string }[] = [];
       for await (const { wav, at, speaker } of transcriptAudioWindows(sections, (path) => {
         signal.throwIfAborted();
@@ -1377,7 +1446,7 @@ async function open() {
       })) {
         try {
           const srt = await withWhisper(() => whisper.transcribe(wav, language, AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
-            "srt", { quality, vad: false }));
+            "srt", { quality: resolved.quality, vad: false }));
           results.push({ at, speaker, srt });
         } finally { wav.fill(0); }
       }
@@ -2888,7 +2957,15 @@ async function open() {
     try {
       if (embedded) {
         const ep = await miniLlm.start();
-        if (controller.signal.aborted || !active) { cleanupStream(); return; }
+        if (controller.signal.aborted || !active) {
+          cleanupStream();
+          if (!window.isDestroyed()) {
+            window.webContents.send("llm:stream-event", {
+              requestId, type: "error", error: mt("extensions.cancelled"),
+            });
+          }
+          return;
+        }
         baseUrl = ep.baseUrl;
         apiKey = ep.apiKey;
         model = ep.model;
@@ -3112,8 +3189,8 @@ async function open() {
   ipcMain.handle("extensions:mini-llm-install-embedding", async (event) => {
     validateSender(event);
     if (!active) throw new Error(mt("vault.locked"));
-    await installExtension("mini-llm", 900_000, (signal) => miniLlm.installEmbeddingModel(signal,
-      reportDownload(event, "mini-llm", miniLlm.status().embeddingSize ?? 0)));
+    await installExtension("mini-llm-embedding", 900_000, (signal) => miniLlm.installEmbeddingModel(signal,
+      reportDownload(event, "mini-llm-embedding", miniLlm.status().embeddingSize ?? 0)));
     return miniLlmStatusWithPref();
   });
   ipcMain.handle("extensions:mini-llm-uninstall", async (event) => {

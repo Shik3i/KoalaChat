@@ -669,9 +669,9 @@ export function renderSettingsTemplate(): string {
               <span class="range-field"><input id="pref-call-gate-threshold" type="range" min="-70" max="-20" step="1"><output id="pref-call-gate-threshold-label" for="pref-call-gate-threshold" class="range-value"></output></span>
             </label>
             <p class="setting-hint" data-i18n="settings.callNoiseGateHint">${t("settings.callNoiseGateHint")}</p>
-            <label class="setting-checkbox"><input id="pref-call-muted-speaking-notify" type="checkbox"> <span>Erinnern, wenn stumm und ich spreche</span></label>
-            <label class="setting-checkbox"><input id="pref-call-muted-speaking-sound" type="checkbox"> <span>Warn-Ton abspielen, wenn stumm und ich spreche</span></label>
-            <label class="setting-checkbox"><input id="pref-call-muted-speaking-overlay" type="checkbox"> <span>Im In-Game-Overlay anzeigen</span></label>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-notify" type="checkbox"> <span data-i18n="settings.callMutedSpeakingNotify">${t("settings.callMutedSpeakingNotify")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-sound" type="checkbox"> <span data-i18n="settings.callMutedSpeakingSound">${t("settings.callMutedSpeakingSound")}</span></label>
+            <label class="setting-checkbox"><input id="pref-call-muted-speaking-overlay" type="checkbox"> <span data-i18n="settings.callMutedSpeakingOverlay">${t("settings.callMutedSpeakingOverlay")}</span></label>
             <label class="setting-field"><span data-i18n="settings.callSpeaker">${t("settings.callSpeaker")}</span>
               <span class="setting-control-row"><select id="pref-call-speaker"></select><button id="test-call-speaker" type="button" data-i18n="settings.testSpeaker">${t("settings.testSpeaker")}</button></span>
             </label>

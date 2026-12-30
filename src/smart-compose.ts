@@ -177,7 +177,12 @@ export function createSmartCompose(deps: SmartComposeDeps) {
   function suggestAllowed(room: Conversation): boolean {
     if (deps.suggestEnabled) return deps.suggestEnabled(room);
     const semantic = deps.semantic();
-    if (semantic?.isEnabled(room.id, room.accountId)) return semantic.featureEnabled(room.id, room.accountId, "suggest");
+    if (semantic) {
+      const explicit = semantic.featureEnabled(room.id, room.accountId, "suggest");
+      if (semantic.isEnabled(room.id, room.accountId)) return explicit;
+      if (!explicit && !deps.llm().fastProfile?.()) return false;
+      return explicit;
+    }
     // Independent of semantic search: allow when a dedicated local fast model is configured.
     return Boolean(deps.llm().fastProfile?.());
   }
@@ -284,7 +289,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
         }
       }
     }
-    if (room && aiStripOpen && ghostSuffix && draft && draft === ghostFor) {
+    if (room && ghostSuffix && draft && draft === ghostFor && deps.ghostTextEnabled?.()) {
       const row = document.createElement("div");
       row.className = "smart-row smart-ghost";
       const label = document.createElement("span");
@@ -380,8 +385,20 @@ export function createSmartCompose(deps: SmartComposeDeps) {
       row.append(text, jump);
       rows.push(row);
     }
+    if (!rows.length) {
+      if (!host.hidden) {
+        host.hidden = true;
+        const token = String(Number(host.dataset.hideGen ?? "0") + 1);
+        host.dataset.hideGen = token;
+        const clear = () => { if (host.hidden && host.dataset.hideGen === token) host.replaceChildren(); };
+        host.addEventListener("transitionend", clear, { once: true });
+        setTimeout(clear, 220);
+      }
+      return;
+    }
+    host.dataset.hideGen = String(Number(host.dataset.hideGen ?? "0") + 1);
     host.replaceChildren(...rows);
-    host.hidden = !rows.length;
+    host.hidden = false;
   }
 
   async function prepare() {
@@ -389,7 +406,10 @@ export function createSmartCompose(deps: SmartComposeDeps) {
     if (!room) return;
     const semantic = deps.semantic();
     const own = deps.ownAccount(room.accountId);
-    const incoming = latestIncoming(room.messages, own);
+    const incoming = latestIncoming(room.messages, own, Date.now(), {
+      unencryptedRoom: room.unencrypted,
+      ignoredUsers: deps.ignoredUsers?.(room.accountId),
+    });
     if (!incoming) return;
     const run = generation;
     if (semantic?.featureEnabled(room.id, room.accountId, "similar") && !similarCache.has(incoming.id)) {

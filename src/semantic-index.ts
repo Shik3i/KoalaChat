@@ -88,18 +88,31 @@ const maxStoredBytes = 6 * 1024 * 1024;
 const batchSize = 32;
 const minTextLength = 3;
 
+export type EmbeddingTask = "chat" | "settings" | "emoji";
+
+const qwenTaskInstruct: Record<EmbeddingTask, string> = {
+  chat: "Retrieve relevant chat messages",
+  settings: "Retrieve relevant app settings matching the user's intent",
+  emoji: "Retrieve the best matching emojis for the described emotion, object, or situation",
+};
+
 /**
  * Retrieval embedding models are trained with task prefixes; without them query/document vectors drift
  * apart and recall drops. Applied by model family; unknown models get plain text.
  */
-export function embeddingInput(model: string, kind: "query" | "document", text: string): string {
+export function embeddingInput(
+  model: string,
+  kind: "query" | "document",
+  text: string,
+  task: EmbeddingTask = "chat",
+): string {
   const name = model.toLowerCase();
   if (name.includes("nomic")) return `${kind === "query" ? "search_query" : "search_document"}: ${text}`;
   if (name.includes("embeddinggemma") || name.includes("embedding-gemma")) {
     return kind === "query" ? `task: search result | query: ${text}` : `title: none | text: ${text}`;
   }
   if (/(^|[^a-z])e5([^a-z]|$)/u.test(name)) return `${kind === "query" ? "query" : "passage"}: ${text}`;
-  if (name.includes("qwen3-embedding") && kind === "query") return `Instruct: Retrieve relevant chat messages\nQuery: ${text}`;
+  if (name.includes("qwen3-embedding") && kind === "query") return `Instruct: ${qwenTaskInstruct[task]}\nQuery: ${text}`;
   if (name.includes("snowflake-arctic-embed") && kind === "query") return `Represent this sentence for searching relevant passages: ${text}`;
   if (name.includes("granite-embedding") && kind === "query") return `query: ${text}`;
   if (name.includes("bge") && !name.includes("m3") && kind === "query") return `Represent this sentence for searching relevant passages: ${text}`;

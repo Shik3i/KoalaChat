@@ -248,9 +248,18 @@ export class WhisperLiveSession {
   /** Final pass on utterance end (Silero silence >= 0.8–1.0 s or speaker switch): replaces tentative words. */
   async finalize(): Promise<WhisperWord[]> {
     if (this.closed) return [];
-    const hadInFlight = this.inFlight;
-    if (this.totalSamples > 0 && !hadInFlight) {
-      await this.step(true);
+    if (this.pendingTimer) { clearTimeout(this.pendingTimer); this.pendingTimer = undefined; }
+    this.pendingDecode = false;
+    // Wait for any in-flight intermediate decode (or let it finish briefly) so trailing speech is never dropped.
+    if (this.inFlight) {
+      this.abortController?.abort();
+      const waitDeadline = Date.now() + 2_000;
+      while (this.inFlight && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    }
+    if (!this.closed && this.totalSamples > 0 && !this.inFlight) {
+      await this.step(true).catch(() => {});
     }
     this.closed = true;
     this.generation += 1;

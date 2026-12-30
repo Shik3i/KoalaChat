@@ -312,6 +312,7 @@ export class MiniLlmExtension {
       await atomicRenameWithRetry(stagedPath, join(this.path, emb.name));
       this.verifiedStamps.delete(join(this.path, emb.name));
       keepStaging = false;
+      this.emitStatus();
     } finally {
       this.installing = false;
       if (!keepStaging) await this.removeDir(staging).catch(() => {});
@@ -590,6 +591,7 @@ export class MiniLlmExtension {
     if (embedChild && embedChild.exitCode === null && embedChild.signalCode === null) {
       try { embedChild.kill(); } catch { /* already exited */ }
     }
+    this.emitStatus();
   }
 
   async startEmbedding(): Promise<MiniLlmEndpoint> {
@@ -670,6 +672,7 @@ export class MiniLlmExtension {
       const ep: MiniLlmEndpoint = { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey, model: emb.name };
       this.embedEndpoint = ep;
       this.touchEmbedding();
+      this.emitStatus();
       return ep;
     })().finally(() => {
       this.embedStarting = undefined;

@@ -40,6 +40,10 @@ export type LlmController = {
   hasProfiles(): boolean;
   hasTranscriptionProfile(): boolean;
   profiles(): PublicLlmProfile[];
+  /** All usable profiles including the installed embedded Mini-LLM (when available). */
+  allProfiles?(): PublicLlmProfile[];
+  /** Configured fast-profile ID ("" = auto, "none" = explicitly off). */
+  fastProfileId?(): string;
   threads(): LlmThread[];
   activeThreadId(): string | undefined;
   selectThread(id: string): void;
@@ -72,8 +76,8 @@ export type LlmController = {
   fastProfile(): PublicLlmProfile | undefined;
   setFastProfile(profileId: string): Promise<void>;
   /** Updates the synthetic embedded mini-LLM entry when extension status changes. */
-  setEmbeddedMiniLlm?(state: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean }): void;
-  embeddedMiniLlm?(): { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean } | undefined;
+  setEmbeddedMiniLlm?(state: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean; hasEmbeddingModel?: boolean; embeddingSize?: number }): void;
+  embeddedMiniLlm?(): { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean; hasEmbeddingModel?: boolean; embeddingSize?: number } | undefined;
   stopEmbeddedMiniLlm?(): Promise<void>;
   ghostTextEnabled(): boolean;
   setGhostTextEnabled(value: boolean): Promise<void>;
@@ -119,6 +123,8 @@ export function createLlmController(opts: {
   status: (message: string, kind?: ToastKind) => void;
   /** An answer starts or stops streaming in (any request); drives the pet's speech animation. */
   onStreaming?: (active: boolean) => void;
+  /** Fired after profiles are added, edited, deleted, or discovered so semantic search & AI panel refresh. */
+  onProfilesChanged?: () => void;
 }): LlmController {
   let vaultKey = "";
   let vaultData: LlmVaultData = { threads: [], hostRooms: {} };
@@ -174,12 +180,13 @@ export function createLlmController(opts: {
   };
 
   const ensureThread = (): LlmThread | undefined => {
+    const avail = [...(embeddedProfile() ? [embeddedProfile()!] : []), ...profiles];
     let thread = vaultData.threads.find((t) => t.id === vaultData.activeThreadId) ?? vaultData.threads[0];
-    if (!thread && profiles.length) {
+    if (!thread && avail.length) {
       thread = {
         id: crypto.randomUUID(),
         title: t("ai.newChat"),
-        profileId: vaultData.activeProfileId || profiles[0].id,
+        profileId: vaultData.activeProfileId || avail[0].id,
         updatedAt: Date.now(),
         messages: [],
       };
@@ -237,6 +244,7 @@ export function createLlmController(opts: {
       }
       await persistVault();
       renderWorkspace();
+      opts.onProfilesChanged?.();
     }
     return saved;
   };
@@ -456,9 +464,19 @@ export function createLlmController(opts: {
         del.onclick = async () => {
           if (!opts.platform.llmDeleteProfile) return;
           profiles = await opts.platform.llmDeleteProfile(p.id);
+          if (vaultData.activeProfileId === p.id) vaultData.activeProfileId = undefined;
+          if (vaultData.fastProfileId === p.id) vaultData.fastProfileId = undefined;
+          for (const thr of vaultData.threads) {
+            if (thr.profileId === p.id) thr.profileId = "";
+          }
+          for (const cfg of Object.values(vaultData.hostRooms)) {
+            if (cfg.profileId === p.id) cfg.profileId = "";
+          }
+          await persistVault();
           if (editingProfileId === p.id) fillForm();
           renderProfileList();
           renderWorkspace();
+          opts.onProfilesChanged?.();
         };
         actions.append(edit, del);
         li.append(label, actions);
@@ -529,17 +547,21 @@ export function createLlmController(opts: {
         return;
       }
       try {
+        const beforeIds = new Set(profiles.map((p) => p.id));
         profiles = await opts.platform.llmSaveProfile({
           id: editingProfileId || undefined,
           ...formValues(),
           apiKey: keyInput.value.trim() || undefined,
         });
-        const saved = profiles.at(-1);
+        const saved = editingProfileId
+          ? profiles.find((p) => p.id === editingProfileId)
+          : (profiles.find((p) => !beforeIds.has(p.id)) ?? profiles.at(-1));
         if (saved && !vaultData.activeProfileId) vaultData.activeProfileId = saved.id;
-        fillForm(saved && !editingProfileId ? saved : profiles.find((p) => p.id === editingProfileId));
+        fillForm(saved);
         renderProfileList();
         await persistVault();
         renderWorkspace();
+        opts.onProfilesChanged?.();
         statusEl.textContent = t("ai.endpointSaved");
       } catch (err) {
         statusEl.textContent = err instanceof Error ? err.message : t("ai.endpointSaveFailed");
@@ -752,8 +774,9 @@ export function createLlmController(opts: {
     const delThreadBtn = document.getElementById("ai-delete-thread") as HTMLButtonElement;
 
     const thread = ensureThread();
-    const profileOptions = profiles.length
-      ? profiles.map((p) => ({ value: p.id, label: `${p.name} · ${p.model || "?"}` }))
+    const combinedProfiles = [...(embeddedProfile() ? [embeddedProfile()!] : []), ...profiles];
+    const profileOptions = combinedProfiles.length
+      ? combinedProfiles.map((p) => ({ value: p.id, label: `${p.name} · ${p.model || "?"}` }))
       : [{ value: "", label: t("ai.noProfileOption") }];
     if (profileSelect.options.length !== profileOptions.length || profileOptions.some(({ value, label }, index) => {
       const option = profileSelect.options[index];
@@ -792,7 +815,7 @@ export function createLlmController(opts: {
       void opts.platform.download(`${thread.title.replace(/[^\w-]+/gu, "_")}.md`, new TextEncoder().encode(md));
     };
 
-    if (!profiles.length) {
+    if (!combinedProfiles.length) {
       renderedMessages = undefined;
       const box = document.createElement("div");
       box.className = "ai-welcome";
@@ -928,7 +951,7 @@ export function createLlmController(opts: {
     };
   };
 
-    let embeddedMiniLlm: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean } | undefined;
+    let embeddedMiniLlm: { installed: boolean; modelName: string; running: boolean; embeddingInstalled?: boolean; hasEmbeddingModel?: boolean; embeddingSize?: number } | undefined;
     const embeddedProfile = (): PublicLlmProfile | undefined => {
       if (!embeddedMiniLlm?.installed) return undefined;
       return {
@@ -949,6 +972,7 @@ export function createLlmController(opts: {
     const getHostConfig = (roomId: string, accountId?: string) =>
       vaultData.hostRooms[roomHostKey(roomId, accountId)] ?? vaultData.hostRooms[roomId];
     const resolveFastProfile = (roomId?: string, accountId?: string): PublicLlmProfile | undefined => {
+      if (vaultData.fastProfileId === "none") return undefined;
       const localModels = profiles.filter((p) => p.model && isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
       const embedded = embeddedProfile();
       if (vaultData.fastProfileId === "__embedded_mini_llm__" && embedded) return embedded;
@@ -1005,8 +1029,10 @@ export function createLlmController(opts: {
       profiles = loadedProfiles;
     },
     hasProfiles: () => Boolean(embeddedProfile()) || (profiles.length > 0 && profiles.some((p) => Boolean(p.model))),
-    hasTranscriptionProfile: () => Boolean(resolveProfile()?.transcriptionModel),
+    hasTranscriptionProfile: () => profiles.some((p) => Boolean(p.transcriptionModel)),
     profiles: () => profiles.slice(),
+    allProfiles: () => [...(embeddedProfile() ? [embeddedProfile()!] : []), ...profiles],
+    fastProfileId: () => vaultData.fastProfileId ?? "",
     threads: () => vaultData.threads.slice(),
     activeThreadId: () => vaultData.activeThreadId,
     selectThread(id: string) {
@@ -1054,7 +1080,8 @@ export function createLlmController(opts: {
       });
     },
     async transcribeAudio(bytes: Uint8Array, mime: string, name: string): Promise<string | undefined> {
-      const profile = resolveProfile();
+      const profile = profiles.find((p) => p.id === vaultData.activeProfileId && p.transcriptionModel)
+        ?? profiles.find((p) => Boolean(p.transcriptionModel));
       if (!profile || !opts.platform.llmTranscribe) {
         throw new Error(t("ai.configureTranscribeError"));
       }
@@ -1213,7 +1240,7 @@ export function createLlmController(opts: {
       return legacy ? { replies: [legacy.yes, legacy.no] } : undefined;
     },
     async quickReplies(request) {
-      const profile = resolveFastProfile(request.roomId);
+      const profile = resolveFastProfile(request.roomId, (request as { accountId?: string }).accountId);
       if (!profile?.model || !isLocalEndpoint(profile.baseUrl) || profile.kind === "agent") return undefined;
       const messages = buildQuickReplyMessages(request.transcript);
       if (!messages) return undefined;

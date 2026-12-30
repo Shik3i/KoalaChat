@@ -27,6 +27,7 @@ export type DictationUiDeps = {
     vad: boolean;
     glossary: string;
     voiceCommands: boolean;
+    deviceId?: string;
   };
   roomGlossary: () => string;
   canDictate: () => boolean;
@@ -60,6 +61,8 @@ export function createDictationUi(deps: DictationUiDeps) {
   let waveBars: HTMLElement[] = [];
   let levelSmooth = 0;
   let confirmKeyHandler: ((e: KeyboardEvent) => void) | undefined;
+  let confirmStopTimer: ReturnType<typeof setTimeout> | undefined;
+  let hideGen = 0;
 
   const setDraftText = (spoken: string) => {
     const draft = deps.draft();
@@ -75,6 +78,10 @@ export function createDictationUi(deps: DictationUiDeps) {
   };
 
   const removeConfirmKeys = () => {
+    if (confirmStopTimer) {
+      clearTimeout(confirmStopTimer);
+      confirmStopTimer = undefined;
+    }
     if (confirmKeyHandler) {
       window.removeEventListener("keydown", confirmKeyHandler, true);
       confirmKeyHandler = undefined;
@@ -101,10 +108,16 @@ export function createDictationUi(deps: DictationUiDeps) {
 
   const hideDock = () => {
     const dock = deps.dock();
+    if (dock.hidden) return;
     dock.hidden = true;
     dock.dataset.state = "idle";
-    dock.replaceChildren();
     waveBars = [];
+    const token = ++hideGen;
+    const clear = () => {
+      if (dock.hidden && hideGen === token) dock.replaceChildren();
+    };
+    dock.addEventListener("transitionend", clear, { once: true });
+    setTimeout(clear, 220);
   };
 
   const buildWave = (): HTMLElement => {
@@ -123,6 +136,7 @@ export function createDictationUi(deps: DictationUiDeps) {
 
   const renderActiveDock = () => {
     const dock = deps.dock();
+    hideGen++;
     dock.hidden = false;
     dock.dataset.state = phase;
     const row = document.createElement("div");
@@ -162,6 +176,8 @@ export function createDictationUi(deps: DictationUiDeps) {
     } else {
       badge.textContent = modelText;
     }
+    badge.title = t("transcripts.whisperQuality");
+    badge.setAttribute("aria-label", `${modelText} — ${t("transcripts.whisperQuality")}`);
     badge.onmousedown = (e) => e.preventDefault();
     badge.onclick = () => {
       cancel();
@@ -182,6 +198,7 @@ export function createDictationUi(deps: DictationUiDeps) {
       cancelBtn.onclick = () => {
         cancel();
         restoreBaseDraft();
+        deps.draft().focus();
       };
 
       const stopBtn = document.createElement("button");
@@ -217,8 +234,12 @@ export function createDictationUi(deps: DictationUiDeps) {
     if (decision === "yes") {
       if (cmd.kind === "send") {
         setDraftText(cmd.cleanedText);
-        await deps.sendMessage();
-        deps.status(t("optionA.dictateCmdSent"), "success");
+        try {
+          await deps.sendMessage();
+          deps.status(t("optionA.dictateCmdSent"), "success");
+        } catch (err) {
+          deps.status(err instanceof Error && err.message ? err.message : t("extensions.transcribeFailed"), "error");
+        }
       } else {
         restoreBaseDraft();
         deps.status(t("optionA.dictateCmdCancelled"));
@@ -242,6 +263,7 @@ export function createDictationUi(deps: DictationUiDeps) {
     syncButton();
     setDraftText(cmd.cleanedText);
     const dock = deps.dock();
+    hideGen++;
     dock.hidden = false;
     dock.dataset.state = "confirming";
 
@@ -249,11 +271,14 @@ export function createDictationUi(deps: DictationUiDeps) {
     dialog.className = "dictation-confirm-dialog";
     dialog.setAttribute("role", "alertdialog");
     dialog.setAttribute("aria-modal", "false");
+    const titleId = "dictation-confirm-title";
+    dialog.setAttribute("aria-labelledby", titleId);
 
     const head = document.createElement("div");
     head.className = "dictation-confirm-head";
     const wave = buildWave();
     const title = document.createElement("strong");
+    title.id = titleId;
     title.textContent = t(cmd.kind === "send" ? "optionA.dictateCmdSendTitle" : "optionA.dictateCmdCancelTitle");
     head.append(wave, title);
 
@@ -307,22 +332,30 @@ export function createDictationUi(deps: DictationUiDeps) {
     };
     window.addEventListener("keydown", confirmKeyHandler, true);
 
-    // Briefly listen for spoken "Ja" / "Nein" using the active warm Whisper server!
+    // Briefly listen for spoken "Ja" / "Nein" (auto-stops after 9 s so the mic never stays open indefinitely).
     const prefs = deps.getPrefs();
+    const confirmGlossary = prefs.language === "en"
+      ? "Yes, No, cancel, send, keep"
+      : "Ja, Nein, abbrechen, senden, behalten";
     void confirmListener.start({
       platform: deps.platform,
       language: prefs.language,
       quality: activeQuality,
       vad: prefs.vad,
-      glossary: "Ja, Nein, abbrechen, senden, behalten",
+      deviceId: prefs.deviceId,
+      glossary: confirmGlossary,
       onLevel: updateWave,
       onUpdate: ({ committed, tentative }) => {
         if (phase !== "confirming") return;
-        const answer = parseConfirmationAnswer(joinDictationText(committed, tentative));
+        const answer = parseConfirmationAnswer(joinDictationText(committed, tentative), cmd.kind);
         if (answer === "yes") void resolveConfirmation("yes");
         else if (answer === "no") void resolveConfirmation("no");
       },
     }).catch(() => {});
+    confirmStopTimer = setTimeout(() => {
+      confirmStopTimer = undefined;
+      confirmListener.cancel();
+    }, 9_000);
   };
 
   const finish = async () => {
@@ -387,27 +420,23 @@ export function createDictationUi(deps: DictationUiDeps) {
         language: prefs.language,
         quality: prefs.quality,
         vad: prefs.vad,
+        deviceId: prefs.deviceId,
         glossary: glossary || undefined,
         onLevel: (rms) => {
           if (phase === "warming" || phase === "listening") updateWave(rms);
         },
-        onUpdate: ({ committed, tentative, live, quality, backend }) => {
+        onUpdate: ({ committed, tentative, live, quality, backend, serverFailed }) => {
           if (phase !== "warming" && phase !== "listening") return;
           isLive = live;
           activeQuality = quality ?? activeQuality;
           activeBackend = backend ?? activeBackend;
-          phase = "listening";
+          if (live || serverFailed) phase = "listening";
           latestSpoken = joinDictationText(committed, tentative);
           if (latestSpoken) setDraftText(latestSpoken);
           syncButton();
           renderActiveDock();
         },
       });
-      if (phase === "warming") {
-        phase = "listening";
-        syncButton();
-        renderActiveDock();
-      }
     } catch (error) {
       controller.cancel();
       phase = "idle";

@@ -220,9 +220,15 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       if (deps.platform.whisperServerStart && deps.platform.whisperServerInfer && deps.platform.whisperServerStop) {
         const srvGen = ++whisperServerGen;
         const lang = session.language;
-        void deps.platform.whisperServerStart({ language: lang, quality: deps.preferences().transcriptQuality }).then(() => {
+        const prefs = deps.preferences();
+        void deps.platform.whisperServerStart({
+          language: lang,
+          quality: prefs.transcriptQuality,
+          vad: prefs.transcriptVad,
+          owner: "call",
+        }).then(() => {
           if (srvGen !== whisperServerGen || running?.session !== session || !deps.platform.whisperServerInfer) {
-            if (srvGen === whisperServerGen) void deps.platform.whisperServerStop?.().catch(() => {});
+            if (srvGen === whisperServerGen) void deps.platform.whisperServerStop?.("call").catch(() => {});
             return;
           }
           whisperServerActive = true;
@@ -238,7 +244,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
               liveView?.clearTentative();
               if (srvGen === whisperServerGen && whisperServerActive) {
                 whisperServerActive = false;
-                void deps.platform.whisperServerStop?.().catch(() => {});
+                void deps.platform.whisperServerStop?.("call").catch(() => {});
               }
             },
           });

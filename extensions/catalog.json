@@ -289,5 +289,37 @@
         "sha256": "7ee779d7ee86540f6979ae35d54e5d958e8cfe55c0cb5ddf7465341846d488f4"
       }
     ]
+  },
+  "whisperCuda": {
+    "id": "whisper-cuda",
+    "version": "1.0.0",
+    "platform": "win32-x64",
+    "license": "MIT + NVIDIA CUDA Redistributable",
+    "runtime": {
+      "name": "whisper-bin-win-cuda-12.4.0-x64.zip",
+      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-win-cuda-12.4.0-x64.zip",
+      "size": 684913404,
+      "sha256": "afef0b881c500958921c3f5523b50e59ee2ec9b6f5cbd25b324c51ed308a957a"
+    },
+    "files": [
+      { "name": "whisper-server.exe", "size": 728576, "sha256": "77f90f930174702b45e546ffad6b1bbc1226b566775f291237a44e713a80b924" },
+      { "name": "whisper-cli.exe", "size": 490496, "sha256": "6535f1d390f28565c70c0be4867088413494cfc4a59b645708354833081c9926" },
+      { "name": "whisper.dll", "size": 1312256, "sha256": "ef910400009cbb62ae3dbd115a080bfb039f8138eac3785bb657effdfc235dc2" },
+      { "name": "ggml.dll", "size": 60928, "sha256": "3f1e7f8deb26a37b44280e9b0286e4061b5a582484beb3002e13f8cb7bde219b" },
+      { "name": "ggml-base.dll", "size": 677376, "sha256": "c1913240deccc0e3129b10c9fa1abca72a3cd26dc613329b90e936eab95e486e" },
+      { "name": "ggml-cuda.dll", "size": 569981440, "sha256": "e728ca1baad3ce9cee8b1e96fdc4d7e033ba558ef219c7e4594b007e32570ccc" },
+      { "name": "ggml-cpu-alderlake.dll", "size": 1004544, "sha256": "425d2501d54b143e980f2b36a3457d2da6a7a6087e31c4ed012587fc5614a238" },
+      { "name": "ggml-cpu-cannonlake.dll", "size": 1047040, "sha256": "883c4cc45121823621ab284d0d5d4749f60aa3961ad30bf5faafaacd07ebd82f" },
+      { "name": "ggml-cpu-cascadelake.dll", "size": 1045504, "sha256": "5d7873ecee4195b04be94b3844c5463fbaae794207abd4cd5d16538fa8f72d97" },
+      { "name": "ggml-cpu-haswell.dll", "size": 1005568, "sha256": "51fdc42862b5d928e098ffac393b0bfb26a889ac794e5194bf44eb14d503b9c5" },
+      { "name": "ggml-cpu-icelake.dll", "size": 1045504, "sha256": "f058b6a05fc5f0db3bbc0f0c699d4d9b1d98e4d7bb4a2b6bdc7cd85171a90b5c" },
+      { "name": "ggml-cpu-sandybridge.dll", "size": 1001472, "sha256": "33824adeabfaef0c7daea1e7c1dd754488a52a225a4f2386deb5ba9a419c60ce" },
+      { "name": "ggml-cpu-skylakex.dll", "size": 1047040, "sha256": "2f5e7687e5a014b2b6c5a1eaca243be4ca9d77910f5cb956c20343cdf4749903" },
+      { "name": "ggml-cpu-sse42.dll", "size": 838656, "sha256": "bffa72877d666493dfbed2e28667c90f06177a537b0d119580bbe55c18e6ea1e" },
+      { "name": "ggml-cpu-x64.dll", "size": 839168, "sha256": "9ae1c396a439e2d060dc779199434a47944ec08d5f973b98a4babee43499965e" },
+      { "name": "cublas64_12.dll", "size": 100033536, "sha256": "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c" },
+      { "name": "cublasLt64_12.dll", "size": 473551360, "sha256": "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f" },
+      { "name": "cudart64_12.dll", "size": 553984, "sha256": "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc" }
+    ]
   }
 }

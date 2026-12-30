@@ -1163,6 +1163,11 @@ async function open(session: Session) {
       petAiBusy = active;
       activity.set({ thinking: petAiBusy || petBotBusy });
     },
+    onProfilesChanged: () => {
+      if (sessionSignal.aborted) return;
+      syncSemanticIndex();
+      assistantPanel?.render();
+    },
   });
   await llmUi.load("llm-" + deviceKey);
   llmProfilesLoaded = true;
@@ -1748,7 +1753,7 @@ async function open(session: Session) {
    */
   const summaryProfile = () => {
     const wanted = (state.preferences ?? defaultPreferences).transcriptSummaryProfile;
-    const withModel = llmUi.profiles().filter((profile) => profile.model);
+    const withModel = (llmUi.allProfiles ? llmUi.allProfiles() : llmUi.profiles()).filter((profile) => profile.model);
     if (wanted === "none") return undefined;
     if (wanted) return withModel.find((profile) => profile.id === wanted);
     return withModel.find((profile) => isLocalEndpoint(profile.baseUrl));
@@ -1867,7 +1872,7 @@ async function open(session: Session) {
    * rules and "maybe" chips, never a request per window.
    */
   const liveChipModels = () => localChipModels({
-    profiles: llmUi.profiles(),
+    profiles: llmUi.allProfiles ? llmUi.allProfiles() : llmUi.profiles(),
     preferredMiniId: llmUi.fastProfile()?.id,
     isLocal: isLocalEndpoint,
     embed: platform.llmEmbed && ((profileId, inputs) => platform.llmEmbed!({ profileId, inputs, priority: "high" })),
@@ -1902,7 +1907,7 @@ async function open(session: Session) {
     };
     if (chip.kind === "question") {
       // The one place a larger (possibly online) model is used: the owner asked for a reply draft.
-      const profile = summaryProfile() ?? llmUi.profiles().find((item) => item.model && isLocalEndpoint(item.baseUrl));
+      const profile = summaryProfile() ?? (llmUi.allProfiles ? llmUi.allProfiles() : llmUi.profiles()).find((item) => item.model && isLocalEndpoint(item.baseUrl));
       const excerpt = lines.slice(-8).map((line) => `${line.speaker}: ${line.text}`).join("\n");
       let reply = "";
       if (profile) {
@@ -1984,6 +1989,8 @@ async function open(session: Session) {
         modelName: state.modelName ?? "",
         running: state.running,
         embeddingInstalled: state.embeddingInstalled,
+        hasEmbeddingModel: state.hasEmbeddingModel,
+        embeddingSize: state.embeddingSize,
       });
       syncSemanticIndex();
       assistantPanel?.render();
@@ -2019,17 +2026,23 @@ async function open(session: Session) {
   });
   if (unsubCatalog) sessionSignal.addEventListener("abort", unsubCatalog, { once: true });
   platform.onExtensionDownloadProgress?.((id, received, total, bytesPerSec) => {
-    const progress = document.getElementById(id + "-download-progress") as HTMLProgressElement | null;
-    if (progress && !progress.hidden) {
+    const targets: Array<{ progId: string; rateId: string }> = id === "mini-llm-embedding"
+      ? [{ progId: "mini-llm-download-progress", rateId: "mini-llm-download-rate" }]
+      : id === "whisper"
+        ? [{ progId: "whisper-download-progress", rateId: "whisper-download-rate" }, { progId: "transcript-quality-progress", rateId: "transcript-quality-rate" }]
+        : [{ progId: `${id}-download-progress`, rateId: `${id}-download-rate` }];
+    for (const { progId, rateId } of targets) {
+      const progress = document.getElementById(progId) as HTMLProgressElement | null;
+      if (!progress || progress.hidden) continue;
       progress.max = total;
       progress.value = received;
       if (bytesPerSec && bytesPerSec > 0) {
         const pct = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
         const etaSec = total > received ? Math.ceil((total - received) / bytesPerSec) : undefined;
-        let rate = document.getElementById(id + "-download-rate");
+        let rate = document.getElementById(rateId);
         if (!rate) {
           rate = document.createElement("span");
-          rate.id = id + "-download-rate";
+          rate.id = rateId;
           rate.className = "setting-hint";
           rate.style.marginLeft = "8px";
           progress.insertAdjacentElement("afterend", rate);
@@ -2037,7 +2050,7 @@ async function open(session: Session) {
         rate.hidden = false;
         rate.textContent = `${pct}% · ${formatDownloadMeta(bytesPerSec, etaSec)}`;
       } else {
-        const rate = document.getElementById(id + "-download-rate");
+        const rate = document.getElementById(rateId);
         if (rate) { rate.textContent = ""; rate.hidden = true; }
       }
     }
@@ -2468,6 +2481,7 @@ async function open(session: Session) {
         vad: prefs.transcriptVad,
         glossary: prefs.transcriptGlossary,
         voiceCommands: prefs.dictationVoiceCommands,
+        deviceId: prefs.callAudioInput || undefined,
       };
     },
     roomGlossary: () => selected ? buildRoomWhisperGlossary(
@@ -3515,7 +3529,7 @@ function bindWorkspace() {
           disclosure.open = false;
         }
       }
-      if (!element("emoji-picker").hidden) { closeEmojiPicker(); handled = true; }
+      if (!element("emoji-picker").hidden) { closeEmojiPicker(true); handled = true; }
       if (!element("message-context-menu").hidden) { element("message-context-menu").hidden = true; handled = true; }
       if (!handled && selectedMessageIds.size > 0) {
         selectedMessageIds.clear();
@@ -3986,10 +4000,17 @@ function renderFollowupRadar() {
   if (bar.dataset.sig === sig) return;
   bar.dataset.sig = sig;
   if (!items.length) {
-    bar.hidden = true;
-    bar.replaceChildren();
+    if (!bar.hidden) {
+      bar.hidden = true;
+      const token = String(Number(bar.dataset.hideGen ?? "0") + 1);
+      bar.dataset.hideGen = token;
+      const clear = () => { if (bar.hidden && bar.dataset.hideGen === token) bar.replaceChildren(); };
+      bar.addEventListener("transitionend", clear, { once: true });
+      setTimeout(clear, 220);
+    }
     return;
   }
+  bar.dataset.hideGen = String(Number(bar.dataset.hideGen ?? "0") + 1);
   bar.hidden = false;
   bar.replaceChildren(...items.map((item) => {
     const chip = document.createElement("div");
@@ -4027,21 +4048,22 @@ function syncSemanticIndex() {
   if (engineKey !== settingsEmbedEngine) {
     settingsEmbedEngine = engineKey;
     if (profile && platform.llmEmbed) {
-      const embedTexts = async (texts: readonly string[]) => {
+      const makeEmbedder = (task: "settings" | "emoji") => async (texts: readonly string[], isQuery = false) => {
         const out: number[][] = [];
+        const kind = isQuery ? "query" : "document";
         for (let i = 0; i < texts.length; i += 32) {
           const batch = texts.slice(i, i + 32);
           const vecs = await platform.llmEmbed!({
             profileId: profile.id,
-            inputs: batch.map((text) => embeddingInput(profile.embeddingModel, texts.length === 1 ? "query" : "document", text.slice(0, 300))),
-            priority: texts.length === 1 ? "high" : "background",
+            inputs: batch.map((text) => embeddingInput(profile.embeddingModel, kind, text.slice(0, 300), task)),
+            priority: isQuery ? "high" : "background",
           });
           out.push(...vecs);
         }
         return out;
       };
-      wireSettingsSemanticSearch(embedTexts, getLocale);
-      wireEmojiSemanticSearch(embedTexts);
+      wireSettingsSemanticSearch(makeEmbedder("settings"), getLocale);
+      wireEmojiSemanticSearch(makeEmbedder("emoji"));
     } else {
       wireSettingsSemanticSearch(undefined, getLocale);
       wireEmojiSemanticSearch(undefined);
@@ -5175,11 +5197,16 @@ function revokeEmojiPickerBlobs() {
   emojiPickerBlobUrls = [];
 }
 
-function closeEmojiPicker() {
+let emojiPickerAnchor: HTMLElement | undefined;
+
+function closeEmojiPicker(restoreFocus = false) {
   revokeEmojiPickerBlobs();
   const picker = element("emoji-picker");
   picker.hidden = true;
   picker.classList.remove("has-tabs");
+  const prev = emojiPickerAnchor;
+  emojiPickerAnchor = undefined;
+  if (restoreFocus && prev?.isConnected) prev.focus();
 }
 
 function positionEmojiPicker(picker: HTMLElement, anchorRect: DOMRect) {
@@ -5201,6 +5228,7 @@ function openEmojiPicker(
   options?: { onSendGif?: (name: string, bytes: Uint8Array) => Promise<void> | void },
 ) {
   const picker = element("emoji-picker");
+  emojiPickerAnchor = anchor;
   const anchorRect = anchor.getBoundingClientRect();
   element("message-context-menu").hidden = true;
   revokeEmojiPickerBlobs();
@@ -5246,6 +5274,8 @@ function openEmojiPicker(
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = char;
+        button.title = char;
+        button.setAttribute("aria-label", char);
         button.onclick = () => {
           recordRecentEmoji(char);
           closeEmojiPicker();

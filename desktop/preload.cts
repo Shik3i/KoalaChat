@@ -84,6 +84,10 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   installWhisper: () => ipcRenderer.invoke("extensions:install"),
   whisperQualityStatus: () => ipcRenderer.invoke("extensions:whisper-quality-status"),
   installWhisperQuality: (quality: string) => ipcRenderer.invoke("extensions:whisper-quality-install", quality),
+  whisperCudaStatus: () => ipcRenderer.invoke("extensions:whisper-cuda-status"),
+  installWhisperCuda: () => ipcRenderer.invoke("extensions:whisper-cuda-install"),
+  enableWhisperCuda: (enabled: boolean) => ipcRenderer.invoke("extensions:whisper-cuda-enable", enabled),
+  uninstallWhisperCuda: () => ipcRenderer.invoke("extensions:whisper-cuda-uninstall"),
   enableWhisper: (enabled: boolean) => ipcRenderer.invoke("extensions:enable", enabled),
   transcribeWhisper: (bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt",
     options?: { quality?: "base" | "small" | "turbo"; vad?: boolean; prompt?: string }) =>
@@ -133,15 +137,15 @@ contextBridge.exposeInMainWorld("koalaPlatform", {
   applyExtensionUpdates: () => ipcRenderer.invoke("extensions:apply"),
   extensionCatalogSnapshot: () => ipcRenderer.invoke("extensions:catalog-snapshot"),
   whisperServerStatus: () => ipcRenderer.invoke("whisper-server:status"),
-  whisperServerStart: (opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean }) => ipcRenderer.invoke("whisper-server:start", opts),
+  whisperServerStart: (opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean; vad?: boolean; owner?: "call" | "dictation" }) => ipcRenderer.invoke("whisper-server:start", opts),
   whisperServerInfer: (wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }) => ipcRenderer.invoke("whisper-server:infer", wavBytes, opts),
-  whisperServerStop: () => ipcRenderer.invoke("whisper-server:stop"),
+  whisperServerStop: (owner?: "call" | "dictation") => ipcRenderer.invoke("whisper-server:stop", owner),
   onExtensionCatalogUpdated: (listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => listener(snapshot);
     ipcRenderer.on("extensions:catalog-updated", handler);
     return () => { ipcRenderer.removeListener("extensions:catalog-updated", handler); };
   },
-  cancelExtensionInstall: (id: "whisper" | "ocr" | "mini-llm") => ipcRenderer.invoke("extensions:cancel-install", id),
+  cancelExtensionInstall: (id: "whisper" | "whisper-cuda" | "ocr" | "mini-llm" | "mini-llm-embedding") => ipcRenderer.invoke("extensions:cancel-install", id),
   onExtensionDownloadProgress: (handler: typeof downloadProgress) => { downloadProgress = handler; },
   profileProtectionStatus: () => ipcRenderer.invoke("profile-protection:status"),
   enableProfileProtection: (passphrase: string, recoveryCode: string) =>

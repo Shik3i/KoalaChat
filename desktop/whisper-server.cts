@@ -11,11 +11,17 @@ import { join } from "node:path";
 
 export type WhisperServerStartOptions = {
   binaryPath: string;
+  /** Optional verified CPU-only binary path used for automatic fallback when GPU init fails. */
+  cpuBinaryPath?: string;
   modelPath: string;
   language: string;
   threads?: number;
   useGpu?: boolean;
   greedy?: boolean;
+  /** Optional verified Silero VAD model path for server-side voice activity detection. */
+  vadModelPath?: string;
+  /** Logical caller holding this server alive (`"call"` or `"dictation"`). */
+  owner?: string;
   idleUnloadMs?: number;
   startupTimeoutMs?: number;
 };
@@ -58,6 +64,10 @@ export class PersistentWhisperServer {
   private langLoaded = "";
   private gpuLoaded = false;
   private greedyLoaded = false;
+  private vadLoaded = "";
+  private binaryLoaded = "";
+  private reportedBackend: "gpu" | "cpu" = "cpu";
+  private readonly leases = new Set<string>();
   private idleTimer?: ReturnType<typeof setTimeout>;
   private idleUnloadMs = 5 * 60_000;
   private loadCount = 0;
@@ -88,31 +98,34 @@ export class PersistentWhisperServer {
     return this.modelLoaded;
   }
 
+  get activeBackend(): "gpu" | "cpu" {
+    return this.reportedBackend;
+  }
+
   get lastErrorOutput(): string {
     return this.lastStderr;
   }
 
-  async start(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
-    const next = this.lifecycleChain.then(() => this.startInner(opts, signal));
-    this.lifecycleChain = next.catch(() => {});
-    return next;
+  /** Releases a logical owner lease; returns true if the server stopped because no leases remain. */
+  async releaseLease(owner?: string): Promise<boolean> {
+    if (owner) this.leases.delete(owner);
+    else this.leases.clear();
+    if (this.leases.size > 0) return false;
+    await this.stop();
+    return true;
   }
 
-  private async startInner(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
-    if (!existsSync(opts.binaryPath)) throw new Error("whisper-server binary not found");
-    if (!existsSync(opts.modelPath)) throw new Error("Whisper model file not found");
-    const lang = ["de", "en", "auto"].includes((opts.language || "").toLowerCase()) ? opts.language.toLowerCase() : "de";
-    const useGpu = opts.useGpu === true;
-    const greedy = opts.greedy === true;
-    this.idleUnloadMs = opts.idleUnloadMs ?? 5 * 60_000;
-    if (this.isRunning && this.modelLoaded === opts.modelPath && this.langLoaded === lang &&
-        this.gpuLoaded === useGpu && this.greedyLoaded === greedy) {
-      this.touchIdle();
-      return;
-    }
-    await this.stopInner();
-
-    const gen = ++this.startGeneration;
+  private async spawnAttempt(
+    binaryPath: string,
+    opts: WhisperServerStartOptions,
+    lang: string,
+    useGpu: boolean,
+    flashAttn: boolean,
+    vadModelPath: string,
+    greedy: boolean,
+    gen: number,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const port = await pickLoopbackPort();
     const threads = Math.max(1, Math.min(16, Math.trunc(opts.threads ?? 4)));
     const args = [
@@ -126,12 +139,13 @@ export class PersistentWhisperServer {
       "--logprob-thold", "-1.0",
       "-sns",
       ...(greedy ? ["-bo", "1", "-bs", "1"] : []),
-      ...(useGpu ? ["--flash-attn"] : ["-ng"]),
+      ...(vadModelPath ? ["--vad", "-vm", vadModelPath, "-vt", "0.35", "-vspd", "120", "-vsd", "600", "-vp", "360"] : []),
+      ...(useGpu ? (flashAttn ? ["--flash-attn"] : ["--no-flash-attn"]) : ["-ng"]),
     ];
 
     this.lastStderr = "";
-    const child = spawn(opts.binaryPath, args, {
-      cwd: join(opts.binaryPath, ".."),
+    const child = spawn(binaryPath, args, {
+      cwd: join(binaryPath, ".."),
       env: allowedEnv,
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
@@ -139,15 +153,17 @@ export class PersistentWhisperServer {
     // Drain stderr continuously into a bounded tail buffer so Windows pipe fills never deadlock the server.
     child.stderr?.on("data", (chunk: Buffer) => {
       const next = this.lastStderr + chunk.toString("utf8");
-      this.lastStderr = next.length > 2048 ? next.slice(-2048) : next;
+      this.lastStderr = next.length > 4096 ? next.slice(-4096) : next;
     });
     child.stderr?.on("error", () => {});
     this.child = child;
     this.port = port;
+    this.binaryLoaded = binaryPath;
     this.modelLoaded = opts.modelPath;
     this.langLoaded = lang;
     this.gpuLoaded = useGpu;
     this.greedyLoaded = greedy;
+    this.vadLoaded = vadModelPath;
 
     let spawnError: Error | undefined;
     let exited = false;
@@ -166,20 +182,67 @@ export class PersistentWhisperServer {
         await this.stopInner();
         throw new Error("whisper-server startup aborted");
       }
-      if (spawnError) { await this.stopInner(); throw spawnError; }
-      if (exited) { await this.stopInner(); throw new Error("whisper-server exited during startup"); }
+      if (spawnError) { await this.stopInner(); return false; }
+      if (exited) { await this.stopInner(); return false; }
       try {
         const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(800) });
         if (res.ok || res.status === 405) {
+          // Verify actual GPU usage from whisper-server's stderr banner instead of blindly trusting requested flag.
+          const sawGpu = /using\s+(?:cuda|metal|vulkan|gpu)|CUDA\d*\s*:|offload(?:ed|ing)\s+\d+\/\d+/iu.test(this.lastStderr);
+          this.reportedBackend = useGpu && (sawGpu || !/cpu\s+backend\s+only|falling\s+back\s+to\s+cpu/iu.test(this.lastStderr)) ? "gpu" : "cpu";
           this.loadCount += 1;
           this.touchIdle();
-          return;
+          return true;
         }
       } catch {}
       await new Promise((r) => setTimeout(r, 150));
     }
     await this.stopInner();
-    throw new Error("whisper-server startup timed out");
+    return false;
+  }
+
+  async start(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
+    const next = this.lifecycleChain.then(() => this.startInner(opts, signal));
+    this.lifecycleChain = next.catch(() => {});
+    return next;
+  }
+
+  private async startInner(opts: WhisperServerStartOptions, signal?: AbortSignal): Promise<void> {
+    if (!existsSync(opts.binaryPath)) throw new Error("whisper-server binary not found");
+    if (!existsSync(opts.modelPath)) throw new Error("Whisper model file not found");
+    const lang = ["de", "en", "auto"].includes((opts.language || "").toLowerCase()) ? opts.language.toLowerCase() : "de";
+    const wantGpu = opts.useGpu === true;
+    const greedy = opts.greedy === true;
+    const vadPath = opts.vadModelPath && existsSync(opts.vadModelPath) ? opts.vadModelPath : "";
+    this.idleUnloadMs = opts.idleUnloadMs ?? 5 * 60_000;
+    if (opts.owner) this.leases.add(opts.owner);
+    // Keep a live call server warm without restarting just for a greedy mismatch during short dictation.
+    const sameCore = this.isRunning && this.binaryLoaded === opts.binaryPath &&
+      this.modelLoaded === opts.modelPath && this.langLoaded === lang && this.gpuLoaded === wantGpu;
+    if (sameCore && (this.greedyLoaded === greedy && this.vadLoaded === vadPath || (this.leases.has("call") && opts.owner === "dictation"))) {
+      this.touchIdle();
+      return;
+    }
+    await this.stopInner();
+    if (opts.owner) this.leases.add(opts.owner);
+
+    const gen = ++this.startGeneration;
+    const attempts: Array<{ binary: string; gpu: boolean; fa: boolean; vad: string }> = [];
+    const cpuBin = opts.cpuBinaryPath && existsSync(opts.cpuBinaryPath) ? opts.cpuBinaryPath : opts.binaryPath;
+    if (wantGpu) {
+      attempts.push({ binary: opts.binaryPath, gpu: true, fa: true, vad: vadPath });
+      attempts.push({ binary: opts.binaryPath, gpu: true, fa: false, vad: vadPath });
+      if (vadPath) attempts.push({ binary: opts.binaryPath, gpu: true, fa: false, vad: "" });
+    }
+    attempts.push({ binary: cpuBin, gpu: false, fa: false, vad: vadPath });
+    if (vadPath) attempts.push({ binary: cpuBin, gpu: false, fa: false, vad: "" });
+
+    for (const attempt of attempts) {
+      const ok = await this.spawnAttempt(attempt.binary, opts, lang, attempt.gpu, attempt.fa, attempt.vad, greedy, gen, signal);
+      if (ok) return;
+      if (gen !== this.startGeneration || signal?.aborted) throw new Error("whisper-server startup aborted");
+    }
+    throw new Error("whisper-server exited during startup");
   }
 
   async infer(wavBytes: Uint8Array, options: { language: string; prompt?: string; signal?: AbortSignal }): Promise<WhisperVerboseResponse> {
@@ -239,6 +302,9 @@ export class PersistentWhisperServer {
     this.langLoaded = "";
     this.gpuLoaded = false;
     this.greedyLoaded = false;
+    this.vadLoaded = "";
+    this.binaryLoaded = "";
+    this.reportedBackend = "cpu";
     if (!child || (child.exitCode !== null || child.signalCode !== null)) return;
     await new Promise<void>((resolve) => {
       const killTimer = setTimeout(() => {

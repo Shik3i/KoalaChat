@@ -7,7 +7,8 @@ import { cpus } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { mt } from "./i18n.cjs";
-import { HF_REDIRECT_ORIGINS, bundledCatalog, whisperManifest, type ExtensionAsset as Asset, type WhisperManifest, type WhisperQuality } from "./extension-catalog.cjs";
+import { writeFile } from "node:fs/promises";
+import { HF_REDIRECT_ORIGINS, bundledCatalog, whisperCudaManifest, whisperManifest, type ExtensionAsset as Asset, type WhisperCudaManifest, type WhisperManifest, type WhisperQuality } from "./extension-catalog.cjs";
 import { downloadAsset, type DownloadProgressHandler } from "./extension-download.cjs";
 
 const modelName = "ggml-base-q5_1.bin";
@@ -77,20 +78,28 @@ export class WhisperExtension {
     };
   }
 
-  async installQuality(quality: WhisperQuality, signal: AbortSignal) {
+  async installQuality(quality: WhisperQuality, signal: AbortSignal, progress?: DownloadProgressHandler) {
     const models = this.manifest.models;
-    if (!models || this.installing || this.running || !this.status().installed) throw new Error(mt("extensions.busy"));
+    if (!models || this.installing || !this.status().installed) throw new Error(mt("extensions.busy"));
     this.installing = true;
     let staging: string | undefined;
     try {
       if (!await this.verified(false)) throw new Error(mt("extensions.integrityFailed"));
       staging = await mkdtemp(join(this.parent, ".whisper-model-"));
-      for (const asset of quality === "base" ? [models.vad] : [models.vad, models[quality]]) {
-        if (await verifyFile(this.path, asset)) continue;
-        await downloadAsset(asset, asset.url, HF_REDIRECT_ORIGINS, staging, signal);
+      const assets = quality === "base" ? [models.vad] : [models.vad, models[quality]];
+      const missing = [] as typeof assets;
+      for (const asset of assets) {
+        if (!await verifyFile(this.path, asset)) missing.push(asset);
+      }
+      let offset = 0;
+      for (const asset of missing) {
+        const base = offset;
+        await downloadAsset(asset, asset.url, HF_REDIRECT_ORIGINS, staging, signal,
+          (received, metrics) => progress?.(base + received, metrics));
         signal.throwIfAborted();
         await atomicRenameWithRetry(join(staging, asset.name), join(this.path, asset.name));
         this.verifiedStamps.delete(join(this.path, asset.name));
+        offset += asset.size;
       }
     } finally {
       this.installing = false;
@@ -220,6 +229,13 @@ export class WhisperExtension {
 
   private serverBinaryPromise?: Promise<string | undefined>;
   private serverBinaryFailedAt = 0;
+
+  /** Returns the verified Silero VAD model path if installed alongside Whisper. */
+  async vadModelPath(): Promise<string | undefined> {
+    const vad = this.manifest.models?.vad;
+    if (!vad || !this.status().installed) return undefined;
+    return await verifyFile(this.path, vad, this.verifiedStamps) ? join(this.path, vad.name) : undefined;
+  }
 
   /** Returns the verified local whisper-server binary path if present in the installed extension. */
   async serverBinary(): Promise<string | undefined> {
@@ -403,4 +419,140 @@ function whisperSubtitles(stdout: string): string {
     cues.push(`${cues.length + 1}\n${start},${startMs} --> ${end},${endMs}\n${content.trim()}`);
   }
   return cues.length ? `${cues.join("\n\n")}\n` : "";
+}
+
+/**
+ * Isolated, opt-in CUDA 12.4 GPU backend for Whisper on Windows x64.
+ * Lives in `%APPDATA%/KoalaChat/extensions/whisper-cuda-<version>` so installing, verifying, or
+ * uninstalling CUDA never alters or bricks the base CPU Whisper package.
+ */
+export class WhisperCudaExtension {
+  private readonly parent: string;
+  private readonly path: string;
+  private installing = false;
+  private readonly verifiedStamps = new Map<string, string>();
+
+  constructor(userData: string, private readonly manifest: WhisperCudaManifest | undefined = whisperCudaManifest(bundledCatalog)) {
+    this.parent = join(userData, "extensions");
+    this.path = manifest ? join(this.parent, `whisper-cuda-${manifest.version}`) : "";
+  }
+
+  status() {
+    const manifest = this.manifest;
+    const supported = Boolean(manifest) && `${process.platform}-${process.arch}` === manifest!.platform;
+    return {
+      id: "whisper-cuda" as const,
+      available: Boolean(manifest),
+      supported,
+      installed: supported && Boolean(this.path) && existsSync(this.path),
+      version: manifest?.version ?? "",
+      size: manifest?.runtime.size ?? 0,
+      license: manifest?.license ?? "",
+    };
+  }
+
+  async verified(forceHash = false): Promise<boolean> {
+    const manifest = this.manifest;
+    if (!manifest || !this.status().installed) return false;
+    try {
+      const root = await lstat(this.path);
+      if (!root.isDirectory() || root.isSymbolicLink()) return false;
+      const entries = await readdir(this.path);
+      const allowed = new Set([...manifest.files.map((f) => f.name), "LICENSE-NOTICE.txt"]);
+      if (entries.some((name) => !allowed.has(name))) return false;
+      const checks = manifest.files.map((file) =>
+        verifyFile(this.path, file, forceHash ? undefined : this.verifiedStamps));
+      return (await Promise.all(checks)).every(Boolean);
+    } catch {
+      return false;
+    }
+  }
+
+  async serverBinary(): Promise<string | undefined> {
+    if (!await this.verified(false)) return undefined;
+    return join(this.path, "whisper-server.exe");
+  }
+
+  async install(signal: AbortSignal, progress?: DownloadProgressHandler): Promise<void> {
+    const manifest = this.manifest;
+    if (!manifest || !this.status().supported || this.installing) throw new Error(mt("extensions.downloadFailed"));
+    this.installing = true;
+    const staging = join(this.parent, `.staging-whisper-cuda-${manifest.version}`);
+    let keepStaging = true;
+    try {
+      if (await this.verified(false)) { keepStaging = false; return; }
+      await mkdir(this.parent, { recursive: true, mode: 0o700 });
+      await mkdir(staging, { recursive: true, mode: 0o700 });
+      const archive = join(staging, manifest.runtime.name);
+      await downloadAsset(manifest.runtime, manifest.runtime.url,
+        "https://release-assets.githubusercontent.com", staging, signal, progress);
+      signal.throwIfAborted();
+      await extractArchive(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"),
+        ["-xf", archive, "-C", staging, "--strip-components", "1", ...manifest.files.map(({ name }) => `Release/${name}`)],
+        { windowsHide: true, signal });
+      await unlink(archive).catch(() => {});
+      const checks = await Promise.all(manifest.files.map((file) => verifyFile(staging, file)));
+      if (!checks.every(Boolean)) {
+        keepStaging = false;
+        throw new Error(mt("extensions.integrityFailed"));
+      }
+      await writeFile(join(staging, "LICENSE-NOTICE.txt"), [
+        "whisper.cpp CUDA 12.4 Backend (optional KoalaChat extension)",
+        `Source: ${manifest.runtime.url}`,
+        `SHA-256: ${manifest.runtime.sha256}`,
+        "whisper.cpp / ggml: MIT License (https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE)",
+        "NVIDIA CUDA Runtime / cuBLAS DLLs: NVIDIA CUDA Toolkit Redistributable License Agreement",
+        "(https://docs.nvidia.com/cuda/eula/index.html)",
+        "",
+      ].join("\n"), { encoding: "utf8", mode: 0o600, flush: true });
+      signal.throwIfAborted();
+      const backup = existsSync(this.path) ? `${this.path}.bak-${process.pid}` : undefined;
+      if (backup) {
+        await this.removeDir(backup).catch(() => {});
+        await atomicRenameWithRetry(this.path, backup);
+      }
+      try {
+        await atomicRenameWithRetry(staging, this.path);
+        this.verifiedStamps.clear();
+        keepStaging = false;
+      } catch (err) {
+        if (backup && existsSync(backup) && !existsSync(this.path)) {
+          await atomicRenameWithRetry(backup, this.path).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (backup && existsSync(backup)) await this.removeDir(backup).catch(() => {});
+      }
+    } finally {
+      this.installing = false;
+      if (!keepStaging) await this.removeDir(staging).catch(() => {});
+    }
+  }
+
+  private async removeDir(path: string): Promise<void> {
+    if (!existsSync(path)) return;
+    if ((await lstat(path)).isSymbolicLink()) throw new Error(mt("extensions.integrityFailed"));
+    for (const entry of await readdir(path)) {
+      await unlink(join(path, entry)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+    }
+    await rmdir(path);
+  }
+
+  async uninstall(): Promise<void> {
+    if (this.installing) throw new Error(mt("extensions.busy"));
+    this.installing = true;
+    try {
+      this.verifiedStamps.clear();
+      if (!existsSync(this.parent)) return;
+      for (const entry of await readdir(this.parent, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^whisper-cuda-\d+\.\d+\.\d+$/u.test(entry.name)) {
+          await this.removeDir(join(this.parent, entry.name));
+        }
+      }
+    } finally {
+      this.installing = false;
+    }
+  }
 }

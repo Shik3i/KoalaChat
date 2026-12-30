@@ -23,7 +23,7 @@ export const llmPresets: readonly LlmPreset[] = [
   // Hermes Agent gateway with the api_server platform enabled. The port comes from the owner's Hermes
   // config (platforms.api_server); 8642 is only the prefill and must be checked there.
   { id: "hermesAgent", baseUrl: "http://127.0.0.1:8642/v1", model: "hermes-agent", alias: "hermes", kind: "agent", local: true, needsKey: true },
-  { id: "ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "", alias: "", kind: "model", local: true, needsKey: false, embeddingModel: "nomic-embed-text" },
+  { id: "ollama", baseUrl: "http://127.0.0.1:11434/v1", model: "", alias: "", kind: "model", local: true, needsKey: false },
   { id: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1", model: "", alias: "", kind: "model", local: true, needsKey: false },
   { id: "deepseek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", alias: "ds", kind: "model", local: false, needsKey: true },
   { id: "openrouter", baseUrl: "https://openrouter.ai/api/v1", model: "nousresearch/hermes-3-llama-3.1-70b", alias: "", kind: "model", local: false, needsKey: true },

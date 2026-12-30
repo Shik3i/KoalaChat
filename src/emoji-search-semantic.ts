@@ -9,7 +9,7 @@
 import { allEmojiEntries, emojiSemanticText, searchEmojis, type EmojiEntry } from "./emojis";
 import { cosine } from "./intent-chips";
 
-export type EmojiEmbedder = (texts: readonly string[]) => Promise<number[][]>;
+export type EmojiEmbedder = (texts: readonly string[], isQuery?: boolean) => Promise<number[][]>;
 
 let activeEmbedder: EmojiEmbedder | undefined;
 let cachedVectors: Map<string, number[]> | undefined;
@@ -41,7 +41,7 @@ async function ensureVectors(embed: EmojiEmbedder): Promise<Map<string, number[]
     const entries = allEmojiEntries();
     const texts = entries.map(emojiSemanticText);
     const currentEmbed = embed;
-    const promise = currentEmbed(texts)
+    const promise = currentEmbed(texts, false)
       .then((vecs) => {
         const map = new Map<string, number[]>();
         if (vecs.length === entries.length) {
@@ -81,7 +81,7 @@ export async function searchEmojisSemantic(query: string, limit = 36, minSimilar
 
   let queryVec: number[] | undefined;
   try {
-    const [vec] = await embed([trimmed]);
+    const [vec] = await embed([trimmed], true);
     if (Array.isArray(vec) && vec.length > 0) queryVec = vec;
   } catch {
     lastFailedAt = Date.now();

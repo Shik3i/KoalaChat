@@ -114,6 +114,10 @@ export interface Platform {
   installWhisper?(): Promise<void>;
   whisperQualityStatus?(): Promise<{ vad: boolean; small: boolean; turbo: boolean }>;
   installWhisperQuality?(quality: "base" | "small" | "turbo"): Promise<void>;
+  whisperCudaStatus?(): Promise<{ id: "whisper-cuda"; available: boolean; supported: boolean; installed: boolean; enabled: boolean; version: string; size: number; license: string }>;
+  installWhisperCuda?(): Promise<{ id: "whisper-cuda"; available: boolean; supported: boolean; installed: boolean; enabled: boolean; version: string; size: number; license: string }>;
+  enableWhisperCuda?(enabled: boolean): Promise<{ id: "whisper-cuda"; available: boolean; supported: boolean; installed: boolean; enabled: boolean; version: string; size: number; license: string }>;
+  uninstallWhisperCuda?(): Promise<{ id: "whisper-cuda"; available: boolean; supported: boolean; installed: boolean; enabled: boolean; version: string; size: number; license: string }>;
   enableWhisper?(enabled: boolean): Promise<void>;
   transcribeWhisper?(bytes: Uint8Array, language?: "auto" | "de" | "en", format?: "text" | "srt",
     options?: { quality?: "base" | "small" | "turbo"; vad?: boolean; prompt?: string }): Promise<string>;
@@ -174,11 +178,11 @@ export interface Platform {
   extensionCatalogSnapshot?(): Promise<{ revision: number; expiresAt: number; catalog: Record<string, unknown> }>;
   onExtensionCatalogUpdated?(listener: (snapshot: { revision: number; expiresAt: number; catalog: Record<string, unknown> }) => void): () => void;
   whisperServerStatus?(): Promise<{ running: boolean; modelLoadCount: number; activeModel: string }>;
-  whisperServerStart?(opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean }): Promise<{ running: boolean; modelLoadCount: number; quality?: "base" | "small" | "turbo"; modelName?: string; backend?: "gpu" | "cpu" }>;
+  whisperServerStart?(opts: { language?: string; quality?: "base" | "small" | "turbo"; greedy?: boolean; threads?: number; useGpu?: boolean; vad?: boolean; owner?: "call" | "dictation" }): Promise<{ running: boolean; modelLoadCount: number; quality?: "base" | "small" | "turbo"; modelName?: string; backend?: "gpu" | "cpu" }>;
   whisperServerInfer?(wavBytes: Uint8Array, opts?: { language?: string; prompt?: string }): Promise<{ text?: string; segments?: Array<{ start: number; end: number; text: string; avg_logprob?: number; words?: Array<{ word: string; start: number; end: number }> }> }>;
-  whisperServerStop?(): Promise<{ running: boolean }>;
-  cancelExtensionInstall?(id: "whisper" | "ocr" | "mini-llm"): Promise<void>;
-  onExtensionDownloadProgress?(handler: (id: "whisper" | "ocr" | "mini-llm", received: number, total: number, bytesPerSec?: number) => void): void;
+  whisperServerStop?(owner?: "call" | "dictation"): Promise<{ running: boolean }>;
+  cancelExtensionInstall?(id: "whisper" | "whisper-cuda" | "ocr" | "mini-llm" | "mini-llm-embedding"): Promise<void>;
+  onExtensionDownloadProgress?(handler: (id: "whisper" | "whisper-cuda" | "ocr" | "mini-llm" | "mini-llm-embedding", received: number, total: number, bytesPerSec?: number) => void): void;
   profileProtectionStatus?(): Promise<{ enabled: boolean; locked: boolean }>;
   enableProfileProtection?(passphrase: string, recoveryCode: string): Promise<void>;
   unlockProfile?(credential: string, recovery: boolean): Promise<boolean>;

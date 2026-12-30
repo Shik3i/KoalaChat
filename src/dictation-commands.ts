@@ -65,14 +65,21 @@ export function detectDictationCommand(rawText: string): DetectedDictationComman
 /**
  * Parses a short spoken confirmation reply (`"ja"`, `"nein"`, `"yes"`, `"no"`, etc.).
  * Prioritizes explicit negation when phrases like `"nein, nicht senden"` occur.
+ * When `kind === "cancel"`, repeating `"abbrechen"` / `"cancel"` confirms cancellation.
  */
-export function parseConfirmationAnswer(rawReply: string): ConfirmationAnswer {
+export function parseConfirmationAnswer(rawReply: string, kind: DictationCommandKind = "send"): ConfirmationAnswer {
   const tokens = rawReply
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, " ")
     .split(/\s+/u)
     .filter(Boolean);
   if (!tokens.length) return "unknown";
+  if (kind === "cancel") {
+    const hasCancelConfirm = tokens.some((tok) => tok === "abbrechen" || tok === "verwerfen" || tok === "cancel" || tok === "discard");
+    const hasExplicitNo = tokens.some((tok) => tok !== "abbrechen" && tok !== "cancel" && NO_TOKENS.has(tok));
+    if (hasExplicitNo) return "no";
+    if (hasCancelConfirm) return "yes";
+  }
   if (tokens.some((tok) => NO_TOKENS.has(tok))) return "no";
   if (tokens.some((tok) => YES_TOKENS.has(tok))) return "yes";
   return "unknown";

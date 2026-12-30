@@ -69,12 +69,22 @@ export type CatalogCheckResult = {
   changes: CatalogUpdateChange[];
 };
 
+export type WhisperCudaManifest = {
+  id: "whisper-cuda";
+  version: string;
+  platform: "win32-x64";
+  license: string;
+  runtime: ExtensionAsset & { url: string };
+  files: ExtensionAsset[];
+};
 export type ExtensionCatalog = {
   schemaVersion: 1 | 2;
   extensions: [WhisperManifest, OcrManifest];
   /** The Apple Silicon build of the same tool; the Windows entry above stays first for older apps. */
   macWhisper?: WhisperManifest;
   whisperModels?: WhisperModels;
+  /** Optional isolated CUDA 12.4 GPU backend for Whisper on Windows x64; ignored by older clients. */
+  whisperCuda?: WhisperCudaManifest;
   /** Optional embedded local mini-LLM extension (llama.cpp); ignored by older clients. */
   miniLlm?: MiniLlmManifest;
   macMiniLlm?: MiniLlmManifest;
@@ -175,6 +185,30 @@ export function validMiniLlm(manifest: MiniLlmManifest | undefined, platform: "w
 
 export function miniLlmManifest(catalog: ExtensionCatalog): MiniLlmManifest | undefined {
   return process.platform === "darwin" ? catalog.macMiniLlm : catalog.miniLlm;
+}
+
+export function whisperCudaManifest(catalog: ExtensionCatalog): WhisperCudaManifest | undefined {
+  return process.platform === "win32" && process.arch === "x64"
+    ? catalog.whisperCuda ?? bundledCatalog.whisperCuda
+    : undefined;
+}
+
+export function validWhisperCuda(manifest: WhisperCudaManifest | undefined): boolean {
+  if (manifest === undefined) return true;
+  if (!manifest || manifest.id !== "whisper-cuda" || manifest.platform !== "win32-x64" || !semver.test(manifest.version)) return false;
+  if (typeof manifest.license !== "string" || !manifest.license.trim() || manifest.license.length > 120) return false;
+  const runtimeBuild = /^https:\/\/github\.com\/ggml-org\/whisper\.cpp\/releases\/download\/b(\d{4,8})\/whisper-bin-win-cuda-12\.4\.0-x64\.zip$/u
+    .exec(manifest.runtime?.url ?? "");
+  if (!runtimeBuild || Number(runtimeBuild[1]) < 5454 ||
+      !safeAssetName(manifest.runtime?.name) ||
+      !Number.isSafeInteger(manifest.runtime?.size) || manifest.runtime.size <= 0 || manifest.runtime.size > 1_200_000_000 ||
+      !sha256.test(manifest.runtime?.sha256)) return false;
+  if (!Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > 32) return false;
+  for (const file of manifest.files) {
+    if (!file || !safeAssetName(file.name) || !Number.isSafeInteger(file.size) || file.size <= 0 ||
+        file.size > 700_000_000 || !sha256.test(file.sha256)) return false;
+  }
+  return manifest.files.some((f) => f.name === "whisper-server.exe") && manifest.files.some((f) => f.name === "ggml-cuda.dll");
 }
 
 const validPackageKinds = new Set<CatalogPackageKind>(["runtime", "model", "font-pack", "emoji-pack", "sound-pack", "asset-pack"]);
@@ -294,6 +328,7 @@ export function verifyCatalog(envelope: string, key: string, now = Date.now()): 
       !/^https:\/\/raw\.githubusercontent\.com\/tesseract-ocr\/tessdata_fast\/[\da-f]{40}\/$/u.test(ocr.repository) ||
       !approvedFiles(ocr.files, bundledCatalog.extensions[1].files, 20_000_000) ||
       !validMacWhisper(signed.catalog.macWhisper) || !validWhisperModels(signed.catalog.whisperModels) ||
+      !validWhisperCuda(signed.catalog.whisperCuda) ||
       !validMiniLlm(signed.catalog.miniLlm, "win32-x64") || !validMiniLlm(signed.catalog.macMiniLlm, "darwin-arm64") ||
       !validPackages(signed.catalog.packages)) {
     throw new Error("Invalid or expired extension catalog");

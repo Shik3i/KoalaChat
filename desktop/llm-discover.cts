@@ -28,7 +28,7 @@ export function pickRecommendedModels(models: readonly string[]): { chat: string
   const embedding = models.find((name) => embeddingPattern.test(name)) ?? "";
   const chatModels = models.filter((name) => !embeddingPattern.test(name));
   const preferredSmall = chatModels.find((name) => smallModelPattern.test(name));
-  return { chat: preferredSmall ?? chatModels[0] ?? models[0] ?? "", embedding };
+  return { chat: preferredSmall ?? chatModels[0] ?? "", embedding };
 }
 
 type ProbeTarget = {

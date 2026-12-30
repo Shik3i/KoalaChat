@@ -150,11 +150,12 @@ export function bindMiniLlmTools(
         embBtn.type = "button";
         embBtn.onclick = () => void action(async () => {
           info.textContent = t("auditUi.embeddingInstalling");
+          cancelInstall.dataset.target = "mini-llm-embedding";
           cancelInstall.hidden = !platform.cancelExtensionInstall;
           progress.removeAttribute("value");
           progress.hidden = !platform.onExtensionDownloadProgress;
           try { await platform.miniLlmInstallEmbedding!(); }
-          finally { cancelInstall.hidden = progress.hidden = true; }
+          finally { cancelInstall.dataset.target = ""; cancelInstall.hidden = progress.hidden = true; }
         });
         testBtn.insertAdjacentElement("afterend", embBtn);
       }
@@ -163,6 +164,19 @@ export function bindMiniLlmTools(
       embBtn.textContent = mb > 0 ? t("auditUi.embeddingEnableSize", { mb }) : t("auditUi.embeddingEnable");
     } else if (embBtn) {
       embBtn.hidden = true;
+    }
+    const ocBtn = document.getElementById("mini-llm-one-click") as HTMLButtonElement | null;
+    if (ocBtn) {
+      ocBtn.hidden = !state.supported || (state.installed && state.running);
+      ocBtn.textContent = state.installed ? t("auditUi.oneClickStarting").replace(/…|\.\.\./gu, "") : t("auditUi.oneClickSetup");
+      if (state.tier) {
+        const tierLabels: Record<string, string> = {
+          eco: "Eco (compact ctx)",
+          balanced: "Balanced",
+          quality: "Quality (GPU)",
+        };
+        ocBtn.title = tierLabels[state.tier] ?? state.tier;
+      }
     }
     window.dispatchEvent(new Event("koala:ext-cards-refresh"));
   }
@@ -270,7 +284,8 @@ export function bindMiniLlmTools(
   });
   cancelInstall.onclick = () => {
     oneClickAbort?.abort();
-    void platform.cancelExtensionInstall?.("mini-llm").catch(() => {});
+    const target = cancelInstall.dataset.target === "mini-llm-embedding" ? "mini-llm-embedding" : "mini-llm";
+    void platform.cancelExtensionInstall?.(target).catch(() => {});
   };
   startBtn.onclick = () => void action(async () => {
     info.textContent = t("extensions.miniLlmStarting");

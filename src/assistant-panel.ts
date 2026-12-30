@@ -84,7 +84,7 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
 
   const renderSettings = (room: Conversation) => {
     const llm = deps.llm();
-    const profiles = llm.profiles().filter((p) => p.model);
+    const profiles = (llm.allProfiles ? llm.allProfiles() : llm.profiles()).filter((p) => p.model);
     const select = byId<HTMLSelectElement>("ai-panel-profile");
     const current = llm.roomProfile(room.id, room.accountId);
     select.replaceChildren(...profiles.map((p) => new Option(
@@ -94,15 +94,16 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
 
     const fastSelect = document.getElementById("ai-panel-fast-profile") as HTMLSelectElement | null;
     if (fastSelect) {
-      const localModels = profiles.filter((p) => isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
+      const localModels = llm.profiles().filter((p) => p.model && isLocalEndpoint(p.baseUrl) && p.kind !== "agent");
       const embedded = llm.embeddedMiniLlm?.();
-      const activeFast = llm.fastProfile();
+      const configuredFast = llm.fastProfileId?.() ?? "";
       fastSelect.replaceChildren(
         new Option(t("smart.fastModelAuto"), ""),
+        new Option(t("smart.fastModelOff"), "none"),
         ...(embedded?.installed ? [new Option(t("extensions.miniLlmEmbeddedOption", { model: embedded.modelName || "Qwen3-1.7B" }), "__embedded_mini_llm__")] : []),
         ...localModels.map((p) => new Option(`${p.name} · ${p.model}`, p.id)),
       );
-      fastSelect.value = activeFast?.id ?? "";
+      fastSelect.value = configuredFast === "none" ? "none" : (configuredFast || "");
       fastSelect.disabled = !localModels.length && !embedded?.installed;
       fastSelect.onchange = () => { void llm.setFastProfile(fastSelect.value).then(render); };
     }
@@ -181,6 +182,24 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
         count: semantic.count(room.id, room.accountId), name: embedding.name, model: embedding.embeddingModel,
       })
       : t("assistant.semanticOff", { name: embedding.name, model: embedding.embeddingModel });
+    const embedded = llm.embeddedMiniLlm?.();
+    const installEmbBtnId = "ai-panel-install-embedding";
+    let installEmbBtn = document.getElementById(installEmbBtnId) as HTMLButtonElement | null;
+    if (!embedding && embedded?.installed && embedded.hasEmbeddingModel && !embedded.embeddingInstalled && deps.openMiniLlmSettings) {
+      if (!installEmbBtn) {
+        installEmbBtn = document.createElement("button");
+        installEmbBtn.id = installEmbBtnId;
+        installEmbBtn.type = "button";
+        installEmbBtn.className = "primary";
+        const mb = Math.round((embedded.embeddingSize ?? 0) / 1_000_000);
+        installEmbBtn.textContent = mb > 0 ? t("auditUi.embeddingEnableSize", { mb }) : t("auditUi.embeddingEnable");
+        installEmbBtn.onclick = () => deps.openMiniLlmSettings?.();
+        semanticStatus.insertAdjacentElement("afterend", installEmbBtn);
+      }
+      installEmbBtn.hidden = false;
+    } else if (installEmbBtn) {
+      installEmbBtn.hidden = true;
+    }
     toggle.onchange = () => {
       if (!semantic) return;
       semantic.setEnabled(room.id, room.accountId, toggle.checked);
@@ -196,8 +215,8 @@ export function createAssistantPanel(deps: AssistantPanelDeps) {
     for (const box of smart.querySelectorAll<HTMLInputElement>("[data-smart-feature]")) {
       const feature = box.dataset.smartFeature as SmartFeature;
       if (feature === "suggest") {
-        box.disabled = !hasFast && !enabled;
-        box.checked = enabled ? Boolean(semantic?.featureEnabled(room.id, room.accountId, feature)) : hasFast;
+        box.disabled = !hasFast;
+        box.checked = hasFast && (semantic ? semantic.featureEnabled(room.id, room.accountId, feature) : true);
       } else {
         box.disabled = !semantic || !enabled;
         box.checked = Boolean(semantic?.featureEnabled(room.id, room.accountId, feature));
