@@ -312,7 +312,12 @@ export class MatrixConnector implements ChatProvider {
       update();
     });
     client.once(HttpApiEvent.SessionLoggedOut, () => {
-      connector.stop();
+      connector.synced = false;
+      tokens?.stop();
+      connector.calls.stop();
+      for (const bytes of recoveryKeys.values()) bytes.fill(0);
+      recoveryKeys.clear();
+      client.stopClient();
       update();
       expired();
     });

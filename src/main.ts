@@ -927,6 +927,7 @@ async function open(session: Session) {
   const sessionConnector = await MatrixConnector.open(session, stateKey, scheduleRender, () => {
     expired = true;
     if (element("expired-session")) element("expired-session").hidden = false;
+    render();
   }, platform);
   sessionConnector.setUnlockedPlaintextRooms(plaintextRooms(session.userId, session.userId));
   sessionConnector.setAllowUnverifiedDevices(state.preferences.allowUnverifiedDevices);
