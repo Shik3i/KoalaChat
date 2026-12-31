@@ -84,6 +84,152 @@ function joinTimes(items: Iterable<{ userId: string; joinedAt?: number }>): Reco
   return result;
 }
 
+export type RtcFailureCode =
+  | "pc_connection_failed"
+  | "signal_connection_failed"
+  | "rtc_token_failed"
+  | "foreign_declined"
+  | "timeout"
+  | "media_error"
+  | "encryption_error"
+  | "unknown";
+
+export type RtcTransportSnapshot = {
+  connectionState?: string;
+  iceConnectionState?: string;
+  signalingState?: string;
+  localCandidates?: Record<string, number>;
+  remoteCandidates?: Record<string, number>;
+};
+
+/** Privacy-safe snapshot of the latest failed MatrixRTC join (enums and counts only, no IDs/URLs/IPs). */
+export type RtcFailureDiagnostic = {
+  at: string;
+  step: string;
+  durationMs: number;
+  errorCode: RtcFailureCode;
+  errorName: string;
+  errorStatus?: string;
+  sfuScheme?: "wss:" | "ws:" | "https:" | "http:" | "other";
+  livekitState?: string;
+  publisher?: RtcTransportSnapshot;
+  subscriber?: RtcTransportSnapshot;
+  e2eeEnabled: boolean;
+};
+
+type TransportLike = {
+  getConnectionState?(): string;
+  getICEConnectionState?(): string;
+  getSignallingState?(): string;
+  getStats?(): Promise<RTCStatsReport> | undefined;
+};
+
+export function classifyRtcError(error: unknown, step: string): { code: RtcFailureCode; message?: string; status?: string } {
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const lower = raw.toLowerCase();
+  if (lower.includes("could not establish pc connection")) {
+    return { code: "pc_connection_failed", message: t("calls.rtcPcConnectionFailed") };
+  }
+  if (lower.includes("could not establish signal connection")) {
+    return { code: "signal_connection_failed", message: t("calls.rtcSignalConnectionFailed") };
+  }
+  const tokenMatch = /^RTC_TOKEN_FAILED(?::(\d{3}))?(?::([A-Z_.]{1,40}))?$/iu.exec(raw);
+  if (tokenMatch) {
+    return {
+      code: "rtc_token_failed",
+      status: [tokenMatch[1], tokenMatch[2]].filter(Boolean).join(":") || undefined,
+    };
+  }
+  if (raw === "RTC_FOREIGN_DECLINED") return { code: "foreign_declined", message: t("calls.foreignDeclined") };
+  if (step === "media") return { code: "media_error" };
+  if (step === "encryption" || lower.includes("encrypt")) return { code: "encryption_error" };
+  if (lower.includes("timeout") || lower.includes("timed out") || raw === t("calls.setupTimeout")) return { code: "timeout" };
+  return { code: "unknown" };
+}
+
+function safeScheme(url: string | undefined): RtcFailureDiagnostic["sfuScheme"] {
+  if (!url) return undefined;
+  try {
+    const scheme = new URL(url).protocol;
+    if (scheme === "wss:" || scheme === "ws:" || scheme === "https:" || scheme === "http:") return scheme;
+    return "other";
+  } catch {
+    return "other";
+  }
+}
+
+async function readTransportSnapshot(transport: TransportLike | undefined): Promise<RtcTransportSnapshot | undefined> {
+  if (!transport) return undefined;
+  const snapshot: RtcTransportSnapshot = {
+    connectionState: transport.getConnectionState?.(),
+    iceConnectionState: transport.getICEConnectionState?.(),
+    signalingState: transport.getSignallingState?.(),
+  };
+  try {
+    const statsWork = transport.getStats?.();
+    if (statsWork) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const report = await Promise.race([
+        statsWork,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 500);
+          timer.unref?.();
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (report) {
+        const localCandidates: Record<string, number> = {};
+        const remoteCandidates: Record<string, number> = {};
+        for (const stat of report.values()) {
+          if (stat.type === "local-candidate" || stat.type === "remote-candidate") {
+            const candidate = stat as { candidateType?: unknown; protocol?: unknown };
+            const kind = typeof candidate.candidateType === "string" ? candidate.candidateType : "unknown";
+            const proto = typeof candidate.protocol === "string" ? candidate.protocol : "";
+            const key = proto ? `${kind}/${proto}` : kind;
+            const target = stat.type === "local-candidate" ? localCandidates : remoteCandidates;
+            target[key] = (target[key] ?? 0) + 1;
+          }
+        }
+        if (Object.keys(localCandidates).length) snapshot.localCandidates = localCandidates;
+        if (Object.keys(remoteCandidates).length) snapshot.remoteCandidates = remoteCandidates;
+      }
+    }
+  } catch { /* Stats are best-effort diagnostics. */ }
+  return snapshot;
+}
+
+async function captureRtcFailure(
+  step: string,
+  startedAt: number,
+  error: unknown,
+  sfuUrlValue: string | undefined,
+  livekit: LiveKitRoom | undefined,
+  e2eeEnabled: boolean,
+): Promise<{ diagnostic: RtcFailureDiagnostic; localizedMessage?: string }> {
+  const classified = classifyRtcError(error, step);
+  const pcManager = (livekit as unknown as { engine?: { pcManager?: { publisher?: TransportLike; subscriber?: TransportLike } } } | undefined)
+    ?.engine?.pcManager;
+  const [publisher, subscriber] = await Promise.all([
+    readTransportSnapshot(pcManager?.publisher),
+    readTransportSnapshot(pcManager?.subscriber),
+  ]);
+  return {
+    diagnostic: {
+      at: new Date().toISOString(),
+      step,
+      durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+      errorCode: classified.code,
+      errorName: error instanceof Error && error.name ? error.name.slice(0, 60) : typeof error,
+      ...(classified.status ? { errorStatus: classified.status } : {}),
+      ...(sfuUrlValue ? { sfuScheme: safeScheme(sfuUrlValue) } : {}),
+      ...(livekit ? { livekitState: String(livekit.state) } : {}),
+      ...(publisher ? { publisher } : {}),
+      ...(subscriber ? { subscriber } : {}),
+      e2eeEnabled,
+    },
+    localizedMessage: classified.message,
+  };
+}
+
 export class RtcCallManager {
   private livekitSdk?: LiveKitSdk;
   private livekitSdkPromise?: Promise<LiveKitSdk>;
@@ -95,6 +241,7 @@ export class RtcCallManager {
   private transports?: Promise<{ source: CallServer["source"]; list: Transport[] }>;
   private readonly declined = new Set<string>();
   private readonly startedAt = Date.now();
+  private lastJoinFailure?: RtcFailureDiagnostic;
 
   private audioChange: Promise<void> = Promise.resolve();
   private screenChanging = false;
@@ -121,6 +268,8 @@ export class RtcCallManager {
   isOpening(): boolean { return Boolean(this.opening); }
 
   setupStep(): string | undefined { return this.opening?.step; }
+
+  lastFailure(): RtcFailureDiagnostic | undefined { return this.lastJoinFailure; }
 
   private roomSession(roomId: string): MatrixRTCSession | undefined {
     const room = this.client.getRoom(roomId);
@@ -313,6 +462,9 @@ export class RtcCallManager {
     } };
     this.opening = opening;
     this.update();
+    const joinStartedAt = performance.now();
+    let sfuUrlValue: string | undefined;
+    let e2eeEnabled = false;
     let local: MediaStream | undefined;
     let livekit: LiveKitRoom | undefined;
     let worker: Worker | undefined;
@@ -337,6 +489,7 @@ export class RtcCallManager {
       // No hard timeout here because an interactive confirmation dialog for a foreign SFU may be open;
       // the call is already visible as "connecting" and can be cancelled by hanging up.
       const sfu = await this.token({ roomId, memberId, transport: transport as unknown as Record<string, unknown> });
+      sfuUrlValue = sfu.url;
       release = sfu.release;
       if (this.generation !== gen) { release?.(); release = undefined; return; }
       opening.step = "media";
@@ -370,6 +523,7 @@ export class RtcCallManager {
       worker = new E2EEWorker();
       livekit = new sdk.Room({ adaptiveStream: false, dynacast: true, e2ee: { keyProvider: keys, worker } });
       await withCallTimeout("encryption", livekit.setE2EEEnabled(true), 15_000);
+      e2eeEnabled = true;
       if (this.generation !== gen) {
         for (const track of local.getTracks()) track.stop();
         await livekit.disconnect().catch(() => {});
@@ -416,6 +570,16 @@ export class RtcCallManager {
       }
       this.update();
     } catch (error) {
+      const cancelled = !activeSession && this.generation !== gen;
+      let localizedMessage: string | undefined;
+      if (!cancelled) {
+        const captured = await captureRtcFailure(
+          opening.step, joinStartedAt, error, sfuUrlValue, activeSession?.livekit ?? livekit, e2eeEnabled,
+        );
+        this.lastJoinFailure = captured.diagnostic;
+        localizedMessage = captured.localizedMessage;
+        console.warn("RTC join failed", { step: captured.diagnostic.step, code: captured.diagnostic.errorCode });
+      }
       if (activeSession && this.session === activeSession) await this.leave();
       else {
         for (const track of local?.getTracks() ?? []) track.stop();
@@ -424,8 +588,8 @@ export class RtcCallManager {
         release?.();
       }
       // Hung up before the call existed: whatever failed afterwards no longer concerns anyone.
-      if (!activeSession && this.generation !== gen) return;
-      throw error;
+      if (cancelled) return;
+      throw localizedMessage ? new Error(localizedMessage, { cause: error }) : error;
     } finally {
       if (this.opening === opening) this.opening = undefined;
       this.update();

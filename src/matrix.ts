@@ -668,6 +668,7 @@ export class MatrixConnector implements ChatProvider {
       cryptoVersion: crypto?.getVersion(),
       activeCall: Boolean(this.calls.activeCall()),
       callSetupStep: this.calls.setupStep(),
+      ...(this.calls.lastRtcFailure() ? { lastCallFailure: this.calls.lastRtcFailure() } : {}),
     };
   }
 

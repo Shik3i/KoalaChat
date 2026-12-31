@@ -1666,7 +1666,7 @@ blockquote { margin-left: .25rem; padding-left: .75rem; border-left: 2px solid v
 /* Toasts float over the app: feedback never takes height away from the timeline or the composer. */
 #send-status {
   --toast-tone: var(--accent);
-  position: fixed; z-index: 60; top: .75rem; left: 50%; translate: -50% 0;
+  position: fixed; z-index: 60; top: 72px; left: 50%; translate: -50% 0;
   display: flex; align-items: center; gap: var(--space-3); width: max-content; max-width: min(30rem, calc(100vw - 2.5rem));
   padding: .5rem .85rem; border-left: 4px solid var(--toast-tone); border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--toast-tone) 12%, var(--popover)); box-shadow: var(--shadow-toast);

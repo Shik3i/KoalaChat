@@ -471,6 +471,7 @@ test("MatrixRTC 1:1 and group calls connect with end-to-end encrypted media over
     // The settings say where calls run and check an address someone enters instead.
     await a.page.locator("#open-settings").click();
     await a.page.getByRole("button", { name: "Sprache & Video", exact: true }).click();
+    await a.page.locator("#call-server-disclosure > summary").click();
     const own = a.page.locator("#call-server-url");
     await expect(a.page.locator("#call-server-found")).toHaveText("Dein Homeserver nennt: http://localhost:8070");
     await own.fill("http://localhost:7880");

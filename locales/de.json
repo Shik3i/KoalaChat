@@ -1514,6 +1514,8 @@
     "foreignDeclined": "Anruf nicht beigetreten: Der fremde Anrufserver wurde nicht bestätigt.",
     "rtcUnavailable": "Dein Homeserver bietet keinen MatrixRTC-Dienst (LiveKit) für Anrufe an.",
     "rtcEncryptionError": "Ein Teil der Anrufmedien konnte nicht entschlüsselt werden.",
+    "rtcPcConnectionFailed": "Die Medienverbindung zum Anrufserver (WebRTC) konnte nicht aufgebaut werden. Prüfe Firewall, VPN oder ob UDP blockiert ist.",
+    "rtcSignalConnectionFailed": "Der Anrufserver konnte nicht erreicht werden (Signalisierung). Prüfe Netzwerk, Proxy oder Firewall.",
     "joinGroup": "Gruppenanruf beitreten",
     "startGroupAudio": "Gruppen-Sprachanruf starten",
     "startGroupVideo": "Gruppen-Videoanruf starten",

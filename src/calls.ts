@@ -145,6 +145,11 @@ export class MatrixCallManager {
     return this.rtc.setupStep() ?? (this.group.isOpening() ? "group" : this.mediaRequest ? "media" : undefined);
   }
 
+  /** Privacy-safe snapshot of the latest failed MatrixRTC join, if any. */
+  lastRtcFailure() {
+    return this.rtc.lastFailure();
+  }
+
   /** F-52: raw WebRTC statistics of every connection of the running call; only polled while the panel is open. */
   async stats(): Promise<StatsSource[]> {
     if (this.rtc.activeCall()) return this.rtc.stats();

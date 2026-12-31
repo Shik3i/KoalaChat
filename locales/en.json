@@ -1514,6 +1514,8 @@
     "foreignDeclined": "Did not join the call: the other call server was not confirmed.",
     "rtcUnavailable": "Your homeserver offers no MatrixRTC service (LiveKit) for calls.",
     "rtcEncryptionError": "Some call media could not be decrypted.",
+    "rtcPcConnectionFailed": "Could not establish the media connection to the call server (WebRTC). Check your firewall, VPN, or whether UDP is blocked.",
+    "rtcSignalConnectionFailed": "Could not reach the call server (signaling). Check your network, proxy, or firewall.",
     "joinGroup": "Join group call",
     "startGroupAudio": "Start group voice call",
     "startGroupVideo": "Start group video call",
