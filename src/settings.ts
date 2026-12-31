@@ -1,7 +1,7 @@
 import { renderTranscriptSettings } from "./call-transcript-settings";
 import { headSections } from "./call-transcript-doc";
 import { confirmAction } from "./confirm-dialog";
-import { appVersion, openChangelogDialog } from "./changelog";
+import { appVersion, openAboutDialog } from "./changelog";
 import { setKoalaState, upgradeKoala } from "./koala";
 import { scrollIntoNearest } from "./scroll";
 import { bundledExtensions } from "./extensions/index";
@@ -27,7 +27,7 @@ import { setNoiseGateThreshold } from "./noise-gate";
 import { renderProfileProtection } from "./profile-protection";
 import { bindSettingsExtras, renderCallServer, renderDesignPicker, renderFields, renderSoundSettings, type RoomSettingsHandler } from "./settings-extras";
 import { bindInstallButton } from "./pwa";
-import { bindUpdateSettings } from "./updates";
+import { bindUpdateSettings, getUpdateState } from "./updates";
 import { defaultGlobalShortcuts, defaultShortcuts, globalShortcutActions, globalShortcutForKey, shortcutActions, shortcutForKey, shortcutLabel } from "./shortcuts";
 
 const shortcutLabels = {
@@ -221,7 +221,7 @@ export function renderSettingsTemplate(): string {
         <div id="settings-search-results"></div>
         <div class="settings-nav-footer">
           <button id="settings-version-link" class="settings-version-link" type="button"
-            data-i18n-aria-label="settings.openSourceAria" aria-label="${t("settings.openSourceAria")}">
+            data-i18n-aria-label="about.openAria" aria-label="${t("about.openAria")}">
             KoalaChat ${appVersion()} · Apache-2.0
           </button>
           <button id="settings-changelog-link" class="settings-changelog-link" type="button"
@@ -2391,11 +2391,14 @@ export function bindSettings(platform: Platform, current: () => Appearance,
   }
   const versionLink = dialog.querySelector<HTMLButtonElement>("#settings-version-link");
   if (versionLink) {
-    versionLink.onclick = () => void platform.openLink("https://github.com/Shik3i/KoalaChat");
+    const upd = getUpdateState();
+    const hasUpdate = upd?.phase === "available" || upd?.phase === "ready" || upd?.phase === "downloading";
+    versionLink.toggleAttribute("data-update", Boolean(hasUpdate));
+    versionLink.onclick = () => openAboutDialog(platform, undefined, { mode: "about" });
   }
   const changelogLink = dialog.querySelector<HTMLButtonElement>("#settings-changelog-link");
   if (changelogLink) {
-    changelogLink.onclick = () => openChangelogDialog(platform);
+    changelogLink.onclick = () => openAboutDialog(platform, undefined, { mode: "about", focusSection: "changelog" });
   }
   const previewArticle = $<HTMLElement>("#anim-preview-article");
   const previewReact = $<HTMLElement>("#anim-preview-react");

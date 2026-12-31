@@ -21,6 +21,7 @@ function publish(next: UpdateState) {
   const open = next.phase === "available" || next.phase === "ready" || next.phase === "downloading";
   document.getElementById("open-settings")?.toggleAttribute("data-update", open);
   document.getElementById("update-pill")?.toggleAttribute("data-update", open);
+  document.getElementById("settings-version-link")?.toggleAttribute("data-update", open);
   if (next.phase === "available" && next.version && announced !== next.version) {
     announced = next.version;
     onFound?.({ version: next.version, canInstall: next.canInstall });
@@ -28,17 +29,24 @@ function publish(next: UpdateState) {
   for (const listener of listeners) listener(next);
 }
 
-/** Every change of the update state, including the one the window starts with. */
-export function watchUpdates(listener: (state: UpdateState) => void) {
-  watch(listener);
-}
-
-function watch(listener: (state: UpdateState) => void) {
+/** Every change of the update state, including the one the window starts with. Returns an unsubscribe function. */
+export function watchUpdates(listener: (state: UpdateState) => void): () => void {
   listeners.add(listener);
   if (state) listener(state);
+  return () => { listeners.delete(listener); };
 }
 
-function action(current: UpdateState): string {
+/** Current snapshot of the desktop updater state, if started. */
+export function getUpdateState(): UpdateState | undefined {
+  return state;
+}
+
+/** Runs an on-demand update check via the desktop updater bridge. */
+export function checkForUpdateNow() {
+  return platform?.checkForUpdate?.().catch(() => undefined);
+}
+
+export function updateActionLabel(current: UpdateState): string {
   const version = current.version;
   if (!version) return "";
   if (current.phase === "downloading") return t("update.downloading", { percent: current.percent ?? 0 });
@@ -48,7 +56,7 @@ function action(current: UpdateState): string {
   return current.canInstall ? t("update.install", { version }) : t("update.view", { version });
 }
 
-function describe(current: UpdateState): string {
+export function describeUpdateState(current: UpdateState): string {
   if (current.phase === "checking") return t("update.checking");
   if (current.phase === "current") return t("update.current", { version: current.current });
   if (current.phase === "error") return t(current.failed === "download" ? "update.downloadFailed" : "update.checkFailed");
@@ -76,7 +84,7 @@ async function install() {
 export function installUpdateNow() { return install(); }
 
 function renderAction(button: HTMLButtonElement, current: UpdateState) {
-  const text = action(current);
+  const text = updateActionLabel(current);
   button.hidden = !text;
   button.textContent = text;
   button.disabled = current.phase === "downloading";
@@ -94,7 +102,7 @@ export function startUpdates(target: Platform, pill: () => HTMLButtonElement | n
   if (!listenerBound) {
     listenerBound = true;
     target.onUpdateState?.(publish);
-    watch((current) => {
+    watchUpdates((current) => {
       const button = pill();
       if (button) renderAction(button, current);
     });
@@ -118,7 +126,7 @@ export function bindUpdateSettings(
   const listener = (current: UpdateState) => {
     section.hidden = current.phase === "unsupported";
     if (manualHint) manualHint.hidden = current.phase === "unsupported" || current.canInstall;
-    text.textContent = describe(current);
+    text.textContent = describeUpdateState(current);
     check.disabled = current.phase === "checking" || current.phase === "downloading";
     renderAction(apply, current);
   };

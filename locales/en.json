@@ -3031,6 +3031,17 @@
     "allReleases": "All releases",
     "dismiss": "Got it"
   },
+  "about": {
+    "openAria": "Open About KoalaChat, updates and changelog",
+    "dialogAria": "About KoalaChat",
+    "copyVersion": "Copy version",
+    "copied": "Copied",
+    "whatsNew": "What's new",
+    "updatesTitle": "Updates",
+    "unsupported": "Updates are managed manually via the website or releases on this platform.",
+    "github": "GitHub",
+    "close": "Close"
+  },
   "phase1": {
     "forceTurnRelay": "Hide IP in 1:1 calls (TURN relay only)",
     "forceTurnRelayHint": "Forces relay connections in 1:1 P2P calls so your IP address stays hidden from the peer (requires a TURN server).",

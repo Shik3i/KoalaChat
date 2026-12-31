@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { changelogEntries, changelogStartupAction, isNewerVersion } from "../src/changelog";
+import { changelogEntries, changelogStartupAction, isNewerVersion, parseInlineMarkdown } from "../src/changelog";
 import { defaultPreferences, parsePreferences } from "../src/preferences";
 import { serializeSettings } from "../src/settings-file";
 
@@ -27,6 +27,24 @@ test("changelogStartupAction stays silent on first install and opens once after 
   expect(isNewerVersion("0.14.2", "0.14.1")).toBe(true);
   expect(isNewerVersion("0.14.1", "0.14.2")).toBe(false);
   expect(isNewerVersion("0.14.2", "0.14.2")).toBe(false);
+});
+
+test("parseInlineMarkdown tokenizes bold, code and italic safely without HTML parsing", () => {
+  expect(parseInlineMarkdown("Neu: **GPU-Karte** (`cuda.ts`) und *Test* <script>x</script>")).toEqual([
+    { kind: "text", text: "Neu: " },
+    { kind: "strong", text: "GPU-Karte" },
+    { kind: "text", text: " (" },
+    { kind: "code", text: "cuda.ts" },
+    { kind: "text", text: ") und " },
+    { kind: "em", text: "Test" },
+    { kind: "text", text: " <script>x</script>" },
+  ]);
+  expect(parseInlineMarkdown("Nur Text")).toEqual([{ kind: "text", text: "Nur Text" }]);
+  expect(parseInlineMarkdown("grünes **`Turbo · GPU`**-Badge")).toEqual([
+    { kind: "text", text: "grünes " },
+    { kind: "strong", text: "`Turbo · GPU`", children: [{ kind: "code", text: "Turbo · GPU" }] },
+    { kind: "text", text: "-Badge" },
+  ]);
 });
 
 test("lastSeenVersion stays device-only and parses cleanly", () => {

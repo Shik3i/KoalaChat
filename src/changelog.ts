@@ -1,5 +1,13 @@
 import { getLocale, t } from "./i18n";
-import type { Platform } from "./platform";
+import type { Platform, UpdateState } from "./platform";
+import {
+  checkForUpdateNow,
+  describeUpdateState,
+  getUpdateState,
+  installUpdateNow,
+  updateActionLabel,
+  watchUpdates,
+} from "./updates";
 
 export type ChangelogEntry = {
   version: string;
@@ -330,82 +338,409 @@ export function changelogStartupAction(current: string, lastSeen?: string): "sil
   return isNewerVersion(cleanCurrent, cleanLast) ? "show" : "none";
 }
 
+export type InlineToken =
+  | { kind: "text"; text: string }
+  | { kind: "strong"; text: string; children?: InlineToken[] }
+  | { kind: "em"; text: string; children?: InlineToken[] }
+  | { kind: "code"; text: string };
+
+/** Safely tokenizes simple inline markdown (`**bold**`, `*italic*`, `` `code` ``, including nested code/em) without HTML parsing. */
+export function parseInlineMarkdown(input: string): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  const pattern = /(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(input)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ kind: "text", text: input.slice(lastIndex, match.index) });
+    }
+    if (match[2] !== undefined) {
+      const inner = match[2];
+      tokens.push(inner.includes("`") || inner.includes("*")
+        ? { kind: "strong", text: inner, children: parseInlineMarkdown(inner) }
+        : { kind: "strong", text: inner });
+    } else if (match[3] !== undefined) {
+      tokens.push({ kind: "code", text: match[3] });
+    } else if (match[4] !== undefined) {
+      const inner = match[4];
+      tokens.push(inner.includes("`")
+        ? { kind: "em", text: inner, children: parseInlineMarkdown(inner) }
+        : { kind: "em", text: inner });
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < input.length) {
+    tokens.push({ kind: "text", text: input.slice(lastIndex) });
+  }
+  return tokens;
+}
+
+function appendInlineMarkdown(parent: HTMLElement, text: string) {
+  const appendTokens = (target: HTMLElement, tokens: InlineToken[]) => {
+    for (const token of tokens) {
+      if (token.kind === "text") {
+        target.append(document.createTextNode(token.text));
+        continue;
+      }
+      const el = document.createElement(token.kind);
+      if (token.kind !== "code" && token.children) appendTokens(el, token.children);
+      else el.textContent = token.text;
+      target.append(el);
+    }
+  };
+  appendTokens(parent, parseInlineMarkdown(text));
+}
+
 function renderEntryList(entry: ChangelogEntry, lang: "de" | "en"): HTMLUListElement {
   const ul = document.createElement("ul");
   ul.className = "changelog-list";
   for (const text of entry.items[lang]) {
     const li = document.createElement("li");
-    li.textContent = text;
+    appendInlineMarkdown(li, text);
     ul.append(li);
   }
   return ul;
 }
 
-export function openChangelogDialog(platform: Pick<Platform, "openLink">, onDismiss?: () => void) {
+function makeSvg(pathData: string, viewBox = "0 0 24 24"): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", viewBox);
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", pathData);
+  svg.append(path);
+  return svg;
+}
+
+function prefersReducedMotion(): boolean {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
+  return document.documentElement.dataset.motionScale === "0";
+}
+
+type DialogMode = "about" | "whatsnew";
+
+const activeCleanups = new WeakMap<HTMLDialogElement, () => void>();
+const closingDialogs = new WeakSet<HTMLDialogElement>();
+
+function closeDialogAnimated(dialog: HTMLDialogElement) {
+  if (!dialog.open || closingDialogs.has(dialog)) return;
+  if (prefersReducedMotion()) {
+    dialog.close();
+    return;
+  }
+  closingDialogs.add(dialog);
+  dialog.dataset.closing = "true";
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    dialog.removeEventListener("animationend", onEnd);
+    delete dialog.dataset.closing;
+    closingDialogs.delete(dialog);
+    if (dialog.open) dialog.close();
+  };
+  const onEnd = (event: AnimationEvent) => {
+    if (event.target === dialog) finish();
+  };
+  dialog.addEventListener("animationend", onEnd);
+  window.setTimeout(finish, 260);
+}
+
+export function openAboutDialog(
+  platform: Pick<Platform, "openLink">,
+  onDismiss?: () => void,
+  options?: { mode?: DialogMode; focusSection?: "changelog" | "about" },
+) {
+  const mode: DialogMode = options?.mode ?? "about";
   let dialog = document.getElementById("changelog-dialog") as HTMLDialogElement | null;
   if (!dialog) {
     dialog = document.createElement("dialog");
     dialog.id = "changelog-dialog";
-    dialog.className = "changelog-dialog";
-    dialog.setAttribute("aria-labelledby", "changelog-title");
+    dialog.className = "changelog-dialog about-dialog";
+    dialog.setAttribute("aria-labelledby", "about-title");
     document.body.append(dialog);
+  } else {
+    dialog.className = "changelog-dialog about-dialog";
+    dialog.setAttribute("aria-labelledby", "about-title");
   }
+  activeCleanups.get(dialog)?.();
+  delete dialog.dataset.closing;
+  closingDialogs.delete(dialog);
 
   const lang: "de" | "en" = getLocale().startsWith("en") ? "en" : "de";
   const current = appVersion();
   const [latest, ...older] = changelogEntries;
 
+  // --- Hero header ---
   const head = document.createElement("header");
-  head.className = "dialog-head";
+  head.className = "about-hero";
+
+  const iconWrap = document.createElement("div");
+  iconWrap.className = "about-icon-wrap";
+  const img = document.createElement("img");
+  img.src = "/brand/icon.png";
+  img.alt = "";
+  img.width = 48;
+  img.height = 48;
+  img.className = "about-icon";
+  iconWrap.append(img);
+
+  const identity = document.createElement("div");
+  identity.className = "about-identity";
   const h2 = document.createElement("h2");
-  h2.id = "changelog-title";
-  h2.textContent = t("changelog.title", { version: current });
+  h2.id = "about-title";
+  h2.textContent = mode === "whatsnew" ? t("changelog.title", { version: current }) : "KoalaChat";
+
+  const metaRow = document.createElement("div");
+  metaRow.className = "about-meta-row";
+
+  const versionBtn = document.createElement("button");
+  versionBtn.type = "button";
+  versionBtn.className = "about-version-pill";
+  versionBtn.title = t("about.copyVersion");
+  versionBtn.setAttribute("aria-label", `${t("about.copyVersion")}: v${current}`);
+  const versionText = document.createElement("span");
+  versionText.textContent = `v${current}`;
+  const versionIcon = makeSvg("M9 9h10v10H9zM5 15V5h10");
+  versionBtn.append(versionText, versionIcon);
+  let copyTimer: number | undefined;
+  versionBtn.onclick = () => {
+    void navigator.clipboard?.writeText(current).catch(() => {});
+    versionBtn.dataset.copied = "true";
+    versionText.textContent = t("about.copied");
+    versionIcon.replaceWith(makeSvg("m5 12.5 4.5 4.5L19 7.5"));
+    if (copyTimer !== undefined) window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      delete versionBtn.dataset.copied;
+      versionText.textContent = `v${current}`;
+      const currentSvg = versionBtn.querySelector("svg");
+      currentSvg?.replaceWith(makeSvg("M9 9h10v10H9zM5 15V5h10"));
+      copyTimer = undefined;
+    }, 1500);
+  };
+
+  const licenseBadge = document.createElement("span");
+  licenseBadge.className = "about-license-badge";
+  licenseBadge.textContent = "Apache-2.0";
+
+  metaRow.append(versionBtn, licenseBadge);
+  identity.append(h2, metaRow);
+
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
-  closeBtn.className = "icon-button";
+  closeBtn.className = "icon-button about-close";
   closeBtn.setAttribute("aria-label", t("common.close"));
-  closeBtn.textContent = "×";
-  closeBtn.onclick = () => dialog!.close();
-  head.append(h2, closeBtn);
+  closeBtn.title = t("common.close");
+  closeBtn.append(makeSvg("M6 6l12 12M18 6 6 18"));
+  closeBtn.onclick = () => closeDialogAnimated(dialog!);
 
+  head.append(iconWrap, identity, closeBtn);
+
+  // --- Body ---
   const body = document.createElement("div");
-  body.className = "changelog-body";
+  body.className = "about-body";
+
+  // Live Update card
+  const updateCard = document.createElement("section");
+  updateCard.className = "about-update-card";
+  updateCard.setAttribute("aria-label", t("about.updatesTitle"));
+
+  const updateTop = document.createElement("div");
+  updateTop.className = "about-update-top";
+
+  const statusIndicator = document.createElement("span");
+  statusIndicator.className = "about-update-indicator";
+  statusIndicator.setAttribute("aria-hidden", "true");
+
+  const statusTextWrap = document.createElement("div");
+  statusTextWrap.className = "about-update-copy";
+  const statusText = document.createElement("p");
+  statusText.className = "about-update-status";
+  statusText.setAttribute("role", "status");
+  statusText.setAttribute("aria-live", "polite");
+  const manualHint = document.createElement("p");
+  manualHint.className = "about-update-hint";
+  manualHint.textContent = t("update.manualHint");
+  manualHint.hidden = true;
+  statusTextWrap.append(statusText, manualHint);
+
+  updateTop.append(statusIndicator, statusTextWrap);
+
+  const progressWrap = document.createElement("div");
+  progressWrap.className = "about-progress";
+  progressWrap.hidden = true;
+  const progressBar = document.createElement("div");
+  progressBar.className = "about-progress-bar";
+  progressWrap.append(progressBar);
+
+  const updateActions = document.createElement("div");
+  updateActions.className = "about-update-actions";
+
+  const checkBtn = document.createElement("button");
+  checkBtn.type = "button";
+  checkBtn.className = "about-check-btn";
+  const refreshIcon = makeSvg("M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6");
+  const checkLabel = document.createElement("span");
+  checkLabel.textContent = t("update.check");
+  checkBtn.append(refreshIcon, checkLabel);
+  checkBtn.onclick = () => {
+    void checkForUpdateNow();
+  };
+
+  const applyBtn = document.createElement("button");
+  applyBtn.type = "button";
+  applyBtn.className = "primary about-apply-btn";
+  applyBtn.hidden = true;
+  applyBtn.onclick = () => {
+    void installUpdateNow();
+  };
+
+  updateActions.append(checkBtn, applyBtn);
+  updateCard.append(updateTop, progressWrap, updateActions);
+
+  const renderUpdate = (next: UpdateState | undefined) => {
+    if (!next || next.phase === "unsupported") {
+      updateCard.dataset.phase = "unsupported";
+      statusText.textContent = t("about.unsupported");
+      manualHint.hidden = true;
+      progressWrap.hidden = true;
+      checkBtn.hidden = true;
+      applyBtn.hidden = true;
+      return;
+    }
+    updateCard.dataset.phase = next.phase;
+    checkBtn.hidden = false;
+    statusText.textContent = describeUpdateState(next);
+    manualHint.hidden = next.canInstall;
+    const isDownloading = next.phase === "downloading";
+    const isChecking = next.phase === "checking";
+    checkBtn.disabled = isChecking || isDownloading;
+    checkBtn.dataset.spinning = isChecking ? "true" : "false";
+    progressWrap.hidden = !isDownloading;
+    if (isDownloading) {
+      const pct = Math.max(0, Math.min(100, Math.round(next.percent ?? 0)));
+      progressBar.style.width = `${pct}%`;
+    }
+    const label = updateActionLabel(next);
+    applyBtn.hidden = !label;
+    applyBtn.textContent = label;
+    applyBtn.disabled = isDownloading;
+  };
+
+  renderUpdate(getUpdateState());
+  const stopUpdates = watchUpdates(renderUpdate);
+
+  // Changelog section
+  const changelogSection = document.createElement("section");
+  changelogSection.className = "about-changelog";
+  changelogSection.setAttribute("aria-label", t("about.whatsNew"));
+
+  const changelogHead = document.createElement("div");
+  changelogHead.className = "about-changelog-head";
+  const changelogTitle = document.createElement("h3");
+  changelogTitle.textContent = t("about.whatsNew");
+  changelogHead.append(changelogTitle);
   if (latest) {
-    const meta = document.createElement("p");
-    meta.className = "setting-hint changelog-meta";
-    meta.textContent = `${latest.version} · ${latest.date}`;
-    body.append(meta, renderEntryList(latest, lang));
+    const releasePill = document.createElement("span");
+    releasePill.className = "about-release-pill";
+    releasePill.textContent = `v${latest.version} · ${latest.date}`;
+    changelogHead.append(releasePill);
+  }
+  changelogSection.append(changelogHead);
+
+  if (latest) {
+    changelogSection.append(renderEntryList(latest, lang));
   }
   if (older.length) {
     const details = document.createElement("details");
-    details.className = "settings-disclosure changelog-older";
+    details.className = "about-older";
     const summary = document.createElement("summary");
     summary.textContent = t("changelog.olderVersions");
     details.append(summary);
+    const listWrap = document.createElement("div");
+    listWrap.className = "about-older-list";
     for (const entry of older) {
+      const group = document.createElement("div");
+      group.className = "about-older-entry";
       const heading = document.createElement("h4");
       heading.className = "changelog-subhead";
       heading.textContent = `v${entry.version} · ${entry.date}`;
-      details.append(heading, renderEntryList(entry, lang));
+      group.append(heading, renderEntryList(entry, lang));
+      listWrap.append(group);
     }
-    body.append(details);
+    details.append(listWrap);
+    changelogSection.append(details);
   }
 
+  body.append(updateCard, changelogSection);
+
+  // --- Footer ---
   const footer = document.createElement("footer");
-  footer.className = "changelog-footer";
+  footer.className = "about-footer";
+  const links = document.createElement("div");
+  links.className = "about-footer-links";
+
+  const githubBtn = document.createElement("button");
+  githubBtn.type = "button";
+  githubBtn.className = "about-link-btn";
+  githubBtn.textContent = t("about.github");
+  githubBtn.onclick = () => void platform.openLink("https://github.com/Shik3i/KoalaChat");
+
   const releasesBtn = document.createElement("button");
   releasesBtn.type = "button";
+  releasesBtn.className = "about-link-btn";
   releasesBtn.textContent = t("changelog.allReleases");
   releasesBtn.onclick = () => void platform.openLink("https://github.com/Shik3i/KoalaChat/releases");
+
+  links.append(githubBtn, releasesBtn);
+
   const okBtn = document.createElement("button");
   okBtn.type = "button";
   okBtn.className = "primary";
-  okBtn.textContent = t("changelog.dismiss");
-  okBtn.onclick = () => dialog!.close();
-  footer.append(releasesBtn, okBtn);
+  okBtn.textContent = mode === "whatsnew" ? t("changelog.dismiss") : t("about.close");
+  okBtn.onclick = () => closeDialogAnimated(dialog!);
+  footer.append(links, okBtn);
 
   dialog.replaceChildren(head, body, footer);
-  dialog.onclose = () => onDismiss?.();
+
+  const onCancel = (event: Event) => {
+    event.preventDefault();
+    closeDialogAnimated(dialog!);
+  };
+  const onBackdropClick = (event: MouseEvent) => {
+    if (event.target === dialog) closeDialogAnimated(dialog!);
+  };
+  const cleanup = () => {
+    stopUpdates();
+    if (copyTimer !== undefined) {
+      window.clearTimeout(copyTimer);
+      copyTimer = undefined;
+    }
+    dialog!.removeEventListener("cancel", onCancel);
+    dialog!.removeEventListener("click", onBackdropClick);
+    activeCleanups.delete(dialog!);
+  };
+  activeCleanups.set(dialog, cleanup);
+
+  dialog.addEventListener("cancel", onCancel);
+  dialog.addEventListener("click", onBackdropClick);
+  dialog.onclose = () => {
+    cleanup();
+    onDismiss?.();
+  };
+
   if (!dialog.open) dialog.showModal();
+  if (options?.focusSection === "changelog") {
+    changelogSection.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  }
   okBtn.focus({ preventScroll: true });
+}
+
+export function openChangelogDialog(platform: Pick<Platform, "openLink">, onDismiss?: () => void) {
+  openAboutDialog(platform, onDismiss, { mode: "whatsnew", focusSection: "changelog" });
 }

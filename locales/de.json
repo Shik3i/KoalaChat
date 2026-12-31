@@ -3031,6 +3031,17 @@
     "allReleases": "Alle Releases",
     "dismiss": "Alles klar"
   },
+  "about": {
+    "openAria": "Über KoalaChat, Updates und Changelog öffnen",
+    "dialogAria": "Über KoalaChat",
+    "copyVersion": "Version kopieren",
+    "copied": "Kopiert",
+    "whatsNew": "Was ist neu",
+    "updatesTitle": "Updates",
+    "unsupported": "Updates werden auf dieser Plattform manuell über die Website oder Releases verwaltet.",
+    "github": "GitHub",
+    "close": "Schließen"
+  },
   "phase1": {
     "forceTurnRelay": "IP-Schutz in 1:1-Anrufen (nur TURN-Relay)",
     "forceTurnRelayHint": "Erzwingt Relay-Verbindungen in 1:1-P2P-Anrufen, damit deine IP-Adresse dem Gegenüber verborgen bleibt (TURN-Server erforderlich).",
