@@ -61,14 +61,13 @@ try {
     },
   ]);
 
-  // Wave 2: pure Node unit specs run across CPU cores, then the real-time audio spec on its own.
-  await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit", `--workers=${unitWorkers}`], `playwright unit (workers=${unitWorkers})`);
+  // Wave 2: real-time audio spec runs alone so no other worker competes with its 375 Hz Chromium sampling.
   await run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit-audio", "--workers=1"], "playwright unit-audio (workers=1)");
 
-  // Wave 3: both Electron/Synapse batches at once. The parallel batch uses isolated temp
-  // profiles and no OS clipboard; the clipboard batch keeps its single worker. Separate output
-  // dirs keep the two Playwright processes from clearing each other's artifacts.
+  // Wave 3: pure Node unit specs and both Electron/Synapse batches run at once. Separate output
+  // dirs keep the parallel Playwright processes from clearing each other's artifacts.
   await runAll([
+    () => run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=unit", `--workers=${unitWorkers}`, "--output=test-results/unit"], `playwright unit (workers=${unitWorkers})`),
     () => run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-parallel", `--workers=${labParallelWorkers}`, "--output=test-results/lab-parallel"], `playwright lab-parallel (workers=${labParallelWorkers})`),
     () => run(process.execPath, [process.env.npm_execpath, "run", "test:lab", "--", "--project=lab-serial", "--workers=1", "--output=test-results/lab-serial"], "playwright lab-serial (workers=1)"),
   ]);

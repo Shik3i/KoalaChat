@@ -3,19 +3,17 @@ import { defineConfig } from "@playwright/test";
 // Test windows stay out of sight and silent, so the machine stays usable. KOALA_TEST_VISIBLE=1 shows them.
 process.env.KOALA_TEST_BACKGROUND = process.env.KOALA_TEST_VISIBLE === "1" ? "0" : "1";
 
-// Electron/Synapse specs that touch the OS clipboard stay strictly serialized (1 worker).
+// Electron/Synapse specs that touch the real OS clipboard stay strictly serialized (1 worker).
 const LAB_SERIAL_SPECS = [
-  "accessibility-keyboard.spec.ts",
   "bot-rendering.spec.ts",
-  "desktop.spec.ts",
   "desktop-complete-features.spec.ts",
   "llm-collab-and-ux.spec.ts",
-  "qr-extension.spec.ts",
   "voice-and-calls.spec.ts",
 ];
 
-// Electron/Synapse specs with isolated temp profiles and no OS clipboard usage can run safely at workers=2.
+// Electron/Synapse specs with isolated temp profiles and no real OS clipboard usage run safely in parallel.
 const LAB_PARALLEL_SPECS = [
+  "accessibility-keyboard.spec.ts",
   "audio-output.spec.ts",
   "audit-0.13.4.spec.ts",
   "autostart.spec.ts",
@@ -23,6 +21,7 @@ const LAB_PARALLEL_SPECS = [
   "call-stats.spec.ts",
   "composer-files.spec.ts",
   "confirm-requests.spec.ts",
+  "desktop.spec.ts",
   "desktop-pet.spec.ts",
   "homeserver-check.spec.ts",
   "issues-f55-f58-f61.spec.ts",
@@ -37,6 +36,7 @@ const LAB_PARALLEL_SPECS = [
   "pdf-attachments.spec.ts",
   "push-rules.spec.ts",
   "pwa.spec.ts",
+  "qr-extension.spec.ts",
   "registration.spec.ts",
   "room-stats.spec.ts",
   "rooms-threads-spaces.spec.ts",

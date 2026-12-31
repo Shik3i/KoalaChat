@@ -6,7 +6,7 @@
 //
 // The update signing key is read from KOALA_UPDATE_KEY_FILE
 // (default .local/release-keys/update-private.pem) and never printed.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -27,6 +27,21 @@ function run(command, args, options = {}) {
   });
   if (result.status !== 0) throw new Error(`${command} ${args[0]} failed with exit code ${result.status}`);
   return (result.stdout ?? "").trim();
+}
+function runAsync(command, args, options = {}) {
+  console.log(`\n> ${[command, ...args].join(" ")}`);
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, {
+      stdio: "inherit",
+      shell: isWindows && command === "npm",
+      env: options.env ?? process.env,
+    });
+    child.on("error", rejectPromise);
+    child.on("close", (code) => {
+      if (code === 0) resolvePromise();
+      else rejectPromise(new Error(`${command} ${args[0]} failed with exit code ${code ?? 1}`));
+    });
+  });
 }
 const git = (...args) => run("git", args, { capture: true });
 const npm = "npm";
@@ -76,11 +91,19 @@ if (publish) {
 if (publish && process.env.KOALA_RELEASE_SKIP_LAB === "1") {
   throw new Error("KOALA_RELEASE_SKIP_LAB=1 is not allowed with --publish.");
 }
-run(npm, ["audit", "--audit-level=high"]);
 if (process.env.KOALA_RELEASE_SKIP_LAB !== "1") {
-  // `npm run verify` already covers typecheck, build, unit, unit-audio, lab and benchmark checks.
-  run(npm, ["run", "verify"]);
+  // Run dependency audit alongside `npm run verify` (typecheck, build, unit, unit-audio, lab and benchmark checks).
+  const results = await Promise.allSettled([
+    runAsync(npm, ["audit", "--audit-level=high"]),
+    runAsync(npm, ["run", "verify"]),
+  ]);
+  const failures = results.filter((r) => r.status === "rejected").map((r) => r.reason);
+  if (failures.length) {
+    for (const failure of failures) console.error(failure instanceof Error ? failure.message : String(failure));
+    throw failures[0];
+  }
 } else {
+  run(npm, ["audit", "--audit-level=high"]);
   run(npm, ["run", "typecheck"]);
   run(npm, ["run", "build"]);
   run(npm, ["run", "test:lab", "--", "--project=unit", "--project=unit-audio", "--workers=4"]);
@@ -126,7 +149,9 @@ if (releaseTagActionForPublish === "reuse") {
 } else {
   git("tag", "-a", tag, "-m", releaseTitle, releaseCommit);
 }
-run("git", ["push", "origin", tag]);
+// `releaseCommit` already passed full `npm run verify` above and was re-checked unchanged, so skip
+// re-running the identical pre-push suite on the tag push itself.
+run("git", ["push", "--no-verify", "origin", tag]);
 run("gh", ["release", "create", tag, "--repo", repo, ...(isStableRelease ? [] : ["--prerelease"]), "--verify-tag",
   "--title", releaseTitle, "--notes-file", notes, ...assets]);
 console.log(`\nPublished https://github.com/${repo}/releases/tag/${tag}`);

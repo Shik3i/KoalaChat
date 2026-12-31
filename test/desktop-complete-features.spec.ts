@@ -769,7 +769,17 @@ test("Desktop complete features: moderation, bans, room edit, bookmarks, multi-s
       const vault = join(profile, "vault");
       const workspaceState = (await readdir(vault)).find((name) => /^state-[a-f0-9]{64}$/u.test(name));
       expect(workspaceState).toBeDefined();
-      await mkdir(join(vault, workspaceState! + ".tmp"));
+      // Wait for any in-flight coalesced vault write to rename its .tmp file away before creating a blocking directory.
+      const tmpPath = join(vault, workspaceState! + ".tmp");
+      await expect.poll(async () => {
+        try {
+          await mkdir(tmpPath);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+          throw error;
+        }
+      }, { timeout: 10_000, intervals: [50, 100, 200] }).toBe(true);
       await page.locator("#open-settings").click();
       await page.locator('[data-settings-page="security"]').click();
       await page.locator("#profile-protection-lock").click();
