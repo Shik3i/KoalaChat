@@ -32,7 +32,7 @@ export function showInAppNotification(options: InAppNotificationOptions): void {
   closeBtn.type = "button";
   closeBtn.className = "in-app-toast-close";
   closeBtn.setAttribute("aria-label", "Close");
-  closeBtn.textContent = "×";
+  closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const dismiss = () => {

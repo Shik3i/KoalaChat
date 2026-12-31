@@ -58,7 +58,7 @@ export function openTranscriptMarkdownModal(options: {
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "transcript-modal-close";
-  closeBtn.textContent = "×";
+  closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
   closeBtn.setAttribute("aria-label", t("common.close"));
 
   toolbar.append(toggleBtn, copyBtn);
@@ -187,7 +187,7 @@ export function openTranscriptAudioModal(options: {
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "transcript-modal-close";
-  closeBtn.textContent = "×";
+  closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
   closeBtn.setAttribute("aria-label", t("common.close"));
   headActions.append(saveBtn, closeBtn);
   head.append(headingWrap, headActions);

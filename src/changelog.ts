@@ -18,6 +18,26 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.18.0",
+    date: "2026-12-31",
+    items: {
+      de: [
+        "**Aufgeräumtes Raum-Menü ohne Scrollbar:** Hauptansicht klar gegliedert (Primäraktionen, Organisation, 2×2-`LESESTATUS`-Raster, Gefahrenzone) mit zwei eigenen Unteransichten für **Raum-Einstellungen** (inkl. Stummschalt-Chips & rahmenlosem Keyword-Filter) und **Darstellung & Export** (Avatar, Hintergrundbild und alle 4 Export-Formate gebündelt). Volle Tastaturbedienung (`ArrowUp`/`ArrowDown`/`ArrowLeft`/`Escape`).",
+        "**Bulletproof Icon-System & keine doppelten Icons:** Alle fehlenden SVGs ergänzt (`stats`, `filter`, `video`, `bot`, `globe`, `qr`, `play`, `more`, `sliders`, `palette`, `user-circle`, `code`, `external`, `chevron-*`), defensive `--icon: none`-Absicherung gegen gefüllte Quadrate, eigenes **Sprachwelle-zu-Text**-Icon für Speech-to-Text (`#dictate-draft`) getrennt vom Mikrofon für Sprachnachrichten (`#record-voice`), einheitliche Strichstärke (`1.8`) und automatischer Test `test/icon-integrity.spec.ts`.",
+        "**Einheitliche Form-Controls & ruhigere Einstellungen:** Alle 81 `<select>`-Boxen mit CSP-sicherem Chevron, `padding-right` und sauberer Ausrichtung; Suchmodus-Hinweis direkt als kurzer Platzhalter ins Suchfeld integriert; falsch einsortierte Optionen aus **Sicherheit & Geräte** an ihre logischen Plätze verschoben (**Darstellung**, **Bedienung**, **Benachrichtigungen**, **Sprache & Video**); durchgestrichene `<legend>`-Trennlinien behoben.",
+        "**Kontextmenü, KI-Panel & Detail-Politur:** Kontextmenü mit Icons für alle Aktionen, klaren Trennern und Gefahrenaktionen am Ende; Koala-Avatar im KI-Panel überdeckt den Titel nicht mehr; `#llm-settings-dialog` verbreitert & bündig ausgerichtet; kompaktes einzeiliges Klartext-Warnbanner; Schloss-Icon wechselt bei unverschlüsselten Räumen auf offenes Warn-Schloss; Toast weicht KI-Panel und Composer aus; alle rohen `×`/`▶`/`⋯`/`✓`-Buttons durch SVGs ersetzt.",
+        "**Info- & Update-Dialog:** Neues About-/Update-Modal mit Versions-Changelog, Live-Update-Steuerung und sanften Pop-In/Out-Animationen.",
+      ],
+      en: [
+        "**Streamlined room menu without scrollbars:** main view neatly grouped (primary actions, organization, compact 2×2 `READ STATUS` grid, danger zone) with two dedicated sub-views for **Room settings** (including mute chips & borderless keyword filter) and **Appearance & export** (avatar, wallpaper, and all 4 export formats in one place). Full keyboard support (`ArrowUp`/`ArrowDown`/`ArrowLeft`/`Escape`).",
+        "**Bulletproof icon system & zero duplicate icons:** added all missing SVGs (`stats`, `filter`, `video`, `bot`, `globe`, `qr`, `play`, `more`, `sliders`, `palette`, `user-circle`, `code`, `external`, `chevron-*`), defensive `--icon: none` guard against solid squares, dedicated **waveform-to-text** icon for dictation (`#dictate-draft`) distinct from the voice-message mic (`#record-voice`), unified `1.8` stroke weight, and automated `test/icon-integrity.spec.ts`.",
+        "**Unified form controls & cleaner Settings:** all 81 `<select>` controls styled with a CSP-safe chevron and clean spacing; search-mode hint moved inside the `#settings-search` placeholder; misplaced options moved out of **Security & devices** to their natural pages (**Appearance**, **Behavior**, **Notifications**, **Voice & Video**); fixed `<legend>` border strikethrough in Notifications.",
+        "**Context menu, AI panel & final polish:** every context menu action now has a distinct icon with grouped dividers and destructive items at the bottom; AI panel koala avatar no longer overlaps the heading; wider `#llm-settings-dialog` with baseline-aligned buttons; compact single-line plaintext warning banner; unlocked amber padlock for unencrypted rooms; toast clears warning banners, composer toolbar, and AI panel; raw `×`/`▶`/`⋯`/`✓` glyphs replaced with crisp SVGs.",
+        "**About & Update modal:** new dialog with full version changelog, live updater controls, and smooth pop-in/out animations.",
+      ],
+    },
+  },
+  {
     version: "0.17.8",
     date: "2026-12-30",
     items: {

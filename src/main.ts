@@ -3384,12 +3384,87 @@ function bindWorkspace() {
       menu.open = false;
     });
   }
-  element("room-actions").addEventListener("click", (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest("[data-close-room-actions]")) return;
-    const menu = element<HTMLDetailsElement>("room-actions");
-    if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
-    menu.open = false;
+  const roomActionsMenu = element<HTMLDetailsElement>("room-actions");
+  const roomMenuPanel = roomActionsMenu.querySelector<HTMLElement>(".room-action-list")!;
+  let lastRoomSubTrigger: string | undefined;
+  const setRoomMenuView = (viewName: "main" | "settings" | "appearance", restoreFocus = false) => {
+    roomMenuPanel.dataset.subview = viewName;
+    for (const pane of roomMenuPanel.querySelectorAll<HTMLElement>(".menu-view")) {
+      pane.hidden = pane.dataset.view !== viewName;
+    }
+    if (restoreFocus) {
+      if (viewName === "main" && lastRoomSubTrigger) {
+        roomMenuPanel.querySelector<HTMLElement>(`[data-open-subview="${lastRoomSubTrigger}"]`)?.focus();
+      } else {
+        roomMenuPanel.querySelector<HTMLElement>(`.menu-view[data-view="${viewName}"] button:not([hidden]):not(:disabled), .menu-view[data-view="${viewName}"] select:not([hidden]):not(:disabled)`)?.focus();
+      }
+    }
+  };
+  roomActionsMenu.addEventListener("toggle", () => {
+    if (!roomActionsMenu.open) {
+      setRoomMenuView("main", false);
+      lastRoomSubTrigger = undefined;
+    }
   });
+  roomActionsMenu.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const openSub = event.target.closest<HTMLElement>("[data-open-subview]");
+    if (openSub) {
+      const target = openSub.dataset.openSubview as "settings" | "appearance";
+      lastRoomSubTrigger = target;
+      setRoomMenuView(target, true);
+      return;
+    }
+    const backBtn = event.target.closest<HTMLElement>("[data-subview-back]");
+    if (backBtn) {
+      setRoomMenuView("main", true);
+      return;
+    }
+    if (!event.target.closest("[data-close-room-actions]")) return;
+    if (roomActionsMenu.contains(document.activeElement)) roomActionsMenu.querySelector("summary")?.focus();
+    roomActionsMenu.open = false;
+  });
+  roomActionsMenu.addEventListener("keydown", (event) => {
+    if (!roomActionsMenu.open) return;
+    const currentView = roomMenuPanel.dataset.subview ?? "main";
+    if (event.key === "ArrowLeft" && currentView !== "main" && !(event.target instanceof HTMLInputElement)) {
+      event.preventDefault();
+      setRoomMenuView("main", true);
+      return;
+    }
+    if (event.key === "Escape" && currentView !== "main") {
+      event.preventDefault();
+      event.stopPropagation();
+      setRoomMenuView("main", true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
+    const activePane = roomMenuPanel.querySelector<HTMLElement>(`.menu-view[data-view="${currentView}"]`);
+    if (!activePane) return;
+    const controls = Array.from(activePane.querySelectorAll<HTMLElement>("button:not([hidden]):not(:disabled), summary:not([hidden])"))
+      .filter((el) => el.offsetParent !== null);
+    if (!controls.length) return;
+    const idx = controls.indexOf(document.activeElement as HTMLElement);
+    event.preventDefault();
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? controls.length - 1
+        : event.key === "ArrowDown" ? (idx + 1) % controls.length
+          : (idx - 1 + controls.length) % controls.length;
+    controls[next]?.focus();
+  });
+  element("direct-user").onclick = () => {
+    const mxid = element("direct-user").textContent?.trim();
+    if (!mxid) return;
+    void platform.copy(mxid).then(() => status(t("phase1.devCopied"), "success")).catch(() => status(t("chat.copyFailed"), "error"));
+  };
+  element("room-mute-chips").onclick = (event) => {
+    const chip = (event.target as Element).closest<HTMLButtonElement>("[data-mute-ms]");
+    if (!chip) return;
+    const select = element<HTMLSelectElement>("room-mute-duration");
+    select.value = chip.dataset.muteMs!;
+    select.dispatchEvent(new Event("change"));
+  };
   element("multiselect-cancel").onclick = () => {
     selectedMessageIds.clear();
     syncMultiSelectBar();
@@ -3556,6 +3631,17 @@ function bindWorkspace() {
         const disclosure = element<HTMLDetailsElement>(id);
         if (disclosure.open) {
           handled = true;
+          if (id === "room-actions") {
+            const panel = disclosure.querySelector<HTMLElement>(".room-action-list");
+            if (panel && panel.dataset.subview && panel.dataset.subview !== "main") {
+              panel.dataset.subview = "main";
+              for (const pane of panel.querySelectorAll<HTMLElement>(".menu-view")) {
+                pane.hidden = pane.dataset.view !== "main";
+              }
+              panel.querySelector<HTMLElement>('[data-open-subview="settings"]')?.focus();
+              break;
+            }
+          }
           if (disclosure.contains(document.activeElement)) disclosure.querySelector("summary")?.focus();
           disclosure.open = false;
         }
@@ -4059,7 +4145,7 @@ function renderFollowupRadar() {
     dismiss.type = "button";
     dismiss.className = "followup-radar-dismiss";
     dismiss.setAttribute("aria-label", t("common.close"));
-    dismiss.textContent = "×";
+    dismiss.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
     dismiss.onclick = () => {
       dismissedFollowups.add(item.eventId);
       bar.dataset.sig = "";
@@ -4100,11 +4186,14 @@ function syncSemanticIndex() {
       wireEmojiSemanticSearch(undefined);
     }
   }
-  const modeHint = document.getElementById("settings-search-mode");
-  if (modeHint) {
-    modeHint.hidden = false;
-    modeHint.textContent = profile && platform.llmEmbed
-      ? t("auditUi.searchSemanticActive", { model: profile.embeddingModel })
+  const settingsSearch = document.getElementById("settings-search") as HTMLInputElement | null;
+  if (settingsSearch) {
+    const semanticActive = Boolean(profile && platform.llmEmbed);
+    settingsSearch.placeholder = semanticActive
+      ? t("auditUi.searchSemanticPlaceholder")
+      : t("auditUi.searchKeywordPlaceholder");
+    settingsSearch.title = semanticActive
+      ? t("auditUi.searchSemanticActive", { model: profile!.embeddingModel })
       : t("auditUi.searchKeywordActive");
   }
   semanticIndex.ingest(roomList);
@@ -4811,7 +4900,7 @@ function renderInbox(term: string) {
     open.onclick = () => openInboxItem(entry);
     const done = document.createElement("button");
     done.type = "button";
-    done.textContent = "✓";
+    done.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
     done.setAttribute("aria-label", `${t("sidebar.inboxDismiss")} · ${room.name}`);
     done.onclick = () => {
       dismissInboxItem(key);
@@ -5444,7 +5533,7 @@ function openEmojiPicker(
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "gif-remove";
-      removeBtn.textContent = "×";
+      removeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
       removeBtn.title = t("composer.removeRecentGif");
       removeBtn.setAttribute("aria-label", t("composer.removeRecentGif"));
       removeBtn.onclick = async (event) => {
@@ -5789,17 +5878,31 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
     [t("timeline.reply"), "reply"], [t("timeline.replyInThread"), "thread"], [t("timeline.react"), "smile"],
     [t("timeline.pin"), "pin"], [t("timeline.unpin"), "pin"], [t("timeline.bookmarkAdd"), "bookmark"],
     [t("timeline.bookmarkRemove"), "bookmark"], [t("chat.forward"), "forward"], [t("common.copy"), "copy"],
-    [t("timeline.aiExplain"), "sparkle"], [t("timeline.aiContinueInTab"), "sparkle"], [t("timeline.copyLink"), "link"],
-    [t("timeline.reportMessage"), "flag"], [t("timeline.selectMessage"), "check"], [t("timeline.deselectMessage"), "check"],
-    [t("common.edit"), "edit"], [t("common.remove"), "trash"],
+    [t("bots.copySource"), "code"], [t("bots.markQuick"), "bot"], [t("bots.unmarkQuick"), "bot"],
+    [t("smart.translateAction"), "globe"], [t("timeline.aiExplain"), "sparkle"],
+    [t("timeline.aiContinueInTab"), "external"], [t("timeline.copyLink"), "link"],
+    [t("timeline.reportMessage"), "flag"], [t("timeline.selectMessage"), "check"],
+    [t("timeline.deselectMessage"), "check"], [t("common.edit"), "edit"], [t("common.remove"), "trash"],
+    [t("timeline.openOrSaveAttachment"), "download"],
   ]);
-  // Group destructive entries below a divider so they are never the first thing under the pointer.
-  const firstDanger = items.findIndex((item) => item.danger);
-  menu.replaceChildren(...items.flatMap(({ label, danger, run }, index) => {
+  const resolveContextIcon = (label: string): string | undefined => {
+    const exact = iconFor.get(label);
+    if (exact) return exact;
+    if (/qr[- ]?code/i.test(label)) return "qr";
+    return undefined;
+  };
+  // Always place destructive entries at the bottom below a divider so they never sit under safe actions.
+  const safeItems = items.filter((item) => !item.danger);
+  const dangerItems = items.filter((item) => item.danger);
+  const orderedItems = [...safeItems, ...dangerItems];
+  const aiTriggerLabels = new Set([t("smart.translateAction"), t("timeline.aiExplain"), t("timeline.aiContinueInTab")]);
+  const firstAiIndex = safeItems.findIndex((item) => aiTriggerLabels.has(item.label));
+  const firstDanger = dangerItems.length > 0 && safeItems.length > 0 ? safeItems.length : -1;
+  menu.replaceChildren(...orderedItems.flatMap(({ label, danger, run }, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("role", "menuitem");
-    const glyph = iconFor.get(label);
+    const glyph = resolveContextIcon(label);
     if (glyph) button.dataset.icon = glyph;
     if (danger) button.className = "danger";
     button.textContent = label;
@@ -5807,7 +5910,7 @@ function openContextMenu(room: string, message: Message, event: MouseEvent) {
       menu.hidden = true;
       run();
     };
-    if (index > 0 && index === firstDanger) {
+    if ((index > 0 && index === firstAiIndex) || (index > 0 && index === firstDanger)) {
       const divider = document.createElement("hr");
       divider.setAttribute("role", "separator");
       return [divider, button];
@@ -5950,6 +6053,10 @@ function render() {
       selected.unsupportedEncryption ? t("chat.unknownEncryptionReadOnly") :
       selected.unencrypted ? t("chat.plaintextReadOnly") : t("chat.readOnly") :
       t("chat.cachedHistory") : "";
+  const encIcon = element("encryption-icon");
+  const isUnencrypted = Boolean(selected && (selected.unencrypted || selected.unsupportedEncryption));
+  encIcon.dataset.state = isUnencrypted ? "warn" : "ok";
+  encIcon.innerHTML = icon(isUnencrypted ? "unlock" : "lock");
   const unencryptedWarning = element("unencrypted-room-warning");
   const showUnencryptedWarning = Boolean(fresh && selected && !selected.invited && selected.unencrypted);
   unencryptedWarning.hidden = !showUnencryptedWarning;
@@ -7878,6 +7985,12 @@ function updateControls() {
   currentMute.hidden = !activeMute;
   currentMute.textContent = activeMute ? t("chat.roomMuteActive", { date: formatDateTime(roomRule!.mutedUntil!) }) : "";
   element<HTMLSelectElement>("room-mute-duration").value = activeMute ? "current" : "0";
+  const muteHint = element("room-mute-active-hint");
+  muteHint.hidden = !activeMute;
+  muteHint.textContent = activeMute ? t("chat.roomMuteActive", { date: formatDateTime(roomRule!.mutedUntil!) }) : "";
+  for (const chip of element("room-mute-chips").querySelectorAll<HTMLButtonElement>("[data-mute-ms]")) {
+    chip.setAttribute("aria-pressed", String(!activeMute && chip.dataset.muteMs === "0"));
+  }
   element<HTMLButtonElement>("join").disabled = membershipBusy || !ownerReady;
   element("invite-member").hidden = !room?.canSend || Boolean(room.direct);
   const reinvite = element<HTMLButtonElement>("reinvite-direct");
@@ -7898,7 +8011,10 @@ function updateControls() {
   const unread = element<HTMLButtonElement>("mark-unread");
   unread.hidden = !ownerReady || !room || room.invited;
   unread.disabled = Boolean(room && (changingUnread.has(room.id) || sendingReceipt.has(room.id)));
-  unread.textContent = room?.markedUnread ? t("chat.removeUnread") : t("chat.markUnread");
+  const unreadLabel = room?.markedUnread ? t("chat.removeUnread") : t("chat.markUnread");
+  unread.textContent = room?.markedUnread ? t("chat.removeUnreadShort") : t("chat.markUnreadShort");
+  unread.setAttribute("aria-label", unreadLabel);
+  unread.title = unreadLabel;
   element("composer").hidden = view === "ai" || !state.selected || Boolean(room?.invited || (!room && ownerReady));
   element("open-koala-party").hidden = !draftYouTubeUrl();
   element("composer").classList.toggle("plaintext-active", Boolean(room?.unencrypted && room.canSend));

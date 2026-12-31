@@ -230,7 +230,8 @@ export function createDictationUi(deps: DictationUiDeps) {
       cancelBtn.className = "dictation-btn dictation-btn-cancel";
       cancelBtn.setAttribute("aria-label", t("optionA.dictateCancel"));
       cancelBtn.title = t("optionA.dictateCancel");
-      cancelBtn.textContent = "×";
+      cancelBtn.textContent = "";
+      cancelBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
       cancelBtn.onmousedown = (e) => e.preventDefault();
       cancelBtn.onclick = () => {
         cancel();
@@ -243,7 +244,7 @@ export function createDictationUi(deps: DictationUiDeps) {
       stopBtn.className = "dictation-btn dictation-btn-stop";
       stopBtn.setAttribute("aria-label", t("optionA.dictateConfirm"));
       stopBtn.title = t("optionA.dictateConfirm");
-      stopBtn.textContent = "✓";
+      stopBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
       stopBtn.onmousedown = (e) => e.preventDefault();
       stopBtn.onclick = () => void finish();
       actions.append(cancelBtn, stopBtn);

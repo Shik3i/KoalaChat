@@ -559,7 +559,8 @@ export function bindTranscriptList(deps: TranscriptListDeps, signal: AbortSignal
       const moreSummary = document.createElement("summary");
       moreSummary.setAttribute("aria-label", t("transcripts.moreActions"));
       moreSummary.title = t("transcripts.moreActions");
-      moreSummary.textContent = "⋯";
+      moreSummary.dataset.icon = "more";
+      moreSummary.className = "icon-only-mask";
       const menu = document.createElement("div");
       menu.className = "transcript-more-menu";
       const menuBtn = (label: string, run: () => Promise<unknown>, options: { danger?: boolean; title?: string; reload?: boolean; disabled?: boolean } = {}) => {

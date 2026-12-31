@@ -391,7 +391,7 @@ export function createCallTranscriptUi(deps: CallTranscriptUiDeps) {
       const dismiss = document.createElement("button");
       dismiss.type = "button";
       dismiss.className = "call-live-chip-dismiss";
-      dismiss.textContent = "×";
+      dismiss.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
       dismiss.setAttribute("aria-label", t("chips.dismiss"));
       dismiss.onclick = () => { chips = chips.filter((item) => item.id !== chip.id); renderChips(); };
       item.append(act, dismiss);

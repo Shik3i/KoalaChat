@@ -215,7 +215,7 @@ export class AttachmentQueue {
         const close = document.createElement("button");
         close.type = "button";
         close.className = "attachment-notice-close";
-        close.textContent = "×";
+        close.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
         close.setAttribute("aria-label", t("common.close"));
         close.title = t("common.close");
         close.onclick = () => { if (key) this.clearNotice(key); };

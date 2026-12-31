@@ -256,7 +256,7 @@ export function bindUnreadOverview(deps: UnreadOverviewDeps) {
     const done = document.createElement("button");
     done.type = "button";
     done.className = "unread-chat-done";
-    done.textContent = "✓";
+    done.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
     done.setAttribute("aria-label", `${t("sidebar.inboxDismiss")} · ${row.room.name}`);
     done.onclick = () => {
       const next = item.nextElementSibling ?? item.previousElementSibling;

@@ -203,9 +203,8 @@ export function renderSettingsTemplate(): string {
     <div class="settings-layout">
       <nav id="settings-nav" data-i18n-aria-label="settings.navAria" aria-label="${t("settings.navAria")}">
         <input id="settings-search" type="search" data-i18n-aria-label="settings.searchSettings"
-          aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="common.search"
-          placeholder="${t("common.search")}" autocomplete="off">
-        <p id="settings-search-mode" class="settings-search-mode" aria-live="polite" hidden></p>
+          aria-label="${t("settings.searchSettings")}" data-i18n-placeholder="auditUi.searchKeywordPlaceholder"
+          placeholder="${t("auditUi.searchKeywordPlaceholder")}" autocomplete="off">
         <p id="settings-search-empty" data-i18n="settings.searchEmpty" hidden>${t("settings.searchEmpty")}</p>
         <span class="nav-group" data-i18n="extras.nav.app">${t("extras.nav.app")}</span>
         <button type="button" data-settings-page="appearance" data-i18n="settings.groups.appearance" aria-current="true">${t("settings.groups.appearance")}</button>
@@ -394,6 +393,18 @@ export function renderSettingsTemplate(): string {
               <option value="on" data-i18n="settings.powerSavingOn">${t("settings.powerSavingOn")}</option>
             </select>
           </label>
+          <label class="setting-checkbox"><input id="pref-focus-ring-boost" type="checkbox"> <span data-i18n="roadmap.focusRingBoost">${t("roadmap.focusRingBoost")}</span></label>
+          <label class="setting-field"><span data-i18n="roadmap.uiSaturation">${t("roadmap.uiSaturation")}</span>
+            <span class="range-field"><input id="pref-ui-saturation" type="range" min="0" max="100" step="5" value="100"><output id="pref-ui-saturation-label" for="pref-ui-saturation" class="range-value">100 %</output></span>
+          </label>
+          <label class="setting-field"><span data-i18n="roadmap.autoplayGifs">${t("roadmap.autoplayGifs")}</span>
+            <select id="pref-autoplay-gifs">
+              <option value="always" data-i18n="roadmap.autoplayAlways">${t("roadmap.autoplayAlways")}</option>
+              <option value="hover" data-i18n="roadmap.autoplayHover">${t("roadmap.autoplayHover")}</option>
+              <option value="never" data-i18n="roadmap.autoplayNever">${t("roadmap.autoplayNever")}</option>
+            </select>
+          </label>
+          <label class="setting-checkbox"><input id="pref-pause-pet-battery" type="checkbox" checked> <span data-i18n="roadmap.pausePetOnBattery">${t("roadmap.pausePetOnBattery")}</span></label>
         </div>
         </details>
         <details id="custom-css-disclosure" class="settings-disclosure">
@@ -429,15 +440,15 @@ export function renderSettingsTemplate(): string {
             </div>
           </div>
           <div class="anim-grid motion-matrix">
-            <div class="motion-row"><label for="pref-anim-enter" data-i18n="motion.enter">${t("motion.enter")}</label><select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="enter" aria-label="${t("motion.previewEnter")}" title="${t("motion.previewEnter")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-send" data-i18n="motion.send">${t("motion.send")}</label><select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="send" aria-label="${t("motion.previewSend")}" title="${t("motion.previewSend")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-delete" data-i18n="motion.delete">${t("motion.delete")}</label><select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="delete" aria-label="${t("motion.previewDelete")}" title="${t("motion.previewDelete")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-edit" data-i18n="motion.edit">${t("motion.edit")}</label><select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="edit" aria-label="${t("motion.previewEdit")}" title="${t("motion.previewEdit")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-reply" data-i18n="motion.reply">${t("motion.reply")}</label><select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reply" aria-label="${t("motion.previewReply")}" title="${t("motion.previewReply")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-reaction" data-i18n="motion.reaction">${t("motion.reaction")}</label><select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reaction" aria-label="${t("motion.previewReaction")}" title="${t("motion.previewReaction")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-scroll" data-i18n="motion.scroll">${t("motion.scroll")}</label><select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="scroll" aria-label="${t("motion.previewScroll")}" title="${t("motion.previewScroll")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-chat-switch" data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</label><select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="chatSwitch" aria-label="${t("motion.previewChatSwitch")}" title="${t("motion.previewChatSwitch")}">▶</button></div>
-            <div class="motion-row"><label for="pref-anim-modal" data-i18n="motion.modal">${t("motion.modal")}</label><select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="modal" aria-label="${t("motion.previewModal")}" title="${t("motion.previewModal")}">▶</button></div>
+            <div class="motion-row"><label for="pref-anim-enter" data-i18n="motion.enter">${t("motion.enter")}</label><select id="pref-anim-enter">${animMessageEnterIds.map((id) => `<option value="${id}">${tDynamic(`motion.enterOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="enter" data-icon="play" aria-label="${t("motion.previewEnter")}" title="${t("motion.previewEnter")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-send" data-i18n="motion.send">${t("motion.send")}</label><select id="pref-anim-send">${animMessageSendIds.map((id) => `<option value="${id}">${tDynamic(`motion.sendOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="send" data-icon="play" aria-label="${t("motion.previewSend")}" title="${t("motion.previewSend")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-delete" data-i18n="motion.delete">${t("motion.delete")}</label><select id="pref-anim-delete">${animMessageDeleteIds.map((id) => `<option value="${id}">${tDynamic(`motion.deleteOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="delete" data-icon="play" aria-label="${t("motion.previewDelete")}" title="${t("motion.previewDelete")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-edit" data-i18n="motion.edit">${t("motion.edit")}</label><select id="pref-anim-edit">${animMessageEditIds.map((id) => `<option value="${id}">${tDynamic(`motion.editOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="edit" data-icon="play" aria-label="${t("motion.previewEdit")}" title="${t("motion.previewEdit")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-reply" data-i18n="motion.reply">${t("motion.reply")}</label><select id="pref-anim-reply">${animReplyJumpIds.map((id) => `<option value="${id}">${tDynamic(`motion.replyOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reply" data-icon="play" aria-label="${t("motion.previewReply")}" title="${t("motion.previewReply")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-reaction" data-i18n="motion.reaction">${t("motion.reaction")}</label><select id="pref-anim-reaction">${animReactionIds.map((id) => `<option value="${id}">${tDynamic(`motion.reactionOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="reaction" data-icon="play" aria-label="${t("motion.previewReaction")}" title="${t("motion.previewReaction")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-scroll" data-i18n="motion.scroll">${t("motion.scroll")}</label><select id="pref-anim-scroll">${animScrollIds.map((id) => `<option value="${id}">${tDynamic(`motion.scrollOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="scroll" data-icon="play" aria-label="${t("motion.previewScroll")}" title="${t("motion.previewScroll")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-chat-switch" data-i18n="motion.chatSwitch">${t("motion.chatSwitch")}</label><select id="pref-anim-chat-switch">${animChatSwitchIds.map((id) => `<option value="${id}">${tDynamic(`motion.chatSwitchOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="chatSwitch" data-icon="play" aria-label="${t("motion.previewChatSwitch")}" title="${t("motion.previewChatSwitch")}"></button></div>
+            <div class="motion-row"><label for="pref-anim-modal" data-i18n="motion.modal">${t("motion.modal")}</label><select id="pref-anim-modal">${animModalIds.map((id) => `<option value="${id}">${tDynamic(`motion.modalOpt.${id}`)}</option>`).join("")}</select><button type="button" class="motion-play" data-anim-test="modal" data-icon="play" aria-label="${t("motion.previewModal")}" title="${t("motion.previewModal")}"></button></div>
             <div class="motion-row"><label for="pref-anim-typing" data-i18n="motion.typing">${t("motion.typing")}</label><select id="pref-anim-typing">${animTypingIds.map((id) => `<option value="${id}">${tDynamic(`motion.typingOpt.${id}`)}</option>`).join("")}</select><span class="motion-play-spacer" aria-hidden="true"></span></div>
           </div>
           <p class="setting-hint motion-hint-foot" data-i18n="motion.hint">${t("motion.hint")}</p>
@@ -543,6 +554,10 @@ export function renderSettingsTemplate(): string {
           <label class="setting-field"><span data-i18n="settings.keywordHighlights">${t("settings.keywordHighlights")}</span>
             <input id="pref-keywords" type="text" maxlength="500" data-i18n-placeholder="settings.keywordPlaceholder" placeholder="${t("settings.keywordPlaceholder")}">
           </label>
+          <label class="setting-checkbox"><input id="pref-developer-mode" type="checkbox"> <span data-i18n="phase1.developerMode">${t("phase1.developerMode")}</span></label>
+          <p class="setting-hint" data-i18n="phase1.developerModeHint">${t("phase1.developerModeHint")}</p>
+          <label class="setting-checkbox"><input id="pref-streamer-mode" type="checkbox"> <span data-i18n="roadmap.streamerMode">${t("roadmap.streamerMode")}</span></label>
+          <p class="setting-hint" data-i18n="roadmap.streamerModeHint">${t("roadmap.streamerModeHint")}</p>
         </div>
         </details>
         <details id="shortcut-options" class="settings-disclosure">
@@ -591,6 +606,7 @@ export function renderSettingsTemplate(): string {
               </div>
             </fieldset>
             <label class="setting-checkbox"><input id="pref-notification-preview" type="checkbox" checked> <span data-i18n="settings.notifyPreview">${t("settings.notifyPreview")}</span></label>
+            <label class="setting-checkbox"><input id="pref-badge-mentions-only" type="checkbox"> <span data-i18n="roadmap.badgeMentionsOnly">${t("roadmap.badgeMentionsOnly")}</span></label>
             <label class="setting-field"><span data-i18n="phase1.notifyPreviewMode">${t("phase1.notifyPreviewMode")}</span>
               <select id="pref-notification-preview-mode">
                 <option value="full" data-i18n="phase1.notifyPreviewFull">${t("phase1.notifyPreviewFull")}</option>
@@ -614,7 +630,7 @@ export function renderSettingsTemplate(): string {
             <fieldset id="notification-placement">
               <legend data-i18n="settings.notificationPlacement">${t("settings.notificationPlacement")}</legend>
               <p class="setting-hint" data-i18n="settings.notificationPlacementHint">${t("settings.notificationPlacementHint")}</p>
-              <div class="custom-appearance-grid">
+              <div class="notification-placement-grid">
                 <label class="setting-field"><span data-i18n="settings.toastCorner">${t("settings.toastCorner")}</span>
                   <select id="pref-toast-corner">
                     <option value="bottom-right" data-i18n="settings.toastCornerBottomRight">${t("settings.toastCornerBottomRight")}</option>
@@ -685,6 +701,7 @@ export function renderSettingsTemplate(): string {
             <label class="setting-field"><span data-i18n="settings.callCamera">${t("settings.callCamera")}</span>
               <span class="setting-control-row"><select id="pref-call-camera"></select><button id="test-call-camera" type="button">${t("settings.testCamera")}</button></span>
             </label>
+            <label class="setting-checkbox"><input id="pref-mirror-local-video" type="checkbox" checked> <span data-i18n="roadmap.mirrorLocalVideo">${t("roadmap.mirrorLocalVideo")}</span></label>
             <video id="call-camera-preview" autoplay muted playsinline hidden></video>
             <div class="settings-actions"><button id="refresh-call-devices" type="button" data-i18n="settings.refreshCallDevices">${t("settings.refreshCallDevices")}</button></div>
           </div>
@@ -960,26 +977,8 @@ export function renderSettingsTemplate(): string {
           <p class="setting-hint" data-i18n="phase1.contentProtectionHint">${t("phase1.contentProtectionHint")}</p>
           <label class="setting-checkbox"><input id="pref-blur-unfocus" type="checkbox"> <span data-i18n="phase1.blurOnUnfocus">${t("phase1.blurOnUnfocus")}</span></label>
           <p class="setting-hint" data-i18n="phase1.blurOnUnfocusHint">${t("phase1.blurOnUnfocusHint")}</p>
-          <label class="setting-checkbox"><input id="pref-developer-mode" type="checkbox"> <span data-i18n="phase1.developerMode">${t("phase1.developerMode")}</span></label>
-          <p class="setting-hint" data-i18n="phase1.developerModeHint">${t("phase1.developerModeHint")}</p>
-          <label class="setting-checkbox"><input id="pref-streamer-mode" type="checkbox"> <span data-i18n="roadmap.streamerMode">${t("roadmap.streamerMode")}</span></label>
-          <p class="setting-hint" data-i18n="roadmap.streamerModeHint">${t("roadmap.streamerModeHint")}</p>
           <label class="setting-checkbox"><input id="pref-sync-prefs" type="checkbox"> <span data-i18n="roadmap.syncPreferences">${t("roadmap.syncPreferences")}</span></label>
           <p class="setting-hint" data-i18n="roadmap.syncPreferencesHint">${t("roadmap.syncPreferencesHint")}</p>
-          <label class="setting-checkbox"><input id="pref-focus-ring-boost" type="checkbox"> <span data-i18n="roadmap.focusRingBoost">${t("roadmap.focusRingBoost")}</span></label>
-          <label class="setting-field"><span data-i18n="roadmap.uiSaturation">${t("roadmap.uiSaturation")}</span>
-            <span class="range-field"><input id="pref-ui-saturation" type="range" min="0" max="100" step="5" value="100"><output id="pref-ui-saturation-label" for="pref-ui-saturation" class="range-value">100 %</output></span>
-          </label>
-          <label class="setting-field"><span data-i18n="roadmap.autoplayGifs">${t("roadmap.autoplayGifs")}</span>
-            <select id="pref-autoplay-gifs">
-              <option value="always" data-i18n="roadmap.autoplayAlways">${t("roadmap.autoplayAlways")}</option>
-              <option value="hover" data-i18n="roadmap.autoplayHover">${t("roadmap.autoplayHover")}</option>
-              <option value="never" data-i18n="roadmap.autoplayNever">${t("roadmap.autoplayNever")}</option>
-            </select>
-          </label>
-          <label class="setting-checkbox"><input id="pref-badge-mentions-only" type="checkbox"> <span data-i18n="roadmap.badgeMentionsOnly">${t("roadmap.badgeMentionsOnly")}</span></label>
-          <label class="setting-checkbox"><input id="pref-pause-pet-battery" type="checkbox" checked> <span data-i18n="roadmap.pausePetOnBattery">${t("roadmap.pausePetOnBattery")}</span></label>
-          <label class="setting-checkbox"><input id="pref-mirror-local-video" type="checkbox" checked> <span data-i18n="roadmap.mirrorLocalVideo">${t("roadmap.mirrorLocalVideo")}</span></label>
           <label class="setting-field"><span data-i18n="roadmap.proxyLabel">${t("roadmap.proxyLabel")}</span>
             <input id="pref-proxy-rules" type="text" maxlength="256" spellcheck="false" data-i18n-placeholder="roadmap.proxyPlaceholder" placeholder="${t("roadmap.proxyPlaceholder")}">
           </label>
@@ -2474,7 +2473,8 @@ export function bindSettings(platform: Platform, current: () => Appearance,
       };
       const delBtn = document.createElement("button");
       delBtn.type = "button";
-      delBtn.textContent = "×";
+      delBtn.className = "icon-only-mask";
+      delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
       delBtn.setAttribute("aria-label", `${t("profiles.delete")}: ${prof.name}`);
       delBtn.onclick = () => {
         const nextProfiles = prefDraft.savedProfiles.filter((item) => item.id !== prof.id);

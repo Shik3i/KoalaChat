@@ -15,6 +15,7 @@ const paths = {
   envelope: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
   lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  unlock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.6-1.7"/>',
   collapse: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16m7-11-3 3 3 3"/>',
   expand: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16m4-11 3 3-3 3"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -22,6 +23,7 @@ const paths = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   paperclip: '<path d="m8 13 7-7a2.8 2.8 0 0 1 4 4l-9 9a4 4 0 1 1-6-6l8-8m-6 10 8-8"/>',
   mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4m-4 0h8"/>',
+  dictate: '<path d="M3 10v4M6.5 7v10M10 10v4"/><path d="M14 8h7M14 12h7M14 16h4.5"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.6a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.5-1.3a2 2 0 0 1 2.1-.4c.8.3 1.7.6 2.6.7A2 2 0 0 1 22 16.9Z"/>',
   video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3Z"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5-6 6-3-3-4 4"/>',
@@ -41,7 +43,7 @@ const paths = {
 } as const;
 
 export const icon = (name: keyof typeof paths) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 
 export type View = "recent" | "direct" | "group" | "contacts" | "search" | "ai";
 const viewKeys: Record<View, `sidebar.views.${View}`> = {
@@ -177,7 +179,7 @@ export function renderWorkspaceTemplate(): string {
     </div>
     <header class="chat-head" id="chat-head" hidden>
       <span class="avatar" id="room-avatar" aria-hidden="true"></span>
-      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle">${icon("lock")}<span id="encryption"></span><span id="room-members"></span><span id="bot-silence" class="bot-silence" role="status" hidden></span></div></div>
+      <div class="chat-heading"><h2 id="room-title"></h2><div class="chat-subtitle"><span id="encryption-icon" class="chat-encryption-icon" aria-hidden="true">${icon("lock")}</span><span id="encryption"></span><span id="room-members"></span><span id="bot-silence" class="bot-silence" role="status" hidden></span></div></div>
       <div id="trust-head-slot" class="trust-head-slot"></div>
       <button id="start-audio-call" class="icon-button" type="button" data-i18n-aria-label="chat.startAudioCall" data-i18n-title="chat.startAudioCall" aria-label="${t("chat.startAudioCall")}" title="${t("chat.startAudioCall")}" hidden>${icon("phone")}</button>
       <button id="start-video-call" class="icon-button" type="button" data-i18n-aria-label="chat.startVideoCall" data-i18n-title="chat.startVideoCall" aria-label="${t("chat.startVideoCall")}" title="${t("chat.startVideoCall")}" hidden>${icon("video")}</button>
@@ -188,109 +190,158 @@ export function renderWorkspaceTemplate(): string {
       <button id="join" class="primary" data-i18n="chat.join" hidden>${t("chat.join")}</button>
       <details id="room-actions" class="room-actions">
         <summary class="icon-button" data-i18n-aria-label="chat.roomActions" data-i18n-title="chat.roomActions" aria-label="${t("chat.roomActions")}" title="${t("chat.roomActions")}">${icon("more")}</summary>
-        <div class="room-action-list">
-          <span id="direct-user"></span>
-          <button data-close-room-actions id="summarize-room" type="button" data-i18n-aria-label="chat.summarizeRoom" data-i18n-title="chat.summarizeRoomTitle" aria-label="${t("chat.summarizeRoom")}" title="${t("chat.summarizeRoomTitle")}" hidden data-i18n="chat.summarizeRoom">${t("chat.summarizeRoom")}</button>
-          <button data-close-room-actions id="toggle-scratchpad" type="button" data-i18n-aria-label="chat.sharedNotesBtn" data-i18n-title="chat.sharedNotesBtn" aria-label="${t("chat.sharedNotesBtn")}" title="${t("chat.sharedNotesBtn")}" aria-expanded="false" hidden data-i18n="chat.sharedNotesBtn">${t("chat.sharedNotesBtn")}</button>
-          <button data-close-room-actions id="toggle-media" type="button" data-i18n-aria-label="chat.sharedMediaBtn" data-i18n-title="chat.sharedMediaBtn" aria-label="${t("chat.sharedMediaBtn")}" title="${t("chat.sharedMediaBtn")}" aria-expanded="false" data-i18n="chat.sharedMediaBtn">${t("chat.sharedMediaBtn")}</button>
-          <button data-close-room-actions id="open-stats" type="button" data-i18n="stats.open">${t("stats.open")}</button>
-          <button id="favorite" hidden>${t("chat.addFavorite")}</button>
-          <button id="pin-room" hidden>${t("chat.pinChat")}</button>
-          <button id="archive-room" hidden>${t("chat.archive")}</button>
-          <details id="folder-assign" hidden>
-            <summary data-i18n="chat.folders">${t("chat.folders")}</summary>
-            <div id="folder-assign-list"></div>
-            <form id="folder-create-form">
-              <label class="sr-only" for="new-folder-name" data-i18n="chat.folderName">${t("chat.folderName")}</label>
-              <input id="new-folder-name" data-i18n-placeholder="chat.newFolder" placeholder="${t("chat.newFolder")}" maxlength="40" required>
-              <button data-i18n="chat.createFolder">${t("chat.createFolder")}</button>
-            </form>
-          </details>
-          <details id="direct-histories" hidden>
-            <summary data-i18n="chat.directHistories">${t("chat.directHistories")}</summary>
-            <div id="direct-history-list"></div>
-          </details>
-          <button id="reinvite-direct" data-i18n="chat.reinviteDirect" hidden>${t("chat.reinviteDirect")}</button>
-          <button id="start-group-from-direct" data-i18n="chat.startGroupFromDirect" hidden>${t("chat.startGroupFromDirect")}</button>
-          <details id="invite-member" hidden>
-            <summary data-i18n="chat.addPerson">${t("chat.addPerson")}</summary>
-            <form id="invite-member-form">
-              <label><span data-i18n="chat.matrixId">${t("chat.matrixId")}</span><input id="new-member" data-i18n-placeholder="chat.matrixIdPlaceholder" placeholder="${t("chat.matrixIdPlaceholder")}" required></label>
-              <button data-i18n="chat.sendInvite">${t("chat.sendInvite")}</button>
-            </form>
-          </details>
-          <button id="mark-read" data-i18n="chat.markReadPublic" hidden>${t("chat.markReadPublic")}</button>
-          <button id="mark-read-private" data-i18n="chat.markReadPrivate" hidden>${t("chat.markReadPrivate")}</button>
-          <button id="mark-unread" hidden>${t("chat.markUnread")}</button>
-          <button id="save-read-position" data-i18n="chat.saveReadPosition" hidden>${t("chat.saveReadPosition")}</button>
-          <button id="export-chat" type="button" data-i18n="chat.exportMarkdown" hidden>${t("chat.exportMarkdown")}</button>
-          <button id="mute-room" hidden>${t("chat.mute")}</button>
-          <label id="room-notifications-field" class="setting-field" hidden>
-            <span data-i18n="chat.roomNotifications">${t("chat.roomNotifications")}</span>
-            <select id="room-notifications" aria-describedby="room-notification-effective">
-              <option value="" data-i18n="chat.notificationDefault">${t("chat.notificationDefault")}</option>
-              <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
-              <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
-              <option value="keywords" data-i18n="roomRules.notifyKeywords">${t("roomRules.notifyKeywords")}</option>
-              <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
-            </select>
-            <small id="room-notification-effective" class="setting-hint"></small>
-          </label>
-          <label id="room-read-mode-field" class="setting-field" hidden>
-            <span data-i18n="roomRules.readMode">${t("roomRules.readMode")}</span>
-            <select id="room-read-mode">
-              <option value="" data-i18n="roomRules.readDefault">${t("roomRules.readDefault")}</option>
-              <option value="manual" data-i18n="roomRules.readManual">${t("roomRules.readManual")}</option>
-              <option value="auto-private" data-i18n="roomRules.readAutoPrivate">${t("roomRules.readAutoPrivate")}</option>
-              <option value="auto-public" data-i18n="roomRules.readAutoPublic">${t("roomRules.readAutoPublic")}</option>
-              <option value="silent-unread" data-i18n="roomRules.readSilentUnread">${t("roomRules.readSilentUnread")}</option>
-            </select>
-          </label>
-          <label id="room-bot-field" class="setting-checkbox" hidden>
-            <input id="room-bot-toggle" type="checkbox">
-            <span data-i18n="roomRules.markBotRoom">${t("roomRules.markBotRoom")}</span>
-          </label>
-          <details id="room-keywords-disclosure" class="settings-disclosure room-keywords-disclosure" hidden>
-            <summary data-i18n="roomRules.keywordsTitle">${t("roomRules.keywordsTitle")}</summary>
-            <label class="setting-field"><span data-i18n="roomRules.keywordsInclude">${t("roomRules.keywordsInclude")}</span>
-              <input id="room-kw-include" type="text" maxlength="500" placeholder="koalachat, uptime">
-            </label>
-            <label class="setting-field"><span data-i18n="roomRules.keywordsExclude">${t("roomRules.keywordsExclude")}</span>
-              <input id="room-kw-exclude" type="text" maxlength="500" placeholder="test, werbung">
-            </label>
-            <label class="setting-checkbox"><input id="room-kw-whole-words" type="checkbox">
-              <span data-i18n="roomRules.wholeWords">${t("roomRules.wholeWords")}</span>
-            </label>
-            <p id="room-kw-preview" class="setting-hint" role="status"></p>
-          </details>
-          <label id="room-mute-field" class="setting-field" hidden>
-            <span data-i18n="chat.roomMuteUntil">${t("chat.roomMuteUntil")}</span>
-            <select id="room-mute-duration">
-              <option value="0" data-i18n="chat.roomMuteOff">${t("chat.roomMuteOff")}</option>
-              <option value="3600000" data-i18n="chat.roomMuteHour">${t("chat.roomMuteHour")}</option>
-              <option value="28800000" data-i18n="chat.roomMuteEightHours">${t("chat.roomMuteEightHours")}</option>
-              <option value="86400000" data-i18n="chat.roomMuteDay">${t("chat.roomMuteDay")}</option>
-              <option id="room-mute-current" value="current" hidden></option>
-            </select>
-          </label>
-          <div id="room-avatar-field" class="room-wallpaper-row" hidden>
-            <button id="room-avatar-set" type="button" data-i18n="optionA.roomAvatarSet">${t("optionA.roomAvatarSet")}</button>
-            <input id="room-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-          </div>
-          <div id="room-wallpaper-field" class="setting-field" hidden>
-            <span data-i18n="phase1.roomWallpaper">${t("phase1.roomWallpaper")}</span>
-            <div class="room-wallpaper-row">
-              <button id="room-wallpaper-set" type="button" data-i18n="phase1.roomWallpaperSet">${t("phase1.roomWallpaperSet")}</button>
-              <button id="room-wallpaper-reset" type="button" data-i18n="phase1.roomWallpaperReset" hidden>${t("phase1.roomWallpaperReset")}</button>
-              <input id="room-wallpaper-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <div class="room-action-list menu-panel" data-subview="main" role="menu">
+          <div class="menu-view" data-view="main">
+            <button id="direct-user" type="button" class="menu-context-id" title="${t("common.copy")}"></button>
+            <div class="menu-group">
+              <button class="menu-row" data-close-room-actions id="summarize-room" type="button" data-i18n-aria-label="chat.summarizeRoomTitle" data-i18n-title="chat.summarizeRoomTitle" aria-label="${t("chat.summarizeRoomTitle")}" title="${t("chat.summarizeRoomTitle")}" hidden data-i18n="chat.summarizeRoom">${t("chat.summarizeRoom")}</button>
+              <button class="menu-row" data-close-room-actions id="toggle-scratchpad" type="button" data-i18n-aria-label="chat.sharedNotesBtnTitle" data-i18n-title="chat.sharedNotesBtnTitle" aria-label="${t("chat.sharedNotesBtnTitle")}" title="${t("chat.sharedNotesBtnTitle")}" aria-expanded="false" hidden data-i18n="chat.sharedNotesBtn">${t("chat.sharedNotesBtn")}</button>
+              <button class="menu-row" data-close-room-actions id="toggle-media" type="button" data-i18n-aria-label="chat.sharedMediaBtnTitle" data-i18n-title="chat.sharedMediaBtnTitle" aria-label="${t("chat.sharedMediaBtnTitle")}" title="${t("chat.sharedMediaBtnTitle")}" aria-expanded="false" data-i18n="chat.sharedMediaBtn">${t("chat.sharedMediaBtn")}</button>
+              <button class="menu-row" data-close-room-actions id="open-stats" type="button" data-icon="stats" data-i18n="stats.open">${t("stats.open")}</button>
+            </div>
+            <div class="menu-group">
+              <button class="menu-row" id="favorite" type="button" hidden>${t("chat.addFavorite")}</button>
+              <button class="menu-row" id="pin-room" type="button" hidden>${t("chat.pinChat")}</button>
+              <button class="menu-row" id="archive-room" type="button" hidden>${t("chat.archive")}</button>
+              <details id="folder-assign" class="menu-disclosure" hidden>
+                <summary class="menu-row" data-i18n="chat.folders">${t("chat.folders")}</summary>
+                <div id="folder-assign-list"></div>
+                <form id="folder-create-form">
+                  <label class="sr-only" for="new-folder-name" data-i18n="chat.folderName">${t("chat.folderName")}</label>
+                  <input id="new-folder-name" data-i18n-placeholder="chat.newFolder" placeholder="${t("chat.newFolder")}" maxlength="40" required>
+                  <button data-i18n="chat.createFolder">${t("chat.createFolder")}</button>
+                </form>
+              </details>
+              <details id="direct-histories" class="menu-disclosure" hidden>
+                <summary class="menu-row" data-i18n="chat.directHistories">${t("chat.directHistories")}</summary>
+                <div id="direct-history-list"></div>
+              </details>
+              <button class="menu-row" id="reinvite-direct" type="button" data-i18n="chat.reinviteDirect" hidden>${t("chat.reinviteDirect")}</button>
+              <button class="menu-row" id="start-group-from-direct" type="button" data-i18n="chat.startGroupFromDirect" hidden>${t("chat.startGroupFromDirect")}</button>
+              <details id="invite-member" class="menu-disclosure" hidden>
+                <summary class="menu-row" data-i18n="chat.addPerson">${t("chat.addPerson")}</summary>
+                <form id="invite-member-form">
+                  <label><span data-i18n="chat.matrixId">${t("chat.matrixId")}</span><input id="new-member" data-i18n-placeholder="chat.matrixIdPlaceholder" placeholder="${t("chat.matrixIdPlaceholder")}" required></label>
+                  <button data-i18n="chat.sendInvite">${t("chat.sendInvite")}</button>
+                </form>
+              </details>
+              <button class="menu-row" id="mute-room" type="button" hidden>${t("chat.mute")}</button>
+            </div>
+            <div class="menu-group menu-read-group" id="room-read-actions-group">
+              <span class="menu-section-label" data-i18n="chat.readStatusSection">${t("chat.readStatusSection")}</span>
+              <div class="menu-chip-grid">
+                <button class="menu-chip-btn" id="mark-read" type="button" data-icon="eye" data-i18n-aria-label="chat.markReadPublic" data-i18n-title="chat.markReadPublic" aria-label="${t("chat.markReadPublic")}" title="${t("chat.markReadPublic")}" data-i18n="chat.markReadPublicShort" hidden>${t("chat.markReadPublicShort")}</button>
+                <button class="menu-chip-btn" id="mark-read-private" type="button" data-icon="eye-off" data-i18n-aria-label="chat.markReadPrivate" data-i18n-title="chat.markReadPrivate" aria-label="${t("chat.markReadPrivate")}" title="${t("chat.markReadPrivate")}" data-i18n="chat.markReadPrivateShort" hidden>${t("chat.markReadPrivateShort")}</button>
+                <button class="menu-chip-btn" id="mark-unread" type="button" data-icon="dot" data-i18n-title="chat.markUnread" title="${t("chat.markUnread")}" hidden>${t("chat.markUnread")}</button>
+                <button class="menu-chip-btn" id="save-read-position" type="button" data-icon="marker" data-i18n-aria-label="chat.saveReadPosition" data-i18n-title="chat.saveReadPosition" aria-label="${t("chat.saveReadPosition")}" title="${t("chat.saveReadPosition")}" data-i18n="chat.saveReadPositionShort" hidden>${t("chat.saveReadPositionShort")}</button>
+              </div>
+            </div>
+            <div class="menu-group" id="room-submenus-group">
+              <button class="menu-row menu-row-nav" id="open-room-settings-sub" type="button" data-icon="sliders" data-open-subview="settings"><span data-i18n="chat.roomSettingsMenu">${t("chat.roomSettingsMenu")}</span><span class="menu-chevron" data-icon="chevron-right" aria-hidden="true"></span></button>
+              <button class="menu-row menu-row-nav" id="open-room-appearance-sub" type="button" data-icon="palette" data-open-subview="appearance"><span data-i18n="chat.appearanceAndExportMenu">${t("chat.appearanceAndExportMenu")}</span><span class="menu-chevron" data-icon="chevron-right" aria-hidden="true"></span></button>
+            </div>
+            <div class="menu-group menu-group-danger">
+              <button class="menu-row danger" id="leave" type="button" hidden>${t("chat.leaveRoom")}</button>
             </div>
           </div>
-          <div id="room-export-row" class="room-wallpaper-row">
-            <button id="room-export-json" type="button" data-i18n="roadmap.exportJson">${t("roadmap.exportJson")}</button>
-            <button id="room-export-html" type="button" data-i18n="roadmap.exportHtml">${t("roadmap.exportHtml")}</button>
-            <button id="room-export-txt" type="button" data-i18n="roadmap.exportTxt">${t("roadmap.exportTxt")}</button>
+          <div class="menu-view" data-view="settings" hidden>
+            <div class="menu-subhead">
+              <button type="button" class="menu-back" data-subview-back="main" data-icon="chevron-left" data-i18n-aria-label="chat.menuBack" aria-label="${t("chat.menuBack")}"><span data-i18n="chat.menuBack">${t("chat.menuBack")}</span></button>
+              <span class="menu-subhead-title" data-i18n="chat.roomSettingsMenu">${t("chat.roomSettingsMenu")}</span>
+            </div>
+            <div class="menu-form">
+              <label id="room-notifications-field" class="setting-field menu-field" hidden>
+                <span data-i18n="chat.roomNotifications">${t("chat.roomNotifications")}</span>
+                <select id="room-notifications" aria-describedby="room-notification-effective">
+                  <option value="" data-i18n="chat.notificationDefault">${t("chat.notificationDefault")}</option>
+                  <option value="all" data-i18n="settings.notifyAll">${t("settings.notifyAll")}</option>
+                  <option value="mentions" data-i18n="settings.notifyMentions">${t("settings.notifyMentions")}</option>
+                  <option value="keywords" data-i18n="roomRules.notifyKeywords">${t("roomRules.notifyKeywords")}</option>
+                  <option value="off" data-i18n="settings.notifyOff">${t("settings.notifyOff")}</option>
+                </select>
+                <small id="room-notification-effective" class="setting-hint"></small>
+              </label>
+              <div id="room-mute-field" class="setting-field menu-field" hidden>
+                <span data-i18n="chat.roomMuteUntil">${t("chat.roomMuteUntil")}</span>
+                <div id="room-mute-chips" class="ttl-chips menu-mute-chips" role="group" data-i18n-aria-label="chat.roomMuteUntil" aria-label="${t("chat.roomMuteUntil")}">
+                  <button type="button" class="ttl-chip" data-mute-ms="0" data-i18n="chat.roomMuteShortOff">${t("chat.roomMuteShortOff")}</button>
+                  <button type="button" class="ttl-chip" data-mute-ms="3600000" data-i18n="chat.roomMuteShort1h">${t("chat.roomMuteShort1h")}</button>
+                  <button type="button" class="ttl-chip" data-mute-ms="28800000" data-i18n="chat.roomMuteShort8h">${t("chat.roomMuteShort8h")}</button>
+                  <button type="button" class="ttl-chip" data-mute-ms="86400000" data-i18n="chat.roomMuteShort24h">${t("chat.roomMuteShort24h")}</button>
+                </div>
+                <small id="room-mute-active-hint" class="setting-hint" hidden></small>
+                <select id="room-mute-duration" hidden aria-hidden="true" tabindex="-1">
+                  <option value="0" data-i18n="chat.roomMuteOff">${t("chat.roomMuteOff")}</option>
+                  <option value="3600000" data-i18n="chat.roomMuteHour">${t("chat.roomMuteHour")}</option>
+                  <option value="28800000" data-i18n="chat.roomMuteEightHours">${t("chat.roomMuteEightHours")}</option>
+                  <option value="86400000" data-i18n="chat.roomMuteDay">${t("chat.roomMuteDay")}</option>
+                  <option id="room-mute-current" value="current" hidden></option>
+                </select>
+              </div>
+              <label id="room-read-mode-field" class="setting-field menu-field" hidden>
+                <span data-i18n="roomRules.readMode">${t("roomRules.readMode")}</span>
+                <select id="room-read-mode">
+                  <option value="" data-i18n="roomRules.readDefault">${t("roomRules.readDefault")}</option>
+                  <option value="manual" data-i18n="roomRules.readManual">${t("roomRules.readManual")}</option>
+                  <option value="auto-private" data-i18n="roomRules.readAutoPrivate">${t("roomRules.readAutoPrivate")}</option>
+                  <option value="auto-public" data-i18n="roomRules.readAutoPublic">${t("roomRules.readAutoPublic")}</option>
+                  <option value="silent-unread" data-i18n="roomRules.readSilentUnread">${t("roomRules.readSilentUnread")}</option>
+                </select>
+              </label>
+              <label id="room-bot-field" class="menu-row menu-check" hidden>
+                <input id="room-bot-toggle" type="checkbox">
+                <span class="menu-check-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+                <span data-i18n="roomRules.markBotRoom">${t("roomRules.markBotRoom")}</span>
+              </label>
+            </div>
+            <hr class="menu-sep">
+            <details id="room-keywords-disclosure" class="menu-disclosure room-keywords-disclosure" hidden>
+              <summary class="menu-row" data-icon="filter" data-i18n="roomRules.keywordsTitle">${t("roomRules.keywordsTitle")}</summary>
+              <div class="menu-keywords-body">
+                <label class="setting-field menu-field"><span data-i18n="roomRules.keywordsInclude">${t("roomRules.keywordsInclude")}</span>
+                  <input id="room-kw-include" type="text" maxlength="500" placeholder="koalachat, uptime">
+                </label>
+                <label class="setting-field menu-field"><span data-i18n="roomRules.keywordsExclude">${t("roomRules.keywordsExclude")}</span>
+                  <input id="room-kw-exclude" type="text" maxlength="500" placeholder="test, werbung">
+                </label>
+                <label class="menu-row menu-check"><input id="room-kw-whole-words" type="checkbox">
+                  <span class="menu-check-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
+                  <span data-i18n="roomRules.wholeWords">${t("roomRules.wholeWords")}</span>
+                </label>
+                <p id="room-kw-preview" class="setting-hint" role="status"></p>
+              </div>
+            </details>
           </div>
-          <button id="leave" class="danger" hidden>${t("chat.leaveRoom")}</button>
+          <div class="menu-view" data-view="appearance" hidden>
+            <div class="menu-subhead">
+              <button type="button" class="menu-back" data-subview-back="main" data-icon="chevron-left" data-i18n-aria-label="chat.menuBack" aria-label="${t("chat.menuBack")}"><span data-i18n="chat.menuBack">${t("chat.menuBack")}</span></button>
+              <span class="menu-subhead-title" data-i18n="chat.appearanceAndExportMenu">${t("chat.appearanceAndExportMenu")}</span>
+            </div>
+            <div class="menu-group" id="room-appearance-group">
+              <span class="menu-section-label" data-i18n="chat.appearanceSection">${t("chat.appearanceSection")}</span>
+              <div id="room-avatar-field" hidden>
+                <button class="menu-row" id="room-avatar-set" type="button" data-icon="user-circle" data-i18n="optionA.roomAvatarSet">${t("optionA.roomAvatarSet")}</button>
+                <input id="room-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+              </div>
+              <div id="room-wallpaper-field" class="menu-form" hidden>
+                <span class="menu-sublabel" data-i18n="phase1.roomWallpaper">${t("phase1.roomWallpaper")}</span>
+                <div class="room-wallpaper-row">
+                  <button class="menu-chip-btn" id="room-wallpaper-set" type="button" data-icon="image" data-i18n="phase1.roomWallpaperSet">${t("phase1.roomWallpaperSet")}</button>
+                  <button class="menu-chip-btn" id="room-wallpaper-reset" type="button" data-i18n="phase1.roomWallpaperReset" hidden>${t("phase1.roomWallpaperReset")}</button>
+                  <input id="room-wallpaper-input" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                </div>
+              </div>
+            </div>
+            <div class="menu-group">
+              <span class="menu-section-label" data-i18n="chat.exportSection">${t("chat.exportSection")}</span>
+              <div id="room-export-row" class="menu-export-grid">
+                <button class="menu-chip-btn" id="export-chat" type="button" data-icon="download" data-i18n-aria-label="chat.exportMarkdown" aria-label="${t("chat.exportMarkdown")}" data-i18n="chat.exportMarkdownShort" hidden>${t("chat.exportMarkdownShort")}</button>
+                <button class="menu-chip-btn" id="room-export-json" type="button" data-icon="download" data-i18n-aria-label="roadmap.exportJson" aria-label="${t("roadmap.exportJson")}" data-i18n="chat.exportJsonShort">${t("chat.exportJsonShort")}</button>
+                <button class="menu-chip-btn" id="room-export-html" type="button" data-icon="download" data-i18n-aria-label="roadmap.exportHtml" aria-label="${t("roadmap.exportHtml")}" data-i18n="chat.exportHtmlShort">${t("chat.exportHtmlShort")}</button>
+                <button class="menu-chip-btn" id="room-export-txt" type="button" data-icon="download" data-i18n-aria-label="roadmap.exportTxt" aria-label="${t("roadmap.exportTxt")}" data-i18n="chat.exportTxtShort">${t("chat.exportTxtShort")}</button>
+              </div>
+            </div>
+          </div>
         </div>
       </details>
     </header>
@@ -444,10 +495,10 @@ export function renderWorkspaceTemplate(): string {
       <button id="pinned-jump" type="button" data-i18n="chat.showPinned">${t("chat.showPinned")}</button>
       <button id="pinned-unpin" type="button" data-i18n="chat.unpin" hidden>${t("chat.unpin")}</button>
     </div>
-    <div id="unencrypted-room-warning" class="security-banner danger" role="alert" hidden>
-      <div>
+    <div id="unencrypted-room-warning" class="security-banner danger security-banner-compact" role="alert" hidden>
+      <div class="security-banner-copy">
         <strong id="unencrypted-room-title">${t("chat.plaintextWarningTitle")}</strong>
-        <p id="unencrypted-room-text">${t("chat.plaintextWarningText")}</p>
+        <p id="unencrypted-room-text" title="${t("chat.plaintextWarningText")}">${t("chat.plaintextWarningText")}</p>
       </div>
       <div class="security-banner-actions">
         <button id="unlock-plaintext" type="button" data-i18n="chat.unlockPlaintext">${t("chat.unlockPlaintext")}</button>
@@ -534,7 +585,7 @@ export function renderWorkspaceTemplate(): string {
         <button type="button" class="format-button" data-format="quote" tabindex="-1" data-i18n-aria-label="composer.format.quote" data-i18n-title="composer.format.quote" aria-label="${t("composer.format.quote")}" title="${t("composer.format.quote")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6v12M9 8h10M9 12h10M9 16h6"/></svg></button>
         <button type="button" class="format-button" data-format="link" tabindex="-1" data-i18n-aria-label="composer.format.link" data-i18n-title="composer.format.link" aria-label="${t("composer.format.link")}" title="${t("composer.format.link")}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
       </div>
-          <button type="button" id="dictate-draft" class="icon-button dictate-trigger" data-i18n-aria-label="optionA.dictateDraft" data-i18n-title="optionA.dictateDraft" aria-label="${t("optionA.dictateDraft")}" title="${t("optionA.dictateDraft")}" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v3"/><path d="M4 11h1M19 11h1" opacity=".6"/></svg></button>
+          <button type="button" id="dictate-draft" class="icon-button dictate-trigger" data-i18n-aria-label="optionA.dictateDraft" data-i18n-title="optionA.dictateDraft" aria-label="${t("optionA.dictateDraft")}" title="${t("optionA.dictateDraft")}" hidden>${icon("dictate")}</button>
           <button type="button" id="record-voice" class="icon-button" data-i18n-aria-label="composer.recordVoice" data-i18n-title="composer.recordVoice" aria-label="${t("composer.recordVoice")}" title="${t("composer.recordVoice")}">${icon("mic")}</button>
         <details id="composer-options" class="composer-options">
           <summary class="icon-button" data-i18n-aria-label="composer.moreOptions" data-i18n-title="composer.moreOptions" aria-label="${t("composer.moreOptions")}" title="${t("composer.moreOptions")}">${icon("more")}</summary>
@@ -649,13 +700,13 @@ export function renderWorkspaceTemplate(): string {
       <div class="ai-panel-settings">
         <label><span data-i18n="assistant.profileLabel">${t("assistant.profileLabel")}</span><select id="ai-panel-profile"></select></label>
         <label><span data-i18n="smart.fastModelLabel">${t("smart.fastModelLabel")}</span><select id="ai-panel-fast-profile"></select></label>
-        <div class="accent-picker-row">
+        <div class="ai-panel-fast-actions">
           <button id="ai-panel-probe-fast" type="button" data-i18n="smart.fastModelProbe">${t("smart.fastModelProbe")}</button>
           <button id="ai-panel-unload-fast" type="button" data-i18n="smart.fastModelUnload" hidden>${t("smart.fastModelUnload")}</button>
           <span id="ai-panel-probe-status" class="setting-hint"></span>
         </div>
-        <label class="setting-checkbox"><input id="ai-panel-ghost-toggle" type="checkbox"> <span data-i18n="smart.ghostToggle">${t("smart.ghostToggle")}</span></label>
-        <label><span data-i18n="assistant.scopeLabel">${t("assistant.scopeLabel")}</span><select id="ai-panel-scope">
+        <label class="setting-checkbox ai-panel-span-2"><input id="ai-panel-ghost-toggle" type="checkbox"> <span data-i18n="smart.ghostToggle">${t("smart.ghostToggle")}</span></label>
+        <label class="ai-panel-span-2"><span data-i18n="assistant.scopeLabel">${t("assistant.scopeLabel")}</span><select id="ai-panel-scope">
           <option value="related" data-i18n="assistant.scopeRelated">${t("assistant.scopeRelated")}</option>
           <option value="recent" data-i18n="assistant.scopeRecent">${t("assistant.scopeRecent")}</option>
           <option value="none" data-i18n="assistant.scopeNone">${t("assistant.scopeNone")}</option>
@@ -764,11 +815,11 @@ export function renderWorkspaceTemplate(): string {
         <input id="llm-id" type="hidden">
         <label><span data-i18n="ai.profileName">${t("ai.profileName")}</span><input id="llm-name" required maxlength="80" data-i18n-placeholder="ai.profileNamePlaceholder" placeholder="${t("ai.profileNamePlaceholder")}"></label>
         <label><span data-i18n="ai.endpointUrl">${t("ai.endpointUrl")}</span><input id="llm-url" type="url" required data-i18n-placeholder="ai.endpointUrlPlaceholder" placeholder="${t("ai.endpointUrlPlaceholder")}"></label>
-        <div class="accent-picker-row">
+        <div class="field-action-row">
           <label><span data-i18n="ai.apiKeyLabel">${t("ai.apiKeyLabel")}</span><input id="llm-key" type="password" placeholder="${t("ai.apiKeyDefaultPlaceholder")}"></label>
           <button id="llm-clear-key" type="button" data-i18n="ai.clearKey" hidden>${t("ai.clearKey")}</button>
         </div>
-        <div class="accent-picker-row">
+        <div class="field-action-row">
           <label><span data-i18n="ai.modelId">${t("ai.modelId")}</span><input id="llm-model" required maxlength="200" data-i18n-placeholder="ai.modelPlaceholder" placeholder="${t("ai.modelPlaceholder")}"></label>
           <button id="llm-fetch-models" type="button" data-i18n="ai.fetchModels">${t("ai.fetchModels")}</button>
         </div>

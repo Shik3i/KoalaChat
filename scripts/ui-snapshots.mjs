@@ -142,11 +142,19 @@ try {
     await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "neutral", meta: "out" }); });
     await shot("workspace-neutral-outside");
     await page.evaluate(() => { Object.assign(document.documentElement.dataset, { ownBubble: "accent", meta: "in" }); });
+    if (await page.locator("#composer-expand").isVisible() &&
+        await page.locator("#composer-expand").getAttribute("aria-expanded") !== "true") {
+      await page.locator("#composer-expand").click();
+      await page.locator("#composer-options > summary").waitFor({ state: "visible" });
+    }
     await page.locator("#composer-options > summary").click();
     await page.locator("#toggle-ephemeral").click();
     await shot("composer-menu");
     await page.keyboard.press("Escape");
     await page.locator("#composer-options").evaluate((menu) => { menu.open = false; });
+    if (await page.locator("#composer-expand").getAttribute("aria-expanded") === "true") {
+      await page.locator("#composer-expand").click();
+    }
     const message = page.locator("#timeline article").last();
     await message.hover();
     await shot("message-actions");
@@ -160,6 +168,12 @@ try {
     }
     await page.locator("#room-actions > summary").click();
     await shot("room-actions");
+    await page.locator("#open-room-settings-sub").click();
+    await shot("room-actions-settings");
+    await page.locator('[data-view="settings"] [data-subview-back="main"]').click();
+    await page.locator("#open-room-appearance-sub").click();
+    await shot("room-actions-appearance");
+    await page.locator('[data-view="appearance"] [data-subview-back="main"]').click();
     await page.locator("#leave").click();
     await shot("confirm-dialog");
     await page.keyboard.press("Escape");
@@ -168,7 +182,14 @@ try {
     await shot("compose");
     await page.keyboard.press("Escape");
     await page.locator("#open-settings").click();
+    await page.evaluate((value) => { document.documentElement.dataset.mode = value; }, mode);
     await shot("settings");
+    await page.locator('[data-settings-page="behavior"]').click();
+    await shot("settings-behavior");
+    await page.locator('[data-settings-page="notifications"]').click();
+    await shot("settings-notifications");
+    await page.locator('[data-settings-page="calls"]').click();
+    await shot("settings-calls");
     await page.locator('[data-settings-page="extensions"]').click();
     await page.locator('[data-ext-card="whisper"] .ext-card-pick, [data-ext-card="qr-code"] .ext-card-pick').first().click();
     await shot("settings-extensions");

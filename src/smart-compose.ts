@@ -277,7 +277,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
           collapse.setAttribute("aria-expanded", "true");
           collapse.setAttribute("aria-label", t("smart.suggestToggleCollapse"));
           collapse.title = t("smart.suggestToggleCollapse");
-          collapse.textContent = "×";
+          collapse.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
           collapse.onmousedown = (event) => event.preventDefault();
           collapse.onclick = () => {
             aiStripOpen = false;
@@ -358,7 +358,7 @@ export function createSmartCompose(deps: SmartComposeDeps) {
       closeRewrite.setAttribute("aria-expanded", "true");
       closeRewrite.setAttribute("aria-label", t("smart.suggestToggleCollapse"));
       closeRewrite.title = t("smart.suggestToggleCollapse");
-      closeRewrite.textContent = "×";
+      closeRewrite.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>`;
       closeRewrite.onmousedown = (event) => event.preventDefault();
       closeRewrite.onclick = () => {
         aiStripOpen = false;
