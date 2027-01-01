@@ -60,7 +60,7 @@ export function setupAppUpdate({ window, validateSender }: {
       console.error("Update archive checksum verification failed before helper start");
       try { rmSync(pending.archive, { force: true }); } catch {}
       pending = undefined;
-      try { dialog.showErrorBox("KoalaChat Update", "Die Prüsumme des heruntergeladenen Updates ist ungültig."); } catch {}
+      try { dialog.showErrorBox("KoalaChat Update", "Die Prüfsumme des heruntergeladenen Updates ist ungültig."); } catch {}
       return;
     }
     try {

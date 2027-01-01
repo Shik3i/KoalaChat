@@ -594,9 +594,8 @@ export async function embedLlmTexts(opts: {
   if (!inputs.length) return [];
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
-  const response = await fetch(`${baseUrl}/embeddings`, {
+  const response = await llmFetch(`${baseUrl}/embeddings`, {
     method: "POST",
-    redirect: "error",
     headers,
     body: JSON.stringify({ model: opts.model, input: inputs }),
     signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(opts.signal ? [opts.signal] : [])]),
