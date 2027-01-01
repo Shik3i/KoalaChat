@@ -22,10 +22,10 @@ export const changelogEntries: readonly ChangelogEntry[] = [
     date: "2027-01-01",
     items: {
       de: [
-        "**Keine flackernden Terminal-Fenster mehr bei „Geschwindigkeit testen“:** Der Ollama-Autostart prüft zuerst, ob Ollama schon erreichbar ist, und startet sonst die Ollama-Tray-App (ohne Konsolenfenster) statt `ollama serve` als losgelösten Prozess.",
+        "**Keine flackernden Terminal-Fenster mehr bei „Geschwindigkeit testen“:** Der Ollama-Autostart prüft zuerst, ob Ollama schon erreichbar ist, und startet `ollama serve` sonst ohne Konsole statt als losgelösten Prozess (gemessen: 0 statt 37 aufblitzende Fenster).",
       ],
       en: [
-        "**No more flickering terminal windows on “Test speed”:** the Ollama autostart first checks whether Ollama is already reachable and otherwise launches the Ollama tray app (no console window) instead of a detached `ollama serve`.",
+        "**No more flickering terminal windows on “Test speed”:** the Ollama autostart first checks whether Ollama is already reachable and otherwise starts `ollama serve` without a console instead of detached (measured: 0 instead of 37 flashing windows).",
       ],
     },
   },

@@ -42,13 +42,13 @@ async function tryStartOllama(signal?: AbortSignal): Promise<boolean> {
   ollamaStartAttempt = Date.now();
   if (await ollamaReachable()) return true;
   const local = process.env.LOCALAPPDATA;
-  // Windows: the tray app is a GUI program and opens no console window. `ollama serve` is only the fallback.
-  const tray = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama app.exe") : "";
+  // Not detached: on Windows a detached child gets its own visible console and its helper processes flash dozens of terminal windows.
+  // windowsHide without detached starts it console-less (measured: 0 windows vs. 37). The child outlives the app on its own.
   const cli = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama.exe") : "";
-  const [command, args]: [string, string[]] = tray && existsSync(tray) ? [tray, []] : [cli && existsSync(cli) ? cli : "ollama", ["serve"]];
+  const command = cli && existsSync(cli) ? cli : "ollama";
   const started = await new Promise<boolean>((resolve) => {
     try {
-      const child = spawn(command, args, { stdio: "ignore", windowsHide: true });
+      const child = spawn(command, ["serve"], { stdio: "ignore", windowsHide: true });
       child.once("error", () => resolve(false));
       child.once("spawn", () => { child.unref(); resolve(true); });
     } catch { resolve(false); }
@@ -67,7 +67,11 @@ async function llmFetch(url: string, init: { method?: string; headers?: Record<s
   } catch (err) {
     if (init.signal?.aborted || !(err instanceof TypeError) || err.message !== "fetch failed") throw err;
     if ((err as { cause?: { code?: unknown } }).cause?.code === "ECONNREFUSED" && isDefaultOllamaUrl(url) && await tryStartOllama(init.signal)) {
-      try { return await llmFetchRaw(url, init); } catch (retryErr) { err = retryErr; }
+      try { return await llmFetchRaw(url, init); } catch (retryErr) {
+        // Ollama is up but the request itself timed out or was aborted (model still loading): report that, not "unreachable".
+        if (!(retryErr instanceof TypeError) || (retryErr as Error).message !== "fetch failed") throw retryErr;
+        err = retryErr;
+      }
     }
     const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause;
     const reason = String(cause?.code ?? cause?.message ?? "fetch failed");
