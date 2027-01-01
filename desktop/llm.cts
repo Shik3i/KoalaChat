@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { BlockList, isIP } from "node:net";
 import { httpFetch } from "./http-client.cjs";
 import { mt } from "./i18n.cjs";
@@ -13,11 +16,49 @@ function isLanOrLocalLlmEndpoint(url: string): boolean {
   }
 }
 
+let ollamaStartAttempt = 0;
+
+/** Ollama is started on demand, only for the default loopback endpoint and only via its own fixed command. */
+function isDefaultOllamaUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" && u.port === "11434" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  } catch { return false; }
+}
+
+async function tryStartOllama(signal?: AbortSignal): Promise<boolean> {
+  if (Date.now() - ollamaStartAttempt < 60_000) return false;
+  ollamaStartAttempt = Date.now();
+  const local = process.env.LOCALAPPDATA;
+  const candidate = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama.exe") : "";
+  const command = candidate && existsSync(candidate) ? candidate : "ollama";
+  const started = await new Promise<boolean>((resolve) => {
+    try {
+      const child = spawn(command, ["serve"], { detached: true, stdio: "ignore", windowsHide: true });
+      child.once("error", () => resolve(false));
+      child.once("spawn", () => { child.unref(); resolve(true); });
+    } catch { resolve(false); }
+  });
+  if (!started) return false;
+  for (let i = 0; i < 30 && !signal?.aborted; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      const res = await fetch("http://127.0.0.1:11434/api/version", { signal: AbortSignal.timeout(1_000) });
+      await res.body?.cancel().catch(() => {});
+      return true;
+    } catch { /* still starting */ }
+  }
+  return false;
+}
+
 async function llmFetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<Response> {
   try {
     return await llmFetchRaw(url, init);
   } catch (err) {
     if (init.signal?.aborted || !(err instanceof TypeError) || err.message !== "fetch failed") throw err;
+    if ((err as { cause?: { code?: unknown } }).cause?.code === "ECONNREFUSED" && isDefaultOllamaUrl(url) && await tryStartOllama(init.signal)) {
+      try { return await llmFetchRaw(url, init); } catch (retryErr) { err = retryErr; }
+    }
     const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause;
     const reason = String(cause?.code ?? cause?.message ?? "fetch failed");
     let origin = url;
