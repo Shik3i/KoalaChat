@@ -26,27 +26,37 @@ function isDefaultOllamaUrl(url: string): boolean {
   } catch { return false; }
 }
 
+async function ollamaReachable(): Promise<boolean> {
+  for (const host of ["127.0.0.1", "localhost"]) {
+    try {
+      const res = await fetch(`http://${host}:11434/api/version`, { signal: AbortSignal.timeout(1_000) });
+      await res.body?.cancel().catch(() => {});
+      return true;
+    } catch { /* try next */ }
+  }
+  return false;
+}
+
 async function tryStartOllama(signal?: AbortSignal): Promise<boolean> {
-  if (Date.now() - ollamaStartAttempt < 60_000) return false;
+  if (Date.now() - ollamaStartAttempt < 120_000) return false;
   ollamaStartAttempt = Date.now();
+  if (await ollamaReachable()) return true;
   const local = process.env.LOCALAPPDATA;
-  const candidate = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama.exe") : "";
-  const command = candidate && existsSync(candidate) ? candidate : "ollama";
+  // Windows: the tray app is a GUI program and opens no console window. `ollama serve` is only the fallback.
+  const tray = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama app.exe") : "";
+  const cli = process.platform === "win32" && local ? join(local, "Programs", "Ollama", "ollama.exe") : "";
+  const [command, args]: [string, string[]] = tray && existsSync(tray) ? [tray, []] : [cli && existsSync(cli) ? cli : "ollama", ["serve"]];
   const started = await new Promise<boolean>((resolve) => {
     try {
-      const child = spawn(command, ["serve"], { detached: true, stdio: "ignore", windowsHide: true });
+      const child = spawn(command, args, { stdio: "ignore", windowsHide: true });
       child.once("error", () => resolve(false));
       child.once("spawn", () => { child.unref(); resolve(true); });
     } catch { resolve(false); }
   });
   if (!started) return false;
-  for (let i = 0; i < 30 && !signal?.aborted; i++) {
+  for (let i = 0; i < 40 && !signal?.aborted; i++) {
     await new Promise((r) => setTimeout(r, 500));
-    try {
-      const res = await fetch("http://127.0.0.1:11434/api/version", { signal: AbortSignal.timeout(1_000) });
-      await res.body?.cancel().catch(() => {});
-      return true;
-    } catch { /* still starting */ }
+    if (await ollamaReachable()) return true;
   }
   return false;
 }

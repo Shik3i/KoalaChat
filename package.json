@@ -1,6 +1,6 @@
 {
   "name": "koalachat",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "description": "Independent Matrix client for desktop and web — encrypted chats, MatrixRTC calls, local search and an optional local AI workspace.",
   "license": "Apache-2.0",
   "author": "Shik3i",

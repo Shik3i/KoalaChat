@@ -18,6 +18,18 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.18.3",
+    date: "2027-01-01",
+    items: {
+      de: [
+        "**Keine flackernden Terminal-Fenster mehr bei „Geschwindigkeit testen“:** Der Ollama-Autostart prüft zuerst, ob Ollama schon erreichbar ist, und startet sonst die Ollama-Tray-App (ohne Konsolenfenster) statt `ollama serve` als losgelösten Prozess.",
+      ],
+      en: [
+        "**No more flickering terminal windows on “Test speed”:** the Ollama autostart first checks whether Ollama is already reachable and otherwise launches the Ollama tray app (no console window) instead of a detached `ollama serve`.",
+      ],
+    },
+  },
+  {
     version: "0.18.2",
     date: "2027-01-01",
     items: {
