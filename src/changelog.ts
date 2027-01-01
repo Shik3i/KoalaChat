@@ -18,6 +18,20 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.18.2",
+    date: "2027-01-01",
+    items: {
+      de: [
+        "**Ollama startet bei Bedarf selbst:** Lehnt die Standardadresse `127.0.0.1:11434` die Verbindung ab, startet KoalaChat `ollama serve` im Hintergrund und wiederholt die Anfrage. Andere Server werden nie gestartet.",
+        "**Embeddings und Kleinigkeiten:** Embedding-Anfragen zeigen dieselbe verständliche Fehlermeldung, Tippfehler „Prüfsumme“ korrigiert.",
+      ],
+      en: [
+        "**Ollama starts on demand:** if the default address `127.0.0.1:11434` refuses the connection, KoalaChat launches `ollama serve` in the background and retries. Other servers are never started.",
+        "**Embeddings and small fixes:** embedding requests show the same clear error message; fixed a typo in the update checksum message.",
+      ],
+    },
+  },
+  {
     version: "0.18.1",
     date: "2027-01-01",
     items: {
