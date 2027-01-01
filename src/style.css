@@ -3825,7 +3825,7 @@ article.keyword-match {
 .icon-button.accent-outline { border: 1px solid var(--accent); color: var(--accent-text); background: transparent; }
 .icon-button.accent-outline:not(:disabled):hover { background: var(--selected); }
 .sidebar-tools { padding: 0; gap: 0; }
-.sidebar-tools > :not(.chat-chips) { margin-inline: 16px; }
+.sidebar-tools > :not(.chat-chips) { margin-inline: 16px; width: auto; max-width: calc(100% - 32px); }
 .sidebar-tools > :not(.chat-chips):not([hidden]) { margin-bottom: 8px; }
 
 .chat-chips { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); padding: 8px 12px 12px 16px; overflow-x: auto; scrollbar-width: none; }

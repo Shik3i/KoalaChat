@@ -795,6 +795,7 @@
     "invalidModelRequest": "Invalid model request",
     "invalidStreamRequest": "Invalid AI stream request",
     "incompleteProfile": "AI profile or model incomplete",
+    "endpointUnreachable": "AI server unreachable ({url}, {reason}). Is Ollama or the local server running and the address correct?",
     "tooManyStreams": "Too many parallel AI requests (max. 4).",
     "invalidTranscribeRequest": "Invalid transcription request",
     "invalidTranscribeAudio": "Invalid AI profile or audio data",

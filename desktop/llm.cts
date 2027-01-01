@@ -14,6 +14,19 @@ function isLanOrLocalLlmEndpoint(url: string): boolean {
 }
 
 async function llmFetch(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<Response> {
+  try {
+    return await llmFetchRaw(url, init);
+  } catch (err) {
+    if (init.signal?.aborted || !(err instanceof TypeError) || err.message !== "fetch failed") throw err;
+    const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause;
+    const reason = String(cause?.code ?? cause?.message ?? "fetch failed");
+    let origin = url;
+    try { origin = new URL(url).origin; } catch { /* keep raw */ }
+    throw new Error(mt("ai.endpointUnreachable", { url: origin, reason }));
+  }
+}
+
+async function llmFetchRaw(url: string, init: { method?: string; headers?: Record<string, string>; body?: string | FormData; signal?: AbortSignal }): Promise<Response> {
   if (isLanOrLocalLlmEndpoint(url)) {
     return fetch(url, { ...init, redirect: "error" });
   }

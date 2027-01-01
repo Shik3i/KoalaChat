@@ -18,6 +18,20 @@ export type ChangelogEntry = {
 /** Concise highlights shown automatically after an update and on demand from Settings. */
 export const changelogEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.18.1",
+    date: "2027-01-01",
+    items: {
+      de: [
+        "**Ordner-Auswahl in der Seitenleiste** ragt nicht mehr rechts über den Rand hinaus.",
+        "**KI-Assistent:** Statt nur „fetch failed“ erscheint eine verständliche Meldung mit Adresse und Ursache, wenn der lokale KI-Server (z. B. Ollama) nicht erreichbar ist.",
+      ],
+      en: [
+        "**Folder filter in the sidebar** no longer overflows the right edge.",
+        "**AI assistant:** instead of a bare “fetch failed”, a clear message with address and cause appears when the local AI server (e.g. Ollama) is unreachable.",
+      ],
+    },
+  },
+  {
     version: "0.18.0",
     date: "2026-12-31",
     items: {

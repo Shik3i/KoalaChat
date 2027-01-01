@@ -795,6 +795,7 @@
     "invalidModelRequest": "Ungültige Modellanfrage",
     "invalidStreamRequest": "Ungültige KI-Stream-Anfrage",
     "incompleteProfile": "KI-Profil oder Modell unvollständig",
+    "endpointUnreachable": "KI-Server nicht erreichbar ({url}, {reason}). Läuft Ollama bzw. der lokale Server und ist die Adresse korrekt?",
     "tooManyStreams": "Zu viele parallele KI-Anfragen (max. 4).",
     "invalidTranscribeRequest": "Ungültige Transkriptions-Anfrage",
     "invalidTranscribeAudio": "Ungültiges KI-Profil oder Audiodaten",
