@@ -306,7 +306,7 @@ test("Transcript starts only after the notice went out and stops cleanly in ever
     expect(steps.failed).toEqual({ active: false, files: 0, audio: 0, error: "true", toggle: result.retryLabel });
     expect(result.log).toContain("notice-failed:c1");
     expect(steps.retried.active).toBe(true);
-    expect(steps.retried.order).toEqual(["notice:c1:true", "file:2026-" + steps.retried.order[1].slice(10), "spool"]);
+    expect(steps.retried.order).toEqual(["notice:c1:true", `file:${new Date().getFullYear()}-` + steps.retried.order[1].slice(10), "spool"]);
     expect(result.spoolsBeforeNotice).toBe(false);
     expect(steps.again.files).toHaveLength(1);
     expect(steps.again.languageLocked).toBe(true);
